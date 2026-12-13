@@ -307,6 +307,7 @@ def test_fully_prefetched_file_makes_next_read_a_cache_hit(rig_factory):
     (rig.workspace_root / "app.py").write_text("x = 1\n", encoding="utf-8")
     rig.kernel.handle("app.py 봐 줘")
     assert "변경 없음" in tool_msgs(rig)[0]
+    assert rig.observer.rows("tool_calls")[0]["reread"] == 1  # 미리 붙인 파일을 다시 읽은 것도 센다
 
 
 # ---- 꼬리 예산과 산출물

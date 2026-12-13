@@ -112,5 +112,8 @@ class FilesRead:
 
 
 def mark_prefetched_full(env: ToolEnv, path: Path) -> None:
-    """미리 붙이기로 파일 전체가 대화에 들어갔으면 읽기 캐시에 알린다."""
+    """미리 붙이기로 파일 전체가 대화에 들어갔으면 읽기 캐시에 알린다.
+
+    이미 한 번 읽은 것으로 세므로, 모델이 같은 파일을 다시 읽으면 '다시 읽음'으로 기록된다."""
     env.read_cache.mark_full(path, env.workspace.fs.mtime_ns(path))
+    env.read_cache.note_read(path)
