@@ -39,7 +39,8 @@ class Session:
     last_input_tokens: int | None = None  # 제공자가 보고한 직전 호출의 입력 토큰
     tools_hash: str | None = None
     notices: set[str] = field(default_factory=set)  # 세션에서 한 번만 알릴 경고
-    read_texts: list[str] = field(default_factory=list)  # 이번 세션에서 도구가 읽은 산출물
+    read_texts: list[str] = field(default_factory=list)  # 이번 턴에 도구가 읽은 파일 산출물
+    web_pages: dict[str, list[str]] = field(default_factory=dict)  # 이번 턴에 web_fetch로 연 페이지: 주소 → 보여 준 부분
     pending_answer: str = ""  # 완료 검사 중인 모델 답. 대화에는 저장하지 않는다
     review_count: int = 0
 

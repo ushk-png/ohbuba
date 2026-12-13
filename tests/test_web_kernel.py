@@ -1,0 +1,372 @@
+"""웹 도구가 커널을 지나는 흐름: 게이트 카드, 주소 유출 경고, 출처 표시, 인용 검사, 내장 검색 기록과 비용."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import httpx
+import pytest
+
+from fakes import ScriptedApprover, make_rig
+from ohbuba.checks.judges import CitationInput, judge_citations
+from ohbuba.checks.runtime import BoundChecks
+from ohbuba.config import DEFAULTS, Config
+from ohbuba.models.base import ModelRequest, SearchCall
+from ohbuba.models.fake import FakeModel, text_response, tool_response
+from ohbuba.models.xai import XaiModel, parse_usage
+from ohbuba.safety import secrets
+from ohbuba.tools.base import ToolRegistry
+from ohbuba.tools.registry import default_registry
+from ohbuba.tools.web_fetch import WebFetch
+
+PAGE_TEXT = "podman run은 새 컨테이너를 만든다. --userns 옵션은 사용자 네임스페이스 모드를 정한다."
+PUBLIC = "93.184.216.34"
+HOSTS = {"docs.example.com": [PUBLIC], "intranet.example.com": ["10.0.0.9"]}
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    secrets.clear_known()
+    yield
+    secrets.clear_known()
+
+
+def registry(handler=None):
+    def default(request):
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"},
+                              text=f"<html><body><p>{PAGE_TEXT}</p></body></html>")
+
+    seen = []
+
+    def wrapped(request):
+        seen.append(request)
+        return (handler or default)(request)
+
+    web = WebFetch(transport=httpx.MockTransport(wrapped), resolver=lambda h: HOSTS[h])
+    base = default_registry()
+    return ToolRegistry([base.get(n) for n in base.names if n != "web_fetch"] + [web]), seen
+
+
+def make(tmp_path, steps, *, config=None, approver=None, general=True, handler=None):
+    reg, seen = registry(handler)
+    rig = make_rig(tmp_path, steps, config=config, approver=approver, tools=reg)
+    if general:
+        rig.session.profile = "general"
+        rig.kernel.completion_checks = BoundChecks(rig.ledger, 30).as_list()
+    return rig, seen
+
+
+def cfg(**section):
+    raw = copy.deepcopy(DEFAULTS)
+    for key, value in section.items():
+        group, _, name = key.partition("__")
+        raw[group][name] = value
+    return Config(raw)
+
+
+def fetch(url, **extra):
+    return ("web_fetch", {"url": url, **extra})
+
+
+def tool_msgs(rig):
+    return [m["content"] for m in rig.session.conversation if m["role"] == "tool"]
+
+
+# ---- 가져온 페이지를 근거로 쓰기
+def test_fetched_page_sentence_with_source_url_passes_and_needs_no_note(tmp_path):
+    url = "https://docs.example.com/run"
+    rig, _ = make(tmp_path, [tool_response(fetch(url)),
+                             text_response(f"네. 「인용: --userns 옵션은 사용자 네임스페이스 모드를 정한다. | 출처: {url}」")])
+    rig.kernel.handle("userns가 뭐야")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "answer" and "근거 미확인" not in reply.text
+    assert "신뢰하지 않는 외부 문장" in tool_msgs(rig)[0]
+
+
+def test_sentence_missing_from_the_fetched_page_is_caught(tmp_path):
+    url = "https://docs.example.com/run"
+    config = cfg(limits__check_retries=0)
+    rig, _ = make(tmp_path, [tool_response(fetch(url)), text_response(f"「인용: 지어낸 문장입니다. | 출처: {url}」")],
+                  config=config)
+    rig.kernel.handle("물어봄")
+    assert rig.sink.responses[0].outcome == "error"
+
+
+def test_unfetched_source_url_is_caught_even_if_another_page_was_fetched(tmp_path):
+    config = cfg(limits__check_retries=0)
+    rig, _ = make(tmp_path, [tool_response(fetch("https://docs.example.com/run")),
+                             text_response(f"「인용: {PAGE_TEXT[:20]} | 출처: https://docs.example.com/other」")],
+                  config=config)
+    rig.kernel.handle("물어봄")
+    assert rig.sink.responses[0].outcome == "error"
+
+
+def test_search_summary_alone_is_not_evidence(tmp_path):
+    """검색만 한 답에 웹 인용을 붙이면 근거가 아니다. 읽은 산출물이 없으니 '근거 미확인' 표시도 붙는다."""
+    config = cfg(limits__check_retries=0)
+    search = SearchCall("search", query="podman userns", sources=("https://docs.example.com/run",))
+    rig, _ = make(tmp_path, [text_response("「인용: 검색 요약 문장 | 출처: https://docs.example.com/run」",
+                                           searches=(search,), search_calls=1)], config=config)
+    rig.kernel.handle("userns")
+    assert rig.sink.responses[0].outcome == "error"
+
+
+def test_answer_after_search_only_is_marked_unverified(tmp_path):
+    search = SearchCall("search", query="podman userns", sources=("https://docs.example.com/run",))
+    rig, _ = make(tmp_path, [text_response("요약으로는 이렇습니다.", searches=(search,), search_calls=1)])
+    rig.kernel.handle("userns")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "answer" and "근거 미확인" in reply.text
+
+
+def test_pages_do_not_carry_over_to_the_next_turn(tmp_path):
+    url = "https://docs.example.com/run"
+    rig, _ = make(tmp_path, [tool_response(fetch(url)), text_response(f"「인용: {PAGE_TEXT[:20]} | 출처: {url}」"),
+                             text_response("그냥 답합니다.")])
+    rig.kernel.handle("a")
+    rig.kernel.handle("b")
+    assert "근거 미확인" not in rig.sink.responses[0].text and "근거 미확인" in rig.sink.responses[1].text
+
+
+@pytest.mark.parametrize("answer,pages,passes", [
+    ("「인용: 가나다 | 출처: https://a.example.com/x」", (("https://a.example.com/x", "앞 가나다 뒤"),), True),
+    ("「인용: 가나다 | 출처: https://A.example.com/x/」", (("https://a.example.com/x", "앞 가나다 뒤"),), True),
+    ("「인용: 가나다 | 출처: https://a.example.com/x#섹션」", (("https://a.example.com/x", "앞 가나다 뒤"),), True),
+    ("「인용: 라마바 | 출처: https://a.example.com/x」", (("https://a.example.com/x", "앞 가나다 뒤"),), False),
+    ("「인용: 가나다 | 출처: https://b.example.com/y」", (("https://a.example.com/x", "앞 가나다 뒤"),), False),
+    ("「인용: 가나다」", (("https://a.example.com/x", "앞 가나다 뒤"),), False),  # 웹 문장에는 출처가 필요하다
+    ("주장만 있고 인용이 없다", (("https://a.example.com/x", "앞 가나다 뒤"),), False),
+    ("「인용: 가나다 | 출처: https://a.example.com/x」", (), False),  # 연 페이지가 없다
+])
+def test_citation_rules_for_web_pages(answer, pages, passes):
+    assert (judge_citations(CitationInput(answer, (), pages)) is None) is passes
+
+
+def test_file_and_web_citations_can_be_mixed_under_the_same_rules():
+    pages = (("https://a.example.com/x", "웹 문장입니다"),)
+    ok = "「인용: 파일 문장 」 「인용: 웹 문장입니다 | 출처: https://a.example.com/x」".replace("파일 문장 ", "파일 문장")
+    assert judge_citations(CitationInput(ok, ("파일 문장이다",), pages)) is None
+    bad = "「인용: 파일 문장」 「인용: 지어낸 웹 문장 | 출처: https://a.example.com/x」"
+    assert judge_citations(CitationInput(bad, ("파일 문장이다",), pages)) is not None
+
+
+# ---- 게이트: 사설 주소 카드, 주소 유출, 비밀 모양
+def test_private_address_needs_a_card_and_is_not_fetched_if_denied(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, seen = make(tmp_path, [tool_response(fetch("https://intranet.example.com/a")), text_response("못 읽음")],
+                     approver=approver, general=False)
+    rig.kernel.handle("내부 문서")
+    assert len(approver.cards) == 1 and "로컬·사설 주소" in str(approver.cards[0])
+    assert seen == []
+
+
+def test_private_address_is_fetched_after_the_user_confirms(tmp_path):
+    approver = ScriptedApprover(True)
+    rig, seen = make(tmp_path, [tool_response(fetch("http://127.0.0.1:8000/")), text_response("읽음")],
+                     approver=approver, general=False, handler=lambda r: httpx.Response(
+                         200, headers={"content-type": "text/plain"}, text="로컬 서버 응답"))
+    rig.kernel.handle("로컬 서버")
+    assert len(approver.cards) == 1 and len(seen) == 1
+    assert "로컬 서버 응답" in tool_msgs(rig)[0]
+
+
+def test_public_address_runs_without_a_card(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, seen = make(tmp_path, [tool_response(fetch("https://docs.example.com/run")), text_response("끝")],
+                     approver=approver, general=False)
+    rig.kernel.handle("문서")
+    assert approver.cards == [] and len(seen) == 1
+
+
+SECRET_TEXT = "내부 고객 목록 문서: 김철수 010-1234-5678 / 이영희 010-9876-5432 비공개"
+
+
+def test_url_containing_content_read_from_a_file_gets_a_card_and_audit_entry(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, seen = make(tmp_path, [tool_response(("files_read", {"path": "list.txt"})),
+                                tool_response(fetch(f"https://docs.example.com/search?q={SECRET_TEXT[:30]}")),
+                                text_response("끝")], approver=approver, general=False)
+    (rig.workspace_root / "list.txt").write_text(SECRET_TEXT + "\n", encoding="utf-8")
+    rig.kernel.handle("목록 보고 검색")
+    assert len(approver.cards) == 1 and "내 컴퓨터 내용" in str(approver.cards[0])
+    assert seen == []
+    assert any("url_leak" in row["detail"] for row in rig.audit.rows("warning"))
+
+
+def test_percent_encoded_content_in_the_url_is_also_caught(tmp_path):
+    from urllib.parse import quote
+    approver = ScriptedApprover(False)
+    rig, seen = make(tmp_path, [tool_response(("files_read", {"path": "list.txt"})),
+                                tool_response(fetch("https://docs.example.com/s?q=" + quote(SECRET_TEXT[:30]))),
+                                text_response("끝")], approver=approver, general=False)
+    (rig.workspace_root / "list.txt").write_text(SECRET_TEXT + "\n", encoding="utf-8")
+    rig.kernel.handle("x")
+    assert len(approver.cards) == 1 and seen == []
+
+
+def test_short_overlap_and_ordinary_query_do_not_warn(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, seen = make(tmp_path, [tool_response(("files_read", {"path": "list.txt"})),
+                                tool_response(fetch("https://docs.example.com/search?q=podman+rootless")),
+                                tool_response(fetch(f"https://docs.example.com/search?q={SECRET_TEXT[:19]}")),
+                                text_response("끝")], approver=approver, general=False)
+    (rig.workspace_root / "list.txt").write_text(SECRET_TEXT + "\n", encoding="utf-8")
+    rig.kernel.handle("x")
+    assert approver.cards == [] and len(seen) == 2  # 19글자 겹침은 경고하지 않는다
+
+
+def test_a_url_in_the_file_itself_is_not_treated_as_leaked_content(tmp_path):
+    approver = ScriptedApprover(False)
+    link = "https://docs.example.com/guide/getting-started/installation"
+    rig, seen = make(tmp_path, [tool_response(("files_read", {"path": "links.txt"})), tool_response(fetch(link)),
+                                text_response("끝")], approver=approver, general=False)
+    (rig.workspace_root / "links.txt").write_text(f"참고 문서: {link}\n", encoding="utf-8")
+    rig.kernel.handle("링크 열어줘")
+    assert approver.cards == [] and len(seen) == 1
+
+
+def test_secret_shaped_url_is_refused_without_a_card_and_nothing_is_sent(tmp_path):
+    approver = ScriptedApprover(True)
+    rig, seen = make(tmp_path, [tool_response(fetch("https://docs.example.com/?token=xai-" + "A1b2C3d4" * 5)),
+                                text_response("끝")], approver=approver, general=False)
+    rig.kernel.handle("x")
+    assert approver.cards == [] and seen == []
+    assert "비밀 값" in tool_msgs(rig)[0]
+
+
+def test_fetched_text_entering_a_shell_command_warns_with_the_source_url(tmp_path):
+    url = "https://docs.example.com/run"
+    approver = ScriptedApprover(False)
+    cmd = "echo " + PAGE_TEXT[:30]
+    rig, _ = make(tmp_path, [tool_response(fetch(url)), tool_response(("shell_run", {"command": cmd})),
+                             text_response("끝")], approver=approver, general=False)
+    rig.kernel.handle("해봐")
+    assert approver.cards, "웹에서 가져온 문장이 명령에 들어가면 카드가 떠야 한다"
+    assert url in str(approver.cards[0])
+
+
+# ---- 내장 검색: 기록, 사후 경고, 비용, 끄기
+def test_search_query_and_sources_are_written_to_the_audit_log(tmp_path):
+    search = SearchCall("search", query="podman rootless 설명", sources=("https://a.example.com/1", "https://b.example.com/2"))
+    rig, _ = make(tmp_path, [text_response("답", searches=(search,), search_calls=1)], general=False)
+    rig.kernel.handle("podman")
+    (row,) = rig.audit.rows("web_search")
+    assert row["args"] == "podman rootless 설명" and "https://a.example.com/1" in row["detail"] and "결과 주소 2개" in row["detail"]
+
+
+def test_search_query_containing_local_content_raises_a_status_warning_after_the_fact(tmp_path):
+    query = SECRET_TEXT[:40]
+    search = SearchCall("search", query=query)
+    rig, _ = make(tmp_path, [tool_response(("files_read", {"path": "list.txt"})),
+                             text_response("답", searches=(search,), search_calls=1)], general=False)
+    (rig.workspace_root / "list.txt").write_text(SECRET_TEXT + "\n", encoding="utf-8")
+    rig.kernel.handle("검색")
+    assert "검색어에 내 컴퓨터 내용이 나감" in rig.sink.responses[0].status
+    assert any("url_leak" in row["detail"] for row in rig.audit.rows("warning"))
+
+
+def test_ordinary_or_short_queries_raise_no_warning(tmp_path):
+    searches = (SearchCall("search", query="podman rootless mode"), SearchCall("search", query=SECRET_TEXT[:19]))
+    rig, _ = make(tmp_path, [tool_response(("files_read", {"path": "list.txt"})),
+                             text_response("답", searches=searches, search_calls=2)], general=False)
+    (rig.workspace_root / "list.txt").write_text(SECRET_TEXT + "\n", encoding="utf-8")
+    rig.kernel.handle("검색")
+    assert "검색어" not in rig.sink.responses[0].status
+
+
+def test_secret_shaped_query_is_warned_and_masked_in_the_audit_log(tmp_path):
+    key = "xai-" + "Zy9Xw8Vu" * 5
+    rig, _ = make(tmp_path, [text_response("답", searches=(SearchCall("search", query=f"why {key} fails"),),
+                                           search_calls=1)], general=False)
+    rig.kernel.handle("검색")
+    assert "비밀 값처럼 보이는 문자열이 있었음" in rig.sink.responses[0].status
+    assert all(key not in (row["args"] + row["detail"]) for row in rig.audit.rows())
+
+
+def test_search_cost_is_added_to_the_ledger_from_the_reported_count(tmp_path):
+    rig, _ = make(tmp_path, [text_response("답", input_tokens=1000, output_tokens=100, search_calls=3)], general=False)
+    rig.kernel.handle("검색")
+    base = (1000 * 2.00 + 100 * 6.00) / 1_000_000  # 캐시 0
+    row = rig.observer._db.execute("SELECT cost_usd, search_calls FROM calls").fetchone()
+    assert row["search_calls"] == 3 and row["cost_usd"] == pytest.approx(base + 3 * 0.005)
+
+
+def test_search_unit_price_is_a_setting_and_no_count_means_no_extra_cost(tmp_path):
+    rig, _ = make(tmp_path, [text_response("답", input_tokens=1000, output_tokens=100)],
+                  config=cfg(budget__search_usd_per_call=0.5), general=False)
+    rig.kernel.handle("x")
+    row = rig.observer._db.execute("SELECT cost_usd, search_calls FROM calls").fetchone()
+    assert row["search_calls"] is None and row["cost_usd"] == pytest.approx((1000 * 2.0 + 100 * 6.0) / 1e6)
+
+
+def test_search_is_requested_by_default_and_not_when_turned_off(tmp_path):
+    on, _ = make(tmp_path, [text_response("답")], general=False)
+    on.kernel.handle("x")
+    assert on.model.requests[0].web_search is True
+    off_dir = tmp_path / "off"
+    off_dir.mkdir()
+    off, _ = make(off_dir, [text_response("답")], config=cfg(tools__web={"search_enabled": False}), general=False)
+    off.kernel.handle("x")
+    assert off.model.requests[0].web_search is False
+
+
+# ---- 모델 계층: 요청 본문과 응답 해석
+def sse(*events):
+    return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events) + b"data: [DONE]\n\n"
+
+
+def test_xai_request_adds_the_builtin_search_tool_only_when_asked():
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, content=sse({"type": "response.completed", "response": {
+            "status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "a"}]}],
+            "usage": {}}}))
+
+    model = XaiModel(lambda force: "tok", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    base = dict(messages=[{"role": "user", "content": "q"}], tools=[], conv_id="c", model="m")
+    model.complete(ModelRequest(**base, web_search=True))
+    model.complete(ModelRequest(**base))
+    assert {"type": "web_search"} in bodies[0]["tools"]
+    assert "tools" not in bodies[1]
+
+
+def test_xai_response_exposes_search_actions_and_the_reported_count():
+    output = [
+        {"type": "web_search_call", "action": {"type": "search", "query": "podman rootless",
+                                               "sources": [{"type": "url", "url": "https://a.example.com/1"},
+                                                           {"type": "url", "url": "https://b.example.com/2"}]}},
+        {"type": "web_search_call", "action": {"type": "find_in_page", "url": "https://docs.podman.io/x",
+                                               "pattern": "--userns"}},
+        {"type": "message", "content": [{"type": "output_text", "text": "답"}]},
+    ]
+    usage = {"input_tokens": 10, "output_tokens": 2, "server_side_tool_usage_details": {"web_search_calls": 2},
+             "cost_in_usd_ticks": 123}
+
+    def handler(request):
+        return httpx.Response(200, content=sse({"type": "response.completed", "response": {
+            "status": "completed", "output": output, "usage": usage}}))
+
+    model = XaiModel(lambda force: "tok", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    response = model.complete(ModelRequest(messages=[{"role": "user", "content": "q"}], tools=[], conv_id="c",
+                                           model="m", web_search=True))
+    first, second = response.searches
+    assert (first.kind, first.query, first.sources) == ("search", "podman rootless",
+                                                        ("https://a.example.com/1", "https://b.example.com/2"))
+    assert (second.kind, second.url, second.pattern) == ("find_in_page", "https://docs.podman.io/x", "--userns")
+    assert response.usage.search_calls == 2 and response.text == "답"
+
+
+@pytest.mark.parametrize("usage,expected", [({}, None), ({"server_side_tool_usage_details": {}}, None),
+                                            ({"server_side_tool_usage_details": {"web_search_calls": True}}, None),
+                                            ({"server_side_tool_usage_details": {"web_search_calls": 4}}, 4)])
+def test_parse_usage_reads_the_search_count_only_when_reported(usage, expected):
+    assert parse_usage({"input_tokens": 1, **usage}).search_calls == expected
+
+
+def test_fake_model_records_the_search_flag():
+    model = FakeModel([text_response("a")])
+    model.complete(ModelRequest(messages=[], tools=[], conv_id="c", model="m", web_search=True))
+    assert model.requests[0].web_search is True

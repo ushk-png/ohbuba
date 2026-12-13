@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS calls (
     cached_tokens INTEGER,
     tool_calls INTEGER NOT NULL DEFAULT 0,
     slow INTEGER NOT NULL DEFAULT 0,
-    cost_usd REAL
+    cost_usd REAL,
+    search_calls INTEGER
 );
 CREATE TABLE IF NOT EXISTS tool_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -88,6 +89,8 @@ class Observer:
                     self._db.execute(f"ALTER TABLE runs ADD COLUMN {column} {ddl}")
             if "cost_usd" not in calls:
                 self._db.execute("ALTER TABLE calls ADD COLUMN cost_usd REAL")
+            if "search_calls" not in calls:
+                self._db.execute("ALTER TABLE calls ADD COLUMN search_calls INTEGER")
 
     def close(self) -> None:
         self._db.close()
@@ -126,11 +129,11 @@ class Observer:
             self._db.execute(
                 "INSERT INTO calls (run_id, session_id, conv_id, purpose, model, started_at,"
                 " latency_sec, input_tokens, output_tokens, cached_tokens, tool_calls, slow,"
-                " cost_usd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " cost_usd, search_calls) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     run_id, session_id, conv_id, purpose, model, started_at, latency_sec,
                     usage.input_tokens, usage.output_tokens, usage.cached_tokens,
-                    tool_calls, int(slow), cost_usd,
+                    tool_calls, int(slow), cost_usd, usage.search_calls,
                 ),
             )
 

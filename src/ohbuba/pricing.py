@@ -62,8 +62,13 @@ def call_cost_usd(
     cached_tokens: int | None,
     output_tokens: int | None,
     table: PriceTable,
+    *,
+    search_calls: int | None = None,
+    search_usd_per_call: float = 0.0,
 ) -> float | None:
-    """프롬프트 토큰(입력, 캐시 포함)이 기준 이상이면 그 호출의 모든 토큰에 long_context 요금을 쓴다."""
+    """프롬프트 토큰(입력, 캐시 포함)이 기준 이상이면 그 호출의 모든 토큰에 long_context 요금을 쓴다.
+
+    공급자 내장 검색은 보고된 호출 횟수에 1회당 환산액(공개 단가)을 곱해 더한다."""
     if isinstance(input_tokens, bool) or not isinstance(input_tokens, int) or input_tokens < 0:
         return None
     cached = 0 if cached_tokens is None else cached_tokens
@@ -79,4 +84,6 @@ def call_cost_usd(
         return None
     tier = table.long_context if input_tokens >= table.threshold_tokens else table.default
     uncached = max(input_tokens - cached, 0)
-    return (uncached * tier.input + cached * tier.cached_input + output * tier.output) / 1_000_000
+    tokens_usd = (uncached * tier.input + cached * tier.cached_input + output * tier.output) / 1_000_000
+    searches = search_calls if isinstance(search_calls, int) and not isinstance(search_calls, bool) and search_calls > 0 else 0
+    return tokens_usd + searches * search_usd_per_call

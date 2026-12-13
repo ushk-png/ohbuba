@@ -28,9 +28,11 @@ DEFAULTS: dict[str, Any] = {
             },
         },
         "price_note": (
-            "docs.grok.com/developers/pricing, 2026-12-13 확인. "
+            "docs.x.ai/developers/pricing, 2026-12-13 확인. "
             "구독(OAuth)이라 청구액이 아닌 환산값"
         ),
+        # 공급자 내장 검색 1회당 환산액(공개 단가 1,000회 $5). 응답은 호출 횟수를 보고하므로 횟수에 곱한다.
+        "search_usd_per_call": 0.005,
     },
     "model": {"provider": "xai", "name": "grok-4.7", "cache_key": "per_session"},
     "context": {
@@ -45,6 +47,8 @@ DEFAULTS: dict[str, Any] = {
     "tools": {
         "edit": {"require_range": True},
         "shell": {"container": False, "warn_risky": True, "env_secrets": "strip"},
+        # 공급자 내장 웹 검색. 끄면 모델 요청에 검색 도구를 싣지 않는다(web_fetch는 그대로 쓸 수 있다).
+        "web": {"search_enabled": True},
     },
     "policy": {
         "workspace": ["~/code/**"],
@@ -136,6 +140,18 @@ class Config:
     @property
     def task_soft_limit_tokens(self) -> int:
         return int(self.raw["budget"]["task_soft_limit_tokens"])
+
+    @property
+    def search_usd_per_call(self) -> float:
+        value = self.raw.get("budget", {}).get("search_usd_per_call", 0.005)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            return 0.0
+        return float(value)
+
+    @property
+    def web_search_enabled(self) -> bool:
+        web = (self.raw.get("tools") or {}).get("web") or {}
+        return bool(web.get("search_enabled", True))
 
     def price_table(self) -> PriceTable | None:
         budget = self.raw.get("budget")
