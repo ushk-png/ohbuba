@@ -86,4 +86,4 @@ C1 파일은 고치지 않았다(읽기만).
 5. C4가 토큰 모양 검색(“토큰 모양 문자열 0건”)을 하려면 `safety/secrets.py`에 Telegram 봇 토큰 모양(숫자:영숫자 35자) 패턴을 더하는 것이 좋다. C1 소유 파일이라 고치지 않았다.
 
 ## 8. 브랜치와 PR
-- 브랜치 `feat/c3-telegram`. PR 주소는 PR을 연 뒤 여기에 적는다. 병합은 사용자가 한다.
+- 브랜치 `feat/c3-telegram`. PR: https://github.com/ushk-png/ohbuba/pull/11 (draft). 병합은 사용자가 한다.
