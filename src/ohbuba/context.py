@@ -45,6 +45,13 @@ def system_prompt_template() -> str:
     return resources.files("ohbuba").joinpath("prompts", "system.md").read_text(encoding="utf-8")
 
 
+def profile_documents() -> str:
+    """코더·일반 지침. 둘 다 고정 앞부분에 넣고, 현재 프로필은 꼬리로만 알린다."""
+    root = resources.files("ohbuba").joinpath("profiles")
+    parts = [root.joinpath(name).read_text(encoding="utf-8").strip() for name in ("coder.md", "general.md")]
+    return "\n\n".join(parts)
+
+
 def estimate_tokens(text: str) -> int:
     """보고값이 없을 때만 쓰는 보수적 추정. 영문은 4글자당 1토큰, 한글 등은 글자당 1토큰으로 센다."""
     ascii_chars = sum(1 for c in text if ord(c) < 128)
@@ -118,4 +125,4 @@ def assemble(
 
 
 __all__ = ["Assembled", "Plan", "TailState", "assemble", "build_tail_text", "estimate_messages_tokens",
-           "estimate_tokens", "system_prompt_template", "tail_message"]
+           "estimate_tokens", "profile_documents", "system_prompt_template", "tail_message"]

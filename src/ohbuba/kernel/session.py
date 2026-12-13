@@ -8,8 +8,11 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from ohbuba.context import Plan, system_prompt_template
+from ohbuba.context import Plan, profile_documents, system_prompt_template
+from ohbuba.errors import ConfigError
 from ohbuba.tools.workspace import Workspace
+
+PROFILES = ("coder", "general")
 
 
 def describe_shell() -> str:
@@ -20,7 +23,8 @@ def describe_shell() -> str:
 
 def build_system_prompt() -> str:
     os_name = {"Darwin": "macOS"}.get(platform.system(), platform.system())
-    return system_prompt_template().strip().format(os=os_name, shell=describe_shell())
+    base = system_prompt_template().strip().format(os=os_name, shell=describe_shell())
+    return base + "\n\n" + profile_documents()
 
 
 @dataclass
@@ -35,6 +39,9 @@ class Session:
     last_input_tokens: int | None = None  # 제공자가 보고한 직전 호출의 입력 토큰
     tools_hash: str | None = None
     notices: set[str] = field(default_factory=set)  # 세션에서 한 번만 알릴 경고
+    read_texts: list[str] = field(default_factory=list)  # 이번 세션에서 도구가 읽은 산출물
+    pending_answer: str = ""  # 완료 검사 중인 모델 답. 대화에는 저장하지 않는다
+    review_count: int = 0
 
     @property
     def conv_id(self) -> str:
@@ -42,5 +49,11 @@ class Session:
         return self.session_id
 
 
-def new_session(workspace: Workspace) -> Session:
-    return Session(workspace=workspace, system_prompt=build_system_prompt())
+def new_session(workspace: Workspace, profile: str = "coder") -> Session:
+    if profile not in PROFILES:
+        raise ConfigError(
+            f"알 수 없는 프로필: {profile}",
+            "프로필은 coder 또는 general입니다.",
+            "--profile coder 또는 --profile general로 시작하세요.",
+        )
+    return Session(workspace=workspace, system_prompt=build_system_prompt(), profile=profile)

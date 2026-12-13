@@ -47,6 +47,13 @@ DEFAULTS: dict[str, Any] = {
         "shell_timeout_max_sec": 600,
         "search_max_results": 50,
         "tail_max_tokens": 300,
+        "check_retries": 3,
+        "check_retry_max_tokens": 200_000,
+        "check_timeout_sec": 120,
+        "plan_max_tokens": 200_000,
+        "review_per_session": 1,
+        "review_max_tokens": 200_000,
+        "review_timeout_sec": 120,
     },
 }
 

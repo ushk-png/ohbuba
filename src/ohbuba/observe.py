@@ -79,6 +79,8 @@ class Observer:
                 ("success", "INTEGER"),
                 ("user_fixes", "INTEGER NOT NULL DEFAULT 0"),
                 ("redos", "INTEGER NOT NULL DEFAULT 0"),
+                ("review_used", "INTEGER NOT NULL DEFAULT 0"),
+                ("review_fixes", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if column not in have:
                     self._db.execute(f"ALTER TABLE runs ADD COLUMN {column} {ddl}")
@@ -152,6 +154,17 @@ class Observer:
     def add_redo(self, run_id: int) -> None:
         with self._db:
             self._db.execute("UPDATE runs SET redos = redos + 1 WHERE id = ?", (run_id,))
+
+    def mark_review(self, run_id: int) -> None:
+        with self._db:
+            self._db.execute("UPDATE runs SET review_used = 1 WHERE id = ?", (run_id,))
+
+    def add_review_fix(self, run_id: int) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE runs SET review_used = 1, review_fixes = review_fixes + 1 WHERE id = ?",
+                (run_id,),
+            )
 
     def add_user_fix(self, run_id: int, wrong_result: str, catching_check: str) -> None:
         """사용자가 결과를 고칠 때마다 '잘못된 결과와 그것을 잡을 검사'를 한 줄로 저장한다(재생은 4단계)."""

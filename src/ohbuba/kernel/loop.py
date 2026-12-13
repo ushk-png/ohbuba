@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from ohbuba import prefetch, worktree
+from ohbuba.checks.constraints import constraints_from
+from ohbuba.checks.replay import run_cases
+from ohbuba.checks.runtime import changed_paths
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
@@ -54,6 +58,7 @@ class _RunState:
     tool_uses: int = 0
     plan_calls: int = 0
     repeats: dict[str, int] = field(default_factory=dict)
+    check_failures: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     retry_next: bool = False
     soft_limit_warned: bool = False
@@ -69,6 +74,7 @@ class _Ending:
     run_status: str
     text: str | None = None
     error: OhbubaError | None = None
+    checks_cleared: bool = False
 
 
 class _Actions:
@@ -89,6 +95,16 @@ class _Actions:
         if self._k._run:
             self._k._run.plan_calls += 1
         self._k._session.plan = Plan(goal, tuple(steps), completed)
+
+    def plan_blocked_reason(self) -> str | None:
+        k = self._k
+        run = k._run
+        if run is None:
+            return None
+        cap = k._config.limit("plan_max_tokens")
+        if k._observer.run_tokens(run.run_id) > cap:
+            return f"계획 도구의 토큰 상한({cap:,})을 넘었습니다. 계획을 더 만들지 말고 작업을 진행하세요."
+        return None
 
     def ledger_record(self, kind: str, text: str, quote: str | None) -> str:
         k = self._k
@@ -152,10 +168,15 @@ class Kernel:
         session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
         self._last_patch_hash: str | None = None
         self._last_run_warnings: tuple[str, ...] = ()
+        self._passed_checks: list[str] = []
 
     @property
     def ledger(self) -> Ledger:
         return self._ledger
+
+    @property
+    def profile(self) -> str:
+        return self._session.profile
 
     # ------------------------------------------------------------ 한 턴
     def handle(self, user_message: str) -> None:
@@ -198,6 +219,7 @@ class Kernel:
             limit_min=self._config.run_time_limit_min,
             patch=patch,
             patch_error=patch_error,
+            checks_cleared=ending.checks_cleared,
         )
 
     # ------------------------------------------------------------ 상태
@@ -306,7 +328,7 @@ class Kernel:
             return self._stop(
                 run, "context_limit", "맥락이 작업 세트 상한을 넘음",
                 f"{size:,}토큰이 상한 {cap:,}토큰을 넘었습니다.",
-                "새 세션을 시작하세요(/정리는 4단계에서 추가됩니다). 작업을 멈추고 알립니다.",
+                "/정리로 대화 원문을 비우거나 새 세션을 시작하세요. 작업을 멈추고 알립니다.",
             )
         if size >= cap * config.context_warn_at:
             run.warn(f"맥락 {size / cap:.0%}({size:,}/{cap:,}토큰): 새 세션이나 /정리를 권함")
@@ -419,12 +441,16 @@ class Kernel:
                         "같은 요청을 한 번 다시 보내거나 사용자에게 알리세요.",
                     ),
                 )
+            session.pending_answer = response.text
             failure = self._first_check_failure()
             if failure is not None:
-                session.conversation.append({"role": "user", "content": f"[완료 검사 실패] {failure}"})
-                run.retry_next = True
+                ending = self._retry_or_stop(run, failure)
+                if ending is not None:
+                    return ending
                 continue
-            return _Ending("answer", "answered", text=redact(response.text))
+            return _Ending(
+                "answer", "answered", text=redact(self._assemble_answer(response.text)), checks_cleared=True
+            )
 
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str) -> dict[str, Any]:
         started = self._clock.monotonic()
@@ -447,6 +473,8 @@ class Kernel:
         text = redact(result.text)  # 모델 입력에는 가려진 값만 간다
         if prepared is not None and getattr(prepared.tool, "external_source", False):
             self._provenance.note(f"{name}({self._source_label(prepared.args)})", text)
+            if result.ok:
+                self._session.read_texts.append(text)
         if repeat_n >= self._config.limit("repeat_warn_at"):
             text += (
                 f"\n[경고] 같은 도구를 같은 인자로 {repeat_n}번째 호출했습니다. "
@@ -480,6 +508,12 @@ class Kernel:
                                     user_texts=self._session.user_texts)
         if not verdict.proceed:
             return ToolResult(False, verdict.message, keep_full=True)
+        if getattr(tool, "writes_files", False):
+            blocked = self._replay_block()
+            if blocked is not None:
+                self._audit.write("denial", run_id=run.run_id, tool=name, args=json.dumps(args, ensure_ascii=False),
+                                  ok=False, detail="실패 사례 재생을 통과하지 못함")
+                return ToolResult(False, blocked, keep_full=True)
         canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
         if verdict.grant is not None and not verdict.grant.matches(name, args):
             self._audit.write("denial", run_id=run.run_id, tool=name, args=canonical,
@@ -579,10 +613,148 @@ class Kernel:
         return f"{name}:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()[:16]}"
 
     def _first_check_failure(self) -> str | None:
+        self._passed_checks = []
         for check in self.completion_checks:
             failure = check(self._session)
             if failure is not None:
                 return failure
+            self._passed_checks.append(getattr(check, "name", "검사"))
+        return None
+
+    def _retry_or_stop(self, run: _RunState, failure: str) -> _Ending | None:
+        """실패면 None을 돌려 루프를 계속하고, 멈추면 검사 실패 종료를 돌려준다."""
+        run.check_failures.append(failure)
+        if any(_similar(failure, old) for old in run.check_failures[:-1]):
+            return self._check_stop(run, failure, "같거나 비슷한 실패가 되풀이되어 재시도를 멈췄습니다.")
+        if len(run.check_failures) - 1 >= self._config.limit("check_retries"):
+            return self._check_stop(run, failure, "완료 검사 재시도가 상한에 닿았습니다.")
+        if self._observer.run_tokens(run.run_id) > self._config.limit("check_retry_max_tokens"):
+            return self._check_stop(run, failure, "재시도 토큰 상한에 닿았습니다.")
+        summary = "\n".join(
+            f"{index}. {item.splitlines()[0][:160]}" for index, item in enumerate(run.check_failures, 1)
+        )
+        self._session.conversation.append({
+            "role": "user",
+            "content": f"[완료 검사 실패] {failure}\n이전 시도 요약:\n{summary}",
+        })
+        run.retry_next = True
+        self._observer.record_event(run.run_id, "check_retry", failure.splitlines()[0][:160])
+        return None
+
+    def _check_stop(self, run: _RunState, failure: str, why: str) -> _Ending:
+        detail = failure.splitlines()[0][:300]
+        return self._stop(
+            run, "check_failed", "검사 실패",
+            f"{why} {detail}",
+            "같은 방식으로 다시 시도하지 말고 사용자에게 알리세요.",
+        )
+
+    def _assemble_answer(self, model_text: str) -> str:
+        """코드 작업의 답은 패치와 검사 결과로 조립한다. 마지막 요약 호출은 하지 않는다."""
+        session = self._session
+        changed = changed_paths(session)
+        if session.profile == "coder" and changed and self._passed_checks:
+            rules = constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
+            head = "검사 통과, 화면 확인 대기" if rules.visual else "검사 통과"
+            lines = [head, *[f"- {name}: 통과" for name in self._passed_checks]]
+            return "\n".join(lines)
+        return model_text
+
+    def _replay_block(self) -> str | None:
+        cases = self._observer.rows("failure_cases")
+        if not cases:
+            return None
+        report = run_cases(
+            [(row["wrong_result"], row["catching_check"]) for row in cases],
+            self._session.workspace.primary,
+            self._config.limit("check_timeout_sec"),
+        )
+        if report.ok:
+            return None
+        return ToolError(
+            "실패 사례 재생을 통과하지 못해 코드를 바꾸지 않음",
+            report.text[:500],
+            "ohbuba replay로 확인하세요. 재생이 통과하기 전에는 파일을 바꾸지 않습니다.",
+        ).format()
+
+    def set_profile(self, name: str) -> str:
+        if name not in ("coder", "general"):
+            return "프로필은 coder 또는 general입니다. 예: /프로필 coder"
+        self._session.profile = name
+        return f"현재 프로필: {name}. 고정 앞부분은 그대로이고, 꼬리의 현재 프로필 한 줄만 바뀝니다."
+
+    def tidy(self) -> str:
+        """장부, 계획, 최근 산출물 참조만 남기고 대화 원문을 비운다."""
+        session = self._session
+        session.conversation.clear()
+        session.user_texts.clear()
+        session.read_texts.clear()
+        session.pending_answer = ""
+        return "대화를 비웠습니다. 장부, 계획, 최근 산출물 참조는 그대로입니다."
+
+    def review(self) -> str | None:
+        """사용자가 요청할 때만 같은 맥락에서 한 번 검토한다. 응답은 출구로만 나간다."""
+        session = self._session
+        limit = self._config.limit("review_per_session")
+        if session.review_count >= limit:
+            return f"검토는 한 세션에 {limit}번까지입니다. 이번 요청은 실행하지 않았고 파일도 바꾸지 않았습니다."
+        assembled = assemble(
+            system_prompt=session.system_prompt,
+            tools=[],
+            conversation=session.conversation,
+            tail=self._tail(),
+        )
+        ask = (
+            "완료 기준마다 아래 형식으로만 답하세요. 파일을 바꾸지 마세요.\n"
+            "기준: 이름\n판정: PASS 또는 REVISE\n인용: 문제 원문\n이유: 한 줄\n수정: 방향\n"
+            "문제가 없으면 PASS, 고칠 부분이 있으면 REVISE입니다."
+        )
+        messages = [*assembled.messages, {"role": "user", "content": ask}]
+        if estimate_messages_tokens(messages) > self._config.limit("review_max_tokens"):
+            return "검토를 시작하지 않았습니다. 토큰 상한을 넘습니다. /정리 또는 새 세션을 사용하세요."
+        session.review_count += 1
+        run_id = self._observer.start_run(session.session_id)
+        self.last_run_id = run_id
+        self._observer.mark_review(run_id)
+        timeout = float(self._config.limit("review_timeout_sec"))
+        try:
+            response = self._model.complete(ModelRequest(
+                messages=messages, tools=[], conv_id=session.conv_id, model=self._config.model_name,
+                purpose="review", timeout_sec=timeout,
+            ))
+        except ModelError as exc:
+            self._observer.end_run(run_id, "model_error")
+            finish(self._sink, "error", self.status_info(), error=exc)
+            return None
+        self._observer.record_call(
+            run_id=run_id, session_id=session.session_id, conv_id=session.conv_id, purpose="review",
+            model=self._config.model_name, started_at=self._clock.time(), latency_sec=0.0,
+            usage=response.usage, tool_calls=0, slow=False,
+        )
+        text = response.text or ""
+        revise = any(item.upper() == "REVISE" for item in re.findall(r"판정:\s*(PASS|REVISE)", text))
+        recognized = bool(re.findall(r"판정:\s*(PASS|REVISE)", text))
+        self._observer.end_run(run_id, "review_revise" if revise else "review_pass")
+        if revise:
+            self.handle(
+                "검토가 REVISE입니다. 아래에 지적된 부분만 고치세요. 다른 내용은 바꾸지 마세요.\n" + text
+            )
+            if changed_paths(session):
+                self._observer.add_review_fix(run_id)
+                if self.last_run_id is not None:
+                    self._observer.add_review_fix(self.last_run_id)
+            return None
+        session.pending_answer = text
+        failure = self._first_check_failure()
+        if not recognized:
+            failure = failure or "검토 결과를 PASS 또는 REVISE로 읽지 못했습니다. 파일을 바꾸지 않았습니다."
+        if failure:
+            finish(
+                self._sink, "error", self.status_info(),
+                error=OhbubaError("검사 실패", failure[:500], "검토 지적만 반영해 다시 요청하세요."),
+            )
+            return None
+        finish(self._sink, "answer", self.status_info(), text=redact(text), checks_cleared=True)
         return None
 
     # ------------------------------------------------------------ 패치
@@ -603,3 +775,11 @@ class Kernel:
         self._last_patch_hash = digest
         self._env.artifacts.record(ws.display_original(patch.path), "패치")
         return PatchInfo(patch.text, patch.files, ws.display_original(patch.path)), None
+
+
+def _similar(left: str, right: str) -> bool:
+    def norm(text: str) -> str:
+        first = text.strip().splitlines()[0] if text.strip() else ""
+        return re.sub(r"\s+", " ", first).casefold()
+
+    return norm(left) == norm(right)

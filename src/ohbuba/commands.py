@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import re
 
+from ohbuba.checks.constraints import classify_instruction, path_error
 from ohbuba.kernel.exit import format_status
 from ohbuba.kernel.loop import Kernel
 from ohbuba.observe import Observer
 
 HELP = (
-    "명령: /지시 [내용|확정 번호|취소 번호] · /평가 성공|실패 · /고침 잘못된 결과 => 잡을 검사 · "
-    "/재요청 · /상태 · /종료"
+    "명령: /지시 [내용|금지 경로|허용 경로|테스트 경로|화면|확정 번호|취소 번호] · "
+    "/프로필 [coder|general] · /검토 · /정리 · /평가 성공|실패 · "
+    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /상태 · /종료"
 )
 
 
@@ -38,8 +40,30 @@ def handle_command(line: str, kernel: Kernel, observer: Observer) -> str | None:
                 return f"지시 #{entry_id}를 확정했습니다." if done else f"확정할 미확인 지시 #{entry_id}가 없습니다."
             done = ledger.reject(entry_id)
             return f"지시 #{entry_id}를 취소했습니다." if done else f"취소할 지시 #{entry_id}가 없습니다."
+        parsed = classify_instruction(rest)
+        if parsed is not None and parsed[0] != "화면":
+            error = path_error(parsed[1])
+            if error:
+                return error
         entry = ledger.add_user_instruction(rest)
-        return f"지시를 추가했습니다(#{entry.id}). 이후 호출의 꼬리에 보입니다."
+        if parsed is None:
+            return f"지시를 추가했습니다(#{entry.id}). 이후 호출의 꼬리에 보입니다."
+        return (
+            f"확인 가능한 지시를 추가했습니다(#{entry.id}, {parsed[0]}). "
+            "완료 검사가 어기면 통과하지 못합니다."
+        )
+
+    if name == "/프로필":
+        if not rest:
+            return f"현재 프로필: {kernel.profile}"
+        return kernel.set_profile(rest)
+
+    if name == "/검토":
+        notice = kernel.review()
+        return notice if notice is not None else ""
+
+    if name == "/정리":
+        return kernel.tidy()
 
     if name == "/평가":
         if kernel.last_run_id is None:
