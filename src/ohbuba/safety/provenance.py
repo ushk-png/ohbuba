@@ -63,10 +63,20 @@ class Provenance:
         return _dedupe(hits)
 
 
+def _is_sentence_like(snippet: str) -> bool:
+    """공백이 든 문장이거나 수신자/목적지(`@`, `://`)인가. 공백 없는 경로 한 토큰은 제외한다.
+
+    모델이 검색으로 찾은 파일 경로를 명령에 쓰는 것은 정상이라, 이를 외부 문장으로 보면 카드가 남발되어
+    진짜 경고가 묻힌다. 민감한 경로와 작업 공간 밖 경로는 따로 경고하므로 놓치지 않는다."""
+    return " " in snippet.strip() or "@" in snippet or "://" in snippet
+
+
 def _dedupe(hits: list[SourceHit]) -> list[SourceHit]:
     seen: set[tuple[str, str]] = set()
     out: list[SourceHit] = []
     for h in hits:
+        if not _is_sentence_like(h.snippet):
+            continue
         key = (h.source, h.snippet)
         if key not in seen:
             seen.add(key)
