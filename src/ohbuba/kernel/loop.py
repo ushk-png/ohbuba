@@ -69,6 +69,7 @@ class _RunState:
     warnings: list[str] = field(default_factory=list)
     retry_next: bool = False
     soft_limit_warned: bool = False
+    tools_used: bool = False
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -83,6 +84,7 @@ class _Ending:
     error: OhbubaError | None = None
     checks_cleared: bool = False
     unverified: bool = False  # 읽은 산출물 없이 나간 일반 프로필 답
+    tools_used: bool = False  # 이번 턴에 도구(내장 검색 포함)를 한 번이라도 썼는가
 
 
 class _Actions:
@@ -233,6 +235,7 @@ class Kernel:
             patch_error=patch_error,
             checks_cleared=ending.checks_cleared,
             unverified=ending.unverified,
+            tools_used=ending.tools_used,
         )
 
     # ------------------------------------------------------------ 상태
@@ -490,10 +493,12 @@ class Kernel:
             return _Ending(
                 "answer", "answered", text=redact(self._assemble_answer(response.text)), checks_cleared=True,
                 unverified=session.profile == "general" and not session.read_texts and not session.web_pages,
+                tools_used=run.tools_used,
             )
 
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str) -> dict[str, Any]:
         started = self._clock.monotonic()
+        run.tools_used = True
         prepared: Prepared | None = None
         try:
             prepared = self._tools.prepare(name, raw_args)
@@ -550,6 +555,7 @@ class Kernel:
 
         검색은 서버에서 모델 호출 도중에 실행되어 코드가 실행 전에 막을 수 없다. 그래서 검색어를 응답에서 읽은 뒤
         내 컴퓨터에서 읽은 내용이 20글자 이상 들어 있었는지, 비밀 값 모양이 있었는지 확인해 알린다."""
+        run.tools_used = run.tools_used or bool(searches)
         for call in searches:
             subject = call.query or call.pattern or call.url or ""
             detail = f"{call.kind}"

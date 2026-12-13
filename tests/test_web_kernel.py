@@ -84,6 +84,41 @@ def test_fetched_page_sentence_with_source_url_passes_and_needs_no_note(tmp_path
     assert "신뢰하지 않는 외부 문장" in tool_msgs(rig)[0]
 
 
+# ---- 인용 문장 안의 | 문자
+BAR_PAGE = (("https://a.example.com/t", "표: | 이름 | 값 | 와 a || b 그리고 x | 출처: 라는 글자"),)
+
+
+@pytest.mark.parametrize("quote", [
+    "| 이름 | 값 |",          # 표 모양
+    "a || b",                  # 연속한 막대
+    "x | 출처: 라는 글자",      # 구분자와 똑같은 글자가 문장 안에 있어도 마지막 구분자만 출처로 본다
+    "표: | 이름",
+])
+def test_pipe_inside_a_web_quote_is_part_of_the_sentence(quote):
+    answer = f"「인용: {quote} | 출처: https://a.example.com/t」"
+    assert judge_citations(CitationInput(answer, (), BAR_PAGE)) is None
+
+
+def test_pipe_inside_a_quote_that_is_not_on_the_page_is_still_caught():
+    answer = "「인용: | 없는 | 표 | | 출처: https://a.example.com/t」"
+    assert judge_citations(CitationInput(answer, (), BAR_PAGE)) is not None
+
+
+def test_pipe_inside_a_file_quote_without_a_source_is_kept_whole():
+    source = ("| 이름 | 값 |\n| a | 1 |",)
+    assert judge_citations(CitationInput("「인용: | a | 1 |」", source)) is None
+    assert judge_citations(CitationInput("「인용: | a | 2 |」", source)) is not None
+
+
+def test_pipe_quote_flows_through_the_kernel(tmp_path):
+    page = "<html><body><p>표: | 이름 | 값 | 입니다</p></body></html>"
+    url = "https://docs.example.com/t"
+    rig, _ = make(tmp_path, [tool_response(fetch(url)), text_response(f"「인용: | 이름 | 값 | | 출처: {url}」")],
+                  handler=lambda r: httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=page))
+    rig.kernel.handle("표")
+    assert rig.sink.responses[0].outcome == "answer"
+
+
 def test_sentence_missing_from_the_fetched_page_is_caught(tmp_path):
     url = "https://docs.example.com/run"
     config = cfg(limits__check_retries=0)
@@ -112,12 +147,13 @@ def test_search_summary_alone_is_not_evidence(tmp_path):
     assert rig.sink.responses[0].outcome == "error"
 
 
-def test_answer_after_search_only_is_marked_unverified(tmp_path):
+def test_answer_after_search_only_gets_the_tools_used_note(tmp_path):
     search = SearchCall("search", query="podman userns", sources=("https://docs.example.com/run",))
     rig, _ = make(tmp_path, [text_response("요약으로는 이렇습니다.", searches=(search,), search_calls=1)])
     rig.kernel.handle("userns")
     reply = rig.sink.responses[0]
-    assert reply.outcome == "answer" and "근거 미확인" in reply.text
+    assert reply.outcome == "answer" and "(도구 출력은 인용 검증 대상이 아님)" in reply.text
+    assert "도구 없이 답함" not in reply.text  # 검색도 도구를 쓴 것이다
 
 
 def test_pages_do_not_carry_over_to_the_next_turn(tmp_path):
@@ -370,3 +406,56 @@ def test_fake_model_records_the_search_flag():
     model = FakeModel([text_response("a")])
     model.complete(ModelRequest(messages=[], tools=[], conv_id="c", model="m", web_search=True))
     assert model.requests[0].web_search is True
+
+
+# ---- C: 출구 표시. 표시는 "도구를 썼는가"와 "읽은 산출물이 있는가"로 정한다.
+# 현재 코드는 셸 출력과 파일 검색 결과도 읽은 산출물로 센다(4단계 결정을 이번에 바꾸지 않음). 그래서 셸만 쓴 답은
+# 출력 문장을 인용하면 표시 없이 나가고, 인용이 없으면 완료 검사에서 막힌다.
+NONE = "(도구 없이 답함: 근거 미확인)"
+TOOLS = "(도구 출력은 인용 검증 대상이 아님)"
+
+
+def _shell(command="echo 합계는-2다-입니다-정말로"):
+    return ("shell_run", {"command": command})
+
+
+def _label(text):
+    return (NONE in text, TOOLS in text)
+
+
+def test_exit_label_for_the_four_cases(tmp_path):
+    url = "https://docs.example.com/run"
+    cases = {
+        "도구 없음": ([text_response("답")], (True, False)),
+        "셸만(출력 인용)": ([tool_response(_shell()), text_response("「인용: 합계는-2다-입니다-정말로」")], (False, False)),
+        "파일 읽음": ([tool_response(("files_read", {"path": "n.txt"})), text_response("「인용: 합계는 2다」")], (False, False)),
+        "웹 가져옴": ([tool_response(fetch(url)), text_response(f"「인용: {PAGE_TEXT[:20]} | 출처: {url}」")], (False, False)),
+        "검색만": ([text_response("요약", searches=(SearchCall("search", query="q"),), search_calls=1)], (False, True)),
+        "읽기 실패": ([tool_response(("files_read", {"path": "missing.txt"})), text_response("없대요")], (False, True)),
+        "계획 도구만": ([tool_response(("plan_set", {"goal": "목표"})), text_response("계획 세움")], (False, True)),
+    }
+    for name, (steps, expected) in cases.items():
+        case_dir = tmp_path / str(abs(hash(name)))
+        case_dir.mkdir()
+        rig, _ = make(case_dir, steps, approver=ScriptedApprover(True))
+        (rig.workspace_root / "n.txt").write_text("합계는 2다\n", encoding="utf-8")
+        rig.kernel.handle("물음")
+        reply = rig.sink.responses[0]
+        assert reply.outcome == "answer", (name, reply.text)
+        assert _label(reply.text) == expected, name
+
+
+def test_shell_only_answer_without_a_quote_is_stopped_by_the_citation_check(tmp_path):
+    rig, _ = make(tmp_path, [tool_response(_shell()), text_response("끝")], approver=ScriptedApprover(True),
+                  config=cfg(limits__check_retries=0))
+    rig.kernel.handle("점검")
+    assert rig.sink.responses[0].outcome == "error"
+
+
+def test_tool_use_in_an_earlier_turn_does_not_change_the_next_turns_label(tmp_path):
+    rig, _ = make(tmp_path, [tool_response(("files_read", {"path": "missing.txt"})), text_response("첫 답"),
+                             text_response("둘째 답")])
+    rig.kernel.handle("a")
+    rig.kernel.handle("b")
+    first, second = rig.sink.responses
+    assert _label(first.text) == (False, True) and _label(second.text) == (True, False)

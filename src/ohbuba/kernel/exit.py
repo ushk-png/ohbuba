@@ -95,7 +95,8 @@ def _patch_section(patch: PatchInfo) -> str:
     )
 
 
-UNVERIFIED_NOTE = "(도구 없이 답함: 근거 미확인)"
+UNVERIFIED_NOTE = "(도구 없이 답함: 근거 미확인)"  # 이번 턴에 도구를 하나도 쓰지 않았을 때만
+TOOLS_UNVERIFIED_NOTE = "(도구 출력은 인용 검증 대상이 아님)"  # 도구는 썼지만 읽은 산출물(파일, 열어 본 페이지)이 없을 때
 
 
 def finish(
@@ -110,6 +111,7 @@ def finish(
     patch_error: str | None = None,
     checks_cleared: bool = True,
     unverified: bool = False,
+    tools_used: bool = False,
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
 
@@ -121,7 +123,7 @@ def finish(
     if outcome == "answer":
         body = text or ""
         if unverified:
-            body += "\n\n" + UNVERIFIED_NOTE
+            body += "\n\n" + (TOOLS_UNVERIFIED_NOTE if tools_used else UNVERIFIED_NOTE)
     elif outcome == "time_limit":
         body = (
             f"실행 시간 상한({limit_min:g}분)에 닿아 코드가 실행을 멈췄습니다. "
