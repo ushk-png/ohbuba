@@ -1,13 +1,19 @@
-"""도구 인터페이스와 인자 검사."""
+"""도구 인터페이스, 인자 검사, 도구 실행 레지스트리."""
 
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any, Protocol
 
+from ohbuba.config import Config
 from ohbuba.errors import ToolError
+from ohbuba.safety.actions import needs_individual_approval, validate_declaration
+from ohbuba.safety.approval import Grant
+from ohbuba.tools.state import ArtifactLog, ReadCache
+from ohbuba.tools.truncate import truncate_text
 from ohbuba.tools.workspace import Workspace
 
 
@@ -15,11 +21,57 @@ from ohbuba.tools.workspace import Workspace
 class ToolResult:
     ok: bool
     text: str
+    keep_full: bool = False  # 오류, 스택, 실패한 명령의 출력은 자르지 않는다
+    truncated: bool = False  # 도구가 이미 스스로 잘랐음
+    meta: dict[str, Any] = field(default_factory=dict)  # kernel이 기록에 쓰는 값(예: reread)
 
 
 @dataclass(frozen=True)
+class ToolLimits:
+    output_max_chars: int = 8000
+    output_max_lines: int = 200
+    search_max_results: int = 50
+    shell_timeout_sec: int = 120
+    shell_timeout_max_sec: int = 600
+    plan_calls_per_turn: int = 3
+
+    @classmethod
+    def from_config(cls, config: Config) -> ToolLimits:
+        ctx = config.raw["context"]
+        return cls(
+            output_max_chars=int(ctx["tool_output_max_chars"]),
+            output_max_lines=int(ctx["tool_output_max_lines"]),
+            search_max_results=config.limit("search_max_results"),
+            shell_timeout_sec=config.limit("shell_timeout_sec"),
+            shell_timeout_max_sec=config.limit("shell_timeout_max_sec"),
+            plan_calls_per_turn=config.limit("plan_calls_per_turn"),
+        )
+
+
+class Actions(Protocol):
+    """도구가 kernel 상태(계획, 장부)를 바꾸는 유일한 통로. 구현은 kernel이 가진다."""
+
+    @property
+    def tool_uses_this_turn(self) -> int: ...
+
+    @property
+    def plan_calls_this_turn(self) -> int: ...
+
+    def set_plan(self, goal: str, steps: list[str], completed: int) -> None: ...
+
+    def ledger_record(self, kind: str, text: str, quote: str | None) -> str: ...
+
+
+@dataclass
 class ToolEnv:
     workspace: Workspace
+    limits: ToolLimits = field(default_factory=ToolLimits)
+    read_cache: ReadCache = field(default_factory=ReadCache)
+    artifacts: ArtifactLog = field(default_factory=ArtifactLog)
+    actions: Actions | None = None
+    session_id: str = ""
+    grant: Grant | None = None  # 게이트가 이번 호출에 내준 승인 증표
+    outside_ok: bool = False  # 사용자가 승인한 작업 공간 밖 읽기
 
 
 class Tool(Protocol):
@@ -51,7 +103,23 @@ def definition(tool: Tool) -> dict[str, Any]:
     }
 
 
-_TYPES: dict[str, tuple[type, ...]] = {"string": (str,), "integer": (int,)}
+def definitions_hash(defs: list[dict[str, Any]]) -> str:
+    """도구 목록의 해시. 세션 중에 바뀌면 캐시가 깨지므로 시작할 때 저장해 두고 대조한다."""
+    blob = json.dumps(defs, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _type_ok(spec: dict[str, Any], value: Any) -> bool:
+    kind = spec["type"]
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind == "array":  # 1단계 도구는 문자열 배열만 쓴다
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    raise ValueError(f"지원하지 않는 스키마 형식: {kind}")
 
 
 def validate_args(tool_name: str, schema: dict[str, Any], args: Any) -> dict[str, Any]:
@@ -60,7 +128,7 @@ def validate_args(tool_name: str, schema: dict[str, Any], args: Any) -> dict[str
         raise ToolError(
             f"{tool_name}의 인자가 객체가 아님",
             f"{type(args).__name__} 형식으로 왔습니다.",
-            "인자를 JSON 객체({\"이름\": 값})로 다시 보내세요.",
+            '인자를 JSON 객체({"이름": 값})로 다시 보내세요.',
         )
     props: dict[str, Any] = schema.get("properties", {})
     for key in schema.get("required", []):
@@ -78,48 +146,118 @@ def validate_args(tool_name: str, schema: dict[str, Any], args: Any) -> dict[str
                 "허용된 인자만 써서 다시 호출하세요.",
             )
         spec = props[key]
-        expected = _TYPES[spec["type"]]
-        if not isinstance(value, expected) or (spec["type"] == "integer" and isinstance(value, bool)):
+        if not _type_ok(spec, value):
             raise ToolError(
                 f"{tool_name}의 `{key}` 형식이 틀림",
                 f"{spec['type']}이어야 하는데 {type(value).__name__} 값({value!r})이 왔습니다.",
                 f"`{key}`를 {spec['type']}로 고쳐 다시 호출하세요.",
             )
-        if spec["type"] == "integer" and "minimum" in spec and value < spec["minimum"]:
+        if "enum" in spec and value not in spec["enum"]:
             raise ToolError(
-                f"{tool_name}의 `{key}` 값이 범위 밖",
-                f"{spec['minimum']} 이상이어야 하는데 {value}입니다.",
-                f"`{key}`를 {spec['minimum']} 이상으로 고쳐 다시 호출하세요.",
+                f"{tool_name}의 `{key}` 값이 허용 목록에 없음",
+                f"허용된 값: {', '.join(map(str, spec['enum']))} (받은 값: {value!r})",
+                f"`{key}`를 허용된 값 중 하나로 고쳐 다시 호출하세요.",
             )
+        if spec["type"] == "integer":
+            if "minimum" in spec and value < spec["minimum"]:
+                raise ToolError(
+                    f"{tool_name}의 `{key}` 값이 범위 밖",
+                    f"{spec['minimum']} 이상이어야 하는데 {value}입니다.",
+                    f"`{key}`를 {spec['minimum']} 이상으로 고쳐 다시 호출하세요.",
+                )
+            if "maximum" in spec and value > spec["maximum"]:
+                raise ToolError(
+                    f"{tool_name}의 `{key}` 값이 범위 밖",
+                    f"{spec['maximum']} 이하여야 하는데 {value}입니다.",
+                    f"`{key}`를 {spec['maximum']} 이하로 고쳐 다시 호출하세요.",
+                )
+        if spec["type"] == "array":
+            low, high = spec.get("minItems", 0), spec.get("maxItems")
+            if len(value) < low or (high is not None and len(value) > high):
+                raise ToolError(
+                    f"{tool_name}의 `{key}` 항목 수가 범위 밖",
+                    f"{low}~{high if high is not None else '제한 없음'}개여야 하는데 {len(value)}개입니다.",
+                    f"`{key}`의 항목 수를 맞춰 다시 호출하세요.",
+                )
     return args
+
+
+@dataclass
+class Prepared:
+    """실행 전 단계까지 끝난 호출: 도구와 검사를 마친 인자."""
+
+    tool: Tool
+    name: str
+    args: dict[str, Any]
 
 
 class ToolRegistry:
     def __init__(self, tools: list[Tool]) -> None:
+        for tool in tools:
+            validate_declaration(tool)  # 분류 선언이 없으면 등록할 수 없다
         self._tools = {t.name: t for t in tools}
+
+    def get(self, name: str) -> Tool | None:
+        return self._tools.get(name)
+
+    @property
+    def names(self) -> list[str]:
+        return list(self._tools)
 
     def definitions(self) -> list[dict[str, Any]]:
         return [definition(t) for t in self._tools.values()]
 
-    def execute(self, name: str, raw_arguments: str, env: ToolEnv) -> ToolResult:
-        """도구 하나를 실행한다. 오류는 예외로 새지 않고 ToolResult(ok=False)로 돌려준다."""
+    def prepare(self, name: str, raw_arguments: str) -> Prepared:
+        """도구를 찾고 인자를 파싱·검사한다. 실행은 하지 않는다. 문제가 있으면 ToolError."""
         tool = self._tools.get(name)
+        if tool is None:
+            raise ToolError(
+                f"알 수 없는 도구: {name}",
+                f"사용할 수 있는 도구: {', '.join(self._tools)}",
+                "목록에 있는 도구만 호출하세요.",
+            )
         try:
-            if tool is None:
+            args = json.loads(raw_arguments or "{}")
+        except ValueError as exc:
+            raise ToolError(
+                f"{name}의 인자가 올바른 JSON이 아님", str(exc)[:120], "JSON 객체로 다시 호출하세요."
+            ) from exc
+        validate_args(name, tool.parameters, args)
+        return Prepared(tool, name, args)
+
+    def run_prepared(self, prepared: Prepared, env: ToolEnv) -> ToolResult:
+        """검사를 마친 호출을 실행한다. 밖으로 나가거나 개별 승인이 필요한 도구는 승인 증표가 맞아야만 돈다.
+
+        이 검사는 게이트와 별개의 마지막 방어선이라, 게이트를 건너뛰고 부르는 경로가 있어도 실행되지 않는다.
+        긴 결과는 대화에 넣기 전에 앞부분만 남긴다. 오류와 실패한 명령은 자르지 않는다.
+        """
+        tool = prepared.tool
+        try:
+            if needs_individual_approval(tool) and (
+                env.grant is None or not env.grant.matches(prepared.name, prepared.args)
+            ):
                 raise ToolError(
-                    f"알 수 없는 도구: {name}",
-                    f"사용할 수 있는 도구: {', '.join(self._tools)}",
-                    "목록에 있는 도구만 호출하세요.",
+                    f"{prepared.name}을 승인 없이 실행할 수 없음",
+                    "이 도구는 사용자의 승인(해시가 같은 증표)이 있어야만 실행됩니다.",
+                    "재시도하지 말고, 사용자에게 승인이 필요하다고 알리세요.",
                 )
-            try:
-                args = json.loads(raw_arguments or "{}")
-            except ValueError as exc:
-                raise ToolError(
-                    f"{name}의 인자가 올바른 JSON이 아님",
-                    str(exc)[:120],
-                    "JSON 객체로 다시 호출하세요.",
-                ) from exc
-            validate_args(name, tool.parameters, args)
-            return tool.run(args, env)
+            result = tool.run(prepared.args, env)
         except ToolError as exc:
-            return ToolResult(ok=False, text=exc.format())
+            return ToolResult(ok=False, text=exc.format(), keep_full=True)
+        if result.ok and not result.keep_full and not result.truncated:
+            cut = truncate_text(
+                result.text,
+                max_chars=env.limits.output_max_chars,
+                max_lines=env.limits.output_max_lines,
+            )
+            if cut.truncated:
+                return ToolResult(True, cut.text, truncated=True, meta=result.meta)
+        return result
+
+    def execute(self, name: str, raw_arguments: str, env: ToolEnv) -> ToolResult:
+        """prepare + run_prepared. 오류는 예외로 새지 않고 ToolResult(ok=False)로 돌려준다."""
+        try:
+            prepared = self.prepare(name, raw_arguments)
+        except ToolError as exc:
+            return ToolResult(ok=False, text=exc.format(), keep_full=True)
+        return self.run_prepared(prepared, env)

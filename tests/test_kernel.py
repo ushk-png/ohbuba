@@ -21,6 +21,8 @@ def rig_factory(tmp_path):
 
     yield factory
     for rig in rigs:
+        rig.audit.close()
+        rig.ledger.close()
         rig.observer.close()
 
 
@@ -43,7 +45,7 @@ def test_tool_turn_reads_file_and_answers(rig_factory):
         [tool_response(("files_read", {"path": "a.txt"})), text_response("두 줄입니다")]
     )
     (rig.workspace_root / "a.txt").write_text("하나\n둘\n", encoding="utf-8")
-    rig.kernel.handle("a.txt 요약")
+    rig.kernel.handle("그 파일 요약해 줘")
     roles = [m["role"] for m in rig.session.conversation]
     assert roles == ["user", "assistant", "tool", "assistant"]
     assert "1\t하나" in rig.session.conversation[2]["content"]

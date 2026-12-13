@@ -9,15 +9,17 @@ from ohbuba.config import Config, ohbuba_home
 from ohbuba.kernel.exit import Response
 from ohbuba.kernel.loop import Kernel
 from ohbuba.kernel.session import Session, new_session
+from ohbuba.ledger import Ledger
 from ohbuba.models.fake import FakeModel
 from ohbuba.observe import Observer
+from ohbuba.safety.audit import AuditLog
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.workspace import Workspace
 
 
 class FakeClock:
     def __init__(self) -> None:
-        self.t = 1_000.0
+        self.t = 1_700_000_000.0
 
     def monotonic(self) -> float:
         return self.t
@@ -43,25 +45,49 @@ class Rig:
     model: FakeModel
     sink: RecordingSink
     observer: Observer
+    ledger: Ledger
+    audit: AuditLog
     session: Session
     workspace_root: Path
 
 
-def make_rig(tmp_path: Path, steps, *, clock=None, config: Config | None = None, checks=None) -> Rig:
-    root = tmp_path / "ws"
+def make_rig(tmp_path: Path, steps, *, clock=None, config: Config | None = None, checks=None,
+             approver=None, workspace_root: Path | None = None, tools=None) -> Rig:
+    root = workspace_root or tmp_path / "ws"
     root.mkdir(exist_ok=True)
     model = FakeModel(steps)
     sink = RecordingSink()
     observer = Observer(ohbuba_home() / "state.db", clock)
     session = new_session(Workspace([root]))
+    ledger = Ledger(ohbuba_home() / "state.db", session.session_id, clock)
+    audit = AuditLog(ohbuba_home() / "state.db", session.session_id, clock)
     kernel = Kernel(
         config=config or Config(),
         model=model,
-        tools=default_registry(),
+        tools=tools or default_registry(),
         observer=observer,
+        ledger=ledger,
+        audit=audit,
+        approver=approver,
         sink=sink,
         session=session,
         clock=clock,
         checks=checks,
     )
-    return Rig(kernel, model, sink, observer, session, root)
+    return Rig(kernel, model, sink, observer, ledger, audit, session, root)
+
+
+class ScriptedApprover:
+    """승인 대역. answers는 한 번에 하나씩 소비하고, 다 쓰면 마지막 값을 반복한다."""
+
+    def __init__(self, answers=False, on_ask=None) -> None:
+        self.answers = list(answers) if isinstance(answers, (list, tuple)) else [answers]
+        self.on_ask = on_ask  # 승인한 뒤 실행 전에 일어나는 일을 흉내 낼 때(예: 인자 바꿔치기)
+        self.cards = []
+
+    def ask(self, card) -> bool:
+        self.cards.append(card)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if answer and self.on_ask:
+            self.on_ask(card)
+        return answer

@@ -1,0 +1,57 @@
+"""plan_set: 모델이 계획을 만드는 도구. 바로 답하는 경로에서는 부를 수 없다(코드로 막음)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ohbuba.errors import ToolError
+from ohbuba.safety.actions import ActionClass
+from ohbuba.tools.base import ToolEnv, ToolResult, load_description
+
+
+class PlanSet:
+    name = "plan_set"
+    action_class = ActionClass.WORKSPACE_WRITE
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "goal": {"type": "string"},
+            "steps": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 12},
+            "completed_steps": {"type": "integer", "minimum": 0},
+        },
+        "required": ["goal", "steps"],
+    }
+
+    def description(self) -> str:
+        return load_description(self.name)
+
+    def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
+        actions = env.actions
+        if actions is None:
+            raise ToolError("계획을 저장할 수 없음", "이 환경에는 계획 저장소가 없습니다.", "계획 없이 진행하세요.")
+        # 바로 답하는 경로 차단: 이번 요청에서 다른 도구를 한 번도 쓰지 않았다면 계획은 필요 없다
+        if actions.tool_uses_this_turn == 0:
+            raise ToolError(
+                "plan_set을 지금은 쓸 수 없음",
+                "이번 요청에서 아직 다른 도구를 쓰지 않았습니다. 바로 답할 수 있는 요청에는 계획을 만들지 않습니다.",
+                "먼저 files_read나 files_search로 필요한 정보를 확인한 뒤, 여러 단계가 필요할 때만 계획을 세우세요.",
+            )
+        if actions.plan_calls_this_turn >= env.limits.plan_calls_per_turn:
+            raise ToolError(
+                "plan_set 호출 횟수 상한에 닿음",
+                f"한 요청에서 {env.limits.plan_calls_per_turn}번까지만 호출할 수 있습니다.",
+                "계획을 더 고치지 말고 작업을 진행하세요.",
+            )
+        steps = [s.strip() for s in args["steps"]]
+        if not args["goal"].strip() or any(not s for s in steps):
+            raise ToolError("계획에 빈 항목이 있음", "goal과 steps의 각 항목은 비어 있을 수 없습니다.", "채워서 다시 호출하세요.")
+        completed = args.get("completed_steps", 0)
+        if completed > len(steps):
+            raise ToolError(
+                "completed_steps가 단계 수보다 큼",
+                f"단계는 {len(steps)}개인데 완료 {completed}개입니다.",
+                "완료한 단계 수를 단계 수 이하로 고치세요.",
+            )
+        actions.set_plan(args["goal"].strip(), steps, completed)
+        remaining = len(steps) - completed
+        return ToolResult(True, f"계획을 저장했습니다(전체 {len(steps)}단계, 남은 {remaining}단계).")

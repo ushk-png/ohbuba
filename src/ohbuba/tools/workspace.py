@@ -1,24 +1,46 @@
-"""작업 공간: 도구가 읽을 수 있는 경로의 범위."""
+"""작업 공간: 도구가 읽을 수 있는 경로의 범위. 코드 수정이 시작되면 worktree로 옮겨 간다."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
+from ohbuba import worktree as wt
 from ohbuba.errors import ToolError
+from ohbuba.gitutil import GitRunner, SubprocessGit
 from ohbuba.tools.fs import FileSystem, RealFileSystem
 
 
 class Workspace:
-    def __init__(self, roots: list[Path], fs: FileSystem | None = None) -> None:
+    def __init__(self, roots: list[Path], fs: FileSystem | None = None,
+                 git: GitRunner | None = None) -> None:
         self.fs = fs or RealFileSystem()
-        self.roots = [self.fs.resolve(r) for r in roots]
-        if not self.roots:
+        self.git = git or SubprocessGit()
+        self._origin = [self.fs.resolve(r) for r in roots]
+        if not self._origin:
             raise ValueError("작업 공간 루트가 비어 있음")
+        self.worktree: wt.Worktree | None = None
+
+    @property
+    def original_root(self) -> Path:
+        return self._origin[0]
+
+    @property
+    def roots(self) -> list[Path]:
+        """도구가 쓰는 루트. worktree가 있으면 그 안의 같은 위치."""
+        if self.worktree is not None:
+            return [self.worktree.effective_root, *self._origin[1:]]
+        return list(self._origin)
 
     @property
     def primary(self) -> Path:
         return self.roots[0]
+
+    def ensure_worktree(self, session_id: str) -> Path:
+        """코드를 고치기 전에 작업 복사본을 만든다(이미 있으면 그대로). 이후 모든 도구가 거기서 일한다."""
+        if self.worktree is None:
+            self.worktree = wt.create(self.git, self.original_root, session_id)
+        return self.worktree.effective_root
 
     def _inside(self, path: Path) -> bool:
         for root in self.roots:
@@ -29,8 +51,25 @@ class Workspace:
             return True
         return False
 
-    def resolve(self, raw: str) -> Path:
-        """모델이 준 경로를 실제 경로로 바꾼다. 작업 공간 밖이면 거절한다."""
+    def _remap(self, real: Path) -> Path:
+        """원본 작업 공간 안의 경로를 작업 복사본의 같은 위치로 옮긴다."""
+        if self.worktree is not None:
+            # 작업 복사본은 원본 폴더 안(.ohbuba/worktrees)에 있으므로, 이미 복사본 안이면 옮기지 않는다
+            try:
+                real.relative_to(self.worktree.path)
+                return real
+            except ValueError:
+                pass
+            try:
+                return self.worktree.effective_root / real.relative_to(self.original_root)
+            except ValueError:
+                pass
+        return real
+
+    def resolve(self, raw: str, *, allow_outside: bool = False) -> Path:
+        """모델이 준 경로를 실제 경로로 바꾼다. 작업 공간 밖이면 거절한다.
+
+        allow_outside는 사용자가 승인 카드로 허락한 읽기에만 켠다(게이트가 정함)."""
         if not raw or not raw.strip():
             raise ToolError(
                 "경로가 비어 있음", "path는 빈 문자열일 수 없습니다.", "읽을 파일의 경로를 지정하세요."
@@ -38,8 +77,8 @@ class Workspace:
         candidate = Path(os.path.expanduser(raw)) if raw.startswith("~") else Path(raw)
         if not candidate.is_absolute():
             candidate = self.primary / candidate
-        real = self.fs.resolve(candidate)
-        if not self._inside(real):
+        real = self._remap(self.fs.resolve(candidate))
+        if not allow_outside and not self._inside(real):
             raise ToolError(
                 f"작업 공간 밖의 경로는 읽을 수 없음: {raw}",
                 "읽기 범위는 작업 공간으로 제한되어 있습니다(심볼릭 링크로 나가는 경로 포함).",
@@ -55,6 +94,13 @@ class Workspace:
             except ValueError:
                 continue
         return str(path)
+
+    def display_original(self, path: Path) -> str:
+        """원본 작업 공간 기준의 짧은 경로(패치 파일 위치처럼 원본 쪽에 만든 파일용)."""
+        try:
+            return path.resolve().relative_to(self.original_root).as_posix()
+        except ValueError:
+            return path.name
 
 
 def refuse_unsafe_root(root: Path) -> None:

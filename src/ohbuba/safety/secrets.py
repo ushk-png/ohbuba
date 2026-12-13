@@ -1,0 +1,54 @@
+"""비밀 값 가리기. 모델 입력, 로그, 감사 기록, 화면 출력에는 가려진 값만 간다.
+
+키 모양(알려진 접두사, JWT, 개인키 블록, `이름=값`)과 알려진 값(저장된 로그인 토큰 등)을 가린다.
+"""
+
+from __future__ import annotations
+
+import re
+
+_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S), "[비밀:개인키]"),
+    (re.compile(r"\bxai-[A-Za-z0-9_\-]{16,}"), "[비밀:xai키]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"), "[비밀:sk키]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "[비밀:깃허브토큰]"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), "[비밀:깃허브토큰]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[비밀:AWS키]"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"), "[비밀:슬랙토큰]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), "[비밀:구글키]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"), "[비밀:JWT]"),
+    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/\-]{16,}=*"), "Bearer [비밀]"),
+]
+# `이름=값`, `"이름": "값"`: 이름에 KEY/TOKEN/SECRET/PASSWORD가 들어 있으면 값을 가린다
+_ASSIGN = re.compile(
+    r"""(?ix)
+    (?P<name>["']?[A-Z0-9_.\-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_.\-]*["']?)
+    (?P<sep>\s*[=:]\s*)
+    (?P<q>["']?)
+    (?P<val>[^\s"',;]{6,})
+    (?P=q)
+    """
+)
+_known: set[str] = set()
+MIN_KNOWN_LEN = 8
+
+
+def add_known(value: str | None) -> None:
+    """알려진 비밀 값(저장된 토큰, 비밀 환경변수 값)을 가림 대상에 더한다."""
+    if value and len(value) >= MIN_KNOWN_LEN:
+        _known.add(value)
+
+
+def clear_known() -> None:
+    _known.clear()
+
+
+def redact(text: str) -> str:
+    if not text:
+        return text
+    out = text
+    for value in sorted(_known, key=len, reverse=True):
+        out = out.replace(value, "[비밀]")
+    for pattern, repl in _PATTERNS:
+        out = pattern.sub(repl, out)
+    return _ASSIGN.sub(lambda m: f"{m['name']}{m['sep']}{m['q']}[비밀]{m['q']}", out)
