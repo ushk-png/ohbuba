@@ -26,6 +26,7 @@ from ohbuba.models.base import Model
 from ohbuba.observe import Observer
 from ohbuba.safety import secrets
 from ohbuba.safety.audit import AuditLog
+from ohbuba.setup_commands import LOCAL_COMMANDS, SetupContext, run_local_command
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.shell_run import is_secret_name
 from ohbuba.tools.workspace import Workspace, refuse_unsafe_root
@@ -71,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
     sub.add_parser("logout", help="저장된 xAI 로그인 토큰을 지웁니다")
     sub.add_parser("replay", help="저장된 실패 사례 검사를 다시 돌립니다")
+    for entry in LOCAL_COMMANDS.entries():  # 설정 명령은 명령 등록부에서 만든다(C4)
+        command = sub.add_parser(entry.name, help=entry.obj.help)
+        command.add_argument("--config", type=Path, dest="config_sub", default=None,
+                             help="설정 파일 경로(기본: ~/.ohbuba/config.yaml)")
+        entry.obj.add_arguments(command)
     return parser
 
 
@@ -115,6 +121,8 @@ def main(
             return 0
         if args.command == "replay":
             return _replay(out, workspace_arg)
+        if args.command in LOCAL_COMMANDS.names():
+            return run_local_command(args.command, args, SetupContext(out=out, inp=inp, config_path=config_arg))
 
         config = load_config(config_arg)
         root = (workspace_arg or Path.cwd()).resolve()

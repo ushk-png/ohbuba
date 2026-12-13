@@ -1,0 +1,99 @@
+"""채널 명령 등록부(C4)와 실행 중 Telegram 연결.
+
+채널 명령은 이름, 설명, 인자, 처리 방식, 처리기를 선언해 게이트웨이의 명령 등록부(`gateway.commands`)에
+등록한다. 채널 어댑터는 이름으로 찾아 `command(args, channel=…, user_id=…)`로 부른다.
+
+- `/상태`, `/중지`는 바로 처리한다(읽기, 중지 요청).
+- `/정리`, `/검토`, `/프로필`은 커널 상태를 바꾸므로 작업 큐에 넣어 작업 스레드가 순서대로 처리한다
+  (`handle_command`가 처리하고 결과는 요청한 채널로 간다).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+
+from ohbuba import config_store
+from ohbuba.gateway.events import USER_MESSAGE, Event
+from ohbuba.gateway.registry import SecurityDecl
+from ohbuba.gateway.telegram import BotApi, TelegramAdapter, connect_telegram
+from ohbuba.kernel.exit import format_status
+from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
+
+CHANNEL_COMMAND_SECURITY = SecurityDecl(trust="low", risk="low", remote_changeable=True)
+STOP_TEXT = "중지를 요청했습니다. 대기 중인 승인 카드는 거절되고, 진행 중인 모델 호출이 끝나면 멈춥니다."
+NOTHING_TO_STOP = "진행 중인 작업이 없습니다."
+
+
+@dataclass(frozen=True)
+class ChannelCommand:
+    name: str
+    description: str
+    args: str  # 인자 설명(없으면 빈 문자열)
+    immediate: bool  # True면 바로 처리, False면 작업 큐에 넣는다
+    handler: Callable[[str, str, str | None], str]
+
+    def __call__(self, args: str, *, channel: str, user_id: str | None = None) -> str:
+        return self.handler(args, channel, user_id)
+
+
+def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
+    def queued(name: str) -> Callable[[str, str, str | None], str]:
+        def run(args: str, channel: str, user_id: str | None) -> str:
+            text = f"/{name} {args}".strip()
+            gateway.submit(Event(USER_MESSAGE, gateway.session_id, channel, user_id=user_id, payload={"text": text}))
+            return ""  # 대기열 안내와 "작업 중" 안내는 게이트웨이가 보낸다
+
+        return run
+
+    def status(args: str, channel: str, user_id: str | None) -> str:
+        return format_status(kernel.status_info())
+
+    def stop(args: str, channel: str, user_id: str | None) -> str:
+        if gateway.queue.running is None:
+            return NOTHING_TO_STOP
+        gateway.request_stop()
+        return STOP_TEXT
+
+    return [
+        ChannelCommand("정리", "대화 원문을 비우고 새로 시작", "", False, queued("정리")),
+        ChannelCommand("검토", "마지막 결과를 검토", "", False, queued("검토")),
+        ChannelCommand("프로필", "프로필 보기 또는 바꾸기", "[coder|general]", False, queued("프로필")),
+        ChannelCommand("상태", "상태 요약 보기", "", True, status),
+        ChannelCommand("중지", "진행 중인 작업 멈추기", "", True, stop),
+    ]
+
+
+def register_channel_commands(gateway: Any, kernel: Any) -> None:
+    for command in channel_commands(gateway, kernel):
+        gateway.commands.register(command.name, command, security=CHANNEL_COMMAND_SECURITY)
+
+
+def attach_telegram(config: Any, gateway: Any, err: TextIO, *, config_path: Path | None = None,
+                    store: SecretStore | None = None,
+                    api_factory: Callable[[str], BotApi] | None = None, **adapter_kw: Any) -> TelegramAdapter | None:
+    """설정에서 Telegram이 켜져 있고 토큰과 허용 사용자가 있으면 어댑터를 만들어 게이트웨이에 등록한다.
+
+    시작(폴링)은 `gateway.start()`가 한다. /잠금은 설정 파일에 저장해 재시작 뒤에도 유지한다.
+    """
+    tg = config.raw["channels"]["telegram"]
+    if not tg.get("enabled"):
+        return None
+    token, _ = (store or SecretStore()).load(TELEGRAM_TOKEN)
+    if not token:
+        err.write("Telegram이 켜져 있지만 저장된 토큰이 없습니다. `ohbuba connect telegram`으로 연결하세요.\n")
+        return None
+    if not tg.get("allowed_user_ids"):
+        err.write("Telegram이 아직 폰과 연결되지 않았습니다. `ohbuba connect telegram`으로 연결하세요.\n")
+        return None
+
+    def persist_lock(locked: bool) -> None:
+        config_store.update({"channels.telegram.locked": locked}, path=config_path)
+
+    api = (api_factory or (lambda value: BotApi(value, timeout=40)))(token)
+    adapter = TelegramAdapter.from_config(api, config.raw, locked=bool(tg.get("locked")), on_lock=persist_lock,
+                                          **adapter_kw)
+    connect_telegram(gateway, adapter)
+    return adapter

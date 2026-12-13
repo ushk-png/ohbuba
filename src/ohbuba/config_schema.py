@@ -42,6 +42,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("channels.telegram.enabled", bool, False, "Telegram 연결 사용(C3)"),
     _s("channels.telegram.allowed_user_ids", list, [], "허용 사용자 숫자 ID(페어링이 채움)", check="allowed_users"),
     _s("channels.telegram.max_message_parts", int, 5, "긴 답을 나눠 보낼 최대 조각 수", min=1, max=20),
+    _s("channels.telegram.locked", bool, False, "/잠금 상태(폰의 /잠금이 켜고, ohbuba connect telegram이 끈다)"),
     _s("ui.theme", str, "system", "화면 테마", choices=("system", "light", "dark"), remote_changeable=True),
     _s("ui.font_size", str, "normal", "글자 크기", choices=("small", "normal", "large"), remote_changeable=True),
     _s("ui.enter_to_send", bool, True, "Enter로 보내기", remote_changeable=True),

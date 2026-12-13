@@ -16,6 +16,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}\b"), "[비밀:AWS키]"),
     (re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9\-]{10,}"), "[비밀:슬랙토큰]"),
     (re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_\-]{30,}"), "[비밀:구글키]"),
+    (re.compile(r"(?<![A-Za-z0-9])\d{6,12}:[A-Za-z0-9_\-]{30,}"), "[비밀:텔레그램토큰]"),  # 봇ID:비밀(C4)
     (re.compile(r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"), "[비밀:JWT]"),
     (re.compile(r"(?i)(?<![A-Za-z0-9])Bearer\s+[A-Za-z0-9._~+/\-]{16,}=*"), "Bearer [비밀]"),
 ]

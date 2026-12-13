@@ -335,7 +335,7 @@ class TelegramAdapter(ChannelAdapter):
         if entry is None:
             self._say(chat_id, UNWIRED_COMMAND_TEXT)
             return "command"
-        reply = entry.obj(args.strip())  # 명령 처리기: (인자) -> 안내 글. 등록은 C4가 한다
+        reply = entry.obj(args.strip(), channel=self.name, user_id=uid)  # 명령 처리기(C4 channel_commands)
         if reply:
             self._say(chat_id, str(reply))
         return "command"
