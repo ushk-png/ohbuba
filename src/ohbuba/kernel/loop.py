@@ -344,6 +344,9 @@ class Kernel:
         session, config = self._session, self._config
         if self._over_limit(run):
             return self._time_limit(run)
+        if getattr(self._approver, "stop_requested", False) is True:
+            return self._stop(run, "user_stop", "사용자가 중지함", "중지 버튼이 눌렸습니다.",
+                              "필요하면 요청을 다시 보내세요.")
         approval_limit = getattr(self._approver, "limit_reached", None)
         if isinstance(approval_limit, str) and approval_limit:
             return self._stop(

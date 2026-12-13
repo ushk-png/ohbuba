@@ -65,6 +65,7 @@ class Gateway:
         self._task_wait = TaskWait()
         self.waited_sec = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다)
         self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
+        self.stop_requested = False  # 사용자가 중지를 눌렀다(커널이 다음 호출 전에 작업을 멈춘다)
         self._max_wait_sec = (max_total_wait_min if max_total_wait_min is not None
                               else self.policy.max_total_wait_min) * 60
 
@@ -72,6 +73,8 @@ class Gateway:
     def connect(self, name: str, adapter: ChannelAdapter, *, security: SecurityDecl | None = None,
                 capabilities: Capabilities | None = None, remote: bool = False) -> Entry:
         adapter.name = name
+        if hasattr(adapter, "gateway"):
+            adapter.gateway = self  # 응답 전달과 중지를 위해 어댑터가 게이트웨이를 볼 수 있다
         entry = self.channels.register(name, adapter, security=security, capabilities=capabilities)
         self._adapters[name] = adapter
         self._remote[name] = remote
@@ -159,6 +162,17 @@ class Gateway:
     def begin_task(self) -> None:
         self._task_wait = TaskWait()
         self.limit_reached = None
+        self.stop_requested = False
+
+    def request_stop(self) -> None:
+        """중지 버튼: 대기 중인 승인 카드는 거절하고, 커널은 다음 호출 전에 작업을 멈춘다."""
+        with self._cond:
+            self.stop_requested = True
+            self._cond.notify_all()
+
+    def notify(self, text: str, channel: str | None = None) -> None:
+        """명령 결과 같은 안내를 요청한 채널에 보낸다(답이 아니라 알림)."""
+        self._send(channel or self.origin, PROGRESS, {"text": text, "persist": True})
 
     # ---------------------------------------------------------------- 출력 (Sink)
     def deliver(self, response: Response) -> None:
@@ -221,6 +235,9 @@ class Gateway:
                 break
         with self._cond:
             while record.state is CardState.PENDING:
+                if self.stop_requested:
+                    record.state, record.used = CardState.DENIED, True
+                    break
                 if self.broker.expire_due():
                     break
                 self._cond.wait(POLL_SEC)
@@ -231,7 +248,8 @@ class Gateway:
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
         if record.state is CardState.EXPIRED:
             self._close_others(record, "expired", except_channel=None)
-            self._send(record.origin or self.origin, ERROR, {"code": "approval_expired", "text": EXPIRED_TEXT})
+            target = record.origin if record.origin in self._adapters else next(iter(self._adapters), "")
+            self._send(target, ERROR, {"code": "approval_expired", "text": EXPIRED_TEXT})
             return False
         approved = record.state is CardState.APPROVED
         if approved and card.action_hash:  # 실행 직전 해시 대조

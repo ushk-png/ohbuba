@@ -64,6 +64,10 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="메시지 하나를 처리하고 끝냅니다")
     _add_common(run, "_sub")
     run.add_argument("message")
+    web = sub.add_parser("web", help="웹 채팅 화면을 켭니다(기본 127.0.0.1:8765)")
+    _add_common(web, "_sub")
+    web.add_argument("--port", type=int, default=None, help="포트(기본 설정의 channels.web.port, 이미 쓰이면 다음 빈 포트)")
+    web.add_argument("--lan", action="store_true", help="같은 네트워크의 다른 기기에서 접속(http는 암호화되지 않음)")
     sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
     sub.add_parser("logout", help="저장된 xAI 로그인 토큰을 지웁니다")
     sub.add_parser("replay", help="저장된 실패 사례 검사를 다시 돌립니다")
@@ -128,7 +132,8 @@ def main(
     session.bind_model(config.provider, config.model_name)
     gateway = Gateway(clock=clock, policy=config.approval_policy(), max_waiting=config.queue_max_waiting,
                       session_id=session.session_id)
-    gateway.connect("cli", CliAdapter(inp, out), security=CLI_SECURITY, capabilities=CLI_CAPABILITIES)
+    if args.command != "web":
+        gateway.connect("cli", CliAdapter(inp, out), security=CLI_SECURITY, capabilities=CLI_CAPABILITIES)
     for warning in (*config.warnings, *gateway.channels.warnings):
         err.write(f"설정 경고: {warning}\n")
     ledger = Ledger(ohbuba_home() / "state.db", session.session_id, clock)
@@ -149,6 +154,10 @@ def main(
         kernel.completion_checks = BoundChecks(ledger, config.limit("check_timeout_sec")).as_list()
         for note in kernel.recover_pending():  # 완료 표시 없는 이전 외부 행동은 묻고 나서만 다시 한다
             out.write(note + "\n")
+        if args.command == "web":
+            from ohbuba.gateway.web.run import run_web
+
+            return run_web(args, config, gateway, kernel, observer, audit, session, out, err)
         if args.command == "run":
             try:
                 _dispatch(gateway, kernel, args.message)

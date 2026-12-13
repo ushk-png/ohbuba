@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OhBuba</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="theme-system font-normal">
+<div id="app">
+  <header>
+    <h1>OhBuba</h1>
+    <div class="head-buttons">
+      <button type="button" id="btn-status">상태</button>
+      <button type="button" id="btn-settings">설정</button>
+    </div>
+  </header>
+  <main>
+    <div id="chat" role="log" aria-live="polite"></div>
+    <aside id="panel-status" class="panel" hidden>
+      <div class="panel-head"><h2>상태</h2><button type="button" class="close" data-close="panel-status">닫기</button></div>
+      <div id="status-body">불러오는 중…</div>
+      <button type="button" id="btn-stop" class="danger">작업 중지</button>
+    </aside>
+    <aside id="panel-settings" class="panel" hidden>
+      <div class="panel-head"><h2>설정</h2><button type="button" class="close" data-close="panel-settings">닫기</button></div>
+      <label>프로필
+        <select id="set-profile"><option value="coder">coder</option><option value="general">general</option></select>
+      </label>
+      <button type="button" id="btn-new">새 대화 시작</button>
+      <label>테마
+        <select id="set-theme"><option value="system">기기 설정 따름</option><option value="light">밝게</option><option value="dark">어둡게</option></select>
+      </label>
+      <label>글자 크기
+        <select id="set-font"><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select>
+      </label>
+      <label class="row"><input type="checkbox" id="set-enter"> Enter로 보내기</label>
+      <p class="hint" id="attach-info">첨부: 파일 처리는 다음 단계(C5)에서 연결합니다.</p>
+      <p class="hint" id="conn-info"></p>
+      <button type="button" id="btn-conn">연결 설정 보기</button>
+      <pre id="conn-body" hidden></pre>
+    </aside>
+  </main>
+  <div id="slash" hidden></div>
+  <footer>
+    <div id="chips"></div>
+    <div class="composer">
+      <button type="button" id="btn-attach" disabled title="파일 첨부는 C5에서 연결합니다">첨부</button>
+      <textarea id="input" rows="1" placeholder="메시지 입력…" aria-label="메시지"></textarea>
+      <button type="button" id="btn-send" class="primary">보내기</button>
+    </div>
+  </footer>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
