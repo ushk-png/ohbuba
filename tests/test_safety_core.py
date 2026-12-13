@@ -299,3 +299,13 @@ def test_inside_is_lexical_and_os_independent():
     assert inside("$UNKNOWN/x", "/w", home="/h") is None
     assert inside("C:\\w\\a", "C:/w", home="C:/u") is True
     assert inside("c:\\W\\a", "C:/w", home="C:/u") is True  # Windows 경로는 대소문자를 가리지 않는다
+
+
+def test_cli_registers_secret_named_env_values_and_the_login_token(monkeypatch):
+    from ohbuba import cli
+
+    monkeypatch.setenv("MY_SERVICE_TOKEN", "env-secret-value-777")
+    monkeypatch.setenv("PLAIN_SETTING", "ordinary-value-123")
+    cli._register_known_secrets()
+    assert "env-secret-value-777" not in secrets.redact("값 env-secret-value-777 끝")
+    assert secrets.redact("값 ordinary-value-123 끝") == "값 ordinary-value-123 끝"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,7 @@ from ohbuba.safety import secrets
 from ohbuba.safety.approval import CliApprover
 from ohbuba.safety.audit import AuditLog
 from ohbuba.tools.registry import default_registry
+from ohbuba.tools.shell_run import is_secret_name
 from ohbuba.tools.workspace import Workspace, refuse_unsafe_root
 
 ModelFactory = Callable[[Config], Model]
@@ -182,6 +184,9 @@ def _register_known_secrets() -> None:
     if token is not None:
         secrets.add_known(token.access)
         secrets.add_known(token.refresh)
+    for name, value in os.environ.items():  # 이름이 비밀처럼 생긴 환경변수의 값(셸에는 이미 안 넘김)
+        if is_secret_name(name):
+            secrets.add_known(value)
 
 
 if __name__ == "__main__":
