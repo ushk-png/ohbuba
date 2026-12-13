@@ -1,0 +1,114 @@
+"""설정 불러오기. ~/.ohbuba/config.yaml이 없으면 기본값을 쓴다."""
+
+from __future__ import annotations
+
+import copy
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ohbuba.errors import ConfigError
+
+DEFAULTS: dict[str, Any] = {
+    "budget": {"daily_usd": 30, "task_soft_limit_tokens": 1_000_000},
+    "model": {"provider": "xai", "name": "grok-4.7", "cache_key": "per_session"},
+    "context": {
+        "working_set_max_tokens": 40_000,
+        "warn_at": 0.7,
+        "tool_output_max_chars": 8000,
+        "tool_output_max_lines": 200,
+    },
+    "run_time_limit_min": 25,
+    "slow_call_sec": 60,
+    "profiles": ["coder", "general"],
+    "tools": {
+        "edit": {"require_range": True},
+        "shell": {"container": False, "warn_risky": True, "env_secrets": "strip"},
+    },
+    "policy": {
+        "workspace": ["~/code/**"],
+        "trusted": [],
+        "approve_outside": "each",
+        "hash_lock": ["send", "delete"],
+    },
+    "approval_channel": "cli",
+}
+
+
+def ohbuba_home() -> Path:
+    """상태 폴더. 시험에서는 OHBUBA_HOME으로 바꾼다."""
+    override = os.environ.get("OHBUBA_HOME")
+    return Path(override) if override else Path.home() / ".ohbuba"
+
+
+def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def _positive_number(raw: dict[str, Any], key: str) -> float:
+    value = raw[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise ConfigError(
+            f"설정 `{key}` 값이 올바르지 않음: {value!r}",
+            "0보다 큰 숫자여야 합니다.",
+            f"config.yaml의 `{key}`를 양수로 고치세요.",
+        )
+    return float(value)
+
+
+@dataclass(frozen=True)
+class Config:
+    raw: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(DEFAULTS))
+
+    @property
+    def provider(self) -> str:
+        return str(self.raw["model"]["provider"])
+
+    @property
+    def model_name(self) -> str:
+        return str(self.raw["model"]["name"])
+
+    @property
+    def run_time_limit_min(self) -> float:
+        return _positive_number(self.raw, "run_time_limit_min")
+
+    @property
+    def slow_call_sec(self) -> float:
+        return _positive_number(self.raw, "slow_call_sec")
+
+    @property
+    def workspace_patterns(self) -> list[str]:
+        return [str(p) for p in self.raw["policy"]["workspace"]]
+
+
+def load_config(path: Path | None = None) -> Config:
+    path = path if path is not None else ohbuba_home() / "config.yaml"
+    if not path.is_file():
+        return Config()
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ConfigError(
+            "설정 파일을 읽을 수 없음",
+            f"{type(exc).__name__}",
+            "config.yaml의 문법을 확인하거나 파일을 지우고 기본값으로 시작하세요.",
+        ) from exc
+    if not isinstance(data, dict):
+        raise ConfigError(
+            "설정 파일의 최상위가 표(키: 값)가 아님",
+            f"{type(data).__name__} 형식입니다.",
+            "config.yaml을 `키: 값` 형식으로 고치세요.",
+        )
+    config = Config(_merge(DEFAULTS, data))
+    # 값 검사를 시작할 때 한 번에 한다.
+    _ = (config.run_time_limit_min, config.slow_call_sec)
+    return config

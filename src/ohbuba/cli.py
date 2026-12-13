@@ -1,0 +1,161 @@
+"""CLI(gateway): `ohbuba`(대화형), `ohbuba run "메시지"`, `ohbuba login|logout`."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import TextIO
+
+from ohbuba import auth
+from ohbuba.clock import Clock
+from ohbuba.config import Config, load_config, ohbuba_home
+from ohbuba.errors import ConfigError, OhbubaError
+from ohbuba.kernel.exit import Response
+from ohbuba.kernel.loop import Kernel
+from ohbuba.kernel.session import new_session
+from ohbuba.models.base import Model
+from ohbuba.observe import Observer
+from ohbuba.tools.registry import default_registry
+from ohbuba.tools.workspace import Workspace, refuse_unsafe_root
+
+ModelFactory = Callable[[Config], Model]
+EXIT_WORDS = {"/exit", "/quit", "/종료"}
+
+
+class ConsoleSink:
+    """응답을 화면에 내는 sink. kernel/exit.py의 finish()만 deliver()를 부른다."""
+
+    def __init__(self, out: TextIO) -> None:
+        self._out = out
+
+    def deliver(self, response: Response) -> None:
+        self._out.write(f"{response.text}\n")
+        self._out.write(f"── {response.status}\n")
+        self._out.flush()
+
+
+def default_model_factory(config: Config) -> Model:
+    if config.provider != "xai":
+        raise ConfigError(
+            f"지원하지 않는 모델 제공자: {config.provider}",
+            "1단계는 xai만 지원합니다.",
+            "config.yaml의 model.provider를 xai로 두세요.",
+        )
+    from ohbuba.models.xai import XaiModel
+
+    return XaiModel.from_oauth()
+
+
+def _add_common(parser: argparse.ArgumentParser, suffix: str = "") -> None:
+    parser.add_argument("--workspace", type=Path, dest=f"workspace{suffix}", default=None,
+                        help="읽기 범위(기본: 현재 폴더)")
+    parser.add_argument("--config", type=Path, dest=f"config{suffix}", default=None,
+                        help="설정 파일 경로(기본: ~/.ohbuba/config.yaml)")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    # 옵션은 하위 명령 앞뒤 어디에 써도 된다. argparse가 같은 dest의 앞쪽 값을 하위 명령의
+    # 기본값으로 덮어쓰므로, 하위 명령용은 다른 dest(_sub)로 받아 main()에서 합친다.
+    parser = argparse.ArgumentParser(prog="ohbuba", description="OhBuba")
+    _add_common(parser)
+    sub = parser.add_subparsers(dest="command")
+    run = sub.add_parser("run", help="메시지 하나를 처리하고 끝냅니다")
+    _add_common(run, "_sub")
+    run.add_argument("message")
+    sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
+    sub.add_parser("logout", help="저장된 xAI 로그인 토큰을 지웁니다")
+    return parser
+
+
+def _login(out: TextIO, stdin: TextIO) -> int:
+    def prompt(text: str) -> str:
+        out.write(f"{text}: ")
+        out.flush()
+        return stdin.readline()
+
+    token = auth.login(print_fn=lambda s: out.write(s + "\n"), prompt_fn=prompt)
+    who = f" ({token.account_id})" if token.account_id else ""
+    out.write(f"로그인 완료{who}. 토큰은 ohbuba 전용 파일에 저장했습니다.\n")
+    return 0
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    model_factory: ModelFactory | None = None,
+    clock: Clock | None = None,
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    for stream in (sys.stdout, sys.stderr, sys.stdin):  # Windows의 비UTF-8 기본 인코딩 방지
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+    out = stdout or sys.stdout
+    err = stderr or sys.stderr
+    inp = stdin or sys.stdin
+    args = build_parser().parse_args(argv)
+    workspace_arg = getattr(args, "workspace_sub", None) or args.workspace
+    config_arg = getattr(args, "config_sub", None) or args.config
+
+    try:
+        if args.command == "login":
+            return _login(out, inp)
+        if args.command == "logout":
+            removed = auth.remove_token()
+            out.write("저장된 로그인 토큰을 지웠습니다.\n" if removed else "저장된 토큰이 없습니다.\n")
+            return 0
+
+        config = load_config(config_arg)
+        root = (workspace_arg or Path.cwd()).resolve()
+        refuse_unsafe_root(root)
+        workspace = Workspace([root])
+        model = (model_factory or default_model_factory)(config)
+        observer = Observer(ohbuba_home() / "state.db", clock)
+    except OhbubaError as exc:
+        err.write(exc.format() + "\n")
+        return 2
+
+    try:
+        session = new_session(workspace)
+        kernel = Kernel(
+            config=config,
+            model=model,
+            tools=default_registry(),
+            observer=observer,
+            sink=ConsoleSink(out),
+            session=session,
+            clock=clock,
+        )
+        if args.command == "run":
+            try:
+                kernel.handle(args.message)
+            except KeyboardInterrupt:
+                err.write("중단했습니다.\n")
+                return 130
+            return 0
+        out.write("OhBuba 대화형 모드입니다. 끝내려면 /종료\n")
+        while True:
+            out.write("> ")
+            out.flush()
+            line = inp.readline()
+            if not line:
+                return 0
+            line = line.strip()
+            if not line:
+                continue
+            if line in EXIT_WORDS:
+                return 0
+            try:
+                kernel.handle(line)
+            except KeyboardInterrupt:
+                out.write("\n중단했습니다.\n")
+    finally:
+        observer.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

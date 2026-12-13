@@ -1,0 +1,33 @@
+{
+  "model_requested": "grok-4.7",
+  "model_listed": true,
+  "model_valid": true,
+  "model_note": "호출 성공",
+  "cache_checked": true,
+  "cache_fields_first": {
+    "input_tokens_details.cached_tokens": 1152
+  },
+  "cache_fields_second": {
+    "input_tokens_details.cached_tokens": 10368
+  },
+  "input_tokens_first": 10383,
+  "input_tokens_second": 10385,
+  "text_deltas": 2,
+  "first_delta_sec": 1.9556107497774065,
+  "total_sec": [
+    2.06,
+    4.41
+  ],
+  "usage_keys": [
+    "context_details",
+    "cost_in_usd_ticks",
+    "input_tokens",
+    "input_tokens_details",
+    "num_server_side_tools_used",
+    "num_sources_used",
+    "output_tokens",
+    "output_tokens_details",
+    "total_tokens"
+  ],
+  "parallel_calls": 2
+}
