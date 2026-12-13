@@ -1,0 +1,90 @@
+"""승인 카드와 해시 잠금.
+
+카드는 명령 전문, 예상 영향, 되돌릴 수 있는지, 이유(경고 포함)를 그대로 보여 주고 가능하면
+미리 돌려 보기 결과를 붙인다. 승인한 내용의 해시와 실행할 내용의 해시가 같을 때만 실행한다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol, TextIO
+
+from ohbuba.safety.secrets import redact
+
+
+def canonical_json(args: dict[str, Any]) -> str:
+    return json.dumps(args, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def action_hash(tool: str, args: dict[str, Any]) -> str:
+    """승인 대상의 해시: 도구 이름과 인자 전체(키 순서와 무관)."""
+    return hashlib.sha256(f"{tool}\n{canonical_json(args)}".encode()).hexdigest()
+
+
+@dataclass
+class Card:
+    title: str
+    tool: str
+    command_text: str
+    impact: str
+    reversible: str
+    reasons: list[str]  # 이 카드가 뜬 이유(분류, 경고, 출처)
+    dry_run: str | None = None
+    action_hash: str = ""
+    args: dict[str, Any] = field(default_factory=dict)  # 승인 대상 인자(실행 때 다시 해시로 대조)
+
+    def render(self) -> str:
+        lines = [
+            "┌─ 승인이 필요합니다 ─────────────────────────",
+            f"│ {self.title}",
+            "│ 명령: " + redact(self.command_text).replace("\n", "\n│       "),
+            f"│ 예상 영향: {self.impact}",
+            f"│ 되돌릴 수 있나: {self.reversible}",
+        ]
+        lines += [f"│ 이유: {reason}" for reason in self.reasons]
+        if self.dry_run:
+            lines.append("│ 미리 돌려 본 결과:\n│   " + redact(self.dry_run).strip().replace("\n", "\n│   "))
+        lines.append(f"│ 확인 코드(해시): {self.action_hash[:12]}")
+        lines.append("└─────────────────────────────────────────────")
+        return "\n".join(lines)
+
+
+class Approver(Protocol):
+    def ask(self, card: Card) -> bool: ...
+
+
+class DenyApprover:
+    """사용자에게 물을 수 없는 환경의 기본값: 전부 거절."""
+
+    def ask(self, card: Card) -> bool:
+        return False
+
+
+class CliApprover:
+    """CLI에서 카드를 보여 주고 y/N을 받는다. 입력이 끊기면 거절이다."""
+
+    def __init__(self, inp: TextIO, out: TextIO, readline: Callable[[], str] | None = None) -> None:
+        self._inp, self._out = inp, out
+        self._readline = readline or inp.readline
+
+    def ask(self, card: Card) -> bool:
+        self._out.write(card.render() + "\n승인할까요? [y/N] ")
+        self._out.flush()
+        answer = self._readline()
+        approved = answer.strip().lower() in ("y", "yes", "예", "네", "ㅇ")
+        self._out.write("승인했습니다.\n" if approved else "거절했습니다.\n")
+        return approved
+
+
+@dataclass(frozen=True)
+class Grant:
+    """승인의 증표. 게이트만 만든다. 승인한 도구와 인자의 해시가 들어 있다."""
+
+    tool: str
+    hash: str
+
+    def matches(self, tool: str, args: dict[str, Any]) -> bool:
+        return self.tool == tool and self.hash == action_hash(tool, args)

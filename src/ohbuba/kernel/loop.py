@@ -23,7 +23,19 @@ from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
 from ohbuba.models.base import Model, ModelRequest
 from ohbuba.observe import Observer
-from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry, definitions_hash
+from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
+from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.gate import SafetyGate
+from ohbuba.safety.provenance import Provenance
+from ohbuba.safety.secrets import redact
+from ohbuba.tools.base import (
+    Prepared,
+    ToolEnv,
+    ToolLimits,
+    ToolRegistry,
+    ToolResult,
+    definitions_hash,
+)
 from ohbuba.tools.files_read import mark_prefetched_full
 
 # 완료 검사: 통과하면 None, 실패하면 모델에게 줄 실패 설명(문자열). 1~3단계의 목록은 비어 있다.
@@ -105,6 +117,8 @@ class Kernel:
         ledger: Ledger,
         sink: Sink,
         session: Session,
+        audit: AuditLog,
+        approver: Approver | None = None,
         clock: Clock | None = None,
         checks: list[CompletionCheck] | None = None,
     ) -> None:
@@ -113,6 +127,15 @@ class Kernel:
         self._tools = tools
         self._observer = observer
         self._ledger = ledger
+        self._audit = audit
+        self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
+        self._provenance = Provenance()
+        self._gate = SafetyGate(
+            approver=self._approver,
+            audit=audit,
+            provenance=self._provenance,
+            trusted=list(config.raw.get("policy", {}).get("trusted") or []),
+        )
         self._sink = sink
         self._session = session
         self._clock = clock or SystemClock()
@@ -221,14 +244,17 @@ class Kernel:
     # ------------------------------------------------------------ 접수와 미리 붙이기
     def _accept(self, user_message: str, run: _RunState) -> None:
         session = self._session
+        user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         session.user_texts.append(user_message)
         content = user_message
         snippets = prefetch.collect(
             user_message, session.workspace, max_chars=self._env.limits.output_max_chars
         )
         if snippets:
-            content = f"{user_message}\n\n{prefetch.render(snippets)}"
+            content = f"{user_message}\n\n{redact(prefetch.render(snippets))}"  # 파일에서 읽은 조각도 가린다
             for snip in snippets:
+                # 사용자가 쓴 글이 아니라 파일에서 온 문장이므로 출처를 남겨 외부 문장 경고에 쓴다
+                self._provenance.note(f"미리 붙인 파일({snip.display})", redact(snip.body))
                 if snip.complete:
                     mark_prefetched_full(self._env, snip.path)
             self._observer.record_event(run.run_id, "prefetch", f"{len(snippets)}개 파일")
@@ -353,7 +379,7 @@ class Kernel:
                 run.warn(f"작업 토큰이 소프트 한도 {self._config.task_soft_limit_tokens:,}를 넘음(알림만, 멈추지 않음)")
                 self._observer.record_event(run.run_id, "task_soft_limit", "")
 
-            assistant: dict[str, Any] = {"role": "assistant", "content": response.text or ""}
+            assistant: dict[str, Any] = {"role": "assistant", "content": redact(response.text or "")}
             if response.reasoning_items:
                 assistant["x_reasoning"] = list(response.reasoning_items)
             if response.tool_calls:
@@ -361,7 +387,7 @@ class Kernel:
                     {
                         "id": c.id,
                         "type": "function",
-                        "function": {"name": c.name, "arguments": c.arguments},
+                        "function": {"name": c.name, "arguments": redact(c.arguments)},
                     }
                     for c in response.tool_calls
                 ]
@@ -398,11 +424,19 @@ class Kernel:
                 session.conversation.append({"role": "user", "content": f"[완료 검사 실패] {failure}"})
                 run.retry_next = True
                 continue
-            return _Ending("answer", "answered", text=response.text)
+            return _Ending("answer", "answered", text=redact(response.text))
 
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str) -> dict[str, Any]:
         started = self._clock.monotonic()
-        result = self._tools.execute(name, raw_args, self._env)
+        prepared: Prepared | None = None
+        try:
+            prepared = self._tools.prepare(name, raw_args)
+        except ToolError as exc:
+            result = ToolResult(ok=False, text=exc.format(), keep_full=True)
+            self._audit.write("call", run_id=run.run_id, tool=name, args=raw_args, ok=False,
+                              detail="인자 검사에서 거절: " + exc.what)
+        else:
+            result = self._gated_run(run, prepared)
         latency = self._clock.monotonic() - started
 
         if name not in NON_WORK_TOOLS:
@@ -410,7 +444,9 @@ class Kernel:
         key = self._args_key(name, raw_args)
         run.repeats[key] = run.repeats.get(key, 0) + 1
         repeat_n = run.repeats[key]
-        text = result.text
+        text = redact(result.text)  # 모델 입력에는 가려진 값만 간다
+        if prepared is not None and getattr(prepared.tool, "external_source", False):
+            self._provenance.note(f"{name}({self._source_label(prepared.args)})", text)
         if repeat_n >= self._config.limit("repeat_warn_at"):
             text += (
                 f"\n[경고] 같은 도구를 같은 인자로 {repeat_n}번째 호출했습니다. "
@@ -429,6 +465,110 @@ class Kernel:
             latency_sec=latency,
         )
         return {"role": "tool", "tool_call_id": call_id, "content": text}
+
+    @staticmethod
+    def _source_label(args: dict[str, Any]) -> str:
+        for key in ("path", "command", "pattern"):
+            if isinstance(args.get(key), str):
+                return args[key][:40]
+        return "?"
+
+    def _gated_run(self, run: _RunState, prepared: Prepared) -> ToolResult:
+        """게이트 검토 → 승인 해시 대조 → 의도 기록 → 실행 → 결과 기록 → 완료 표시 → 자동 커밋."""
+        name, args, tool = prepared.name, prepared.args, prepared.tool
+        verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
+                                    user_texts=self._session.user_texts)
+        if not verdict.proceed:
+            return ToolResult(False, verdict.message, keep_full=True)
+        canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
+        if verdict.grant is not None and not verdict.grant.matches(name, args):
+            self._audit.write("denial", run_id=run.run_id, tool=name, args=canonical,
+                              action_hash=action_hash(name, args), ok=False,
+                              detail="승인한 내용과 실행할 내용의 해시가 달라 거절함")
+            return ToolResult(
+                False,
+                "오류: 승인한 내용과 실행할 내용이 달라 실행하지 않았습니다.\n이유: 승인 뒤에 인자가 바뀌었습니다(해시 잠금).\n"
+                "다음: 다시 호출해 새 승인을 받으세요.",
+                keep_full=True,
+            )
+        intent = None
+        if verdict.grant is not None:
+            intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
+                                              action_hash=verdict.grant.hash)
+        self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
+        try:
+            result = self._tools.run_prepared(prepared, self._env)
+        finally:
+            self._env.grant, self._env.outside_ok = None, False
+        self._audit.write("result", run_id=run.run_id, tool=name, action_hash=action_hash(name, args),
+                          ok=result.ok, detail=result.text)
+        if intent is not None:
+            self._audit.finish_intent(intent)  # 완료 표시는 결과 기록 뒤에
+        if getattr(tool, "writes_files", False):
+            self._autocommit(run, f"ohbuba: {name} {self._source_label(args)}")
+        return result
+
+    def _autocommit(self, run: _RunState, message: str) -> None:
+        ws = self._session.workspace
+        if ws.worktree is None:
+            return
+        done = worktree.autocommit(ws.git, ws.worktree, redact(message))
+        if done.committed:
+            self._audit.write("commit", run_id=run.run_id, detail=message)
+        elif done.error:
+            self._audit.write("commit", run_id=run.run_id, ok=False, detail=done.error)
+            run.warn(done.error)
+
+    # ------------------------------------------------------------ 재시작 규칙
+    def recover_pending(self) -> list[str]:
+        """완료 표시가 없는 이전 외부 행동을 알리고 다시 실행할지 묻는다. 자동으로 다시 실행하지 않는다."""
+        notes: list[str] = []
+        for intent in self._audit.pending_intents():
+            try:
+                args = json.loads(intent.args)
+            except ValueError:
+                args = {}
+            card = Card(
+                title="이전에 시도한 행동(완료 표시 없음)",
+                tool=intent.tool,
+                command_text=f"{intent.tool} {intent.args}",
+                impact="이전 실행이 끝까지 갔는지 알 수 없습니다. 다시 실행하면 같은 행동이 한 번 더 일어날 수 있습니다.",
+                reversible="알 수 없음",
+                reasons=["재시작 전에 시도했지만 완료 표시가 없는 행동입니다. 자동으로 다시 실행하지 않고 묻습니다."],
+                action_hash=intent.action_hash,
+                args=args,
+            )
+            if not self._approver.ask(card):
+                self._audit.finish_intent(intent.id, "declined")
+                self._audit.write("recovery", tool=intent.tool, args=intent.args, action_hash=intent.action_hash,
+                                  ok=False, detail="다시 실행하지 않기로 함")
+                notes.append(f"이전에 시도한 {intent.tool}은(는) 다시 실행하지 않았습니다.")
+                continue
+            notes.append(self._rerun(intent, args))
+        return notes
+
+    def _rerun(self, intent: Any, args: dict[str, Any]) -> str:
+        if action_hash(intent.tool, args) != intent.action_hash:
+            self._audit.finish_intent(intent.id, "declined")
+            return f"이전 {intent.tool}은(는) 기록된 내용이 가려졌거나 바뀌어 같은 내용으로 다시 실행할 수 없습니다."
+        run_id = self._observer.start_run(self._session.session_id)
+        try:
+            prepared = self._tools.prepare(intent.tool, json.dumps(args))
+        except ToolError as exc:
+            self._audit.finish_intent(intent.id, "declined")
+            self._observer.end_run(run_id, "recovery")
+            return exc.format()
+        # 사용자가 방금 이 정확한 내용을 승인했으므로 같은 해시의 증표를 만든다
+        self._env.grant = Grant(intent.tool, intent.action_hash)
+        try:
+            result = self._tools.run_prepared(prepared, self._env)
+        finally:
+            self._env.grant = None
+        self._audit.write("recovery", run_id=run_id, tool=intent.tool, args=intent.args,
+                          action_hash=intent.action_hash, ok=result.ok, detail=result.text)
+        self._audit.finish_intent(intent.id, "redone")
+        self._observer.end_run(run_id, "recovery")
+        return f"이전에 시도한 {intent.tool}을(를) 다시 실행했습니다: {redact(result.text)[:300]}"
 
     @staticmethod
     def _args_key(name: str, raw_args: str) -> str:

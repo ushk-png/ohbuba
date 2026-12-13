@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -19,7 +20,11 @@ from ohbuba.kernel.session import new_session
 from ohbuba.ledger import Ledger
 from ohbuba.models.base import Model
 from ohbuba.observe import Observer
+from ohbuba.safety import secrets
+from ohbuba.safety.approval import CliApprover
+from ohbuba.safety.audit import AuditLog
 from ohbuba.tools.registry import default_registry
+from ohbuba.tools.shell_run import is_secret_name
 from ohbuba.tools.workspace import Workspace, refuse_unsafe_root
 
 ModelFactory = Callable[[Config], Model]
@@ -121,8 +126,10 @@ def main(
         err.write(exc.format() + "\n")
         return 2
 
+    _register_known_secrets()
     session = new_session(workspace)
     ledger = Ledger(ohbuba_home() / "state.db", session.session_id, clock)
+    audit = AuditLog(ohbuba_home() / "state.db", session.session_id, clock)
     try:
         kernel = Kernel(
             config=config,
@@ -130,10 +137,14 @@ def main(
             tools=default_registry(),
             observer=observer,
             ledger=ledger,
+            audit=audit,
+            approver=CliApprover(inp, out),
             sink=ConsoleSink(out),
             session=session,
             clock=clock,
         )
+        for note in kernel.recover_pending():  # 완료 표시 없는 이전 외부 행동은 묻고 나서만 다시 한다
+            out.write(note + "\n")
         if args.command == "run":
             try:
                 kernel.handle(args.message)
@@ -162,8 +173,20 @@ def main(
             except KeyboardInterrupt:
                 out.write("\n중단했습니다.\n")
     finally:
+        audit.close()
         ledger.close()
         observer.close()
+
+
+def _register_known_secrets() -> None:
+    """저장된 로그인 토큰 값을 가림 대상으로 등록한다(로그, 감사 기록, 화면, 모델 입력에서 빠짐)."""
+    token = auth.load_token()
+    if token is not None:
+        secrets.add_known(token.access)
+        secrets.add_known(token.refresh)
+    for name, value in os.environ.items():  # 이름이 비밀처럼 생긴 환경변수의 값(셸에는 이미 안 넘김)
+        if is_secret_name(name):
+            secrets.add_known(value)
 
 
 if __name__ == "__main__":

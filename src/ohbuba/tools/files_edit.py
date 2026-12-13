@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.errors import ToolError
+from ohbuba.safety.actions import ActionClass
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.files_read import render_numbered
 
@@ -26,6 +27,9 @@ def _norm_lines(text: str) -> list[str]:
 
 class FilesEdit:
     name = "files_edit"
+    action_class = ActionClass.WORKSPACE_WRITE
+    sensitive_params = ("path",)
+    writes_files = True
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {

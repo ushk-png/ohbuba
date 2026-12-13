@@ -28,6 +28,8 @@ class FileSystem(Protocol):
 
     def mtime_ns(self, path: Path) -> int: ...
 
+    def delete(self, path: Path) -> None: ...
+
     def walk_files(self, root: Path) -> Iterator[Path]:
         """root 아래 일반 파일을 정렬된 순서로. 심볼릭 링크와 SKIP_DIRS는 건너뛴다."""
 
@@ -48,6 +50,9 @@ class RealFileSystem:
     def write_bytes(self, path: Path, data: bytes) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+
+    def delete(self, path: Path) -> None:
+        path.unlink()
 
     def mtime_ns(self, path: Path) -> int:
         return path.stat().st_mtime_ns

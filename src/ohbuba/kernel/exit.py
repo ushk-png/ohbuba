@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from ohbuba.errors import OhbubaError
+from ohbuba.safety.secrets import redact
 
 Outcome = Literal["answer", "time_limit", "error"]
 PATCH_PREVIEW_LINES = 120
@@ -113,6 +114,6 @@ def finish(
         body += _patch_section(patch)
     elif patch_error:
         body += f"\n\n패치를 만들지 못했습니다: {patch_error}"
-    response = Response(outcome=outcome, text=body, status=format_status(status))
+    response = Response(outcome=outcome, text=redact(body), status=redact(format_status(status)))
     sink.deliver(response)
     return response

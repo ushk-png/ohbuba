@@ -66,8 +66,10 @@ class Workspace:
                 pass
         return real
 
-    def resolve(self, raw: str) -> Path:
-        """모델이 준 경로를 실제 경로로 바꾼다. 작업 공간 밖이면 거절한다."""
+    def resolve(self, raw: str, *, allow_outside: bool = False) -> Path:
+        """모델이 준 경로를 실제 경로로 바꾼다. 작업 공간 밖이면 거절한다.
+
+        allow_outside는 사용자가 승인 카드로 허락한 읽기에만 켠다(게이트가 정함)."""
         if not raw or not raw.strip():
             raise ToolError(
                 "경로가 비어 있음", "path는 빈 문자열일 수 없습니다.", "읽을 파일의 경로를 지정하세요."
@@ -76,7 +78,7 @@ class Workspace:
         if not candidate.is_absolute():
             candidate = self.primary / candidate
         real = self._remap(self.fs.resolve(candidate))
-        if not self._inside(real):
+        if not allow_outside and not self._inside(real):
             raise ToolError(
                 f"작업 공간 밖의 경로는 읽을 수 없음: {raw}",
                 "읽기 범위는 작업 공간으로 제한되어 있습니다(심볼릭 링크로 나가는 경로 포함).",

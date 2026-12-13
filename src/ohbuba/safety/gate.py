@@ -1,0 +1,178 @@
+"""안전 게이트. 도구를 실행하기 전에 위험을 알아내 승인 카드를 띄우고 결과를 감사 기록에 남긴다.
+
+판단 기준은 두 가지뿐이다.
+1) 도구가 선언한 분류: 밖으로 나가는 도구와 개별 승인 도구는 항상 카드가 뜬다.
+2) 입력을 본 경고: 셸 명령의 위험, 작업 공간 밖/민감한 경로 읽기, 외부 문장이 인자로 들어온 경우.
+카드는 막는 장치가 아니라 사용자가 결정하게 하는 장치다. 사용자가 확인하면 진행한다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Any
+
+from ohbuba.errors import ToolError
+from ohbuba.safety import shellrisk
+from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
+from ohbuba.safety.approval import Approver, Card, Grant, action_hash
+from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.paths import inside, is_sensitive_path
+from ohbuba.safety.provenance import Provenance
+from ohbuba.tools.base import ToolEnv
+
+
+@dataclass(frozen=True)
+class Verdict:
+    proceed: bool
+    message: str = ""  # 진행하지 않을 때 모델에게 줄 문구
+    grant: Grant | None = None
+    outside_ok: bool = False  # 사용자가 승인한 작업 공간 밖 읽기
+    carded: bool = False
+
+
+class SafetyGate:
+    def __init__(
+        self,
+        *,
+        approver: Approver,
+        audit: AuditLog,
+        provenance: Provenance,
+        trusted: list[str] | None = None,
+        shell: str | None = None,
+    ) -> None:
+        self._approver = approver
+        self._audit = audit
+        self._prov = provenance
+        self._trusted = set(trusted or [])
+        self._shell = shell or ("powershell" if os.name == "nt" else "posix")
+
+    @property
+    def audit(self) -> AuditLog:
+        return self._audit
+
+    def review(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, run_id: int | None,
+               user_texts: list[str]) -> Verdict:
+        name = tool.name
+        digest = action_hash(name, args)
+        canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
+        self._audit.write("call", run_id=run_id, tool=name, args=canonical, action_hash=digest)
+
+        reasons: list[str] = []
+        preview: ActionPreview | None = None
+        outside_read = False
+        ws = env.workspace
+        ws_root = ws.primary.as_posix()
+        home = os.path.expanduser("~")
+
+        try:
+            if needs_individual_approval(tool):
+                preview = tool.preview(args, env)
+                if tool.action_class.value == "outbound":
+                    reasons.append("밖으로 나가는 변경입니다(도구 종류 기준). 항상 승인이 필요합니다.")
+                else:
+                    reasons.append("삭제는 작업 공간 안이라도 항상 개별 승인이 필요합니다.")
+
+            command_param = getattr(tool, "shell_command_param", None)
+            if command_param:
+                command = str(args.get(command_param, ""))
+                risks = shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home)
+                for risk in risks:
+                    reasons.append(f"경고({risk.label}): {risk.detail}")
+                    self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
+                                      action_hash=digest, detail=f"{risk.category}: {risk.detail}")
+                for outside in shellrisk.outside_paths(command, shell=self._shell, workspace=ws_root, home=home):
+                    self._audit.write("read_outside", run_id=run_id, tool=name, action_hash=digest,
+                                      detail=f"작업 공간 밖 경로를 다룸: {outside}")
+
+            for param in getattr(tool, "path_params", ()):
+                raw = args.get(param)
+                if not isinstance(raw, str):
+                    continue
+                location = inside(raw, ws_root, home=home)
+                if location is not True:
+                    outside_read = True
+                    reasons.append(f"작업 공간 밖 읽기: {raw}")
+                    self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,
+                                      action_hash=digest, detail=f"작업 공간 밖 읽기: {raw}")
+                if is_sensitive_path(raw):
+                    reasons.append(f"경고({shellrisk.LABELS['sensitive_read']}): {raw}")
+                    self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
+                                      action_hash=digest, detail=f"sensitive_read: {raw}")
+
+            values = [str(args[p]) for p in getattr(tool, "sensitive_params", ()) if p in args]
+            if command_param:
+                values.append(str(args.get(command_param, "")))
+            for value in values:
+                for hit in self._prov.check(value, user_texts):
+                    reasons.append(
+                        f"외부 문장 경고: `{hit.snippet[:60]}`은(는) {hit.source}에서 온 문장인데 "
+                        f"{name}의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다."
+                    )
+                    self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
+                                      action_hash=digest, detail=f"external_text: {hit.source}: {hit.snippet}")
+        except ToolError as exc:
+            self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                              ok=False, detail=f"승인 카드를 만들 수 없음: {exc.what}")
+            return Verdict(False, exc.format())
+
+        if not reasons:
+            return Verdict(True, outside_ok=False)
+
+        if preview is None and command_param:  # 경고 이유가 위험이든 외부 문장이든 셸 카드는 같은 사실을 말한다
+            preview = ActionPreview(
+                command_text=str(args.get(command_param, "")),
+                impact="내 컴퓨터에서 샌드박스 없이 직접 실행됩니다. 경고된 부분의 영향은 명령에 따라 다릅니다.",
+                reversible="알 수 없음(명령에 따라 다름)",
+                reason="모델이 작업을 위해 이 명령이 필요하다고 판단했습니다.",
+            )
+
+        target = tool.target_key(args) if hasattr(tool, "target_key") else None
+        if (
+            target in self._trusted
+            and tool.action_class.value == "outbound"
+            and getattr(tool, "approval", "none") != "each"
+        ):  # 신뢰 대상(초깃값은 비어 있음): 카드는 생략하되 기록은 남긴다
+            self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                              ok=True, detail=f"신뢰 대상: {target}")
+            return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False)
+
+        card = self._card(tool, args, preview, reasons, digest)
+        approved = self._approver.ask(card)
+        if not approved:
+            self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                              ok=False, detail="사용자가 거절함: " + " | ".join(reasons))
+            return Verdict(
+                False,
+                "오류: 사용자가 이 행동을 거절했습니다.\n이유: 승인 카드에서 거절되어 실행하지 않았습니다.\n"
+                "다음: 같은 행동을 다시 시도하지 말고, 거절된 이유를 사용자에게 묻거나 다른 방법을 제안하세요.",
+                carded=True,
+            )
+        self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                          ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
+        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True)
+
+    @staticmethod
+    def _card(tool: Any, args: dict[str, Any], preview: ActionPreview | None, reasons: list[str],
+              digest: str) -> Card:
+        if preview is None:  # 도구 호출 자체가 명령 전문이다. 영향은 분류에 따라 사실대로 적는다
+            command_text = f"{tool.name} {json.dumps(args, ensure_ascii=False)}"
+            if tool.action_class is ActionClass.READ:
+                preview = ActionPreview(command_text, "읽기만 합니다(파일은 바뀌지 않습니다).", "예(읽기 전용)",
+                                        "모델이 작업을 위해 읽어야 한다고 판단했습니다.")
+            else:
+                preview = ActionPreview(command_text, "작업 복사본의 파일을 바꿉니다(원본은 패치를 합칠 때 바뀝니다).",
+                                        "작업 복사본이 git이므로 커밋된 상태로는 되돌릴 수 있습니다",
+                                        "모델이 작업을 위해 이 수정이 필요하다고 판단했습니다.")
+        return Card(
+            title=f"도구 `{tool.name}` 실행 확인",
+            tool=tool.name,
+            command_text=preview.command_text,
+            impact=preview.impact,
+            reversible=preview.reversible,
+            reasons=[preview.reason, *reasons],
+            dry_run=preview.dry_run,
+            action_hash=digest,
+            args=args,
+        )

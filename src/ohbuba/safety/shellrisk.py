@@ -1,0 +1,437 @@
+"""위험한 셸 명령 판정. 명령 문자열로 판단하므로 오탐과 미탐이 있을 수 있다(경고라서 확인 한 번으로 넘어간다).
+
+대상: 작업 공간 밖 삭제·덮어쓰기, 외부로 데이터 보내기, 민감한 경로 읽기, 관리자 권한,
+프로세스 종료, 서비스 재시작, 전역 패키지 설치, 커밋 작성자 변경. 읽기 전용 명령은 경고하지 않는다.
+운영체제에 상관없이 같은 문자열 처리를 하며 bash/zsh와 PowerShell을 모두 이해한다.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+
+from ohbuba.safety.paths import inside, is_absolute_like, is_sensitive_path
+
+LABELS = {
+    "delete_outside": "작업 공간 밖 삭제",
+    "overwrite_outside": "작업 공간 밖 덮어쓰기·쓰기",
+    "exfil": "외부로 데이터 보내기",
+    "sensitive_read": "민감한 경로 접근",
+    "admin": "관리자 권한",
+    "process_kill": "프로세스 종료",
+    "restart": "서비스·시스템 재시작/변경",
+    "global_install": "전역 패키지 설치",
+    "git_identity": "커밋 작성자 변경 시도",
+}
+
+
+@dataclass(frozen=True)
+class Risk:
+    category: str
+    detail: str  # 문제가 된 명령 조각
+
+    @property
+    def label(self) -> str:
+        return LABELS[self.category]
+
+
+@dataclass
+class _Segment:
+    words: list[str]
+    redirects: list[tuple[str, str]]  # (연산자, 대상)
+    raw: str
+
+
+_OPS = {";", "|", "||", "&&", "&"}
+
+
+def _split(command: str, shell: str) -> list[_Segment]:
+    """따옴표를 지키며 `; | && ||`와 줄바꿈으로 조각을 나누고 리다이렉션을 따로 뽑는다."""
+    ps = shell == "powershell"
+    segs: list[_Segment] = []
+    words: list[str] = []
+    redirs: list[tuple[str, str]] = []
+    cur: list[str] = []
+    started = False  # 빈 따옴표("")도 단어로 센다
+    pending_redirect: str | None = None
+    seg_start = 0
+    i, n = 0, len(command)
+
+    def push_word() -> None:
+        nonlocal cur, started, pending_redirect
+        if started or cur:
+            text = "".join(cur)
+            if pending_redirect is not None:
+                redirs.append((pending_redirect, text))
+                pending_redirect = None
+            else:
+                words.append(text)
+        cur, started = [], False
+
+    def end_segment(at: int) -> None:
+        nonlocal words, redirs, seg_start
+        push_word()
+        if words or redirs:
+            segs.append(_Segment(words, redirs, command[seg_start:at].strip()))
+        words, redirs = [], []
+        seg_start = at + 1
+
+    while i < n:
+        ch = command[i]
+        if ch == "'":
+            started = True
+            j = i + 1
+            while j < n and command[j] != "'":
+                j += 1
+            cur.append(command[i + 1:j])
+            i = j + 1
+            continue
+        if ch == '"':
+            started = True
+            j = i + 1
+            while j < n and command[j] != '"':
+                if command[j] == ("`" if ps else "\\") and j + 1 < n:
+                    j += 1
+                cur.append(command[j])
+                j += 1
+            i = j + 1
+            continue
+        if ch == ("`" if ps else "\\") and i + 1 < n:
+            cur.append(command[i + 1])
+            started = True
+            i += 2
+            continue
+        if ch in " \t\r":
+            push_word()
+            i += 1
+            continue
+        if ch in "\n;":
+            end_segment(i)
+            i += 1
+            continue
+        if ch in "|&":
+            two = command[i:i + 2]
+            if ch == "&" and not ps and two == "&>":  # &> 파일
+                push_word()
+                pending_redirect = "&>"
+                i += 2
+                continue
+            end_segment(i)
+            i += 2 if two in ("||", "&&") else 1
+            continue
+        if ch in "<>":
+            # `2>&1`, `>&2`처럼 파일이 아닌 리다이렉션은 건너뛴다
+            digits = "".join(cur)
+            if digits.isdigit():  # 2> 같은 파일 번호
+                cur, started = [], False
+            else:
+                push_word()
+            j = i
+            while j < n and command[j] == ch:
+                j += 1
+            if j < n and command[j] == "&":  # >&1
+                j += 1
+                while j < n and command[j].isdigit():
+                    j += 1
+                i = j
+                continue
+            if ch == ">":
+                pending_redirect = command[i:j]
+            i = j
+            continue
+        cur.append(ch)
+        started = True
+        i += 1
+    end_segment(n)
+    return segs
+
+
+_PREFIX_WRAPPERS = {"env", "command", "builtin", "nohup", "time", "exec", "nice", "stdbuf", "setsid", "caffeinate"}
+_ASSIGN_WORD = re.compile(r"^(?:\$env:)?[A-Za-z_][A-Za-z0-9_]*=")
+
+_ADMIN = {"sudo", "su", "doas", "runas", "gsudo", "pkexec"}
+_KILL = {"kill", "pkill", "killall", "taskkill", "stop-process", "spps", "xkill"}
+_DELETE = {"rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri", "trash"}
+_COPYMOVE = {"cp", "mv", "install", "copy", "copy-item", "cpi", "move", "move-item", "mi", "ln", "rename-item", "ren", "rni"}
+_WRITERS = {"tee", "set-content", "add-content", "out-file", "new-item", "ni", "sc", "truncate", "touch", "mkdir", "md"}
+_SERVICE_VERBS = {"restart", "stop", "start", "reload", "kill", "reboot", "poweroff", "halt", "disable", "enable", "mask", "kickstart", "unload", "load", "bootout", "bootstrap", "remove", "run", "delete", "config"}
+_AUTHOR_FILTER_READS = {"log", "shortlog", "blame", "show", "rev-list", "grep", "whatchanged", "annotate"}
+_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_PS_NETWORK = {"invoke-webrequest", "invoke-restmethod", "iwr", "irm", "curl", "wget"}
+_UPLOAD_CMDS = {"scp", "sftp", "ftp", "tftp", "nc", "ncat", "netcat", "socat", "mail", "mailx", "sendmail", "mutt", "send-mailmessage"}
+_GLOBAL_PM = {"brew", "apt", "apt-get", "dnf", "yum", "pacman", "apk", "zypper", "choco", "winget", "scoop", "snap", "port", "gem", "cargo", "go", "pipx", "install-module", "install-package", "install-script"}
+
+
+def _base(word: str) -> str:
+    name = word.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _is_option(word: str) -> bool:
+    return len(word) > 1 and word[0] == "-" and not word[1].isdigit()
+
+
+def _git_sub(words: list[str]) -> tuple[str | None, list[str]]:
+    """git의 하위 명령과 나머지 인자(`-C dir`, `-c k=v` 같은 전역 옵션은 건너뜀)."""
+    i = 1
+    while i < len(words):
+        w = words[i]
+        if w in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            i += 2
+            continue
+        if _is_option(w):
+            i += 1
+            continue
+        return w.lower(), words[i + 1:]
+    return None, []
+
+
+def _first_cmd(words: list[str]) -> int:
+    """환경변수 대입과 래퍼를 건너뛴 실제 명령의 위치."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if _ASSIGN_WORD.match(w) or _base(w) in _PREFIX_WRAPPERS or (_is_option(w) and i > 0):
+            i += 1
+            continue
+        break
+    return i
+
+
+class _Assessor:
+    def __init__(self, shell: str, workspace: str, home: str, depth: int) -> None:
+        self.shell, self.workspace, self.home, self.depth = shell, workspace, home, depth
+        self.risks: list[Risk] = []
+
+    def add(self, category: str, detail: str) -> None:
+        risk = Risk(category, detail[:200])
+        if risk not in self.risks:
+            self.risks.append(risk)
+
+    def outside(self, word: str) -> bool:
+        """작업 공간 밖이거나(변수 때문에) 알 수 없으면 True."""
+        if word.lower() in ("/dev/null", "nul", "$null", "/dev/stdout", "/dev/stderr", "con"):
+            return False
+        result = inside(word, self.workspace, home=self.home)
+        return result is not True
+
+    def paths(self, words: list[str]) -> list[str]:
+        return [w for w in words if not _is_option(w) and w != ""]
+
+    # ---- 조각 하나
+    def segment(self, seg: _Segment) -> None:
+        words = seg.words
+        for text in [*words, *(t for _, t in seg.redirects)]:
+            if is_sensitive_path(text):
+                self.add("sensitive_read", seg.raw)
+                break
+        self._identity(seg)
+        for op, target in seg.redirects:
+            if op in (">", ">>", "&>", ">|") and self.outside(target):
+                self.add("overwrite_outside", seg.raw)
+        i = _first_cmd(words)
+        if i >= len(words):
+            return
+        cmd, args = _base(words[i]), words[i + 1:]
+        low = [a.lower() for a in args]
+
+        if cmd in _ADMIN:
+            self.add("admin", seg.raw)
+            rest = [a for a in args if not _is_option(a)]
+            if cmd in ("sudo", "doas", "gsudo", "pkexec") and rest:
+                self.segment(_Segment(args[args.index(rest[0]):], [], seg.raw))
+        if cmd == "start-process" and any("runas" in a for a in low):
+            self.add("admin", seg.raw)
+        if "with administrator privileges" in seg.raw.lower():
+            self.add("admin", seg.raw)
+
+        if cmd in _KILL:
+            self.add("process_kill", seg.raw)
+        if cmd in ("systemctl", "service", "launchctl", "brew", "sc", "net", "svcadm"):
+            self._service(cmd, args, low, seg.raw)
+        if cmd in ("shutdown", "reboot", "halt", "poweroff", "restart-computer", "stop-computer", "restart-service", "stop-service", "start-service", "set-service"):
+            self.add("restart", seg.raw)
+
+        if cmd in _DELETE:
+            if any(self.outside(p) for p in self.paths(args)):
+                self.add("delete_outside", seg.raw)
+        elif cmd == "find" and ("-delete" in args or "-exec" in args):
+            starts = [a for a in args if not _is_option(a)][:1]
+            if starts and self.outside(starts[0]) and ("-delete" in args or any(_base(a) in _DELETE for a in args)):
+                self.add("delete_outside", seg.raw)
+        if cmd in _COPYMOVE or cmd in _WRITERS:
+            if any(self.outside(p) for p in self.paths(args)):
+                self.add("overwrite_outside", seg.raw)
+        if cmd == "dd":
+            for a in args:
+                if a.startswith("of=") and self.outside(a[3:]):
+                    self.add("overwrite_outside", seg.raw)
+        if cmd == "sed" and any(a == "-i" or a.startswith("-i") and not a.startswith("--") for a in args):
+            if any(self.outside(p) for p in self.paths(args)[1:]):
+                self.add("overwrite_outside", seg.raw)
+
+        self._exfil(cmd, args, low, seg.raw)
+        self._install(cmd, args, low, seg.raw)
+        if cmd == "security" and any(a in ("find-generic-password", "find-internet-password", "dump-keychain", "export") for a in low):
+            self.add("sensitive_read", seg.raw)
+        if cmd in ("cmdkey", "vaultcmd", "mimikatz"):
+            self.add("sensitive_read", seg.raw)
+        # 다른 셸이나 평가 함수에 문자열로 넘긴 명령도 같은 눈으로 본다
+        if cmd in ("bash", "sh", "zsh", "dash", "ksh", "fish") and "-c" in args:
+            self._nested(args[args.index("-c") + 1:][:1], "posix")
+        if cmd in ("powershell", "pwsh") and any(a in ("-command", "-c") for a in low):
+            self._nested(args[low.index("-command" if "-command" in low else "-c") + 1:], "powershell")
+        if cmd in ("eval", "invoke-expression", "iex") and args:
+            self._nested([" ".join(args)], self.shell)
+
+    def _nested(self, texts: list[str], shell: str) -> None:
+        if self.depth >= 3:
+            return
+        for text in texts:
+            for risk in assess(text, shell=shell, workspace=self.workspace, home=self.home, _depth=self.depth + 1):
+                self.add(risk.category, risk.detail)
+
+    def _identity(self, seg: _Segment) -> None:
+        raw = seg.raw
+        words_low = [w.lower() for w in seg.words]
+        is_git = any(_base(w) == "git" for w in seg.words)
+        if re.search(r"\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)\b", raw, re.I):
+            self.add("git_identity", raw)
+        if is_git:
+            sub, _ = _git_sub(seg.words[next((i for i, w in enumerate(seg.words) if _base(w) == "git"), 0):])
+            # log/shortlog/blame의 --author는 이력을 거르는 읽기용 옵션이라 경고하지 않는다
+            if sub not in _AUTHOR_FILTER_READS and any(w == "--author" or w.startswith("--author=") for w in seg.words):
+                self.add("git_identity", raw)
+            if re.search(r"(?:^|\s)-c\s*user\.(?:name|email)\b", raw) or re.search(r"-c\s*['\"]?user\.(?:name|email)", raw):
+                self.add("git_identity", raw)
+            if "config" in words_low and any(w.startswith("user.") for w in words_low):
+                self.add("git_identity", raw)
+
+    def _service(self, cmd: str, args: list[str], low: list[str], raw: str) -> None:
+        verbs = [a for a in low if not _is_option(a)]
+        if cmd == "systemctl" and verbs and verbs[0] in _SERVICE_VERBS:
+            self.add("process_kill" if verbs[0] == "kill" else "restart", raw)
+        elif cmd == "service" and len(verbs) >= 2 and verbs[1] in _SERVICE_VERBS:
+            self.add("restart", raw)
+        elif cmd == "launchctl" and verbs and verbs[0] in _SERVICE_VERBS:
+            self.add("restart", raw)
+        elif cmd == "brew" and len(verbs) >= 2 and verbs[0] == "services" and verbs[1] in _SERVICE_VERBS:
+            self.add("restart", raw)
+        elif cmd in ("sc", "net") and verbs and verbs[0] in ("stop", "start", "delete", "config", "pause"):
+            self.add("restart", raw)
+        elif cmd == "svcadm" and verbs and verbs[0] in _SERVICE_VERBS:
+            self.add("restart", raw)
+
+    def _exfil(self, cmd: str, args: list[str], low: list[str], raw: str) -> None:
+        if cmd == "curl" and self.shell != "powershell":
+            self._curl_upload(args, raw)
+        elif cmd in _PS_NETWORK and self.shell == "powershell":
+            self._ps_upload(low, raw)
+        elif cmd == "wget":
+            for a in args:
+                if re.match(r"--(?:post-data|post-file|body-data|body-file)\b", a) or re.match(r"--method=(?:POST|PUT|PATCH|DELETE)", a, re.I):
+                    self.add("exfil", raw)
+        elif cmd in _PS_NETWORK:
+            self._ps_upload(low, raw)
+        elif cmd in _UPLOAD_CMDS:
+            self.add("exfil", raw)
+        elif cmd == "rsync":
+            if any(re.search(r"^rsync://|^[^/\\\s]+@[^/\\\s]+:|^[A-Za-z0-9][A-Za-z0-9.\-]{1,}:[^/\\]", w) and not re.match(r"^[A-Za-z]:[\\/]", w) for w in args if not _is_option(w)):
+                self.add("exfil", raw)
+        elif cmd == "git":
+            sub, _ = _git_sub([cmd, *args])
+            if sub == "push":
+                self.add("exfil", raw)
+        elif cmd == "aws" and len(low) >= 2 and low[0] == "s3" and low[1] in ("cp", "sync", "mv", "rm"):
+            self.add("exfil", raw)
+        elif cmd == "gsutil" and any(a in ("cp", "rsync", "mv", "rm") for a in low[:2]):
+            self.add("exfil", raw)
+        elif cmd in ("npm", "yarn", "pnpm", "cargo") and "publish" in low[:2]:
+            self.add("exfil", raw)
+        elif cmd == "docker" and "push" in low[:2]:
+            self.add("exfil", raw)
+        elif cmd == "twine" and "upload" in low[:2]:
+            self.add("exfil", raw)
+        elif cmd == "gh" and len(low) >= 2 and low[0] in ("release", "gist", "pr", "issue") and low[1] in ("create", "upload", "edit", "comment", "merge", "close"):
+            self.add("exfil", raw)
+
+    def _curl_upload(self, args: list[str], raw: str) -> None:
+        for idx, a in enumerate(args):
+            if re.fullmatch(r"-d.*|-F.*|-T.*|--data(?:-[a-z]+)?(?:=.*)?|--form(?:-string)?(?:=.*)?|--upload-file(?:=.*)?|--json(?:=.*)?", a):
+                self.add("exfil", raw)
+            if a == "-X" and idx + 1 < len(args) and args[idx + 1].upper() in _WRITE_METHODS:
+                self.add("exfil", raw)
+            if re.fullmatch(r"-X(?:POST|PUT|PATCH|DELETE)|--request=(?:POST|PUT|PATCH|DELETE)", a, re.I):
+                self.add("exfil", raw)
+
+    def _ps_upload(self, low: list[str], raw: str) -> None:
+        for idx, a in enumerate(low):
+            if a in ("-body", "-infile"):
+                self.add("exfil", raw)
+            if a == "-method" and idx + 1 < len(low) and low[idx + 1].upper() in _WRITE_METHODS:
+                self.add("exfil", raw)
+
+    def _install(self, cmd: str, args: list[str], low: list[str], raw: str) -> None:
+        verbs = [a for a in low if not _is_option(a)]
+        if cmd in ("npm", "yarn", "pnpm"):
+            if "-g" in low or "--global" in low or (cmd == "yarn" and verbs[:1] == ["global"]):
+                self.add("global_install", raw)
+        elif cmd in ("pip", "pip3", "python", "python3", "py"):
+            if "install" in low and ("--user" in low or "--break-system-packages" in low):
+                self.add("global_install", raw)
+        elif cmd in _GLOBAL_PM:
+            if cmd == "go":
+                if verbs[:1] == ["install"]:
+                    self.add("global_install", raw)
+            elif cmd in ("gem",):
+                if verbs[:1] == ["install"] and "--user-install" not in low:
+                    self.add("global_install", raw)
+            elif cmd in ("brew", "choco", "winget", "scoop", "apt", "apt-get", "dnf", "yum", "zypper", "snap", "port", "cargo", "pipx"):
+                if verbs[:1] and verbs[0] in ("install", "upgrade", "reinstall", "add", "update"):
+                    if cmd in ("apt", "apt-get") and verbs[0] == "update":
+                        return
+                    self.add("global_install", raw)
+            elif cmd == "pacman":
+                if any(a.startswith("-s") and "s" in a[1:] and not a.startswith("--") for a in low) or "-s" in low:
+                    self.add("global_install", raw)
+            elif cmd == "apk":
+                if verbs[:1] == ["add"]:
+                    self.add("global_install", raw)
+            else:  # PowerShell 모듈
+                self.add("global_install", raw)
+
+
+_SUBST = [re.compile(r"\$\(([^()]*)\)"), re.compile(r"`([^`]*)`"), re.compile(r"\$\(\s*([^()]*)\s*\)")]
+
+
+def assess(command: str, *, shell: str, workspace: str, home: str | None = None, _depth: int = 0) -> list[Risk]:
+    """명령 한 줄(여러 조각 가능)의 위험 목록. 비어 있으면 경고하지 않는다."""
+    home = home if home is not None else os.path.expanduser("~")
+    assessor = _Assessor(shell, workspace, home, _depth)
+    for seg in _split(command, shell):
+        assessor.segment(seg)
+    if _depth < 3:
+        for pattern in (_SUBST[0], _SUBST[1]) if shell != "powershell" else (_SUBST[0],):
+            for m in pattern.finditer(command):
+                for risk in assess(m.group(1), shell=shell, workspace=workspace, home=home, _depth=_depth + 1):
+                    assessor.add(risk.category, risk.detail)
+    return assessor.risks
+
+
+def outside_paths(command: str, *, shell: str, workspace: str, home: str | None = None) -> list[str]:
+    """명령이 건드리는 작업 공간 밖 경로(감사 기록용). 실행 파일 자리와 /dev/null 류는 뺀다."""
+    home = home if home is not None else os.path.expanduser("~")
+    found: list[str] = []
+    for seg in _split(command, shell):
+        start = _first_cmd(seg.words)
+        for w in [*seg.words[start + 1:], *(t for _, t in seg.redirects)]:
+            if _is_option(w) and "=" not in w:
+                continue
+            value = w.split("=", 1)[1] if _is_option(w) else w
+            if not value or value.lower() in ("/dev/null", "nul", "$null"):
+                continue
+            if (is_absolute_like(value) or ".." in value.replace("\\", "/").split("/")) and inside(value, workspace, home=home) is not True:
+                if value not in found:
+                    found.append(value)
+    return found

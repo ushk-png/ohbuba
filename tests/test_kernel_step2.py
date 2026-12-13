@@ -23,6 +23,7 @@ def rig_factory(tmp_path):
 
     yield factory
     for rig in rigs:
+        rig.audit.close()
         rig.ledger.close()
         rig.observer.close()
 
@@ -186,14 +187,14 @@ def test_tool_list_change_mid_session_is_an_error(rig_factory):
 
     # 첫 호출 뒤에 목록이 바뀐 상황을 만든다
     calls = {"n": 0}
-    real_execute = rig.kernel._tools.execute
+    real_run = rig.kernel._tools.run_prepared
 
-    def execute(*a, **k):
+    def run_prepared(*a, **k):
         calls["n"] += 1
         rig.kernel._tools.definitions = mutated
-        return real_execute(*a, **k)
+        return real_run(*a, **k)
 
-    rig.kernel._tools.execute = execute
+    rig.kernel._tools.run_prepared = run_prepared
     rig.kernel.handle("무엇이든")
     resp = rig.sink.responses[0]
     assert resp.outcome == "error" and "도구 목록" in resp.text and len(rig.model.requests) == 1
@@ -245,13 +246,13 @@ def test_parallel_tool_calls_run_sequentially_in_order(rig_factory):
         text_response("끝"),
     ])
     order = []
-    real = rig.kernel._tools.execute
+    real = rig.kernel._tools.run_prepared
 
-    def spy(name, raw, env):
-        order.append(raw)
-        return real(name, raw, env)
+    def spy(prepared, env):
+        order.append(__import__("json").dumps(prepared.args))
+        return real(prepared, env)
 
-    rig.kernel._tools.execute = spy
+    rig.kernel._tools.run_prepared = spy
     rig.kernel.handle("무엇이든")
     assert [__import__("json").loads(r)["pattern"] for r in order] == ["first", "second", "third"]
     ids = [m["tool_call_id"] for m in rig.session.conversation if m["role"] == "tool"]
@@ -351,6 +352,7 @@ def test_edit_turn_shows_patch_and_leaves_original_untouched(tmp_path, monkeypat
         assert "x = 2" in next((repo / ".ohbuba" / "patches").glob("*.patch")).read_text(encoding="utf-8")
         assert "a.py(수정)" in rig.model.requests[-1].messages[-1]["content"]
     finally:
+        rig.audit.close()
         rig.ledger.close()
         rig.observer.close()
 

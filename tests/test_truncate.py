@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from ohbuba.errors import ToolError
+from ohbuba.safety.actions import ActionClass
 from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry, ToolResult
 from ohbuba.tools.truncate import truncate_text
 from ohbuba.tools.workspace import Workspace
@@ -28,6 +29,7 @@ def test_over_line_limit_is_cut_with_notice_and_counts_lines():
 
 class _Big:
     name = "big"
+    action_class = ActionClass.READ
     parameters = {"type": "object", "properties": {}, "required": []}
 
     def __init__(self, result):

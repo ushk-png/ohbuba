@@ -89,3 +89,30 @@ def make_patch(git: GitRunner, wt: Worktree, session_id: str) -> Patch | None:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(diff.out, encoding="utf-8", newline="\n")
     return Patch(diff.out, len(files), target)
+
+
+@dataclass(frozen=True)
+class CommitResult:
+    committed: bool
+    error: str | None = None
+
+
+def autocommit(git: GitRunner, wt: Worktree, message: str) -> CommitResult:
+    """작업 복사본의 변경을 한 커밋으로 남긴다. 변경이 없으면 아무것도 안 한다.
+
+    작성자는 사용자의 git 설정을 그대로 따른다(신원이나 작성자를 여기서 지정하지 않는다).
+    `--no-verify`: 자동 커밋은 작업 중간 저장이라 사용자의 훅을 돌리지 않는다.
+    """
+    status = git.run(["status", "--porcelain"], wt.path)
+    if status.rc != 0:
+        return CommitResult(False, (status.err or status.out).strip()[:200] or "git status 실패")
+    if not status.out.strip():
+        return CommitResult(False)
+    added = git.run(["add", "-A"], wt.path)
+    if added.rc != 0:
+        return CommitResult(False, (added.err or added.out).strip()[:200] or "git add 실패")
+    done = git.run(["commit", "-q", "--no-verify", "-m", message], wt.path)
+    if done.rc != 0:
+        detail = (done.err or done.out).strip()[:200] or "git commit 실패"
+        return CommitResult(False, f"자동 커밋 실패(git 사용자 설정이 필요할 수 있음): {detail}")
+    return CommitResult(True)

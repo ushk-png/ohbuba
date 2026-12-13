@@ -80,6 +80,7 @@ def test_tool_calls_do_not_store_arguments(tmp_path):
         row = rig.observer.rows("tool_calls")[0]
         assert row["name"] == "files_search" and "비밀문구" not in str(dict(row))
     finally:
+        rig.audit.close()
         rig.ledger.close()
         rig.observer.close()
 
@@ -88,6 +89,7 @@ def test_tool_calls_do_not_store_arguments(tmp_path):
 def rig(tmp_path):
     r = make_rig(tmp_path, [text_response("답")])
     yield r
+    r.audit.close()
     r.ledger.close()
     r.observer.close()
 
