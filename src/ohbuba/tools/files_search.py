@@ -8,6 +8,8 @@ import time
 from typing import Any
 
 from ohbuba.errors import ToolError
+from ohbuba.safety.actions import ActionClass
+from ohbuba.safety.paths import is_sensitive_path
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 MAX_FILE_BYTES = 2_000_000
@@ -17,6 +19,9 @@ TIME_BUDGET_SEC = 20.0
 
 class FilesSearch:
     name = "files_search"
+    action_class = ActionClass.READ
+    path_params = ("path",)
+    external_source = True
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -43,7 +48,7 @@ class FilesSearch:
                 f"{exc}",
                 "정규식을 고쳐 다시 호출하세요. 글자 그대로 찾으려면 특수문자를 \\로 이스케이프하세요.",
             ) from exc
-        base = ws.resolve(args.get("path", "."))
+        base = ws.resolve(args.get("path", "."), allow_outside=env.outside_ok)
         if not (ws.fs.is_dir(base) or ws.fs.is_file(base)):
             raise ToolError(
                 f"검색할 경로가 없음: {ws.display(base)}",
@@ -56,12 +61,15 @@ class FilesSearch:
 
         found: list[str] = []
         more = timed_out = False
-        files_scanned = 0
+        files_scanned = skipped_sensitive = 0
         for file in ws.fs.walk_files(base):
             if time.monotonic() > deadline:
                 timed_out = True
                 break
             rel = ws.display(file)
+            if is_sensitive_path(rel):  # 비밀 파일의 내용은 검색 결과로 새지 않게 건너뛴다
+                skipped_sensitive += 1
+                continue
             if glob and not (
                 fnmatch.fnmatch(rel, glob) or ("/" not in glob and fnmatch.fnmatch(file.name, glob))
             ):
@@ -89,6 +97,8 @@ class FilesSearch:
             note = " (시간 제한으로 일부만 검사함)" if timed_out else ""
             return ToolResult(True, f"{head}{note}\n일치하는 줄이 없습니다. 패턴이나 glob을 바꿔 보세요.")
         lines = [head + ("+" if more else ""), *found]
+        if skipped_sensitive:
+            lines.append(f"(비밀 파일 {skipped_sensitive}개는 내용을 검색하지 않고 건너뜀)")
         if more:
             lines.append(
                 f"…[처음 {len(found)}개만 보임, 더 있음. 패턴이나 path/glob을 좁혀 다시 검색할 것]"

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.errors import ToolError
+from ohbuba.safety.actions import ActionClass
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.truncate import truncate_text
 
@@ -33,6 +34,9 @@ def render_numbered(lines: list[str], start: int, end: int) -> str:
 
 class FilesRead:
     name = "files_read"
+    action_class = ActionClass.READ
+    path_params = ("path",)
+    external_source = True
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -48,7 +52,7 @@ class FilesRead:
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         ws = env.workspace
-        path = ws.resolve(args["path"])
+        path = ws.resolve(args["path"], allow_outside=env.outside_ok)
         shown = ws.display(path)
         if ws.fs.is_dir(path):
             raise ToolError(

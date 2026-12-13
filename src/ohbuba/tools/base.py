@@ -10,6 +10,8 @@ from typing import Any, Protocol
 
 from ohbuba.config import Config
 from ohbuba.errors import ToolError
+from ohbuba.safety.actions import needs_individual_approval, validate_declaration
+from ohbuba.safety.approval import Grant
 from ohbuba.tools.state import ArtifactLog, ReadCache
 from ohbuba.tools.truncate import truncate_text
 from ohbuba.tools.workspace import Workspace
@@ -68,6 +70,8 @@ class ToolEnv:
     artifacts: ArtifactLog = field(default_factory=ArtifactLog)
     actions: Actions | None = None
     session_id: str = ""
+    grant: Grant | None = None  # 게이트가 이번 호출에 내준 승인 증표
+    outside_ok: bool = False  # 사용자가 승인한 작업 공간 밖 읽기
 
 
 class Tool(Protocol):
@@ -178,9 +182,23 @@ def validate_args(tool_name: str, schema: dict[str, Any], args: Any) -> dict[str
     return args
 
 
+@dataclass
+class Prepared:
+    """실행 전 단계까지 끝난 호출: 도구와 검사를 마친 인자."""
+
+    tool: Tool
+    name: str
+    args: dict[str, Any]
+
+
 class ToolRegistry:
     def __init__(self, tools: list[Tool]) -> None:
+        for tool in tools:
+            validate_declaration(tool)  # 분류 선언이 없으면 등록할 수 없다
         self._tools = {t.name: t for t in tools}
+
+    def get(self, name: str) -> Tool | None:
+        return self._tools.get(name)
 
     @property
     def names(self) -> list[str]:
@@ -189,29 +207,41 @@ class ToolRegistry:
     def definitions(self) -> list[dict[str, Any]]:
         return [definition(t) for t in self._tools.values()]
 
-    def execute(self, name: str, raw_arguments: str, env: ToolEnv) -> ToolResult:
-        """도구 하나를 실행한다. 오류는 예외로 새지 않고 ToolResult(ok=False)로 돌려준다.
-
-        긴 결과는 대화에 넣기 전에 여기서 앞부분만 남긴다. 오류와 실패한 명령은 자르지 않는다.
-        """
+    def prepare(self, name: str, raw_arguments: str) -> Prepared:
+        """도구를 찾고 인자를 파싱·검사한다. 실행은 하지 않는다. 문제가 있으면 ToolError."""
         tool = self._tools.get(name)
+        if tool is None:
+            raise ToolError(
+                f"알 수 없는 도구: {name}",
+                f"사용할 수 있는 도구: {', '.join(self._tools)}",
+                "목록에 있는 도구만 호출하세요.",
+            )
         try:
-            if tool is None:
+            args = json.loads(raw_arguments or "{}")
+        except ValueError as exc:
+            raise ToolError(
+                f"{name}의 인자가 올바른 JSON이 아님", str(exc)[:120], "JSON 객체로 다시 호출하세요."
+            ) from exc
+        validate_args(name, tool.parameters, args)
+        return Prepared(tool, name, args)
+
+    def run_prepared(self, prepared: Prepared, env: ToolEnv) -> ToolResult:
+        """검사를 마친 호출을 실행한다. 밖으로 나가거나 개별 승인이 필요한 도구는 승인 증표가 맞아야만 돈다.
+
+        이 검사는 게이트와 별개의 마지막 방어선이라, 게이트를 건너뛰고 부르는 경로가 있어도 실행되지 않는다.
+        긴 결과는 대화에 넣기 전에 앞부분만 남긴다. 오류와 실패한 명령은 자르지 않는다.
+        """
+        tool = prepared.tool
+        try:
+            if needs_individual_approval(tool) and (
+                env.grant is None or not env.grant.matches(prepared.name, prepared.args)
+            ):
                 raise ToolError(
-                    f"알 수 없는 도구: {name}",
-                    f"사용할 수 있는 도구: {', '.join(self._tools)}",
-                    "목록에 있는 도구만 호출하세요.",
+                    f"{prepared.name}을 승인 없이 실행할 수 없음",
+                    "이 도구는 사용자의 승인(해시가 같은 증표)이 있어야만 실행됩니다.",
+                    "재시도하지 말고, 사용자에게 승인이 필요하다고 알리세요.",
                 )
-            try:
-                args = json.loads(raw_arguments or "{}")
-            except ValueError as exc:
-                raise ToolError(
-                    f"{name}의 인자가 올바른 JSON이 아님",
-                    str(exc)[:120],
-                    "JSON 객체로 다시 호출하세요.",
-                ) from exc
-            validate_args(name, tool.parameters, args)
-            result = tool.run(args, env)
+            result = tool.run(prepared.args, env)
         except ToolError as exc:
             return ToolResult(ok=False, text=exc.format(), keep_full=True)
         if result.ok and not result.keep_full and not result.truncated:
@@ -223,3 +253,11 @@ class ToolRegistry:
             if cut.truncated:
                 return ToolResult(True, cut.text, truncated=True, meta=result.meta)
         return result
+
+    def execute(self, name: str, raw_arguments: str, env: ToolEnv) -> ToolResult:
+        """prepare + run_prepared. 오류는 예외로 새지 않고 ToolResult(ok=False)로 돌려준다."""
+        try:
+            prepared = self.prepare(name, raw_arguments)
+        except ToolError as exc:
+            return ToolResult(ok=False, text=exc.format(), keep_full=True)
+        return self.run_prepared(prepared, env)

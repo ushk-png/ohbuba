@@ -55,9 +55,10 @@ def _definitions():
     return {d["function"]["name"]: d["function"] for d in default_registry().definitions()}
 
 
-def test_registry_has_the_step2_tools():
+def test_registry_has_the_registered_tools():
     assert set(_definitions()) == {
-        "files_read", "files_search", "files_edit", "shell_run", "plan_set", "ledger_record",
+        "files_read", "files_search", "files_edit", "files_delete", "shell_run", "git_push",
+        "plan_set", "ledger_record",
     }
 
 

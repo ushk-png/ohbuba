@@ -21,6 +21,7 @@ def rig_factory(tmp_path):
 
     yield factory
     for rig in rigs:
+        rig.audit.close()
         rig.ledger.close()
         rig.observer.close()
 

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ohbuba.clock import Clock, SystemClock
+from ohbuba.safety.secrets import redact
 
 MIN_QUOTE_CHARS = 4
 
@@ -73,7 +74,8 @@ class Ledger:
             cur = self._db.execute(
                 "INSERT INTO ledger (session_id, kind, text, quote, source, status, created_at)"
                 " VALUES (?,?,?,?,?,?,?)",
-                (self.session_id, kind, text, quote, source, status, self._clock.time()),
+                (self.session_id, kind, redact(text), redact(quote) if quote else quote, source, status,
+                 self._clock.time()),
             )
         return self._get(int(cur.lastrowid or 0))
 

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from ohbuba.tools.base import ToolRegistry
+from ohbuba.tools.files_delete import FilesDelete
 from ohbuba.tools.files_edit import FilesEdit
 from ohbuba.tools.files_read import FilesRead
 from ohbuba.tools.files_search import FilesSearch
+from ohbuba.tools.git_push import GitPush
 from ohbuba.tools.ledger_record import LedgerRecord
 from ohbuba.tools.plan_set import PlanSet
 from ohbuba.tools.shell_run import ShellRun
 
 
 def default_registry() -> ToolRegistry:
-    return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), ShellRun(), PlanSet(), LedgerRecord()])
+    return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), ShellRun(), GitPush(), PlanSet(), LedgerRecord()])

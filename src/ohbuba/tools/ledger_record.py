@@ -5,11 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from ohbuba.errors import ToolError
+from ohbuba.safety.actions import ActionClass
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 
 class LedgerRecord:
     name = "ledger_record"
+    action_class = ActionClass.WORKSPACE_WRITE
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {

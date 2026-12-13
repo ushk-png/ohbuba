@@ -8,6 +8,7 @@ from typing import Any
 
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.models.base import Usage
+from ohbuba.safety.secrets import redact
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -131,7 +132,7 @@ class Observer:
         with self._db:
             self._db.execute(
                 "INSERT INTO events (run_id, ts, kind, detail) VALUES (?,?,?,?)",
-                (run_id, self._clock.time(), kind, detail),
+                (run_id, self._clock.time(), kind, redact(detail)),
             )
 
     def record_tool_call(self, *, run_id: int, name: str, args_hash: str, ok: bool, truncated: bool,
