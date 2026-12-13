@@ -13,7 +13,12 @@ import yaml
 from ohbuba.errors import ConfigError
 
 DEFAULTS: dict[str, Any] = {
-    "budget": {"daily_usd": 30, "task_soft_limit_tokens": 1_000_000},
+    "budget": {
+        "daily_usd": 30,
+        "task_soft_limit_tokens": 1_000_000,
+        # 공개 가격표 환산용(USD / 100만 토큰). 비워 두면 하루 상한을 적용하지 못한다.
+        "price_usd_per_mtok": {"input": None, "cached_input": None, "output": None},
+    },
     "model": {"provider": "xai", "name": "grok-4.7", "cache_key": "per_session"},
     "context": {
         "working_set_max_tokens": 40_000,
@@ -35,6 +40,14 @@ DEFAULTS: dict[str, Any] = {
         "hash_lock": ["send", "delete"],
     },
     "approval_channel": "cli",
+    "limits": {
+        "plan_calls_per_turn": 3,
+        "repeat_warn_at": 3,
+        "shell_timeout_sec": 120,
+        "shell_timeout_max_sec": 600,
+        "search_max_results": 50,
+        "tail_max_tokens": 300,
+    },
 }
 
 
@@ -84,6 +97,29 @@ class Config:
     @property
     def slow_call_sec(self) -> float:
         return _positive_number(self.raw, "slow_call_sec")
+
+    def limit(self, key: str) -> int:
+        return int(self.raw["limits"][key])
+
+    @property
+    def context_max_tokens(self) -> int:
+        return int(self.raw["context"]["working_set_max_tokens"])
+
+    @property
+    def context_warn_at(self) -> float:
+        return float(self.raw["context"]["warn_at"])
+
+    @property
+    def daily_usd(self) -> float:
+        return float(self.raw["budget"]["daily_usd"])
+
+    @property
+    def task_soft_limit_tokens(self) -> int:
+        return int(self.raw["budget"]["task_soft_limit_tokens"])
+
+    @property
+    def prices(self) -> dict[str, float | None]:
+        return dict(self.raw["budget"]["price_usd_per_mtok"])
 
     @property
     def workspace_patterns(self) -> list[str]:

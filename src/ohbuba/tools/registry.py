@@ -1,10 +1,15 @@
-"""1단계 기본 도구 목록."""
+"""1~2단계 기본 도구 목록. 세션 중에 바꾸지 않는다."""
 
 from __future__ import annotations
 
 from ohbuba.tools.base import ToolRegistry
+from ohbuba.tools.files_edit import FilesEdit
 from ohbuba.tools.files_read import FilesRead
+from ohbuba.tools.files_search import FilesSearch
+from ohbuba.tools.ledger_record import LedgerRecord
+from ohbuba.tools.plan_set import PlanSet
+from ohbuba.tools.shell_run import ShellRun
 
 
 def default_registry() -> ToolRegistry:
-    return ToolRegistry([FilesRead()])
+    return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), ShellRun(), PlanSet(), LedgerRecord()])

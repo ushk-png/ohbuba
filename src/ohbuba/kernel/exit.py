@@ -1,7 +1,7 @@
 """출구 함수. 모든 응답은 이 모듈의 finish()로만 나간다.
 
 sink.deliver()를 부르는 곳은 이 파일 하나뿐이다(tests/test_exit_static.py가 지킨다).
-반복 방지나 오류 처리 같은 다른 장치도 이 출구를 우회해 답을 낼 수 없다.
+반복 방지나 오류 처리 같은 다른 장치도 이 출구를 우회해 답을 내보낼 수 없다.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from typing import Literal, Protocol
 from ohbuba.errors import OhbubaError
 
 Outcome = Literal["answer", "time_limit", "error"]
+PATCH_PREVIEW_LINES = 120
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,19 @@ class StatusInfo:
     run_seconds: float
     last_input_tokens: int | None
     slow_call: bool
+    goal: str | None = None
+    decisions: tuple[str, ...] = ()  # 최근 3개
+    remaining_steps: tuple[str, ...] = ()
+    instructions: tuple[str, ...] = ()
+    pending_instructions: tuple[str, ...] = ()  # "#번호 내용"
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PatchInfo:
+    text: str
+    files: int
+    location: str  # 사용자에게 알릴 패치 파일 위치(작업 공간 기준)
 
 
 @dataclass(frozen=True)
@@ -35,12 +49,42 @@ class Sink(Protocol):
 
 
 def format_status(info: StatusInfo) -> str:
-    parts = [f"호출 {info.calls}회", f"{info.run_seconds:.1f}초"]
+    """화면에만 보이는 상태 줄. 토큰에는 들어가지 않는다."""
+    head = [f"호출 {info.calls}회", f"{info.run_seconds:.1f}초"]
     if info.last_input_tokens is not None:
-        parts.append(f"직전 입력 {info.last_input_tokens:,}토큰")
+        head.append(f"직전 입력 {info.last_input_tokens:,}토큰")
     if info.slow_call:
-        parts.append("느린 응답")
-    return " · ".join(parts)
+        head.append("느린 응답")
+    lines = ["── " + " · ".join(head)]
+    if info.goal:
+        lines.append(f"   목표: {info.goal}")
+    if info.decisions:
+        lines.append("   결정: " + " / ".join(info.decisions))
+    if info.remaining_steps:
+        lines.append("   남은 단계: " + " → ".join(info.remaining_steps))
+    if info.instructions:
+        lines.append("   지시: " + " / ".join(info.instructions))
+    if info.pending_instructions:
+        lines.append("   미확인 지시: " + " / ".join(info.pending_instructions)
+                     + "  (확정: /지시 확정 번호, 버리기: /지시 취소 번호)")
+    if info.warnings:
+        lines.append("   주의: " + " / ".join(info.warnings))
+    return "\n".join(lines)
+
+
+def _patch_section(patch: PatchInfo) -> str:
+    lines = patch.text.rstrip("\n").split("\n")
+    shown = lines[:PATCH_PREVIEW_LINES]
+    more = (
+        f"\n…(패치 {len(lines)}줄 중 {PATCH_PREVIEW_LINES}줄만 보임, 전체는 패치 파일에 있음)"
+        if len(lines) > PATCH_PREVIEW_LINES
+        else ""
+    )
+    return (
+        f"\n\n변경 패치(파일 {patch.files}개), 패치 파일: {patch.location}\n"
+        f"원본에는 아무것도 바뀌지 않았습니다. 합치는 것은 패치를 검토한 뒤 직접 하세요.\n"
+        f"```diff\n{chr(10).join(shown)}{more}\n```"
+    )
 
 
 def finish(
@@ -51,6 +95,8 @@ def finish(
     text: str | None = None,
     error: OhbubaError | None = None,
     limit_min: float | None = None,
+    patch: PatchInfo | None = None,
+    patch_error: str | None = None,
 ) -> Response:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다."""
     if outcome == "answer":
@@ -63,6 +109,10 @@ def finish(
         )
     else:
         body = error.format() if error is not None else "오류: 알 수 없는 오류"
+    if patch is not None:
+        body += _patch_section(patch)
+    elif patch_error:
+        body += f"\n\n패치를 만들지 못했습니다: {patch_error}"
     response = Response(outcome=outcome, text=body, status=format_status(status))
     sink.deliver(response)
     return response
