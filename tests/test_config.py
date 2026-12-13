@@ -18,7 +18,7 @@ def test_override_merges_deeply_and_keeps_other_defaults(tmp_path):
     cfg = load_config(path)
     assert cfg.model_name == "grok-x" and cfg.provider == "xai"
     assert cfg.run_time_limit_min == 5
-    assert cfg.raw["context"]["working_set_max_tokens"] == 40_000
+    assert cfg.raw["context"]["working_set_max_tokens"] == 120_000
 
 
 def test_defaults_are_not_mutated_by_loading(tmp_path):

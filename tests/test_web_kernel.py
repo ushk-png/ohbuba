@@ -459,3 +459,76 @@ def test_tool_use_in_an_earlier_turn_does_not_change_the_next_turns_label(tmp_pa
     rig.kernel.handle("b")
     first, second = rig.sink.responses
     assert _label(first.text) == (False, True) and _label(second.text) == (True, False)
+
+
+# ---- 맥락 상한: 멈추기 전에 묻고, 확인하면 올려서 이어 간다
+CAP = Config().context_max_tokens
+
+
+def test_default_cap_is_120k_and_warning_stays_at_70_percent():
+    config = Config()
+    assert config.context_max_tokens == 120_000 and config.context_warn_at == 0.7
+
+
+def _over_cap_steps(size):
+    return [tool_response(("files_search", {"pattern": "x"}), input_tokens=size), text_response("이어서 끝")]
+
+
+def test_hitting_the_cap_asks_and_continues_after_the_user_confirms(tmp_path):
+    approver = ScriptedApprover(True)
+    rig, _ = make(tmp_path, _over_cap_steps(CAP + 5_000), approver=approver, general=False)
+    rig.kernel.handle("무엇이든")
+    assert len(approver.cards) == 1 and "계속할까요" in approver.cards[0].title
+    assert f"{CAP:,}" in approver.cards[0].command_text and f"{CAP + 5_000 + CAP // 2:,}" in approver.cards[0].command_text
+    assert rig.sink.responses[0].outcome == "answer" and len(rig.model.requests) == 2
+    assert "맥락 상한을" in rig.sink.responses[0].status and "올림" in rig.sink.responses[0].status
+    assert [r["kind"] for r in rig.audit.rows() if r["tool"] == "context_limit"] == ["approval"]
+
+
+def test_declining_stops_the_run_as_before(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, _ = make(tmp_path, _over_cap_steps(CAP + 5_000), approver=approver, general=False)
+    rig.kernel.handle("무엇이든")
+    assert len(approver.cards) == 1 and len(rig.model.requests) == 1
+    assert rig.sink.responses[0].outcome == "error" and "작업 세트 상한" in rig.sink.responses[0].text
+    assert [r["kind"] for r in rig.audit.rows() if r["tool"] == "context_limit"] == ["denial"]
+
+
+def test_without_a_way_to_ask_the_run_stops(tmp_path):
+    rig, _ = make(tmp_path, _over_cap_steps(CAP + 5_000), general=False)  # 기본 승인자는 전부 거절
+    rig.kernel.handle("무엇이든")
+    assert rig.sink.responses[0].outcome == "error" and len(rig.model.requests) == 1
+
+
+def test_below_the_cap_nothing_is_asked(tmp_path):
+    approver = ScriptedApprover(True)
+    rig, _ = make(tmp_path, _over_cap_steps(CAP - 1_000), approver=approver, general=False)
+    rig.kernel.handle("무엇이든")
+    assert approver.cards == [] and rig.sink.responses[0].outcome == "answer"
+
+
+def test_raised_cap_holds_for_the_session_and_asks_again_when_exceeded(tmp_path):
+    first = CAP + 5_000
+    second = first + CAP // 2 + 1_000  # 올린 상한(= first + CAP//2)도 넘김
+    steps = [tool_response(("files_search", {"pattern": "x"}), input_tokens=first),
+             tool_response(("files_search", {"pattern": "y"}), input_tokens=first + 100),
+             tool_response(("files_search", {"pattern": "z"}), input_tokens=second), text_response("끝")]
+    approver = ScriptedApprover(True)
+    rig, _ = make(tmp_path, steps, approver=approver, general=False)
+    rig.kernel.handle("무엇이든")
+    assert len(approver.cards) == 2  # 두 번째 호출 직전에는 묻지 않았고, 세 번째 직전에만 다시 물었다
+
+
+def test_long_context_price_note_appears_when_the_new_cap_reaches_200k(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, _ = make(tmp_path, _over_cap_steps(CAP + 80_000), approver=approver, general=False)
+    rig.kernel.handle("무엇이든")
+    assert "긴 맥락 단가" in approver.cards[0].impact
+
+
+def test_both_profiles_cap_searches_at_three():
+    from importlib import resources
+
+    for name in ("coder.md", "general.md"):
+        text = resources.files("ohbuba").joinpath("profiles").joinpath(name).read_text(encoding="utf-8")
+        assert "검색은 한 요청에 최대 3회" in text

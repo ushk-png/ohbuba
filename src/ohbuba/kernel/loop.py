@@ -51,6 +51,7 @@ CompletionCheck = Callable[[Session], str | None]
 NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "일을 시작했다"로 세지 않는다
 
 
+LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작되는 크기(경고 문구용)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
 
@@ -178,6 +179,7 @@ class Kernel:
         )
         self._tool_defs = tools.definitions()
         session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
+        self._context_cap = config.context_max_tokens  # 세션 중 사용자가 확인하면 올라간다
         self._last_patch_hash: str | None = None
         self._last_run_warnings: tuple[str, ...] = ()
         self._passed_checks: list[str] = []
@@ -350,7 +352,9 @@ class Kernel:
         size = session.last_input_tokens
         if size is None:
             size = estimate_messages_tokens(messages)
-        cap = config.context_max_tokens
+        cap = self._context_cap
+        if size > cap and self._ask_to_raise_cap(run, size, cap):
+            cap = self._context_cap
         if size > cap:
             return self._stop(
                 run, "context_limit", "맥락이 작업 세트 상한을 넘음",
@@ -360,6 +364,36 @@ class Kernel:
         if size >= cap * config.context_warn_at:
             run.warn(f"맥락 {size / cap:.0%}({size:,}/{cap:,}토큰): 새 세션이나 /정리를 권함")
         return None
+
+    def _ask_to_raise_cap(self, run: _RunState, size: int, cap: int) -> bool:
+        """상한에 닿으면 멈추기 전에 사용자에게 계속할지 묻는다. 확인하면 상한을 올려 이어 간다.
+
+        올리는 폭은 설정한 상한의 절반이다(현재 크기 + 그 폭). 물을 수 없거나 거절하면 False(멈춤)다."""
+        step = max(1, self._config.context_max_tokens // 2)
+        new_cap = size + step
+        pricing_note = (
+            f" 입력이 {LONG_CONTEXT_NOTE_TOKENS:,}토큰 이상이면 가격표의 긴 맥락 단가가 적용됩니다."
+            if new_cap >= LONG_CONTEXT_NOTE_TOKENS else ""
+        )
+        digest = action_hash("context_limit", {"size": size, "cap": cap, "new_cap": new_cap})
+        card = Card(
+            title="맥락이 작업 세트 상한을 넘었습니다. 계속할까요?",
+            tool="context_limit",
+            command_text=f"작업 세트 상한 {cap:,}토큰 → {new_cap:,}토큰으로 올리고 이어 가기",
+            impact="입력 토큰이 늘어 호출마다 비용과 시간이 늘 수 있습니다." + pricing_note
+                   + " 이 세션 안에서만 올라가며 설정 파일은 바뀌지 않습니다.",
+            reversible="올린 상한은 되돌릴 수 없지만(세션 안), 이미 쓴 토큰은 취소되지 않습니다. 거절하면 지금 멈춥니다.",
+            reasons=[f"직전 호출 입력 {size:,}토큰이 상한 {cap:,}토큰을 넘음"],
+            action_hash=digest,
+            args={"size": size, "cap": cap, "new_cap": new_cap},
+        )
+        approved = self._approver.ask(card)
+        self._audit.write("approval" if approved else "denial", run_id=run.run_id, tool="context_limit",
+                          args=f"{cap}->{new_cap}", action_hash=digest, detail=f"맥락 {size:,}토큰, 상한 올리기")
+        if approved:
+            self._context_cap = new_cap
+            run.warn(f"맥락 상한을 {cap:,}에서 {new_cap:,}토큰으로 올림(사용자 확인, 이 세션만)")
+        return approved
 
     def _spent_today(self) -> float | None:
         now = self._clock.time()

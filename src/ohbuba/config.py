@@ -36,7 +36,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "model": {"provider": "xai", "name": "grok-4.7", "cache_key": "per_session"},
     "context": {
-        "working_set_max_tokens": 40_000,
+        "working_set_max_tokens": 120_000,  # 사용자 결정(작업 8이 40,000에 걸려 120,000으로 올림). 경고는 70%
         "warn_at": 0.7,
         "tool_output_max_chars": 8000,
         "tool_output_max_lines": 200,

@@ -112,7 +112,7 @@ def test_decision_is_recorded_with_agent_source_and_shown(rig_factory):
 
 # ---- 맥락 크기와 경고
 def test_context_warning_uses_provider_reported_tokens(rig_factory):
-    cap = 40_000
+    cap = Config().context_max_tokens
     rig = rig_factory([
         tool_response(("files_search", {"pattern": "x"}), input_tokens=int(cap * 0.75)),
         text_response("끝"),
@@ -139,7 +139,7 @@ def test_first_call_uses_estimate_not_a_report(rig_factory):
 
 def test_context_over_cap_after_reported_tokens_stops_next_call(rig_factory):
     rig = rig_factory(
-        [tool_response(("files_search", {"pattern": "x"}), input_tokens=50_000), text_response("호출되면 안 됨")]
+        [tool_response(("files_search", {"pattern": "x"}), input_tokens=Config().context_max_tokens + 10_000), text_response("호출되면 안 됨")]
     )
     rig.kernel.handle("무엇이든")
     assert len(rig.model.requests) == 1
