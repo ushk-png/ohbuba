@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS audit (
     ts REAL NOT NULL,
     session_id TEXT NOT NULL,
     run_id INTEGER,
-    kind TEXT NOT NULL,       -- call | warning | approval | denial | result | read_outside | commit | recovery
+    kind TEXT NOT NULL,       -- call | warning | approval | denial | result | read_outside | commit | recovery | web_search | check_failed
     tool TEXT NOT NULL DEFAULT '',
     args TEXT NOT NULL DEFAULT '',   -- 도구 인자 원문(JSON, 자르지 않음)
     action_hash TEXT NOT NULL DEFAULT '',

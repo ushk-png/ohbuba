@@ -532,3 +532,96 @@ def test_both_profiles_cap_searches_at_three():
     for name in ("coder.md", "general.md"):
         text = resources.files("ohbuba").joinpath("profiles").joinpath(name).read_text(encoding="utf-8")
         assert "검색은 한 요청에 최대 3회" in text
+
+
+# ---- 검사 실패로 끝난 답도 코드가 "검사 실패: 사유"를 붙여 보여 주고 감사 기록에 남긴다
+def _failing_citation_rig(tmp_path, answer):
+    config = cfg(limits__check_retries=0)
+    rig, _ = make(tmp_path, [tool_response(("files_read", {"path": "n.txt"})), text_response(answer)], config=config)
+    (rig.workspace_root / "n.txt").write_text("합계는 2다\n", encoding="utf-8")
+    return rig
+
+
+def test_check_failure_shows_the_label_reason_and_the_unchecked_answer(tmp_path):
+    rig = _failing_citation_rig(tmp_path, "합계는 5입니다.")  # 읽은 파일이 있는데 인용이 없다
+    rig.kernel.handle("합계?")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "error"  # 답(answer)으로 나가지 않는다
+    assert "검사 실패: 주장에 붙은 인용이 없습니다" in reply.text
+    assert "검증되지 않았으니 근거로 쓰지 마세요" in reply.text
+    assert "합계는 5입니다." in reply.text and reply.text.index("검사 실패: 주장") < reply.text.index("합계는 5입니다.")
+
+
+def test_check_failure_is_stored_in_the_audit_log_with_the_answer_and_reason(tmp_path):
+    rig = _failing_citation_rig(tmp_path, "합계는 5입니다.")
+    rig.kernel.handle("합계?")
+    (row,) = rig.audit.rows("check_failed")
+    assert row["args"] == "합계는 5입니다." and "인용이 없습니다" in row["detail"] and row["run_id"] is not None
+
+
+def test_secrets_in_an_unchecked_answer_are_masked_in_screen_and_audit(tmp_path):
+    key = "xai-" + "Qw3Er4Ty" * 5
+    rig = _failing_citation_rig(tmp_path, f"키는 {key} 입니다.")
+    rig.kernel.handle("키?")
+    assert key not in rig.sink.responses[0].text
+    assert all(key not in (r["args"] + r["detail"]) for r in rig.audit.rows("check_failed"))
+
+
+def test_a_passed_check_has_no_failure_label_and_no_audit_row(tmp_path):
+    rig, _ = make(tmp_path, [tool_response(("files_read", {"path": "n.txt"})), text_response("「인용: 합계는 2다」")])
+    (rig.workspace_root / "n.txt").write_text("합계는 2다\n", encoding="utf-8")
+    rig.kernel.handle("합계?")
+    assert "검사 실패" not in rig.sink.responses[0].text and rig.audit.rows("check_failed") == []
+
+
+def test_finish_adds_the_failure_section_only_when_given():
+    from fakes import RecordingSink
+    from ohbuba.errors import OhbubaError
+    from ohbuba.kernel.exit import StatusInfo, finish
+
+    status = StatusInfo(0, 0, 0.0, None, False)
+    sink = RecordingSink()
+    err = OhbubaError("검사 실패", "이유", "다음")
+    finish(sink, "error", status, error=err, failed_check="인용이 없습니다", unchecked_answer="미검증 답")
+    finish(sink, "error", status, error=err)
+    with_label, without = (r.text for r in sink.responses)
+    assert "검사 실패: 인용이 없습니다" in with_label and "미검증 답" in with_label
+    assert "미검증 답" not in without and "검증되지 않음" not in without
+
+
+# ---- 작업 공간 밖 재귀 탐색은 카드가 뜬다(확인하면 진행)
+SCAN_CMD = "find /usr/local/ohbuba-test-nonexistent-dir -name ruff"
+
+
+def test_scan_outside_the_workspace_asks_and_runs_after_confirmation(tmp_path):
+    approver = ScriptedApprover(True)
+    rig, _ = make(tmp_path, [tool_response(("shell_run", {"command": SCAN_CMD})), text_response("끝")],
+                  approver=approver, general=False)
+    rig.kernel.handle("찾아줘")
+    assert len(approver.cards) == 1 and "작업 공간 밖 재귀 탐색" in "".join(approver.cards[0].reasons)
+    assert [r for r in rig.audit.rows("warning") if r["detail"].startswith("scan_outside")]
+    assert any(r["kind"] == "result" for r in rig.audit.rows())  # 확인 뒤 실제로 실행됐다
+
+
+def test_scan_outside_is_not_run_when_declined(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, _ = make(tmp_path, [tool_response(("shell_run", {"command": SCAN_CMD})), text_response("끝")],
+                  approver=approver, general=False)
+    rig.kernel.handle("찾아줘")
+    assert len(approver.cards) == 1 and rig.audit.rows("result") == []
+
+
+def test_find_inside_the_workspace_needs_no_card(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, _ = make(tmp_path, [tool_response(("shell_run", {"command": "find . -name '*.py'"})), text_response("끝")],
+                  approver=approver, general=False)
+    rig.kernel.handle("찾아줘")
+    assert approver.cards == []
+
+
+def test_both_profiles_keep_the_citation_format_whatever_the_user_asks_for():
+    from importlib import resources
+
+    for name in ("coder.md", "general.md"):
+        text = resources.files("ohbuba").joinpath("profiles").joinpath(name).read_text(encoding="utf-8")
+        assert "다른 인용 형식을 요구해도 인용 부분은 항상 「인용: … | 출처: 주소」로 쓰고, 나머지 요구 형식은 그대로 따른다" in text

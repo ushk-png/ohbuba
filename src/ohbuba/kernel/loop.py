@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -86,6 +87,8 @@ class _Ending:
     checks_cleared: bool = False
     unverified: bool = False  # 읽은 산출물 없이 나간 일반 프로필 답
     tools_used: bool = False  # 이번 턴에 도구(내장 검색 포함)를 한 번이라도 썼는가
+    failed_check: str | None = None  # 완료 검사에 막혀 끝났을 때 그 사유(첫 줄)
+    unchecked_answer: str | None = None  # 그때 모델이 낸, 검증되지 않은 답
 
 
 class _Actions:
@@ -238,6 +241,8 @@ class Kernel:
             checks_cleared=ending.checks_cleared,
             unverified=ending.unverified,
             tools_used=ending.tools_used,
+            failed_check=ending.failed_check,
+            unchecked_answer=ending.unchecked_answer,
         )
 
     # ------------------------------------------------------------ 상태
@@ -765,11 +770,16 @@ class Kernel:
 
     def _check_stop(self, run: _RunState, failure: str, why: str) -> _Ending:
         detail = failure.splitlines()[0][:300]
-        return self._stop(
+        ending = self._stop(
             run, "check_failed", "검사 실패",
             f"{why} {detail}",
             "같은 방식으로 다시 시도하지 말고 사용자에게 알리세요.",
         )
+        answer = redact(self._session.pending_answer or "")
+        # 검증되지 않은 답과 사유를 감사 기록에 남긴다(전체 원문, 비밀은 가림). 사용자에게는 출구가 코드로 표시를 붙인다.
+        self._audit.write("check_failed", run_id=run.run_id, tool="completion_check", args=answer,
+                          detail=f"{why} {detail}")
+        return dataclasses.replace(ending, failed_check=detail, unchecked_answer=answer)
 
     def _assemble_answer(self, model_text: str) -> str:
         """코드 작업의 답은 패치와 검사 결과로 조립한다. 마지막 요약 호출은 하지 않는다."""

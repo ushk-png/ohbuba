@@ -50,6 +50,24 @@ def is_absolute_like(word: str) -> bool:
     return word.startswith(("/", "\\", "~")) or bool(_DRIVE.match(word))
 
 
+_HOME_TOKENS = ("${HOME}", "$HOME", "$env:USERPROFILE", "$env:HOME", "%USERPROFILE%", "%HOMEPATH%")
+
+
+def resolve_home(word: str, *, home: str) -> str:
+    """단어 앞의 `~`, `$HOME`, `%USERPROFILE%`, `$env:USERPROFILE`을 홈 경로로 푼다. 다른 변수는 그대로 둔다.
+
+    `$HOMEDIR`처럼 변수 이름이 더 긴 경우는 풀지 않는다(다른 변수이므로)."""
+    for var in _HOME_TOKENS:
+        if word.lower().startswith(var.lower()):
+            rest = word[len(var):]
+            if rest == "" or rest[0] in "/\\":
+                return home + rest
+            return word
+    if word == "~" or word.startswith(("~/", "~\\")):
+        return home + word[1:]
+    return word
+
+
 def expand(word: str, *, home: str) -> str | None:
     """`~`와 홈 환경변수를 풀어 준다. 풀 수 없는 변수가 남으면 None(알 수 없음)."""
     text = word
