@@ -16,14 +16,15 @@ from ohbuba.clock import Clock
 from ohbuba.commands import handle_command
 from ohbuba.config import Config, load_config, ohbuba_home
 from ohbuba.errors import ConfigError, OhbubaError
-from ohbuba.kernel.exit import Response
+from ohbuba.gateway.cli import CLI_CAPABILITIES, CLI_SECURITY, CliAdapter
+from ohbuba.gateway.events import USER_MESSAGE, Event
+from ohbuba.gateway.hub import Gateway
 from ohbuba.kernel.loop import Kernel
 from ohbuba.kernel.session import new_session
 from ohbuba.ledger import Ledger
 from ohbuba.models.base import Model
 from ohbuba.observe import Observer
 from ohbuba.safety import secrets
-from ohbuba.safety.approval import CliApprover
 from ohbuba.safety.audit import AuditLog
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.shell_run import is_secret_name
@@ -31,18 +32,6 @@ from ohbuba.tools.workspace import Workspace, refuse_unsafe_root
 
 ModelFactory = Callable[[Config], Model]
 EXIT_WORDS = {"/exit", "/quit", "/종료"}
-
-
-class ConsoleSink:
-    """응답을 화면에 내는 sink. kernel/exit.py의 finish()만 deliver()를 부른다."""
-
-    def __init__(self, out: TextIO) -> None:
-        self._out = out
-
-    def deliver(self, response: Response) -> None:
-        self._out.write(f"{response.text}\n")
-        self._out.write(f"{response.status}\n")
-        self._out.flush()
 
 
 def default_model_factory(config: Config) -> Model:
@@ -136,6 +125,12 @@ def main(
     _register_known_secrets()
     profile = getattr(args, "profile_sub", None) or args.profile or "coder"
     session = new_session(workspace, profile)
+    session.bind_model(config.provider, config.model_name)
+    gateway = Gateway(clock=clock, policy=config.approval_policy(), max_waiting=config.queue_max_waiting,
+                      session_id=session.session_id)
+    gateway.connect("cli", CliAdapter(inp, out), security=CLI_SECURITY, capabilities=CLI_CAPABILITIES)
+    for warning in (*config.warnings, *gateway.channels.warnings):
+        err.write(f"설정 경고: {warning}\n")
     ledger = Ledger(ohbuba_home() / "state.db", session.session_id, clock)
     audit = AuditLog(ohbuba_home() / "state.db", session.session_id, clock)
     try:
@@ -146,8 +141,8 @@ def main(
             observer=observer,
             ledger=ledger,
             audit=audit,
-            approver=CliApprover(inp, out),
-            sink=ConsoleSink(out),
+            approver=gateway,
+            sink=gateway,
             session=session,
             clock=clock,
         )
@@ -156,7 +151,7 @@ def main(
             out.write(note + "\n")
         if args.command == "run":
             try:
-                kernel.handle(args.message)
+                _dispatch(gateway, kernel, args.message)
             except KeyboardInterrupt:
                 err.write("중단했습니다.\n")
                 return 130
@@ -179,13 +174,19 @@ def main(
                     out.write(notice + "\n")
                 continue
             try:
-                kernel.handle(line)
+                _dispatch(gateway, kernel, line)
             except KeyboardInterrupt:
                 out.write("\n중단했습니다.\n")
     finally:
         audit.close()
         ledger.close()
         observer.close()
+
+
+def _dispatch(gateway: Gateway, kernel: Kernel, text: str) -> None:
+    """메시지를 게이트웨이 큐에 넣고 처리한다. 응답은 요청이 온 채널(CLI)로 간다."""
+    gateway.submit(Event(USER_MESSAGE, gateway.session_id, "cli", user_id="local", payload={"text": text}))
+    gateway.run_pending(lambda task: kernel.handle(task.text))
 
 
 def _replay(out: TextIO, workspace: Path | None) -> int:

@@ -27,6 +27,12 @@ LABELS = {
 }
 
 
+# 고위험 분류: 원격 채널(Telegram, 원격 웹)에서는 기본으로 승인할 수 없다(삭제, 재시작, 관리자 권한,
+# 전역 설치, 커밋 작성자 변경). 나머지는 경고 수준이다.
+HIGH_RISK_CATEGORIES = frozenset({"delete_outside", "overwrite_outside", "admin", "restart", "global_install",
+                                  "git_identity", "process_kill"})
+
+
 @dataclass(frozen=True)
 class Risk:
     category: str

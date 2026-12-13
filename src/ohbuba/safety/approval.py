@@ -35,6 +35,7 @@ class Card:
     dry_run: str | None = None
     action_hash: str = ""
     args: dict[str, Any] = field(default_factory=dict)  # 승인 대상 인자(실행 때 다시 해시로 대조)
+    risk: str = "warning"  # warning(경고) / external(외부 행동) / high(고위험): 채널별 승인 정책이 읽는다
 
     def render(self) -> str:
         lines = [
