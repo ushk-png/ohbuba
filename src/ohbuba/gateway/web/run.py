@@ -6,6 +6,7 @@ import threading
 import time
 from typing import Any, TextIO
 
+from ohbuba.channel_commands import attach_telegram, register_channel_commands
 from ohbuba.commands import handle_command
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.server import WebServer
@@ -29,8 +30,14 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     gateway.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
     server = WebServer(adapter, host=str(cfg["host"]), port=port, lan=lan, audit=audit,
                        session_id=session.session_id)
+    register_channel_commands(gateway, kernel)  # /상태 /중지 /정리 /검토 /프로필(C4)
+    telegram = attach_telegram(config, gateway, err, config_path=getattr(args, "config_sub", None) or args.config)
     server.start()
     gateway.start()
+    if telegram is not None:
+        state = gateway.status.get("telegram")
+        out.write("Telegram도 함께 켰습니다.\n" if state == "connected" else
+                  "Telegram을 켜지 못했습니다. ohbuba doctor로 점검하세요.\n")
     adapter.start(gateway)
     out.write(f"웹 화면이 켜졌습니다. 이 주소를 여세요(토큰은 한 번만 쓸 수 있습니다):\n  {server.login_url()}\n")
     if lan:

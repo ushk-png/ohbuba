@@ -1,0 +1,78 @@
+"""설정 파일 고쳐 쓰기(C4). 스키마에 선언한 항목만, 원격에서는 원격 변경 가능 항목만 바꾼다.
+
+- 연결과 보안 항목은 기본이 로컬 전용이라 원격(Telegram, 원격 웹)에서 바꾸려 하면 거부한다.
+- 비밀(토큰)은 스키마에 없으므로 이 함수로 쓸 수 없다.
+- PyYAML로 다시 쓰므로 주석은 사라진다. 바꾸기 전 내용은 config.yaml.bak에 남긴다.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ohbuba import config_schema
+from ohbuba.config import DEFAULTS, ohbuba_home
+from ohbuba.errors import ConfigError
+
+HEADER = "# ohbuba가 고쳐 쓴 설정 파일입니다(주석은 남지 않음). 바꾸기 전 내용은 config.yaml.bak에 있습니다.\n"
+REMOTE_DENIED = "이 컴퓨터에서 변경하세요."
+
+
+def config_file(override: Path | None = None) -> Path:
+    return override if override is not None else ohbuba_home() / "config.yaml"
+
+
+def read_raw(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ConfigError("설정 파일을 읽을 수 없음", type(exc).__name__,
+                          "config.yaml의 문법을 확인하세요.") from exc
+    if not isinstance(data, dict):
+        raise ConfigError("설정 파일의 최상위가 표(키: 값)가 아님", type(data).__name__,
+                          "config.yaml을 `키: 값` 형식으로 고치세요.")
+    return data
+
+
+def check_change(path: str, *, remote: bool) -> None:
+    setting = config_schema.BY_PATH.get(path)
+    if setting is None:
+        raise ConfigError(f"알 수 없는 설정 항목: {path}", "설정 스키마에 없는 항목은 바꿀 수 없습니다.",
+                          "항목 이름을 확인하세요.")
+    if remote and not setting.remote_changeable:
+        raise ConfigError(f"원격에서는 바꿀 수 없는 설정: {path}", "연결과 보안 설정은 이 컴퓨터에서만 바꿉니다.",
+                          REMOTE_DENIED)
+
+
+def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = False) -> Path:
+    """항목(점으로 이은 경로) 값을 바꾸고 검증한 뒤 저장한다. 모르는 키와 다른 값은 그대로 둔다."""
+    for key in changes:
+        check_change(key, remote=remote)
+    target = config_file(path)
+    raw = read_raw(target)
+    new = copy.deepcopy(raw)
+    for key, value in changes.items():
+        node = new
+        *parents, leaf = key.split(".")
+        for part in parents:
+            child = node.get(part)
+            if not isinstance(child, dict):
+                child = {}
+                node[part] = child
+            node = child
+        node[leaf] = copy.deepcopy(value)
+    new.setdefault("config_version", config_schema.CONFIG_VERSION)
+    config_schema.validate(new, known_roots=frozenset(DEFAULTS))  # 틀린 값이면 저장하지 않고 ConfigError
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file():
+        target.with_name(target.name + ".bak").write_bytes(target.read_bytes())
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(HEADER + yaml.safe_dump(new, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    os.replace(tmp, target)
+    return target

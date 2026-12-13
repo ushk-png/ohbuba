@@ -415,7 +415,7 @@ def test_commands_use_the_registry_and_lock_is_local(rig, server):
     server.push_message(USER, "/상태", date=clock.time())
     tg.poll_once()
     assert server.texts(USER)[-1] == UNWIRED_COMMAND_TEXT
-    gw.commands.register("상태", lambda args: "상태 요약", security=SecurityDecl("low", "low", False))
+    gw.commands.register("상태", lambda args, **kw: "상태 요약", security=SecurityDecl("low", "low", False))
     server.push_message(USER, "/상태", date=clock.time())
     server.push_message(USER, "/없는명령", date=clock.time())
     tg.poll_once()

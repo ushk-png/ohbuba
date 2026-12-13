@@ -16,6 +16,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# OS 보안 저장소(키체인 등)에 봇 토큰 저장, 터미널 QR 표시(C4). 없으면 600 파일과 링크·코드만 쓴다
+channels = [
+    "keyring>=25",
+    "qrcode>=8",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
