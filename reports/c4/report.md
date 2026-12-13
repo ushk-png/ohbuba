@@ -110,5 +110,5 @@
 
 ## 8. 브랜치와 PR
 - 브랜치 `feat/c4-setup`
-- PR: (PR을 연 뒤 기입)
+- PR: https://github.com/ushk-png/ohbuba/pull/12
 - 병합은 사용자가 한다.
