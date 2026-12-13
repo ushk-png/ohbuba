@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 
-from ohbuba.context import assemble, tail_message
+from ohbuba.context import TailState, assemble, tail_message
 from ohbuba.kernel.session import build_system_prompt
 
 CONV = [
@@ -15,20 +15,21 @@ TOOLS = [{"type": "function", "function": {"name": "files_read", "description": 
 
 
 def _assemble(profile="coder", conv=CONV):
-    return assemble(system_prompt="SYS", tools=TOOLS, conversation=conv, profile=profile)
+    return assemble(system_prompt="SYS", tools=TOOLS, conversation=conv, tail=TailState(profile=profile))
 
 
 def test_layout_is_prefix_conversation_tail():
     out = _assemble()
     assert out.messages[0] == {"role": "system", "content": "SYS"}
     assert out.messages[1:-1] == CONV
-    assert out.messages[-1] == tail_message("coder")
+    assert out.messages[-1] == tail_message(TailState(profile="coder"))
     assert out.tools == TOOLS
 
 
-def test_tail_is_a_single_profile_line():
-    content = tail_message("general")["content"]
-    assert "\n" not in content and "general" in content
+def test_empty_tail_is_header_plus_one_profile_line():
+    """장부, 계획, 산출물이 없으면 꼬리는 현재 프로필 한 줄뿐이다."""
+    lines = tail_message("general")["content"].split("\n")
+    assert len(lines) == 2 and lines[0].startswith("[시스템 상태") and "general" in lines[1]
 
 
 def test_assemble_does_not_mutate_inputs_and_returns_copies():

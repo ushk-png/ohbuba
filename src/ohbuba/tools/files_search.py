@@ -1,0 +1,98 @@
+"""files_search: 정규식으로 작업 공간의 파일 내용을 찾는다. grep을 부르지 않고 Python으로 구현한다."""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+import time
+from typing import Any
+
+from ohbuba.errors import ToolError
+from ohbuba.tools.base import ToolEnv, ToolResult, load_description
+
+MAX_FILE_BYTES = 2_000_000
+MAX_LINE_CHARS = 200
+TIME_BUDGET_SEC = 20.0
+
+
+class FilesSearch:
+    name = "files_search"
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string"},
+            "path": {"type": "string"},
+            "glob": {"type": "string"},
+            "ignore_case": {"type": "boolean"},
+            "max_results": {"type": "integer", "minimum": 1, "maximum": 200},
+        },
+        "required": ["pattern"],
+    }
+
+    def description(self) -> str:
+        return load_description(self.name)
+
+    def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
+        ws = env.workspace
+        flags = re.IGNORECASE if args.get("ignore_case") else 0
+        try:
+            regex = re.compile(args["pattern"], flags)
+        except re.error as exc:
+            raise ToolError(
+                f"정규식이 올바르지 않음: {args['pattern']}",
+                f"{exc}",
+                "정규식을 고쳐 다시 호출하세요. 글자 그대로 찾으려면 특수문자를 \\로 이스케이프하세요.",
+            ) from exc
+        base = ws.resolve(args.get("path", "."))
+        if not (ws.fs.is_dir(base) or ws.fs.is_file(base)):
+            raise ToolError(
+                f"검색할 경로가 없음: {ws.display(base)}",
+                "작업 공간 안에 그 파일이나 폴더가 없습니다.",
+                "path를 생략하면 작업 공간 전체를 검색합니다.",
+            )
+        glob = args.get("glob")
+        limit = min(args.get("max_results", env.limits.search_max_results), 200)
+        deadline = time.monotonic() + TIME_BUDGET_SEC
+
+        found: list[str] = []
+        more = timed_out = False
+        files_scanned = 0
+        for file in ws.fs.walk_files(base):
+            if time.monotonic() > deadline:
+                timed_out = True
+                break
+            rel = ws.display(file)
+            if glob and not (
+                fnmatch.fnmatch(rel, glob) or ("/" not in glob and fnmatch.fnmatch(file.name, glob))
+            ):
+                continue
+            try:
+                data = ws.fs.read_bytes(file)
+            except OSError:
+                continue
+            if len(data) > MAX_FILE_BYTES or b"\x00" in data[:8192]:
+                continue
+            files_scanned += 1
+            text = data.decode("utf-8", errors="replace")
+            for number, line in enumerate(text.splitlines(), start=1):
+                if regex.search(line):
+                    if len(found) >= limit:
+                        more = True
+                        break
+                    shown = line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + "…"
+                    found.append(f"{rel}:{number}:{shown}")
+            if more:
+                break
+
+        head = f'검색 "{args["pattern"]}": 파일 {files_scanned}개 검사, 결과 {len(found)}개'
+        if not found:
+            note = " (시간 제한으로 일부만 검사함)" if timed_out else ""
+            return ToolResult(True, f"{head}{note}\n일치하는 줄이 없습니다. 패턴이나 glob을 바꿔 보세요.")
+        lines = [head + ("+" if more else ""), *found]
+        if more:
+            lines.append(
+                f"…[처음 {len(found)}개만 보임, 더 있음. 패턴이나 path/glob을 좁혀 다시 검색할 것]"
+            )
+        if timed_out:
+            lines.append("…[시간 제한으로 일부 파일은 검사하지 못함]")
+        return ToolResult(True, "\n".join(lines), truncated=more)

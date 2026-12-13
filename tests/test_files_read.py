@@ -166,6 +166,15 @@ def test_file_system_is_an_injectable_interface(ws):
         def read_bytes(self, path):
             return "가짜\n".encode()
 
+        def write_bytes(self, path, data):
+            raise AssertionError("읽기 시험에서는 쓰지 않음")
+
+        def mtime_ns(self, path):
+            return 1
+
+        def walk_files(self, root):
+            return iter(())
+
     root = Path(sys.prefix).resolve() / "fake-root"
     workspace = Workspace([root], fs=MemoryFS())
     out = ToolRegistry([FilesRead()]).execute("files_read", '{"path": "mem.txt"}', ToolEnv(workspace))

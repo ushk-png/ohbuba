@@ -1,0 +1,70 @@
+"""슬래시 명령. 모델 응답이 아니라 사용자에게 보내는 안내를 돌려준다(응답 출구와는 별개)."""
+
+from __future__ import annotations
+
+import re
+
+from ohbuba.kernel.exit import format_status
+from ohbuba.kernel.loop import Kernel
+from ohbuba.observe import Observer
+
+HELP = (
+    "명령: /지시 [내용|확정 번호|취소 번호] · /평가 성공|실패 · /고침 잘못된 결과 => 잡을 검사 · "
+    "/재요청 · /상태 · /종료"
+)
+
+
+def handle_command(line: str, kernel: Kernel, observer: Observer) -> str | None:
+    """명령이면 안내 문구를, 명령이 아니면 None을 돌려준다."""
+    if not line.startswith("/"):
+        return None
+    name, _, rest = line.partition(" ")
+    rest = rest.strip()
+    ledger = kernel.ledger
+
+    if name == "/지시":
+        if not rest:
+            active = ledger.entries(kind="instruction")
+            pending = ledger.entries(kind="instruction", status="pending")
+            lines = [f"지시 #{e.id}: {e.text}" for e in active] + [
+                f"미확인 지시 #{e.id}: {e.text}" for e in pending
+            ]
+            return "\n".join(lines) or "등록된 지시가 없습니다."
+        match = re.fullmatch(r"(확정|취소)\s+(\d+)", rest)
+        if match:
+            entry_id = int(match.group(2))
+            if match.group(1) == "확정":
+                done = ledger.confirm(entry_id)
+                return f"지시 #{entry_id}를 확정했습니다." if done else f"확정할 미확인 지시 #{entry_id}가 없습니다."
+            done = ledger.reject(entry_id)
+            return f"지시 #{entry_id}를 취소했습니다." if done else f"취소할 지시 #{entry_id}가 없습니다."
+        entry = ledger.add_user_instruction(rest)
+        return f"지시를 추가했습니다(#{entry.id}). 이후 호출의 꼬리에 보입니다."
+
+    if name == "/평가":
+        if kernel.last_run_id is None:
+            return "평가할 실행이 아직 없습니다."
+        if rest not in ("성공", "실패"):
+            return "사용법: /평가 성공 또는 /평가 실패"
+        observer.set_success(kernel.last_run_id, rest == "성공")
+        return f"run #{kernel.last_run_id}을 {rest}으로 기록했습니다."
+
+    if name == "/고침":
+        if kernel.last_run_id is None:
+            return "고칠 결과가 아직 없습니다."
+        wrong, sep, check = (part.strip() for part in rest.partition("=>"))
+        if not sep or not wrong or not check:
+            return "사용법: /고침 잘못된 결과 => 그것을 잡을 검사"
+        observer.add_user_fix(kernel.last_run_id, wrong, check)
+        return f"run #{kernel.last_run_id}의 고친 횟수를 올리고 실패 사례를 저장했습니다."
+
+    if name == "/재요청":
+        if kernel.last_run_id is None:
+            return "다시 시킬 이전 요청이 아직 없습니다."
+        observer.add_redo(kernel.last_run_id)
+        return f"run #{kernel.last_run_id}의 '같은 일을 다시 시킨 횟수'를 올렸습니다."
+
+    if name == "/상태":
+        return format_status(kernel.status_info())
+
+    return f"알 수 없는 명령: {name}\n{HELP}"

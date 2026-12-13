@@ -28,7 +28,7 @@ def run_cli(argv, model, *, stdin=""):
 
 def test_run_one_turn_with_files_read(workspace):
     model = FakeModel([tool_response(("files_read", {"path": "README.md"})), text_response("제목과 설명 한 줄입니다")])
-    code, out, err = run_cli(["run", "README.md 요약"], model)
+    code, out, err = run_cli(["run", "문서 요약해 줘"], model)
     assert code == 0 and err == ""
     assert "제목과 설명 한 줄입니다" in out and "── 호출 2회" in out
     tool_msg = [m for m in model.requests[1].messages if m["role"] == "tool"][0]

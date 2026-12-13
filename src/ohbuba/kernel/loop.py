@@ -1,27 +1,35 @@
-"""kernel 루프 최소판. 한 턴의 경로(지시서 3.1)를 하나로 고정해 따른다.
+"""kernel 루프. 한 턴의 경로(지시서 3.1)를 하나로 고정해 따른다.
 
-접수 → (미리 붙이기: 2단계) → 맥락 조립 → 모델 호출·기록 → 도구 실행 → 완료 검사 → 출구.
+접수 → 미리 붙이기 → 맥락 조립 → 한도 검사 → 모델 호출·기록 → 도구 실행(순차) → 완료 검사 → 출구.
 모델은 끝났다고 선언하지 못한다. 끝낼지는 완료 검사 목록과 출구가 정한다.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
+from ohbuba import prefetch, worktree
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config
-from ohbuba.context import assemble
-from ohbuba.errors import ModelError, OhbubaError
-from ohbuba.kernel.exit import Outcome, Sink, StatusInfo, finish
+from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
+from ohbuba.errors import ModelError, OhbubaError, ToolError
+from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
 from ohbuba.kernel.session import Session
+from ohbuba.ledger import Ledger
 from ohbuba.models.base import Model, ModelRequest
 from ohbuba.observe import Observer
-from ohbuba.tools.base import ToolEnv, ToolRegistry
+from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry, definitions_hash
+from ohbuba.tools.files_read import mark_prefetched_full
 
-# 완료 검사: 통과하면 None, 실패하면 모델에게 줄 실패 설명(문자열). 1단계의 목록은 비어 있다.
+# 완료 검사: 통과하면 None, 실패하면 모델에게 줄 실패 설명(문자열). 1~3단계의 목록은 비어 있다.
 CompletionCheck = Callable[[Session], str | None]
+
+NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "일을 시작했다"로 세지 않는다
 
 
 @dataclass
@@ -31,6 +39,16 @@ class _RunState:
     calls: int = 0
     last_input_tokens: int | None = None
     slow_call: bool = False
+    tool_uses: int = 0
+    plan_calls: int = 0
+    repeats: dict[str, int] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    retry_next: bool = False
+    soft_limit_warned: bool = False
+
+    def warn(self, text: str) -> None:
+        if text not in self.warnings:
+            self.warnings.append(text)
 
 
 @dataclass(frozen=True)
@@ -41,6 +59,41 @@ class _Ending:
     error: OhbubaError | None = None
 
 
+class _Actions:
+    """도구가 kernel 상태를 바꾸는 통로. 쓰기는 모두 여기(kernel)를 거친다."""
+
+    def __init__(self, kernel: Kernel) -> None:
+        self._k = kernel
+
+    @property
+    def tool_uses_this_turn(self) -> int:
+        return self._k._run.tool_uses if self._k._run else 0
+
+    @property
+    def plan_calls_this_turn(self) -> int:
+        return self._k._run.plan_calls if self._k._run else 0
+
+    def set_plan(self, goal: str, steps: list[str], completed: int) -> None:
+        if self._k._run:
+            self._k._run.plan_calls += 1
+        self._k._session.plan = Plan(goal, tuple(steps), completed)
+
+    def ledger_record(self, kind: str, text: str, quote: str | None) -> str:
+        k = self._k
+        if kind == "decision":
+            entry = k._ledger.record_decision(text)
+            return f"결정을 기록했습니다(#{entry.id}, 출처: 에이전트)."
+        entry = k._ledger.record_instruction(text, quote or "", k._session.user_texts)
+        if entry.status == "active":
+            return f"지시를 기록했습니다(#{entry.id}). 인용 구절이 사용자 메시지에서 확인됐습니다."
+        if k._run:
+            k._observer.record_event(k._run.run_id, "ledger_unverified", f"#{entry.id}")
+        return (
+            f"미확인 지시로 보류했습니다(#{entry.id}): 인용 구절이 사용자 메시지에서 확인되지 않았습니다. "
+            "사용자가 확정하기 전에는 지시로 취급하지 않습니다."
+        )
+
+
 class Kernel:
     def __init__(
         self,
@@ -49,6 +102,7 @@ class Kernel:
         model: Model,
         tools: ToolRegistry,
         observer: Observer,
+        ledger: Ledger,
         sink: Sink,
         session: Session,
         clock: Clock | None = None,
@@ -58,12 +112,27 @@ class Kernel:
         self._model = model
         self._tools = tools
         self._observer = observer
+        self._ledger = ledger
         self._sink = sink
         self._session = session
         self._clock = clock or SystemClock()
         self.completion_checks: list[CompletionCheck] = list(checks or [])
-        self._env = ToolEnv(workspace=session.workspace)
-        self._tool_defs = tools.definitions()  # 세션 중에 바꾸지 않는다
+        self._run: _RunState | None = None
+        self.last_run_id: int | None = None
+        self._env = ToolEnv(
+            workspace=session.workspace,
+            limits=ToolLimits.from_config(config),
+            actions=_Actions(self),
+            session_id=session.session_id,
+        )
+        self._tool_defs = tools.definitions()
+        session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
+        self._last_patch_hash: str | None = None
+        self._last_run_warnings: tuple[str, ...] = ()
+
+    @property
+    def ledger(self) -> Ledger:
+        return self._ledger
 
     # ------------------------------------------------------------ 한 턴
     def handle(self, user_message: str) -> None:
@@ -72,12 +141,15 @@ class Kernel:
             run_id=self._observer.start_run(self._session.session_id),
             started=self._clock.monotonic(),
         )
-        self._session.conversation.append({"role": "user", "content": user_message})
+        self._run = run
+        self.last_run_id = run.run_id
         ending = _Ending("error", "internal_error")
         try:
+            self._accept(user_message, run)
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._observer.end_run(run.run_id, "interrupted")
+            self._run = None
             raise
         except Exception as exc:  # 버그도 출구를 거쳐 알린다
             ending = _Ending(
@@ -89,15 +161,78 @@ class Kernel:
                     "사용자에게 알리고 기록(state.db)을 확인하세요.",
                 ),
             )
+        patch, patch_error = self._collect_patch()
         self._observer.end_run(run.run_id, ending.run_status)
+        status = self.status_info(run)
+        self._last_run_warnings = status.warnings
+        self._run = None
         finish(
             self._sink,
             ending.outcome,
-            self._status(run),
+            status,
             text=ending.text,
             error=ending.error,
             limit_min=self._config.run_time_limit_min,
+            patch=patch,
+            patch_error=patch_error,
         )
+
+    # ------------------------------------------------------------ 상태
+    def status_info(self, run: _RunState | None = None) -> StatusInfo:
+        """상태 줄. 화면에만 보이고 토큰에는 들어가지 않는다."""
+        session = self._session
+        plan = session.plan
+        decisions = [e.text for e in self._ledger.entries(kind="decision")][-3:]
+        pending = tuple(f"#{e.id} {e.text}" for e in self._ledger.entries(kind="instruction", status="pending"))
+        goal = plan.goal if plan else (session.user_texts[-1].strip().split("\n")[0][:60] if session.user_texts else None)
+        if run is None:
+            return StatusInfo(
+                run_id=self.last_run_id or 0, calls=0, run_seconds=0.0,
+                last_input_tokens=session.last_input_tokens, slow_call=False, goal=goal,
+                decisions=tuple(decisions), remaining_steps=plan.remaining if plan else (),
+                instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
+                pending_instructions=pending, warnings=self._last_run_warnings,
+            )
+        return StatusInfo(
+            run_id=run.run_id,
+            calls=run.calls,
+            run_seconds=self._elapsed(run),
+            last_input_tokens=run.last_input_tokens,
+            slow_call=run.slow_call,
+            goal=goal,
+            decisions=tuple(decisions),
+            remaining_steps=plan.remaining if plan else (),
+            instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
+            pending_instructions=pending,
+            warnings=tuple(run.warnings),
+        )
+
+    def _tail(self) -> TailState:
+        artifacts = tuple(f"{p}({a})" for p, a in self._env.artifacts.recent(5))
+        return TailState(
+            profile=self._session.profile,
+            instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
+            decisions=tuple(e.text for e in self._ledger.entries(kind="decision")),
+            plan=self._session.plan,
+            artifacts=artifacts,
+            max_tokens=self._config.limit("tail_max_tokens"),
+        )
+
+    # ------------------------------------------------------------ 접수와 미리 붙이기
+    def _accept(self, user_message: str, run: _RunState) -> None:
+        session = self._session
+        session.user_texts.append(user_message)
+        content = user_message
+        snippets = prefetch.collect(
+            user_message, session.workspace, max_chars=self._env.limits.output_max_chars
+        )
+        if snippets:
+            content = f"{user_message}\n\n{prefetch.render(snippets)}"
+            for snip in snippets:
+                if snip.complete:
+                    mark_prefetched_full(self._env, snip.path)
+            self._observer.record_event(run.run_id, "prefetch", f"{len(snippets)}개 파일")
+        session.conversation.append({"role": "user", "content": content})
 
     # ------------------------------------------------------------ 내부
     def _elapsed(self, run: _RunState) -> float:
@@ -106,40 +241,81 @@ class Kernel:
     def _over_limit(self, run: _RunState) -> bool:
         return self._elapsed(run) >= self._config.run_time_limit_min * 60
 
-    def _status(self, run: _RunState) -> StatusInfo:
-        return StatusInfo(
-            run_id=run.run_id,
-            calls=run.calls,
-            run_seconds=self._elapsed(run),
-            last_input_tokens=run.last_input_tokens,
-            slow_call=run.slow_call,
-        )
-
     def _time_limit(self, run: _RunState) -> _Ending:
         self._observer.record_event(run.run_id, "time_limit", f"elapsed={self._elapsed(run):.1f}s")
         return _Ending("time_limit", "time_limit")
+
+    def _stop(self, run: _RunState, status: str, what: str, why: str, nxt: str) -> _Ending:
+        self._observer.record_event(run.run_id, status, why)
+        return _Ending("error", status, error=OhbubaError(what, why, nxt))
+
+    def _guards(self, run: _RunState, messages: list[dict[str, Any]]) -> _Ending | None:
+        """모델을 부르기 전의 한도 검사. 멈춰야 하면 _Ending, 알리기만 하면 경고를 남기고 None."""
+        session, config = self._session, self._config
+        if self._over_limit(run):
+            return self._time_limit(run)
+        if definitions_hash(self._tools.definitions()) != session.tools_hash:
+            return self._stop(
+                run, "tools_changed", "도구 목록이 세션 중에 바뀜",
+                "시작할 때의 도구 목록 해시와 지금이 다릅니다(바뀌면 프롬프트 캐시가 깨집니다).",
+                "새 세션을 시작하세요.",
+            )
+        spent = self._spent_today()
+        if spent is None:
+            if "no_price" not in session.notices:
+                session.notices.add("no_price")
+                run.warn("일일 상한 미적용: 설정의 budget.price_usd_per_mtok 가격표가 비어 있음")
+        elif spent >= config.daily_usd:
+            return self._stop(
+                run, "budget_limit", "하루 상한에 닿음",
+                f"오늘 환산 비용 ${spent:.2f}이 상한 ${config.daily_usd:.2f} 이상입니다(공개 가격표 환산값).",
+                "내일 다시 하거나 설정의 budget.daily_usd를 조정하세요.",
+            )
+        # 맥락 크기는 제공자가 보고한 직전 호출의 입력 토큰으로 잰다. 보고값이 없을 때(첫 호출)만 추정한다.
+        size = session.last_input_tokens
+        if size is None:
+            size = estimate_messages_tokens(messages)
+        cap = config.context_max_tokens
+        if size > cap:
+            return self._stop(
+                run, "context_limit", "맥락이 작업 세트 상한을 넘음",
+                f"{size:,}토큰이 상한 {cap:,}토큰을 넘었습니다.",
+                "새 세션을 시작하세요(/정리는 4단계에서 추가됩니다). 작업을 멈추고 알립니다.",
+            )
+        if size >= cap * config.context_warn_at:
+            run.warn(f"맥락 {size / cap:.0%}({size:,}/{cap:,}토큰): 새 세션이나 /정리를 권함")
+        return None
+
+    def _spent_today(self) -> float | None:
+        now = self._clock.time()
+        midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        return self._observer.spend_usd_since(midnight.timestamp(), self._config.prices)
 
     def _loop(self, run: _RunState) -> _Ending:
         session = self._session
         limit_sec = self._config.run_time_limit_min * 60
         while True:
-            if self._over_limit(run):
-                return self._time_limit(run)
-
             assembled = assemble(
                 system_prompt=session.system_prompt,
                 tools=self._tool_defs,
                 conversation=session.conversation,
-                profile=session.profile,
+                tail=self._tail(),
             )
+            if assembled.tail_dropped:
+                run.warn(f"꼬리 예산 초과: 오래된 항목 {assembled.tail_dropped}개를 꼬리에서 뺌(상태 줄에는 남음)")
+            stop = self._guards(run, assembled.messages)
+            if stop is not None:
+                return stop
+
             request = ModelRequest(
                 messages=assembled.messages,
                 tools=assembled.tools,
                 conv_id=session.conv_id,
                 model=self._config.model_name,
-                purpose="chat",
+                purpose="retry" if run.retry_next else "chat",
                 timeout_sec=max(1.0, limit_sec - self._elapsed(run)),
             )
+            run.retry_next = False
             wall_start = self._clock.time()
             mono_start = self._clock.monotonic()
             try:
@@ -153,6 +329,8 @@ class Kernel:
             slow = latency >= self._config.slow_call_sec
             run.calls += 1
             run.last_input_tokens = response.usage.input_tokens
+            if response.usage.input_tokens is not None:
+                session.last_input_tokens = response.usage.input_tokens
             if slow:
                 run.slow_call = True
                 self._observer.record_event(run.run_id, "slow_call", f"latency={latency:.1f}s")
@@ -168,6 +346,12 @@ class Kernel:
                 tool_calls=len(response.tool_calls),
                 slow=slow,
             )
+            if not run.soft_limit_warned and (
+                self._observer.run_tokens(run.run_id) > self._config.task_soft_limit_tokens
+            ):
+                run.soft_limit_warned = True
+                run.warn(f"작업 토큰이 소프트 한도 {self._config.task_soft_limit_tokens:,}를 넘음(알림만, 멈추지 않음)")
+                self._observer.record_event(run.run_id, "task_soft_limit", "")
 
             assistant: dict[str, Any] = {"role": "assistant", "content": response.text or ""}
             if response.reasoning_items:
@@ -184,7 +368,7 @@ class Kernel:
             session.conversation.append(assistant)
 
             if response.tool_calls:
-                # 1단계는 순차 실행: 여러 개가 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
+                # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
                 for index, call in enumerate(response.tool_calls):
                     if self._over_limit(run):
                         for skipped in response.tool_calls[index:]:
@@ -196,10 +380,7 @@ class Kernel:
                                 }
                             )
                         return self._time_limit(run)
-                    result = self._tools.execute(call.name, call.arguments, self._env)
-                    session.conversation.append(
-                        {"role": "tool", "tool_call_id": call.id, "content": result.text}
-                    )
+                    session.conversation.append(self._run_tool(run, call.id, call.name, call.arguments))
                 continue
 
             if not response.text:
@@ -214,11 +395,48 @@ class Kernel:
                 )
             failure = self._first_check_failure()
             if failure is not None:
-                session.conversation.append(
-                    {"role": "user", "content": f"[완료 검사 실패] {failure}"}
-                )
+                session.conversation.append({"role": "user", "content": f"[완료 검사 실패] {failure}"})
+                run.retry_next = True
                 continue
             return _Ending("answer", "answered", text=response.text)
+
+    def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str) -> dict[str, Any]:
+        started = self._clock.monotonic()
+        result = self._tools.execute(name, raw_args, self._env)
+        latency = self._clock.monotonic() - started
+
+        if name not in NON_WORK_TOOLS:
+            run.tool_uses += 1
+        key = self._args_key(name, raw_args)
+        run.repeats[key] = run.repeats.get(key, 0) + 1
+        repeat_n = run.repeats[key]
+        text = result.text
+        if repeat_n >= self._config.limit("repeat_warn_at"):
+            text += (
+                f"\n[경고] 같은 도구를 같은 인자로 {repeat_n}번째 호출했습니다. "
+                "결과가 같다면 다른 방법을 쓰거나 사용자에게 알리세요."
+            )
+            run.warn(f"반복 호출 {name} ×{repeat_n}")
+            self._observer.record_event(run.run_id, "repeat_call", f"{name} x{repeat_n}")
+        self._observer.record_tool_call(
+            run_id=run.run_id,
+            name=name,
+            args_hash=key.split(":", 1)[1],
+            ok=result.ok,
+            truncated=result.truncated,
+            reread=bool(result.meta.get("reread")),
+            repeat_n=repeat_n,
+            latency_sec=latency,
+        )
+        return {"role": "tool", "tool_call_id": call_id, "content": text}
+
+    @staticmethod
+    def _args_key(name: str, raw_args: str) -> str:
+        try:
+            canonical = json.dumps(json.loads(raw_args or "{}"), sort_keys=True, ensure_ascii=False)
+        except ValueError:
+            canonical = raw_args
+        return f"{name}:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()[:16]}"
 
     def _first_check_failure(self) -> str | None:
         for check in self.completion_checks:
@@ -226,3 +444,22 @@ class Kernel:
             if failure is not None:
                 return failure
         return None
+
+    # ------------------------------------------------------------ 패치
+    def _collect_patch(self) -> tuple[PatchInfo | None, str | None]:
+        """작업 복사본의 변경을 패치로 만든다. 지난번과 같은 패치는 다시 보여 주지 않는다."""
+        ws = self._session.workspace
+        if ws.worktree is None:
+            return None, None
+        try:
+            patch = worktree.make_patch(ws.git, ws.worktree, self._session.session_id)
+        except ToolError as exc:
+            return None, exc.what
+        if patch is None or patch.path is None:
+            return None, None
+        digest = hashlib.sha256(patch.text.encode("utf-8")).hexdigest()
+        if digest == self._last_patch_hash:
+            return None, None
+        self._last_patch_hash = digest
+        self._env.artifacts.record(ws.display_original(patch.path), "패치")
+        return PatchInfo(patch.text, patch.files, ws.display_original(patch.path)), None

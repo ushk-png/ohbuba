@@ -10,11 +10,13 @@ from typing import TextIO
 
 from ohbuba import auth
 from ohbuba.clock import Clock
+from ohbuba.commands import handle_command
 from ohbuba.config import Config, load_config, ohbuba_home
 from ohbuba.errors import ConfigError, OhbubaError
 from ohbuba.kernel.exit import Response
 from ohbuba.kernel.loop import Kernel
 from ohbuba.kernel.session import new_session
+from ohbuba.ledger import Ledger
 from ohbuba.models.base import Model
 from ohbuba.observe import Observer
 from ohbuba.tools.registry import default_registry
@@ -32,7 +34,7 @@ class ConsoleSink:
 
     def deliver(self, response: Response) -> None:
         self._out.write(f"{response.text}\n")
-        self._out.write(f"── {response.status}\n")
+        self._out.write(f"{response.status}\n")
         self._out.flush()
 
 
@@ -119,13 +121,15 @@ def main(
         err.write(exc.format() + "\n")
         return 2
 
+    session = new_session(workspace)
+    ledger = Ledger(ohbuba_home() / "state.db", session.session_id, clock)
     try:
-        session = new_session(workspace)
         kernel = Kernel(
             config=config,
             model=model,
             tools=default_registry(),
             observer=observer,
+            ledger=ledger,
             sink=ConsoleSink(out),
             session=session,
             clock=clock,
@@ -149,11 +153,16 @@ def main(
                 continue
             if line in EXIT_WORDS:
                 return 0
+            notice = handle_command(line, kernel, observer)
+            if notice is not None:
+                out.write(notice + "\n")
+                continue
             try:
                 kernel.handle(line)
             except KeyboardInterrupt:
                 out.write("\n중단했습니다.\n")
     finally:
+        ledger.close()
         observer.close()
 
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import resources
@@ -10,18 +12,94 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class Plan:
+    goal: str
+    steps: tuple[str, ...]
+    completed: int = 0
+
+    @property
+    def remaining(self) -> tuple[str, ...]:
+        return self.steps[self.completed:]
+
+
+@dataclass(frozen=True)
+class TailState:
+    """꼬리에 들어갈 내용. 호출마다 맨 끝에만 붙이고 대화에는 저장하지 않는다."""
+
+    profile: str = "coder"
+    instructions: tuple[str, ...] = ()
+    decisions: tuple[str, ...] = ()  # 오래된 것부터
+    plan: Plan | None = None
+    artifacts: tuple[str, ...] = ()  # "경로(수정)" 형식, 오래된 것부터
+    max_tokens: int = 300
+
+
+@dataclass(frozen=True)
 class Assembled:
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]]
+    tail_dropped: int = 0  # 예산 때문에 꼬리에서 뺀 항목 수(상태 줄에는 남아 있다)
 
 
 def system_prompt_template() -> str:
     return resources.files("ohbuba").joinpath("prompts", "system.md").read_text(encoding="utf-8")
 
 
-def tail_message(profile: str) -> dict[str, Any]:
-    """꼬리: 호출마다 맨 끝에만 붙이고 대화에는 저장하지 않는다."""
-    return {"role": "user", "content": f"[시스템 상태, 사용자 요청 아님] 현재 프로필: {profile}"}
+def estimate_tokens(text: str) -> int:
+    """보고값이 없을 때만 쓰는 보수적 추정. 영문은 4글자당 1토큰, 한글 등은 글자당 1토큰으로 센다."""
+    ascii_chars = sum(1 for c in text if ord(c) < 128)
+    return math.ceil(ascii_chars / 4) + (len(text) - ascii_chars)
+
+
+def estimate_messages_tokens(messages: Sequence[dict[str, Any]]) -> int:
+    return estimate_tokens(json.dumps(list(messages), ensure_ascii=False))
+
+
+def _tail_lines(tail: TailState, decisions: Sequence[str], artifacts: Sequence[str],
+                steps: Sequence[str]) -> list[str]:
+    lines = [f"현재 프로필: {tail.profile}"]
+    if tail.instructions:
+        lines.append("유효한 지시: " + " / ".join(tail.instructions))
+    if decisions:
+        lines.append("결정: " + " / ".join(decisions))
+    if tail.plan is not None:
+        lines.append(f"계획 목표: {tail.plan.goal}")
+        if steps:
+            lines.append("남은 단계: " + " → ".join(steps))
+    if artifacts:
+        lines.append("최근 산출물: " + ", ".join(artifacts))
+    return lines
+
+
+def build_tail_text(tail: TailState) -> tuple[str, int]:
+    """꼬리 문장과 예산 때문에 뺀 항목 수. 넘치면 오래된 결정부터 빼고, 그다음 오래된 산출물과 먼 단계."""
+    decisions = list(tail.decisions)
+    artifacts = list(tail.artifacts)
+    steps = list(tail.plan.remaining) if tail.plan else []
+    dropped = 0
+
+    def text() -> str:
+        header = "[시스템 상태, 사용자 요청 아님]"
+        return header + "\n" + "\n".join(_tail_lines(tail, decisions, artifacts, steps))
+
+    while estimate_tokens(text()) > tail.max_tokens:
+        if decisions:
+            decisions.pop(0)  # 가장 오래된 결정
+        elif artifacts:
+            artifacts.pop(0)
+        elif len(steps) > 1:
+            steps.pop()  # 가장 먼 단계
+        else:
+            break  # 지시와 현재 프로필은 빼지 않는다
+        dropped += 1
+    return text(), dropped
+
+
+def tail_message(tail: TailState | str) -> dict[str, Any]:
+    if isinstance(tail, str):
+        tail = TailState(profile=tail)
+    content, _ = build_tail_text(tail)
+    return {"role": "user", "content": content}
 
 
 def assemble(
@@ -29,10 +107,15 @@ def assemble(
     system_prompt: str,
     tools: Sequence[dict[str, Any]],
     conversation: Sequence[dict[str, Any]],
-    profile: str,
+    tail: TailState,
 ) -> Assembled:
     """입력을 바꾸지 않고 새 목록을 돌려준다(복사본이므로 호출자가 고쳐도 대화가 안 바뀐다)."""
-    messages = [{"role": "system", "content": system_prompt}]
+    content, dropped = build_tail_text(tail)
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     messages.extend(copy.deepcopy(list(conversation)))
-    messages.append(tail_message(profile))
-    return Assembled(messages=messages, tools=copy.deepcopy(list(tools)))
+    messages.append({"role": "user", "content": content})
+    return Assembled(messages=messages, tools=copy.deepcopy(list(tools)), tail_dropped=dropped)
+
+
+__all__ = ["Assembled", "Plan", "TailState", "assemble", "build_tail_text", "estimate_messages_tokens",
+           "estimate_tokens", "system_prompt_template", "tail_message"]
