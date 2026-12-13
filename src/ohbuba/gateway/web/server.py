@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import socket
 import threading
@@ -53,6 +54,12 @@ def is_loopback(address: str) -> bool:
     return address in ("127.0.0.1", "::1") or address.startswith("127.") or address == "::ffff:127.0.0.1"
 
 
+class _Httpd(ThreadingHTTPServer):
+    # Windows에서는 SO_REUSEADDR이 이미 쓰이는 포트에도 또 묶이게 해서 "다음 빈 포트" 선택이 깨진다.
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+
 class WebServer:
     def __init__(self, adapter: WebAdapter, *, host: str = "127.0.0.1", port: int = 8765, lan: bool = False,
                  clock: Clock | None = None, audit: AuditLog | None = None,
@@ -74,7 +81,7 @@ class WebServer:
         self._extra_hosts = extra_hosts
         self.lan_ips = lan_addresses() if lan else []
         self.closing = threading.Event()
-        self._httpd: ThreadingHTTPServer | None = None
+        self._httpd: _Httpd | None = None
         self._thread: threading.Thread | None = None
 
     # ------------------------------------------------------------ 시작과 종료
@@ -83,7 +90,7 @@ class WebServer:
         last: OSError | None = None
         for offset in range(PORT_TRIES if self._want_port else 1):  # 이미 쓰이면 다음 빈 포트
             try:
-                self._httpd = ThreadingHTTPServer((self.host, self._want_port + offset), handler)
+                self._httpd = _Httpd((self.host, self._want_port + offset), handler)
                 break
             except OSError as exc:
                 last = exc
