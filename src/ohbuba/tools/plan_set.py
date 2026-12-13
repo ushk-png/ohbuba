@@ -36,6 +36,9 @@ class PlanSet:
                 "이번 요청에서 아직 다른 도구를 쓰지 않았습니다. 바로 답할 수 있는 요청에는 계획을 만들지 않습니다.",
                 "먼저 files_read나 files_search로 필요한 정보를 확인한 뒤, 여러 단계가 필요할 때만 계획을 세우세요.",
             )
+        blocked = actions.plan_blocked_reason()
+        if blocked:
+            raise ToolError("plan_set 토큰 상한에 닿음", blocked, "계획을 더 고치지 말고 작업을 진행하세요.")
         if actions.plan_calls_this_turn >= env.limits.plan_calls_per_turn:
             raise ToolError(
                 "plan_set 호출 횟수 상한에 닿음",

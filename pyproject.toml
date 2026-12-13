@@ -28,7 +28,7 @@ ohbuba = "ohbuba.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ohbuba = ["tools/descriptions/*.md", "prompts/*.md"]
+ohbuba = ["tools/descriptions/*.md", "prompts/*.md", "profiles/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

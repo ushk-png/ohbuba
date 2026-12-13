@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import TextIO
 
 from ohbuba import auth
+from ohbuba.checks.replay import load_cases, run_cases
+from ohbuba.checks.runtime import BoundChecks
 from ohbuba.clock import Clock
 from ohbuba.commands import handle_command
 from ohbuba.config import Config, load_config, ohbuba_home
@@ -60,6 +62,8 @@ def _add_common(parser: argparse.ArgumentParser, suffix: str = "") -> None:
                         help="읽기 범위(기본: 현재 폴더)")
     parser.add_argument("--config", type=Path, dest=f"config{suffix}", default=None,
                         help="설정 파일 경로(기본: ~/.ohbuba/config.yaml)")
+    parser.add_argument("--profile", dest=f"profile{suffix}", choices=("coder", "general"), default=None,
+                        help="현재 프로필(기본: coder). 두 지침은 항상 고정 앞부분에 있습니다.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,6 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("message")
     sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
     sub.add_parser("logout", help="저장된 xAI 로그인 토큰을 지웁니다")
+    sub.add_parser("replay", help="저장된 실패 사례 검사를 다시 돌립니다")
     return parser
 
 
@@ -115,6 +120,8 @@ def main(
             removed = auth.remove_token()
             out.write("저장된 로그인 토큰을 지웠습니다.\n" if removed else "저장된 토큰이 없습니다.\n")
             return 0
+        if args.command == "replay":
+            return _replay(out, workspace_arg)
 
         config = load_config(config_arg)
         root = (workspace_arg or Path.cwd()).resolve()
@@ -127,7 +134,8 @@ def main(
         return 2
 
     _register_known_secrets()
-    session = new_session(workspace)
+    profile = getattr(args, "profile_sub", None) or args.profile or "coder"
+    session = new_session(workspace, profile)
     ledger = Ledger(ohbuba_home() / "state.db", session.session_id, clock)
     audit = AuditLog(ohbuba_home() / "state.db", session.session_id, clock)
     try:
@@ -143,6 +151,7 @@ def main(
             session=session,
             clock=clock,
         )
+        kernel.completion_checks = BoundChecks(ledger, config.limit("check_timeout_sec")).as_list()
         for note in kernel.recover_pending():  # 완료 표시 없는 이전 외부 행동은 묻고 나서만 다시 한다
             out.write(note + "\n")
         if args.command == "run":
@@ -166,7 +175,8 @@ def main(
                 return 0
             notice = handle_command(line, kernel, observer)
             if notice is not None:
-                out.write(notice + "\n")
+                if notice:
+                    out.write(notice + "\n")
                 continue
             try:
                 kernel.handle(line)
@@ -176,6 +186,14 @@ def main(
         audit.close()
         ledger.close()
         observer.close()
+
+
+def _replay(out: TextIO, workspace: Path | None) -> int:
+    root = (workspace or Path.cwd()).resolve()
+    refuse_unsafe_root(root)
+    report = run_cases(load_cases(ohbuba_home() / "state.db"), root, timeout_sec=120)
+    out.write(report.text + "\n")
+    return 0 if report.ok else 1
 
 
 def _register_known_secrets() -> None:

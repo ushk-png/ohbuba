@@ -41,7 +41,7 @@ def create(git: GitRunner, origin_root: Path, session_id: str) -> Worktree:
     sid = session_id[:8]
     path = repo_root / ".ohbuba" / "worktrees" / sid
     branch = f"ohbuba/{sid}"
-    _exclude_ohbuba(git, repo_root)
+    _exclude_local(git, repo_root)
     added = git.run(["worktree", "add", "-b", branch, str(path), base], repo_root)
     if added.rc != 0:
         raise ToolError(
@@ -52,8 +52,13 @@ def create(git: GitRunner, origin_root: Path, session_id: str) -> Worktree:
     return Worktree(path.resolve(), branch, base, repo_root, origin_root.resolve())
 
 
-def _exclude_ohbuba(git: GitRunner, repo_root: Path) -> None:
-    """`.ohbuba/`를 저장소의 로컬 제외 목록에 넣는다(사용자의 .gitignore는 건드리지 않음)."""
+LOCAL_EXCLUDES = (".ohbuba/", "__pycache__/", "*.pyc")
+
+
+def _exclude_local(git: GitRunner, repo_root: Path) -> None:
+    """`.ohbuba/`와 파이썬 바이트코드 캐시를 저장소의 로컬 제외 목록에 넣는다(사용자의 .gitignore는 건드리지 않음).
+
+    시험·린트가 남긴 `__pycache__`가 자동 커밋, 패치, 푸시에 섞이지 않게 한다. 이미 추적 중인 파일에는 영향이 없다."""
     where = git.run(["rev-parse", "--git-path", "info/exclude"], repo_root)
     if where.rc != 0:
         return
@@ -61,10 +66,11 @@ def _exclude_ohbuba(git: GitRunner, repo_root: Path) -> None:
     if not exclude.is_absolute():
         exclude = repo_root / exclude
     existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
-    if ".ohbuba/" not in existing.splitlines():
+    missing = [line for line in LOCAL_EXCLUDES if line not in existing.splitlines()]
+    if missing:
         exclude.parent.mkdir(parents=True, exist_ok=True)
         sep = "" if existing.endswith("\n") or not existing else "\n"
-        exclude.write_text(f"{existing}{sep}.ohbuba/\n", encoding="utf-8")
+        exclude.write_text(f"{existing}{sep}" + "\n".join(missing) + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)

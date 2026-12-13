@@ -33,6 +33,7 @@ def child_env(base: Mapping[str, str], tmp_dir: Path) -> dict[str, str]:
     for name in ("TMPDIR", "TEMP", "TMP"):
         env[name] = str(tmp_dir)
     env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"  # 바이트코드 캐시를 작업 복사본에 남기지 않는다
     return env
 
 
