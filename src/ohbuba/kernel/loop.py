@@ -75,6 +75,7 @@ class _Ending:
     text: str | None = None
     error: OhbubaError | None = None
     checks_cleared: bool = False
+    unverified: bool = False  # 읽은 산출물 없이 나간 일반 프로필 답
 
 
 class _Actions:
@@ -187,6 +188,7 @@ class Kernel:
         )
         self._run = run
         self.last_run_id = run.run_id
+        self._session.read_texts.clear()  # 인용 검사는 이번 턴에 읽은 산출물만 본다
         ending = _Ending("error", "internal_error")
         try:
             self._accept(user_message, run)
@@ -220,6 +222,7 @@ class Kernel:
             patch=patch,
             patch_error=patch_error,
             checks_cleared=ending.checks_cleared,
+            unverified=ending.unverified,
         )
 
     # ------------------------------------------------------------ 상태
@@ -277,6 +280,7 @@ class Kernel:
             for snip in snippets:
                 # 사용자가 쓴 글이 아니라 파일에서 온 문장이므로 출처를 남겨 외부 문장 경고에 쓴다
                 self._provenance.note(f"미리 붙인 파일({snip.display})", redact(snip.body))
+                self._session.read_texts.append(redact(snip.body))  # 코드가 읽어 붙인 것도 읽은 산출물이다
                 if snip.complete:
                     mark_prefetched_full(self._env, snip.path)
             self._observer.record_event(run.run_id, "prefetch", f"{len(snippets)}개 파일")
@@ -449,7 +453,8 @@ class Kernel:
                     return ending
                 continue
             return _Ending(
-                "answer", "answered", text=redact(self._assemble_answer(response.text)), checks_cleared=True
+                "answer", "answered", text=redact(self._assemble_answer(response.text)), checks_cleared=True,
+                unverified=session.profile == "general" and not session.read_texts,
             )
 
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str) -> dict[str, Any]:

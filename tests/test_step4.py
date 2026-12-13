@@ -185,7 +185,12 @@ def test_general_citation_uses_read_text(tmp_path):
     rig.kernel.handle("합계를 말해")
     assert rig.sink.responses[0].outcome == "answer"
 
-    rig = make_rig(tmp_path, [text_response("추측입니다. 「인용: 없는 문장」")], config=stopped)
+    rig = make_rig(
+        tmp_path,
+        [tool_response(("files_read", {"path": "note.txt"})), text_response("추측입니다. 「인용: 없는 문장」")],
+        config=stopped,
+    )
+    (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
     rig.session.profile = "general"
     rig.kernel.completion_checks = BoundChecks(rig.ledger, 30).as_list()
     rig.kernel.handle("말해")
@@ -305,11 +310,11 @@ def test_cli_profile_option_and_replay_without_cases(tmp_path, monkeypatch):
     import io
 
     out, err = io.StringIO(), io.StringIO()
-    replies = [text_response("안녕. 「인용: 없음」"), text_response("안녕. 「인용: 없음」")]
+    replies = [text_response("안녕하세요.")]
     code = main(["--profile", "general", "run", "안녕"], model_factory=lambda _cfg: FakeModel(replies),
                 stdin=io.StringIO(""), stdout=out, stderr=err)
     assert code == 0
-    assert "검사 실패" in out.getvalue()
+    assert "(도구 없이 답함: 근거 미확인)" in out.getvalue()
 
     out = io.StringIO()
     assert main(["replay"], stdout=out, stdin=io.StringIO(""), stderr=io.StringIO()) == 0
@@ -321,3 +326,173 @@ def test_config_copy_does_not_share_limits():
     raw["limits"]["check_retries"] = 1
     assert Config().limit("check_retries") == 3
     assert Config(raw).limit("check_retries") == 1
+
+
+# ---- 일반 프로필 인용 검사: 읽은 산출물이 없으면 해당 없음, 있으면 인용 하나 이상 + 전부 원문에 있음
+SRC = "합계는 2다. 평균은 3이다."
+
+
+@pytest.mark.parametrize("answer,sources,passes", [
+    ("2+2는 4입니다.", (), True),  # 읽은 것 없음 → 해당 없음
+    ("각주만.[^1]", (), True),
+    ("「인용: 가짜」", (), True),  # 읽은 게 없으면 인용 규칙 자체가 적용되지 않는다
+    ("합계입니다. 「인용: 합계는 2다.」", (SRC,), True),
+    ("「인용: 합계는 2다.」 「인용: 평균은 3이다.」", (SRC,), True),
+    ("인용이 없는 주장입니다.", (SRC,), False),  # 읽었는데 인용이 하나도 없음
+    ("「인용: 합계는 2다.」 「인용: 없는 문장입니다.」", (SRC,), False),  # 하나라도 못 찾으면 실패
+    ("「인용: 합계는 2다.」[^1]", (SRC,), False),  # 모델이 만든 각주
+    ("", (SRC,), False),
+    ("「인용: 」", (SRC,), False),
+])
+def test_citation_check_rules(answer, sources, passes):
+    assert (judge_citations(CitationInput(answer, sources)) is None) is passes
+
+
+def _general_rig(tmp_path, steps, **kw):
+    rig = make_rig(tmp_path, steps, **kw)
+    rig.session.profile = "general"
+    rig.kernel.completion_checks = BoundChecks(rig.ledger, 30).as_list()
+    return rig
+
+
+NOTE = "(도구 없이 답함: 근거 미확인)"
+
+
+def test_exit_adds_note_to_answers_without_read_artifacts(tmp_path):
+    rig = _general_rig(tmp_path, [text_response("4입니다.")])
+    rig.kernel.handle("2+2는?")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "answer" and reply.text.startswith("4입니다.") and reply.text.rstrip().endswith(NOTE)
+
+
+def test_no_note_when_artifacts_were_read_and_cited(tmp_path):
+    rig = _general_rig(tmp_path, [tool_response(("files_read", {"path": "note.txt"})),
+                                  text_response("합계입니다. 「인용: 합계는 2다」")])
+    (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
+    rig.kernel.handle("합계는?")
+    assert rig.sink.responses[0].outcome == "answer" and NOTE not in rig.sink.responses[0].text
+
+
+def test_read_artifacts_do_not_carry_over_to_the_next_turn(tmp_path):
+    rig = _general_rig(tmp_path, [tool_response(("files_read", {"path": "note.txt"})),
+                                  text_response("합계입니다. 「인용: 합계는 2다」"), text_response("그냥 답합니다.")])
+    (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
+    rig.kernel.handle("합계는?")
+    rig.kernel.handle("다른 질문")
+    first, second = rig.sink.responses
+    assert NOTE not in first.text
+    assert second.outcome == "answer" and NOTE in second.text  # 이번 턴에는 읽은 것이 없다
+
+
+def test_prefetched_files_count_as_read_artifacts(tmp_path):
+    rig = _general_rig(tmp_path, [text_response("합계입니다. 「인용: 합계는 2다」")])
+    (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
+    rig.kernel.handle("note.txt의 합계는?")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "answer" and NOTE not in reply.text
+
+
+def test_prefetched_file_with_a_wrong_quote_is_caught(tmp_path):
+    stopped = Config()
+    stopped.raw["limits"]["check_retries"] = 0
+    rig = _general_rig(tmp_path, [text_response("「인용: 지어낸 문장」")], config=stopped)
+    (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
+    rig.kernel.handle("note.txt의 합계는?")
+    assert rig.sink.responses[0].outcome == "error"
+
+
+def test_note_is_not_added_to_the_coder_profile_or_to_errors(tmp_path):
+    rig = make_rig(tmp_path, [text_response("안녕하세요.")])
+    rig.kernel.handle("안녕")
+    assert NOTE not in rig.sink.responses[0].text
+
+
+def test_finish_adds_the_note_only_when_asked():
+    from fakes import RecordingSink
+
+    status = StatusInfo(0, 0, 0.0, None, False)
+    sink = RecordingSink()
+    finish(sink, "answer", status, text="답", unverified=True)
+    finish(sink, "answer", status, text="답")
+    assert NOTE in sink.responses[0].text and NOTE not in sink.responses[1].text
+
+
+# ---- 경로 비교: 점으로 시작하는 폴더
+@pytest.mark.parametrize("changed,forbidden,allowed,fails", [
+    (("github/a.yml",), (".github",), (), False),  # 점 없는 다른 폴더는 막지 않는다
+    ((".github/a.yml",), (".github",), (), True),
+    ((".github/a.yml",), (), (".github",), False),
+    (("github/a.yml",), (), (".github",), True),  # 허용은 점 있는 폴더만
+    (("./src/a.py",), ("src",), (), True),  # 앞의 ./ 는 지운다
+    ((".env",), (".env",), (), True),
+    (("env",), (".env",), (), False),
+    ((".hidden/x",), (".hidden/x",), (), True),
+])
+def test_dot_folders_are_compared_exactly(changed, forbidden, allowed, fails):
+    from ohbuba.checks.judges import ScopeInput, judge_scope
+
+    assert (judge_scope(ScopeInput(changed, forbidden, allowed)) is not None) is fails
+
+
+# ---- 바이트코드 캐시는 커밋, 패치, 푸시에 섞이지 않는다
+def test_bytecode_caches_stay_out_of_commits_and_patches(tmp_path, monkeypatch):
+    from gitrepo import git
+    from ohbuba import worktree
+    from ohbuba.gitutil import SubprocessGit
+
+    use_fixture_identity(monkeypatch)
+    repo = make_repo(tmp_path / "r", {"a.py": "x = 1\n"})
+    git_runner = SubprocessGit()
+    wt = worktree.create(git_runner, repo, "abcdef123456")
+    (wt.path / "a.py").write_text("x = 2\n", encoding="utf-8")
+    cache = wt.path / "__pycache__"
+    cache.mkdir()
+    (cache / "a.cpython-313.pyc").write_bytes(b"\x00junk")
+    (wt.path / "b.pyc").write_bytes(b"\x00junk")
+
+    patch = worktree.make_patch(git_runner, wt, "abcdef123456")
+    assert patch is not None and patch.files == 1 and "pyc" not in patch.text and "__pycache__" not in patch.text
+    assert worktree.autocommit(git_runner, wt, "m").committed
+    assert git(wt.path, "ls-files").split() == ["a.py"]
+    assert git(wt.path, "status", "--porcelain").strip() == ""
+
+
+def test_only_bytecode_changes_are_not_a_change(tmp_path, monkeypatch):
+    from ohbuba import worktree
+    from ohbuba.gitutil import SubprocessGit
+
+    use_fixture_identity(monkeypatch)
+    repo = make_repo(tmp_path / "r", {"a.py": "x = 1\n"})
+    wt = worktree.create(SubprocessGit(), repo, "abcdef123456")
+    (wt.path / "__pycache__").mkdir()
+    (wt.path / "__pycache__" / "a.pyc").write_bytes(b"\x00")
+    assert worktree.make_patch(SubprocessGit(), wt, "abcdef123456") is None
+    result = worktree.autocommit(SubprocessGit(), wt, "m")
+    assert not result.committed and result.error is None
+
+
+def test_tracked_pyc_is_not_hidden_by_the_local_exclude(tmp_path, monkeypatch):
+    from gitrepo import git
+    from ohbuba import worktree
+    from ohbuba.gitutil import SubprocessGit
+
+    use_fixture_identity(monkeypatch)
+    repo = make_repo(tmp_path / "r", {"a.py": "x = 1\n"})
+    (repo / "keep.pyc").write_bytes(b"1")
+    git(repo, "add", "-f", "keep.pyc")
+    git(repo, "commit", "-q", "-m", "tracked pyc")
+    wt = worktree.create(SubprocessGit(), repo, "abcdef123456")
+    (wt.path / "keep.pyc").write_bytes(b"2")  # 이미 추적 중인 파일의 변경은 그대로 보인다
+    patch = worktree.make_patch(SubprocessGit(), wt, "abcdef123456")
+    assert patch is not None and patch.files == 1
+
+
+def test_child_processes_do_not_write_bytecode(tmp_path):
+    from ohbuba.checks.runner import run_module
+    from ohbuba.tools.shell_run import child_env
+
+    assert child_env({}, tmp_path)["PYTHONDONTWRITEBYTECODE"] == "1"
+    (tmp_path / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (tmp_path / "test_x.py").write_text("import helper\n\ndef test_x():\n    assert helper.VALUE == 1\n", encoding="utf-8")
+    ok, _summary = run_module("pytest", ["-q", "-p", "no:cacheprovider", "test_x.py"], tmp_path, 60)
+    assert ok and not list(tmp_path.rglob("*.pyc"))

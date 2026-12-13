@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ def run_module(module: str, args: list[str], cwd: Path, timeout_sec: int) -> tup
         proc = subprocess.Popen(
             [sys.executable, "-m", module, *args],
             cwd=cwd,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

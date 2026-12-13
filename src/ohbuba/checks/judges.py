@@ -43,7 +43,11 @@ class CitationInput:
 
 
 def _norm(path: str) -> str:
-    return path.replace("\\", "/").lstrip("./")
+    """구분자를 `/`로 맞추고 앞의 `./`만 지운다(`.github`처럼 점으로 시작하는 이름은 그대로 둔다)."""
+    path = path.replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path
 
 
 def _under(path: str, rule: str) -> bool:
@@ -74,6 +78,9 @@ def judge_command(item: CommandInput) -> str | None:
 
 
 def judge_citations(item: CitationInput) -> str | None:
+    """이번 턴에 읽은 산출물이 없으면 해당 없음(통과). 있으면 인용이 하나 이상이고 모두 원문에서 찾아져야 한다."""
+    if not item.sources:
+        return None
     if _FOOTNOTE.search(item.answer):
         return "모델이 만든 각주는 근거가 아닙니다."
     cites = [c.strip() for c in _CITE.findall(item.answer) if c.strip()]
@@ -122,13 +129,20 @@ def builtin_registry() -> CheckRegistry:
     registry.register(
         "citations",
         judge_citations,
-        good=tuple(CitationInput(f"결과입니다. 「인용: {s}」", (_SOURCE,)) for s in sentences),
+        good=(
+            *(CitationInput(f"결과입니다. 「인용: {s}」", (_SOURCE,)) for s in sentences),
+            CitationInput("2+2는 4입니다.", ()),  # 읽은 산출물이 없으면 해당 없음
+            CitationInput("각주만 있습니다.[^1]", ()),  # 읽은 것이 없으면 인용 규칙 자체가 적용되지 않는다
+            CitationInput(f"「인용: {sentences[0]}」 「인용: {sentences[1]}」", (_SOURCE,)),
+        ),
         bad=(
             CitationInput("근거 없이 단정합니다.", (_SOURCE,)),
             CitationInput("「인용: 없는 문장입니다.」", (_SOURCE,)),
             CitationInput("각주만 있습니다.[^1]", (_SOURCE,)),
             CitationInput(f"「인용: {sentences[0]}」 [^1]: 내가 만든 각주", (_SOURCE,)),
             CitationInput("「인용: 오메가 문장은 파일에 있다.」", (_SOURCE,)),
+            CitationInput(f"「인용: {sentences[0]}」 「인용: 오메가 문장은 파일에 있다.」", (_SOURCE,)),  # 하나라도 없으면 실패
+            CitationInput("", (_SOURCE,)),
         ),
     )
     return registry

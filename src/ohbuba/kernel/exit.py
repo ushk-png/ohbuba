@@ -88,6 +88,9 @@ def _patch_section(patch: PatchInfo) -> str:
     )
 
 
+UNVERIFIED_NOTE = "(도구 없이 답함: 근거 미확인)"
+
+
 def finish(
     sink: Sink,
     outcome: Outcome,
@@ -99,6 +102,7 @@ def finish(
     patch: PatchInfo | None = None,
     patch_error: str | None = None,
     checks_cleared: bool = True,
+    unverified: bool = False,
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
 
@@ -109,6 +113,8 @@ def finish(
         return None
     if outcome == "answer":
         body = text or ""
+        if unverified:
+            body += "\n\n" + UNVERIFIED_NOTE
     elif outcome == "time_limit":
         body = (
             f"실행 시간 상한({limit_min:g}분)에 닿아 코드가 실행을 멈췄습니다. "
