@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS calls (
     output_tokens INTEGER,
     cached_tokens INTEGER,
     tool_calls INTEGER NOT NULL DEFAULT 0,
-    slow INTEGER NOT NULL DEFAULT 0
+    slow INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL
 );
 CREATE TABLE IF NOT EXISTS tool_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -73,7 +74,8 @@ class Observer:
 
     def _migrate(self) -> None:
         """이전 단계에서 만든 DB에 새 열을 더한다."""
-        have = {r["name"] for r in self._db.execute("PRAGMA table_info(runs)")}
+        runs = {r["name"] for r in self._db.execute("PRAGMA table_info(runs)")}
+        calls = {r["name"] for r in self._db.execute("PRAGMA table_info(calls)")}
         with self._db:
             for column, ddl in (
                 ("success", "INTEGER"),
@@ -82,8 +84,10 @@ class Observer:
                 ("review_used", "INTEGER NOT NULL DEFAULT 0"),
                 ("review_fixes", "INTEGER NOT NULL DEFAULT 0"),
             ):
-                if column not in have:
+                if column not in runs:
                     self._db.execute(f"ALTER TABLE runs ADD COLUMN {column} {ddl}")
+            if "cost_usd" not in calls:
+                self._db.execute("ALTER TABLE calls ADD COLUMN cost_usd REAL")
 
     def close(self) -> None:
         self._db.close()
@@ -116,16 +120,17 @@ class Observer:
         usage: Usage,
         tool_calls: int,
         slow: bool,
+        cost_usd: float | None = None,
     ) -> None:
         with self._db:
             self._db.execute(
                 "INSERT INTO calls (run_id, session_id, conv_id, purpose, model, started_at,"
-                " latency_sec, input_tokens, output_tokens, cached_tokens, tool_calls, slow)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " latency_sec, input_tokens, output_tokens, cached_tokens, tool_calls, slow,"
+                " cost_usd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     run_id, session_id, conv_id, purpose, model, started_at, latency_sec,
                     usage.input_tokens, usage.output_tokens, usage.cached_tokens,
-                    tool_calls, int(slow),
+                    tool_calls, int(slow), cost_usd,
                 ),
             )
 
@@ -191,20 +196,13 @@ class Observer:
             " FROM calls WHERE run_id = ?", (run_id,)).fetchone()
         return None if row["base"] == 0 else row["extra"] / row["base"]
 
-    def spend_usd_since(self, since_ts: float, prices: dict[str, float | None]) -> float | None:
-        """since_ts 이후의 환산 비용(공개 가격표 기준이며 청구액이 아님). 가격표가 없으면 None."""
-        price_in, price_out = prices.get("input"), prices.get("output")
-        if price_in is None or price_out is None:
-            return None
-        price_cached = prices.get("cached_input")
-        price_cached = price_in if price_cached is None else price_cached
+    def spend_usd_since(self, since_ts: float) -> float:
+        """since_ts 이후 호출마다 저장한 환산 비용의 합. 가격이 없는 호출은 더하지 않는다."""
         row = self._db.execute(
-            "SELECT COALESCE(SUM(COALESCE(input_tokens,0)),0) AS i,"
-            " COALESCE(SUM(COALESCE(cached_tokens,0)),0) AS c,"
-            " COALESCE(SUM(COALESCE(output_tokens,0)),0) AS o FROM calls WHERE started_at >= ?",
-            (since_ts,)).fetchone()
-        uncached = max(row["i"] - row["c"], 0)
-        return (uncached * price_in + row["c"] * price_cached + row["o"] * price_out) / 1_000_000
+            "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE started_at >= ?",
+            (since_ts,),
+        ).fetchone()
+        return float(row["s"])
 
     # 읽기용 (시험과 보고서)
     def rows(self, table: str, **where: Any) -> list[dict[str, Any]]:

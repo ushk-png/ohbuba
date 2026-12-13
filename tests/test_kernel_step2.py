@@ -207,28 +207,69 @@ def test_tool_hash_is_stable_without_changes(rig_factory):
 
 
 # ---- 일일 상한(가격표가 있을 때만)
+def _prices(**rates):
+    tier = {"input": 2.0, "cached_input": 0.5, "output": 6.0}
+    tier.update(rates)
+    return {
+        "default": dict(tier),
+        "long_context": {"threshold_tokens": 200_000, **tier},
+    }
+
+
 def test_daily_cap_is_enforced_when_prices_are_configured(rig_factory, clock):
     config = cfg(budget={"daily_usd": 1, "task_soft_limit_tokens": 10**9,
-                         "price_usd_per_mtok": {"input": 1000.0, "cached_input": 100.0, "output": 2000.0}})
+                         "prices_usd_per_mtok": _prices(input=1000.0, cached_input=100.0, output=2000.0)})
     rig = rig_factory([tool_response(("files_search", {"pattern": "x"}), input_tokens=10_000, output_tokens=100),
                        text_response("호출되면 안 됨")], clock=clock, config=config)
     rig.kernel.handle("무엇이든")
-    assert rig.sink.responses[0].outcome == "error" and "하루 상한" in rig.sink.responses[0].text
+    resp = rig.sink.responses[0]
+    assert resp.outcome == "error" and "하루 상한" in resp.text
     assert rig.observer.rows("runs")[0]["status"] == "budget_limit"
+    # (10,000×1000 + 100×2000) / 1_000_000 = 10.2. 기본 구간(2만 미만).
+    assert rig.observer.rows("calls")[0]["cost_usd"] == pytest.approx(10.2)
+    assert "오늘 환산 $10.20 / 상한 $1.00" in resp.status
+
+
+def test_daily_cap_resumes_when_limit_is_raised(rig_factory, clock):
+    config = cfg(budget={"daily_usd": 0.02, "task_soft_limit_tokens": 10**9,
+                         "prices_usd_per_mtok": _prices()})
+    rig = rig_factory([text_response("하나", input_tokens=10_000, output_tokens=0, cached_tokens=0)],
+                      clock=clock, config=config)
+    rig.kernel.handle("첫")
+    assert rig.sink.responses[0].outcome == "answer"
+    assert "오늘 환산 $0.02 / 상한 $0.02" in rig.sink.responses[0].status
+    rig.kernel.handle("둘")
+    assert rig.sink.responses[1].outcome == "error" and "하루 상한" in rig.sink.responses[1].text
+    config.raw["budget"]["daily_usd"] = 30
+    rig.model._steps.append(text_response("셋"))
+    rig.kernel.handle("셋")
+    assert rig.sink.responses[2].outcome == "answer"
+    assert "오늘 환산 $0.02 / 상한 $30.00" in rig.sink.responses[2].status
 
 
 def test_daily_cap_unenforced_warning_without_prices(rig_factory):
-    rig = rig_factory([text_response("끝")])
+    config = cfg(budget={"daily_usd": 30, "task_soft_limit_tokens": 10**9, "prices_usd_per_mtok": {}})
+    rig = rig_factory([text_response("끝")], config=config)
     rig.kernel.handle("안녕")
     assert "일일 상한 미적용" in rig.sink.responses[0].status
+    assert "상한 미적용" in rig.sink.responses[0].status
     rig.model._steps.append(text_response("두 번째"))
     rig.kernel.handle("또")
-    assert "일일 상한 미적용" not in rig.sink.responses[1].status  # 세션에서 한 번만
+    assert "일일 상한 미적용" not in rig.sink.responses[1].status  # 긴 경고는 세션에서 한 번
+    assert "상한 미적용" in rig.sink.responses[1].status
+
+
+def test_default_prices_show_spend_on_the_status_line(rig_factory):
+    rig = rig_factory([text_response("끝", input_tokens=100_000, output_tokens=0, cached_tokens=0)])
+    rig.kernel.handle("안녕")
+    status = rig.sink.responses[0].status
+    assert "상한 미적용" not in status
+    assert "오늘 환산 $0.20 / 상한 $30.00" in status
 
 
 def test_task_soft_limit_warns_but_does_not_stop(rig_factory):
     config = cfg(budget={"daily_usd": 30, "task_soft_limit_tokens": 500,
-                         "price_usd_per_mtok": {"input": None, "cached_input": None, "output": None}})
+                         "prices_usd_per_mtok": _prices()})
     rig = rig_factory([tool_response(("files_search", {"pattern": "x"}), input_tokens=900), text_response("끝")], config=config)
     rig.kernel.handle("무엇이든")
     resp = rig.sink.responses[0]

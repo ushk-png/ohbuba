@@ -27,6 +27,7 @@ from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
 from ohbuba.models.base import Model, ModelRequest
 from ohbuba.observe import Observer
+from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.gate import SafetyGate
@@ -233,6 +234,13 @@ class Kernel:
         decisions = [e.text for e in self._ledger.entries(kind="decision")][-3:]
         pending = tuple(f"#{e.id} {e.text}" for e in self._ledger.entries(kind="instruction", status="pending"))
         goal = plan.goal if plan else (session.user_texts[-1].strip().split("\n")[0][:60] if session.user_texts else None)
+        spent = self._spent_today()
+        unenforced = spent is None
+        budget = dict(
+            spend_usd=None if unenforced else spent,
+            daily_cap_usd=None if unenforced else self._config.daily_usd,
+            cap_unenforced=unenforced,
+        )
         if run is None:
             return StatusInfo(
                 run_id=self.last_run_id or 0, calls=0, run_seconds=0.0,
@@ -240,6 +248,7 @@ class Kernel:
                 decisions=tuple(decisions), remaining_steps=plan.remaining if plan else (),
                 instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
                 pending_instructions=pending, warnings=self._last_run_warnings,
+                **budget,
             )
         return StatusInfo(
             run_id=run.run_id,
@@ -253,6 +262,7 @@ class Kernel:
             instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
             pending_instructions=pending,
             warnings=tuple(run.warnings),
+            **budget,
         )
 
     def _tail(self) -> TailState:
@@ -316,7 +326,7 @@ class Kernel:
         if spent is None:
             if "no_price" not in session.notices:
                 session.notices.add("no_price")
-                run.warn("일일 상한 미적용: 설정의 budget.price_usd_per_mtok 가격표가 비어 있음")
+                run.warn("일일 상한 미적용: 설정의 budget.prices_usd_per_mtok 가격표가 비어 있거나 형식이 틀림")
         elif spent >= config.daily_usd:
             return self._stop(
                 run, "budget_limit", "하루 상한에 닿음",
@@ -341,7 +351,9 @@ class Kernel:
     def _spent_today(self) -> float | None:
         now = self._clock.time()
         midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
-        return self._observer.spend_usd_since(midnight.timestamp(), self._config.prices)
+        if self._config.price_table() is None:
+            return None
+        return self._observer.spend_usd_since(midnight.timestamp())
 
     def _loop(self, run: _RunState) -> _Ending:
         session = self._session
@@ -386,6 +398,13 @@ class Kernel:
             if slow:
                 run.slow_call = True
                 self._observer.record_event(run.run_id, "slow_call", f"latency={latency:.1f}s")
+            usage = response.usage
+            table = self._config.price_table()
+            cost = (
+                None
+                if table is None
+                else call_cost_usd(usage.input_tokens, usage.cached_tokens, usage.output_tokens, table)
+            )
             self._observer.record_call(
                 run_id=run.run_id,
                 session_id=session.session_id,
@@ -394,9 +413,10 @@ class Kernel:
                 model=request.model,
                 started_at=wall_start,
                 latency_sec=latency,
-                usage=response.usage,
+                usage=usage,
                 tool_calls=len(response.tool_calls),
                 slow=slow,
+                cost_usd=cost,
             )
             if not run.soft_limit_warned and (
                 self._observer.run_tokens(run.run_id) > self._config.task_soft_limit_tokens

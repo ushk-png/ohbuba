@@ -11,13 +11,26 @@ from typing import Any
 import yaml
 
 from ohbuba.errors import ConfigError
+from ohbuba.pricing import PriceTable, parse_price_table
 
 DEFAULTS: dict[str, Any] = {
     "budget": {
         "daily_usd": 30,
         "task_soft_limit_tokens": 1_000_000,
-        # 공개 가격표 환산용(USD / 100만 토큰). 비워 두면 하루 상한을 적용하지 못한다.
-        "price_usd_per_mtok": {"input": None, "cached_input": None, "output": None},
+        # 공개 가격표 환산용(USD / 100만 토큰). 비어 있거나 형식이 틀리면 하루 상한을 적용하지 않는다.
+        "prices_usd_per_mtok": {
+            "default": {"input": 2.00, "cached_input": 0.50, "output": 6.00},
+            "long_context": {
+                "threshold_tokens": 200_000,
+                "input": 4.00,
+                "cached_input": 1.00,
+                "output": 12.00,
+            },
+        },
+        "price_note": (
+            "docs.grok.com/developers/pricing, 2026-12-13 확인. "
+            "구독(OAuth)이라 청구액이 아닌 환산값"
+        ),
     },
     "model": {"provider": "xai", "name": "grok-4.7", "cache_key": "per_session"},
     "context": {
@@ -124,9 +137,11 @@ class Config:
     def task_soft_limit_tokens(self) -> int:
         return int(self.raw["budget"]["task_soft_limit_tokens"])
 
-    @property
-    def prices(self) -> dict[str, float | None]:
-        return dict(self.raw["budget"]["price_usd_per_mtok"])
+    def price_table(self) -> PriceTable | None:
+        budget = self.raw.get("budget")
+        if not isinstance(budget, dict):
+            return None
+        return parse_price_table(budget.get("prices_usd_per_mtok"))
 
     @property
     def workspace_patterns(self) -> list[str]:

@@ -29,6 +29,9 @@ class StatusInfo:
     instructions: tuple[str, ...] = ()
     pending_instructions: tuple[str, ...] = ()  # "#번호 내용"
     warnings: tuple[str, ...] = ()
+    spend_usd: float | None = None
+    daily_cap_usd: float | None = None
+    cap_unenforced: bool = False
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,10 @@ def format_status(info: StatusInfo) -> str:
         head.append(f"직전 입력 {info.last_input_tokens:,}토큰")
     if info.slow_call:
         head.append("느린 응답")
+    if info.cap_unenforced:
+        head.append("상한 미적용")
+    elif info.spend_usd is not None and info.daily_cap_usd is not None:
+        head.append(f"오늘 환산 ${info.spend_usd:.2f} / 상한 ${info.daily_cap_usd:.2f}")
     lines = ["── " + " · ".join(head)]
     if info.goal:
         lines.append(f"   목표: {info.goal}")
