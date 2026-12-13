@@ -1,0 +1,291 @@
+"""xAI(Grok) 구현. 구독 OAuth 토큰으로 Responses API(SSE)를 호출한다.
+
+API 키는 쓰지 않는다. 토큰은 ohbuba.auth가 관리하고, 이 모듈은 토큰을 돌려주는 함수만 받는다.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import httpx
+
+from ohbuba import auth
+from ohbuba.models.base import ModelError, ModelRequest, ModelResponse, ToolCall, Usage
+
+RESPONSES_URL = "https://cli-chat-proxy.grok.com/v1/responses"
+MODELS_URL = "https://cli-chat-proxy.grok.com/v1/models"
+CONV_ID_HEADER = "x-grok-conv-id"
+
+TokenProvider = Callable[[bool], str]  # (force_refresh) -> access token
+
+
+def build_headers(token: str, *, conv_id: str, model: str, agent_id: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {token}",
+        "X-XAI-Token-Auth": "xai-grok-cli",
+        "x-authenticateresponse": "authenticate-response",
+        "x-grok-client-version": auth.CLIENT_VERSION,
+        "x-grok-client-identifier": "ohbuba",
+        "x-grok-client-mode": "headless",
+        CONV_ID_HEADER: conv_id,  # 세션마다 하나로 고정한다(캐시 키)
+        "x-grok-session-id": conv_id,
+        "x-grok-req-id": str(uuid.uuid4()),
+        "x-grok-model-override": model,
+        "x-grok-agent-id": agent_id,
+        "User-Agent": auth.user_agent(),
+        "accept": "text/event-stream",
+        "content-type": "application/json",
+    }
+
+
+def to_responses_input(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """대화(채팅 형식)를 Responses API의 (instructions, input 항목들)로 바꾼다."""
+    instructions: list[str] = []
+    items: list[dict[str, Any]] = []
+    for message in messages:
+        role = message["role"]
+        if role == "system":
+            instructions.append(str(message["content"]))
+        elif role == "user":
+            items.append(
+                {"role": "user", "content": [{"type": "input_text", "text": message["content"]}]}
+            )
+        elif role == "assistant":
+            items.extend(message.get("x_reasoning") or [])
+            if message.get("content"):
+                items.append(
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": message["content"]}],
+                    }
+                )
+            for call in message.get("tool_calls") or []:
+                items.append(
+                    {
+                        "type": "function_call",
+                        "call_id": call["id"],
+                        "name": call["function"]["name"],
+                        "arguments": call["function"]["arguments"],
+                    }
+                )
+        elif role == "tool":
+            items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": message["tool_call_id"],
+                    "output": message["content"],
+                }
+            )
+        else:
+            raise ValueError(f"알 수 없는 메시지 역할: {role!r}")
+    return "\n\n".join(instructions), items
+
+
+def to_responses_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for tool in tools:
+        fn = tool["function"]
+        out.append(
+            {
+                "type": "function",
+                "name": fn["name"],
+                "description": fn.get("description", ""),
+                "parameters": fn.get("parameters", {"type": "object", "properties": {}}),
+            }
+        )
+    return out
+
+
+def parse_usage(usage: dict[str, Any] | None) -> Usage:
+    """제공자가 보고한 값만 읽는다. 보고되지 않은 항목은 None(추정하지 않음)."""
+    usage = usage or {}
+    details = usage.get("input_tokens_details") or {}
+    return Usage(
+        input_tokens=usage.get("input_tokens"),
+        output_tokens=usage.get("output_tokens"),
+        cached_tokens=details.get("cached_tokens"),
+    )
+
+
+def iter_sse(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
+    """SSE 줄에서 JSON 이벤트를 차례로 꺼낸다."""
+    data: list[str] = []
+    for line in lines:
+        if line == "":
+            if data:
+                raw = "\n".join(data)
+                data = []
+                if raw.strip() != "[DONE]":
+                    try:
+                        yield json.loads(raw)
+                    except ValueError:
+                        continue
+        elif line.startswith("data:"):
+            data.append(line[5:].lstrip())
+    if data:
+        raw = "\n".join(data)
+        if raw.strip() != "[DONE]":
+            try:
+                yield json.loads(raw)
+            except ValueError:
+                pass
+
+
+def parse_events(events: Iterator[dict[str, Any]], *, deadline: float | None = None) -> ModelResponse:
+    done_items: dict[int, dict[str, Any]] = {}
+    completed: dict[str, Any] | None = None
+    for event in events:
+        if deadline is not None and time.monotonic() > deadline:
+            raise _timeout_error()
+        kind = event.get("type")
+        if kind == "response.output_item.done" and isinstance(event.get("item"), dict):
+            done_items[int(event.get("output_index", len(done_items)))] = event["item"]
+        elif kind in ("response.completed", "response.incomplete"):
+            completed = event.get("response") or {}
+            break
+        elif kind in ("error", "response.failed"):
+            detail = event.get("error") or (event.get("response") or {}).get("error") or event
+            raise ModelError(
+                "모델 응답이 실패로 끝남",
+                str(detail)[:300],
+                "같은 요청을 그대로 다시 보내도 소용없을 수 있습니다. 사용자에게 알리세요.",
+            )
+    if completed is None:
+        raise ModelError(
+            "모델 응답이 끝나기 전에 스트림이 닫힘",
+            "완료 이벤트(response.completed)를 받지 못했습니다.",
+            "한 번 다시 시도하고, 계속되면 사용자에게 알리세요.",
+        )
+    output = completed.get("output") or [done_items[k] for k in sorted(done_items)]
+    texts: list[str] = []
+    calls: list[ToolCall] = []
+    reasoning: list[dict[str, Any]] = []
+    for item in output:
+        kind = item.get("type")
+        if kind == "message":
+            for part in item.get("content") or []:
+                if part.get("type") == "output_text" and part.get("text"):
+                    texts.append(part["text"])
+        elif kind == "function_call":
+            calls.append(
+                ToolCall(
+                    id=str(item.get("call_id") or item.get("id") or ""),
+                    name=str(item["name"]),
+                    arguments=str(item.get("arguments") or "{}"),
+                )
+            )
+        elif kind == "reasoning" and item.get("encrypted_content"):
+            reasoning.append(item)
+    status = completed.get("status")
+    if status == "incomplete":
+        finish = "length"
+    else:
+        finish = "tool_calls" if calls else "stop"
+    return ModelResponse(
+        text="".join(texts) or None,
+        tool_calls=tuple(calls),
+        usage=parse_usage(completed.get("usage")),
+        finish_reason=finish,
+        reasoning_items=tuple(reasoning),
+    )
+
+
+def _timeout_error() -> ModelError:
+    return ModelError(
+        "모델 호출이 시간 안에 끝나지 않음",
+        "응답이 제한 시간 안에 오지 않았습니다.",
+        "사용자에게 알리고 잠시 뒤 다시 시도하게 하세요.",
+    )
+
+
+class XaiModel:
+    def __init__(
+        self,
+        token_provider: TokenProvider,
+        *,
+        url: str = RESPONSES_URL,
+        client: httpx.Client | None = None,
+    ) -> None:
+        self._token_provider = token_provider
+        self._url = url
+        self._client = client or httpx.Client()
+        self._agent_id = str(uuid.uuid4())
+
+    @classmethod
+    def from_oauth(cls) -> XaiModel:
+        """저장된 OAuth 로그인을 쓴다. 로그인이 없으면 안내와 함께 오류."""
+        if auth.load_token() is None:
+            raise ModelError(
+                "xAI에 로그인되어 있지 않음",
+                "저장된 OAuth 토큰이 없습니다.",
+                f"`{auth.LOGIN_COMMAND}`을 실행해 로그인한 뒤 다시 시작하세요.",
+            )
+        return cls(lambda force: auth.get_access_token(force_refresh=force))
+
+    def _body(self, request: ModelRequest) -> dict[str, Any]:
+        instructions, items = to_responses_input(request.messages)
+        body: dict[str, Any] = {
+            "model": request.model,
+            "store": False,
+            "stream": True,
+            "instructions": instructions,
+            "input": items,
+            "include": ["reasoning.encrypted_content"],
+        }
+        if request.tools:
+            body.update(
+                {
+                    "tools": to_responses_tools(request.tools),
+                    "tool_choice": "auto",
+                    "parallel_tool_calls": True,
+                }
+            )
+        return body
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        body = self._body(request)
+        deadline = time.monotonic() + request.timeout_sec if request.timeout_sec else None
+        try:
+            for force in (False, True):
+                token = self._token_provider(force)
+                headers = build_headers(
+                    token, conv_id=request.conv_id, model=request.model, agent_id=self._agent_id
+                )
+                read_timeout = min(request.timeout_sec or 300.0, 300.0)
+                timeout = httpx.Timeout(connect=15.0, read=read_timeout, write=30.0, pool=15.0)
+                with self._client.stream(
+                    "POST", self._url, json=body, headers=headers, timeout=timeout
+                ) as response:
+                    if response.status_code == 401:
+                        response.read()
+                        if not force:
+                            continue  # 토큰을 강제로 갱신해 한 번만 다시 시도
+                        break
+                    if response.status_code != 200:
+                        response.read()
+                        raise ModelError(
+                            f"모델 호출이 거절됨(HTTP {response.status_code})",
+                            response.text[:300],
+                            "모델 이름과 로그인 상태를 확인하세요. 같은 요청을 다시 보내도 소용없습니다."
+                            if response.status_code < 500
+                            else "잠시 뒤 한 번 다시 시도하고, 계속되면 사용자에게 알리세요.",
+                        )
+                    return parse_events(iter_sse(response.iter_lines()), deadline=deadline)
+        except httpx.TimeoutException as exc:
+            raise _timeout_error() from exc
+        except httpx.HTTPError as exc:
+            raise ModelError(
+                "모델 서버와 통신하지 못함",
+                type(exc).__name__,
+                "네트워크 상태를 확인한 뒤 사용자에게 알리세요.",
+            ) from exc
+        raise ModelError(  # 두 번째 시도도 401
+            "모델 호출이 인증에 실패함(HTTP 401)",
+            "토큰을 갱신해도 거절됐습니다.",
+            f"`{auth.LOGIN_COMMAND}`으로 다시 로그인하세요.",
+        )
