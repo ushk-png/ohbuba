@@ -1,0 +1,411 @@
+"""웹 화면 HTTP 서버(표준 라이브러리). 접속 보안은 모든 요청에서 같은 순서로 검사한다.
+
+1) Host 허용 목록(이름 재바인딩 방어)  2) 토큰 → 쿠키(HttpOnly, SameSite=Strict)  3) POST는 같은 출처 Origin과 쿠키.
+연결 설정은 127.0.0.1에서 온 요청만 허용한다. 서버에서 화면으로는 SSE 하나, 화면에서 서버로는 POST를 쓴다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import socket
+import threading
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from ohbuba.clock import Clock, SystemClock
+from ohbuba.gateway.web.adapter import WebAdapter
+from ohbuba.safety.audit import AuditLog
+
+COOKIE = "ohbuba_session"
+MAX_BODY = 1_000_000
+MAX_TEXT = 100_000
+BLOCK_AFTER = 5
+BLOCK_SEC = 60
+PORT_TRIES = 20
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          "/app.css": ("app.css", "text/css; charset=utf-8")}
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+       "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
+def lan_addresses() -> list[str]:
+    """이 컴퓨터의 LAN 주소(--lan일 때 Host 허용 목록과 안내 주소에 쓴다). 실패하면 빈 목록."""
+    found: set[str] = set()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # 패킷은 나가지 않는다(경로 선택만)
+            found.add(s.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        found.update(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    return sorted(a for a in found if not a.startswith("127."))
+
+
+def is_loopback(address: str) -> bool:
+    return address in ("127.0.0.1", "::1") or address.startswith("127.") or address == "::ffff:127.0.0.1"
+
+
+class _Httpd(ThreadingHTTPServer):
+    # Windows에서는 SO_REUSEADDR이 이미 쓰이는 포트에도 또 묶이게 해서 "다음 빈 포트" 선택이 깨진다.
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+
+class WebServer:
+    def __init__(self, adapter: WebAdapter, *, host: str = "127.0.0.1", port: int = 8765, lan: bool = False,
+                 clock: Clock | None = None, audit: AuditLog | None = None,
+                 extra_hosts: tuple[str, ...] = (), session_id: str = "") -> None:
+        self.adapter = adapter
+        self.lan = lan
+        self.host = "0.0.0.0" if lan and host == "127.0.0.1" else host
+        self._want_port = port
+        self.port = 0
+        self.session_id = session_id
+        self._clock = clock or SystemClock()
+        self._audit = audit
+        self.token = secrets.token_urlsafe(32)  # 256비트, 시작할 때마다 새로 만든다
+        self._token_used = False
+        self._sessions: set[str] = set()
+        self._fails: dict[str, int] = {}
+        self._blocked: dict[str, float] = {}
+        self._lock = threading.Lock()
+        self._extra_hosts = extra_hosts
+        self.lan_ips = lan_addresses() if lan else []
+        self.closing = threading.Event()
+        self._httpd: _Httpd | None = None
+        self._thread: threading.Thread | None = None
+
+    # ------------------------------------------------------------ 시작과 종료
+    def start(self) -> None:
+        handler = _make_handler(self)
+        last: OSError | None = None
+        for offset in range(PORT_TRIES if self._want_port else 1):  # 이미 쓰이면 다음 빈 포트
+            try:
+                self._httpd = _Httpd((self.host, self._want_port + offset), handler)
+                break
+            except OSError as exc:
+                last = exc
+        if self._httpd is None:
+            raise last or OSError("포트를 열 수 없습니다")
+        self._httpd.daemon_threads = True
+        self.port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.1},
+                                        daemon=True, name="ohbuba-web")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self.closing.set()
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+        if self._thread is not None:
+            self._thread.join(5)
+
+    def login_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/?token={self.token}"
+
+    def lan_urls(self) -> list[str]:
+        return [f"http://{ip}:{self.port}/?token={self.token}" for ip in self.lan_ips]
+
+    # ------------------------------------------------------------ 검사
+    def allowed_hosts(self) -> set[str]:
+        names = {"localhost", "127.0.0.1", "[::1]", *self._extra_hosts}
+        if self.lan:  # LAN 주소는 --lan일 때만 허용한다
+            names.update(self.lan_ips)
+        return {f"{n}:{self.port}" for n in names}
+
+    def host_ok(self, host_header: str | None) -> bool:
+        return bool(host_header) and host_header.lower() in self.allowed_hosts()
+
+    def origin_ok(self, origin: str | None, host_header: str | None) -> bool:
+        """같은 출처만. Origin이 없으면 거부한다(브라우저는 POST에 항상 보낸다)."""
+        if not origin or not host_header:
+            return False
+        parts = urlsplit(origin)
+        return parts.scheme == "http" and (parts.netloc or "").lower() == host_header.lower()
+
+    def blocked(self, client: str) -> bool:
+        with self._lock:
+            until = self._blocked.get(client)
+            if until is not None and self._clock.monotonic() < until:
+                return True
+            if until is not None:
+                del self._blocked[client]
+                self._fails.pop(client, None)
+            return False
+
+    def try_token(self, client: str, token: str) -> str | None:
+        """토큰이 맞으면 새 쿠키 값을 돌려준다(토큰은 한 번만 쓸 수 있다). 틀리면 None, 5번 연속이면 1분 차단."""
+        with self._lock:
+            if not self._token_used and secrets.compare_digest(token, self.token):
+                self._token_used = True
+                self._fails.pop(client, None)
+                value = secrets.token_urlsafe(32)
+                self._sessions.add(value)
+                return value
+            self._fails[client] = self._fails.get(client, 0) + 1
+            if self._fails[client] >= BLOCK_AFTER:
+                self._blocked[client] = self._clock.monotonic() + BLOCK_SEC
+                self._record(f"토큰이 틀린 요청 {BLOCK_AFTER}번 연속: 그 주소를 {BLOCK_SEC}초 막음 ({client})")
+            return None
+
+    def has_session(self, cookie_value: str | None) -> bool:
+        with self._lock:
+            return bool(cookie_value) and any(secrets.compare_digest(cookie_value, s) for s in self._sessions)
+
+    def _record(self, detail: str) -> None:
+        if self._audit is not None:
+            self._audit.write("denial", tool="web", ok=False, detail=detail)
+
+    def record_denied(self, detail: str) -> None:
+        self._record(detail)
+
+
+def _static(name: str) -> bytes:
+    return resources.files("ohbuba.gateway.web").joinpath("static").joinpath(name).read_bytes()
+
+
+def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
+    adapter = server.adapter
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "OhBuba"
+        sys_version = ""
+
+        def log_message(self, format: str, *args: Any) -> None:  # 접속 로그에 토큰이 남지 않게 기본 출력을 끈다
+            return
+
+        # ---------------------------------------------------------- 응답 도우미
+        def _send(self, status: int, body: bytes, ctype: str, extra: dict[str, str] | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self._security_headers()
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _security_headers(self) -> None:
+            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+
+        def _json(self, status: int, data: Any, extra: dict[str, str] | None = None) -> None:
+            self._send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8", extra)
+
+        def _deny(self, status: int, message: str) -> None:
+            server.record_denied(f"{status} {self.command} {urlsplit(self.path).path}: {message}")
+            self._json(status, {"error": message})
+
+        # ---------------------------------------------------------- 공통 검사
+        @property
+        def client(self) -> str:
+            return self.client_address[0]
+
+        def _local(self) -> bool:
+            return is_loopback(self.client)
+
+        def _cookie(self) -> str | None:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                name, _, value = part.strip().partition("=")
+                if name == COOKIE:
+                    return value
+            return None
+
+        def _gate(self, *, post: bool) -> bool:
+            """Host → (차단 중인가) → 쿠키 → (POST면) Origin 순으로 검사한다. 통과하면 True."""
+            if not server.host_ok(self.headers.get("Host")):
+                self._deny(HTTPStatus.FORBIDDEN, "허용되지 않은 Host입니다")
+                return False
+            if server.blocked(self.client):
+                self._deny(HTTPStatus.TOO_MANY_REQUESTS, "잠시 막았습니다. 1분 뒤에 다시 시도하세요")
+                return False
+            if not server.has_session(self._cookie()):
+                self._deny(HTTPStatus.UNAUTHORIZED, "토큰이 필요합니다. 터미널에 표시된 주소로 여세요")
+                return False
+            if post and not server.origin_ok(self.headers.get("Origin"), self.headers.get("Host")):
+                self._deny(HTTPStatus.FORBIDDEN, "같은 출처의 요청만 받습니다")
+                return False
+            return True
+
+        def _body(self) -> dict[str, Any] | None:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "요청이 너무 큽니다"})
+                return None
+            try:
+                data = json.loads(self.rfile.read(length) or b"{}")
+            except (ValueError, UnicodeDecodeError):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "JSON 형식이 아닙니다"})
+                return None
+            if not isinstance(data, dict):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "JSON 객체여야 합니다"})
+                return None
+            return data
+
+        # ---------------------------------------------------------- GET
+        def do_GET(self) -> None:
+            split = urlsplit(self.path)
+            query = parse_qs(split.query)
+            if "token" in query and split.path == "/":
+                self._login(query["token"][0])
+                return
+            if not self._gate(post=False):
+                return
+            path = split.path
+            if path in STATIC:
+                name, ctype = STATIC[path]
+                self._send(HTTPStatus.OK, _static(name), ctype)
+            elif path == "/events":
+                self._events(query)
+            elif path == "/api/history":
+                self._json(HTTPStatus.OK, {**adapter.history(local=self._local()), "local": self._local()})
+            elif path == "/api/state":
+                self._json(HTTPStatus.OK, self._state())
+            elif path == "/api/connections":
+                if not self._local():  # 연결 설정은 127.0.0.1에서 온 요청만. 원격에서는 보기도 막고 안내만 한다
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                else:
+                    self._json(HTTPStatus.OK, self._connections())
+            else:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
+
+        def _login(self, token: str) -> None:
+            if not server.host_ok(self.headers.get("Host")):
+                self._deny(HTTPStatus.FORBIDDEN, "허용되지 않은 Host입니다")
+                return
+            if server.blocked(self.client):
+                self._deny(HTTPStatus.TOO_MANY_REQUESTS, "잠시 막았습니다. 1분 뒤에 다시 시도하세요")
+                return
+            value = server.try_token(self.client, token)
+            if value is None:
+                self._deny(HTTPStatus.FORBIDDEN, "토큰이 맞지 않습니다")
+                return
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", "/")  # 토큰은 주소창에서 사라진다
+            self.send_header("Set-Cookie", f"{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/")
+            self.send_header("Content-Length", "0")
+            self._security_headers()
+            self.end_headers()
+
+        def _state(self) -> dict[str, Any]:
+            state = dict(adapter.state_fn() if adapter.state_fn else {})
+            gw = adapter.gateway
+            if gw is not None:
+                state["queue"] = {"running": gw.queue.running is not None, "waiting": gw.queue.waiting()}
+                state["channels"] = dict(gw.status)
+                state["stop_available"] = gw.queue.running is not None
+            state["pending_cards"] = adapter.pending_cards()
+            state["lan"] = server.lan
+            return state
+
+        def _connections(self) -> dict[str, Any]:
+            gw = adapter.gateway
+            return {"channels": dict(gw.status) if gw else {}, "lan": server.lan, "port": server.port,
+                    "note": "연결 설정(채널 추가·삭제, 허용 사용자, 승인 정책, 접속 모드)은 터미널의 ohbuba 명령으로 바꿉니다."}
+
+        def _events(self, query: dict[str, list[str]]) -> None:
+            try:
+                after = int(query.get("after", [self.headers.get("Last-Event-ID") or "0"])[0])
+            except ValueError:
+                after = 0
+            sub, backlog = adapter.subscribe(after)
+            try:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("X-Accel-Buffering", "no")
+                self._security_headers()
+                self.end_headers()
+                local = self._local()
+
+                def emit(seq: int, name: str, data: dict[str, Any]) -> None:
+                    if name == "item":
+                        data = adapter.view_item(data, local)
+                    payload = json.dumps(data, ensure_ascii=False)
+                    self.wfile.write(f"id: {seq}\nevent: {name}\ndata: {payload}\n\n".encode())
+                    self.wfile.flush()
+
+                for seq, name, data in backlog:
+                    emit(seq, name, data)
+                idle = 0
+                while not server.closing.is_set():
+                    try:
+                        seq, name, data = sub.get(timeout=1)
+                    except Exception:  # queue.Empty
+                        idle += 1
+                        if idle % 15 == 0:
+                            self.wfile.write(b": ping\n\n")
+                            self.wfile.flush()
+                        continue
+                    idle = 0
+                    emit(seq, name, data)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                adapter.unsubscribe(sub)
+
+        # ---------------------------------------------------------- POST
+        def do_POST(self) -> None:
+            if not self._gate(post=True):
+                return
+            data = self._body()
+            if data is None:
+                return
+            path = urlsplit(self.path).path
+            local = self._local()
+            gw = adapter.gateway
+            if path == "/message":
+                text = str(data.get("text", "")).strip()
+                if not text or len(text) > MAX_TEXT:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "메시지가 비었거나 너무 깁니다"})
+                    return
+                result = adapter.post_message(text, local=local, session_id=server.session_id)
+                self._json(HTTPStatus.OK, {"result": result})
+            elif path == "/approve":
+                card_id = str(data.get("card_id", ""))
+                result = adapter.respond(card_id, bool(data.get("approved")), str(data.get("confirm", "")),
+                                         local=local)
+                self._json(HTTPStatus.OK, result)
+            elif path == "/stop":
+                if gw is not None:
+                    gw.request_stop()
+                self._json(HTTPStatus.OK, {"result": "stopping"})
+            elif path == "/command":
+                text = str(data.get("text", "")).strip()
+                if not text.startswith("/") or len(text) > 2000:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "명령은 /로 시작해야 합니다"})
+                    return
+                self._json(HTTPStatus.OK, {"result": adapter.post_message(text, local=local,
+                                                                           session_id=server.session_id)})
+            elif path == "/settings":
+                if "profile" in data:
+                    if data["profile"] not in ("coder", "general"):
+                        self._json(HTTPStatus.BAD_REQUEST, {"error": "프로필은 coder 또는 general입니다"})
+                        return
+                    adapter.post_message(f"/프로필 {data['profile']}", local=local, session_id=server.session_id)
+                if data.get("new"):
+                    adapter.post_message("/정리", local=local, session_id=server.session_id)
+                self._json(HTTPStatus.OK, {"result": "ok"})
+            else:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
+
+    return Handler
+
+
+def static_dir() -> Path:
+    return Path(str(resources.files("ohbuba.gateway.web").joinpath("static")))
