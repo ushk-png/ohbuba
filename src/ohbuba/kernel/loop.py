@@ -61,6 +61,7 @@ _URL = re.compile(r"https?://\S+")
 class _RunState:
     run_id: int
     started: float
+    wait_base: float = 0.0  # 시작할 때까지 쌓인 승인 대기 시간(실행 시간 상한에서 뺀다)
     calls: int = 0
     last_input_tokens: int | None = None
     slow_call: bool = False
@@ -201,6 +202,7 @@ class Kernel:
         run = _RunState(
             run_id=self._observer.start_run(self._session.session_id),
             started=self._clock.monotonic(),
+            wait_base=self._approval_wait(),
         )
         self._run = run
         self.last_run_id = run.run_id
@@ -317,8 +319,14 @@ class Kernel:
         session.conversation.append({"role": "user", "content": content})
 
     # ------------------------------------------------------------ 내부
+    def _approval_wait(self) -> float:
+        """승인을 기다린 누적 시간. 게이트웨이가 알려 준다(없으면 0)."""
+        value = getattr(self._approver, "waited_sec", 0.0)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
     def _elapsed(self, run: _RunState) -> float:
-        return self._clock.monotonic() - run.started
+        """실행 시간. 승인을 기다린 시간은 25분 상한에서 뺀다(대신 게이트웨이가 대기 합계·건수 상한을 둔다)."""
+        return self._clock.monotonic() - run.started - max(0.0, self._approval_wait() - run.wait_base)
 
     def _over_limit(self, run: _RunState) -> bool:
         return self._elapsed(run) >= self._config.run_time_limit_min * 60
@@ -336,6 +344,12 @@ class Kernel:
         session, config = self._session, self._config
         if self._over_limit(run):
             return self._time_limit(run)
+        approval_limit = getattr(self._approver, "limit_reached", None)
+        if isinstance(approval_limit, str) and approval_limit:
+            return self._stop(
+                run, "approval_limit", "승인 대기 상한에 닿음", approval_limit,
+                "요청을 더 작게 나누거나, 컴퓨터에서 바로 승인하며 다시 요청하세요.",
+            )
         if definitions_hash(self._tools.definitions()) != session.tools_hash:
             return self._stop(
                 run, "tools_changed", "도구 목록이 세션 중에 바뀜",

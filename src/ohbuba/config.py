@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from ohbuba import config_schema
 from ohbuba.errors import ConfigError
 from ohbuba.pricing import PriceTable, parse_price_table
 
@@ -75,6 +76,9 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+DEFAULTS.update(config_schema.defaults())  # 채널·승인·큐·첨부 설정은 스키마가 기본값을 선언한다
+
+
 def ohbuba_home() -> Path:
     """상태 폴더. 시험에서는 OHBUBA_HOME으로 바꾼다."""
     override = os.environ.get("OHBUBA_HOME")
@@ -105,6 +109,7 @@ def _positive_number(raw: dict[str, Any], key: str) -> float:
 @dataclass(frozen=True)
 class Config:
     raw: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(DEFAULTS))
+    warnings: tuple[str, ...] = ()  # 모르는 설정 키 같은 경고(값은 지우지 않고 유지)
 
     @property
     def provider(self) -> str:
@@ -159,6 +164,22 @@ class Config:
             return None
         return parse_price_table(budget.get("prices_usd_per_mtok"))
 
+    def approval_policy(self):
+        """채널 승인 정책(설정 approvals.*)."""
+        from ohbuba.gateway.cards import ApprovalPolicy
+
+        a = self.raw["approvals"]
+        return ApprovalPolicy(
+            card_ttl_min=float(a["card_ttl_min"]), confirm_hash_chars=int(a["confirm_hash_chars"]),
+            confirm_timeout_sec=float(a["confirm_timeout_sec"]),
+            approve_high_risk_remote=bool(a["approve_high_risk_remote"]),
+            max_total_wait_min=float(a["max_total_wait_min"]), max_approvals_per_task=int(a["max_approvals_per_task"]),
+        )
+
+    @property
+    def queue_max_waiting(self) -> int:
+        return int(self.raw["queue"]["max_waiting"])
+
     @property
     def workspace_patterns(self) -> list[str]:
         return [str(p) for p in self.raw["policy"]["workspace"]]
@@ -182,7 +203,8 @@ def load_config(path: Path | None = None) -> Config:
             f"{type(data).__name__} 형식입니다.",
             "config.yaml을 `키: 값` 형식으로 고치세요.",
         )
-    config = Config(_merge(DEFAULTS, data))
+    warnings = config_schema.validate(data, known_roots=frozenset(DEFAULTS))
+    config = Config(_merge(DEFAULTS, data), tuple(warnings))
     # 값 검사를 시작할 때 한 번에 한다.
     _ = (config.run_time_limit_min, config.slow_call_sec)
     return config

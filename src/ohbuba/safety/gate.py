@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ohbuba.errors import ToolError
@@ -21,6 +21,7 @@ from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.paths import inside, is_sensitive_path
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
+from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.tools.base import ToolEnv
 
@@ -66,6 +67,7 @@ class SafetyGate:
 
         reasons: list[str] = []
         tags: set[str] = set()
+        risk_level = "warning"
         preview: ActionPreview | None = None
         outside_read = False
         ws = env.workspace
@@ -77,14 +79,18 @@ class SafetyGate:
                 preview = tool.preview(args, env)
                 if tool.action_class.value == "outbound":
                     reasons.append("밖으로 나가는 변경입니다(도구 종류 기준). 항상 승인이 필요합니다.")
+                    risk_level = "external"
                 else:
                     reasons.append("삭제는 작업 공간 안이라도 항상 개별 승인이 필요합니다.")
+                    risk_level = "high"
 
             command_param = getattr(tool, "shell_command_param", None)
             if command_param:
                 command = str(args.get(command_param, ""))
                 risks = shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home)
                 for risk in risks:
+                    if risk.category in HIGH_RISK_CATEGORIES:
+                        risk_level = "high"
                     reasons.append(f"경고({risk.label}): {risk.detail}")
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"{risk.category}: {risk.detail}")
@@ -174,6 +180,7 @@ class SafetyGate:
                            tags=frozenset(tags))
 
         card = self._card(tool, args, preview, reasons, digest)
+        card = replace(card, risk=risk_level)
         approved = self._approver.ask(card)
         if not approved:
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest,

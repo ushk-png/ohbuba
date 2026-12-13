@@ -9,15 +9,15 @@ import re
 
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S), "[비밀:개인키]"),
-    (re.compile(r"\bxai-[A-Za-z0-9_\-]{16,}"), "[비밀:xai키]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"), "[비밀:sk키]"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "[비밀:깃허브토큰]"),
-    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), "[비밀:깃허브토큰]"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[비밀:AWS키]"),
-    (re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"), "[비밀:슬랙토큰]"),
-    (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), "[비밀:구글키]"),
-    (re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"), "[비밀:JWT]"),
-    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/\-]{16,}=*"), "Bearer [비밀]"),
+    (re.compile(r"(?<![A-Za-z0-9])xai-[A-Za-z0-9_\-]{16,}"), "[비밀:xai키]"),
+    (re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}"), "[비밀:sk키]"),
+    (re.compile(r"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{20,}"), "[비밀:깃허브토큰]"),
+    (re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"), "[비밀:깃허브토큰]"),
+    (re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}\b"), "[비밀:AWS키]"),
+    (re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9\-]{10,}"), "[비밀:슬랙토큰]"),
+    (re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_\-]{30,}"), "[비밀:구글키]"),
+    (re.compile(r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"), "[비밀:JWT]"),
+    (re.compile(r"(?i)(?<![A-Za-z0-9])Bearer\s+[A-Za-z0-9._~+/\-]{16,}=*"), "Bearer [비밀]"),
 ]
 # `이름=값`, `"이름": "값"`: 이름에 KEY/TOKEN/SECRET/PASSWORD가 들어 있으면 값을 가린다
 _ASSIGN = re.compile(

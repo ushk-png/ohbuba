@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import os
 import platform
-import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 from ohbuba.context import Plan, profile_documents, system_prompt_template
 from ohbuba.errors import ConfigError
+from ohbuba.gateway.events import new_session_id
 from ohbuba.tools.workspace import Workspace
 
 PROFILES = ("coder", "general")
@@ -32,7 +32,7 @@ class Session:
     workspace: Workspace
     system_prompt: str
     profile: str = "coder"
-    session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    session_id: str = field(default_factory=new_session_id)
     conversation: list[dict[str, Any]] = field(default_factory=list)
     plan: Plan | None = None
     user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(인용 검증의 기준)
@@ -43,6 +43,18 @@ class Session:
     web_pages: dict[str, list[str]] = field(default_factory=dict)  # 이번 턴에 web_fetch로 연 페이지: 주소 → 보여 준 부분
     pending_answer: str = ""  # 완료 검사 중인 모델 답. 대화에는 저장하지 않는다
     review_count: int = 0
+    provider: str | None = None  # 이 세션이 쓰는 공급자와 모델. 한 번 정하면 세션 도중에는 바꾸지 않는다
+    model_name: str | None = None
+
+    def bind_model(self, provider: str, model: str) -> None:
+        """공급자와 모델을 세션에 고정한다. 도중에 다른 값으로 바꾸려 하면 거절한다(캐시 보존)."""
+        if self.provider is not None and (self.provider, self.model_name) != (provider, model):
+            raise ConfigError(
+                "세션 도중에는 공급자와 모델을 바꿀 수 없음",
+                f"이 세션은 {self.provider}/{self.model_name}로 시작했습니다. 바꾸면 프롬프트 캐시가 깨집니다.",
+                "새 세션을 시작해 바꾸세요.",
+            )
+        self.provider, self.model_name = provider, model
 
     @property
     def conv_id(self) -> str:

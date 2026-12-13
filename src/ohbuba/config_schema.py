@@ -1,0 +1,146 @@
+"""설정 스키마 뼈대: 항목을 한 곳에 선언한다(이름, 형식, 기본값, 범위, 설명, 원격 변경 가능 여부).
+
+설정 파일 검증, 웹 설정 화면, 명령, 점검(doctor)이 이 선언을 읽어 쓴다. 보안과 연결 항목은 기본이 로컬 전용이다.
+모르는 키는 지우지 않고 경고만 한다.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass
+from typing import Any
+
+from ohbuba.errors import ConfigError
+
+CONFIG_VERSION = 1
+
+
+@dataclass(frozen=True)
+class Setting:
+    path: str  # 점으로 이은 경로. 예: approvals.card_ttl_min
+    type: type | tuple[type, ...]
+    default: Any
+    description: str
+    min: float | None = None
+    max: float | None = None
+    choices: tuple[Any, ...] | None = None
+    remote_changeable: bool = False  # 원격(Telegram, 원격 웹)에서 바꿀 수 있는가. 기본은 로컬 전용
+    check: str | None = None  # 점검(doctor)이 이 항목에 적용할 점검 이름
+
+
+def _s(path, typ, default, description, **kw) -> Setting:
+    return Setting(path, typ, default, description, **kw)
+
+
+SETTINGS: tuple[Setting, ...] = (
+    _s("config_version", int, CONFIG_VERSION, "설정 파일 버전. 모르는 버전은 경고만 한다", min=1),
+    _s("channels.cli.enabled", bool, True, "CLI 채널 사용"),
+    _s("channels.web.enabled", bool, True, "웹 채팅 화면 사용(C2)"),
+    _s("channels.web.host", str, "127.0.0.1", "웹 화면 바인딩 주소(--lan이면 0.0.0.0)", check="web_bind"),
+    _s("channels.web.port", int, 8765, "웹 화면 포트", min=1, max=65535, check="port"),
+    _s("channels.web.lan", bool, False, "같은 네트워크의 다른 기기에서 접속(토큰과 Host 검사는 유지)"),
+    _s("channels.telegram.enabled", bool, False, "Telegram 연결 사용(C3)"),
+    _s("channels.telegram.allowed_user_ids", list, [], "허용 사용자 숫자 ID(페어링이 채움)", check="allowed_users"),
+    _s("channels.telegram.max_message_parts", int, 5, "긴 답을 나눠 보낼 최대 조각 수", min=1, max=20),
+    _s("ui.theme", str, "system", "화면 테마", choices=("system", "light", "dark"), remote_changeable=True),
+    _s("ui.font_size", str, "normal", "글자 크기", choices=("small", "normal", "large"), remote_changeable=True),
+    _s("ui.enter_to_send", bool, True, "Enter로 보내기", remote_changeable=True),
+    _s("attachments.enabled", bool, True, "파일 첨부 사용(C5)"),
+    _s("attachments.max_file_mb", (int, float), 10, "파일당 크기 한도(MB)", min=0.1, max=1024, check="attachments_dir"),
+    _s("attachments.max_files_per_message", int, 5, "한 메시지의 첨부 수 한도", min=1, max=50),
+    _s("attachments.keep_days", int, 30, "첨부 보관 일수", min=1, max=3650),
+    _s("attachments.extract_max_chars", int, 100_000, "추출 글자 수 상한", min=1000, max=10_000_000),
+    _s("attachments.allowed", list, ["png", "jpg", "jpeg", "webp", "gif", "txt", "md", "pdf", "docx", "xlsx"],
+       "허용 확장자"),
+    _s("approvals.card_ttl_min", (int, float), 10, "승인 카드 만료(분)", min=0.5, max=1440),
+    _s("approvals.confirm_hash_chars", int, 0, "원격 외부 행동 카드의 해시 앞자리 입력 길이(0이면 버튼만). 로컬 전용",
+       min=0, max=12),
+    _s("approvals.confirm_timeout_sec", (int, float), 120, "해시 입력을 기다리는 시간(초)", min=10, max=3600),
+    _s("approvals.approve_high_risk_remote", bool, False, "고위험 카드의 원격 승인 허용(켤 때 경고)"),
+    _s("approvals.wait_counts_toward_run_limit", bool, False, "승인 대기 시간을 실행 시간 상한에 넣는가"),
+    _s("approvals.max_total_wait_min", (int, float), 30, "한 작업에서 승인을 기다린 시간 합계 상한(분)", min=1,
+       max=1440),
+    _s("approvals.max_approvals_per_task", int, 5, "한 작업의 승인 요청 건수 상한", min=1, max=100),
+    _s("queue.max_waiting", int, 3, "작업 대기열 길이", min=0, max=50),
+    _s("pairing.code_digits", int, 6, "페어링 코드 자리수", min=4, max=12),
+    _s("pairing.code_ttl_min", (int, float), 5, "페어링 코드 유효 시간(분)", min=1, max=60),
+    _s("pairing.max_attempts", int, 3, "페어링 코드 시도 횟수", min=1, max=10),
+)
+BY_PATH = {s.path: s for s in SETTINGS}
+ROOTS = frozenset(s.path.split(".")[0] for s in SETTINGS)
+# 값이 사용자가 이름을 짓는 블록(채널 이름 아래의 키는 어댑터가 정의한다): 안쪽 모르는 키는 경고하지 않는다
+_OPEN_BLOCKS = ("channels",)
+
+
+def defaults() -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for s in SETTINGS:
+        node = out
+        *parents, leaf = s.path.split(".")
+        for key in parents:
+            node = node.setdefault(key, {})
+        node[leaf] = copy.deepcopy(s.default)
+    return out
+
+
+def remote_changeable(path: str) -> bool:
+    """이 항목을 원격에서 바꿀 수 있는가. 선언이 없는 항목은 로컬 전용이다."""
+    s = BY_PATH.get(path)
+    return bool(s and s.remote_changeable)
+
+
+def checks_for(check: str) -> list[Setting]:
+    """점검 이름에 해당하는 설정 항목들(doctor가 읽는다)."""
+    return [s for s in SETTINGS if s.check == check]
+
+
+def _get(raw: dict[str, Any], path: str) -> tuple[bool, Any]:
+    node: Any = raw
+    for key in path.split("."):
+        if not isinstance(node, dict) or key not in node:
+            return False, None
+        node = node[key]
+    return True, node
+
+
+def validate(raw: dict[str, Any], known_roots: set[str] | frozenset[str] = frozenset()) -> list[str]:
+    """값이 틀리면 ConfigError, 모르는 키와 모르는 버전은 경고 목록으로 돌려준다(값은 유지)."""
+    warnings: list[str] = []
+    for s in SETTINGS:
+        found, value = _get(raw, s.path)
+        if not found:
+            continue
+        types = s.type if isinstance(s.type, tuple) else (s.type,)
+        bad_bool = isinstance(value, bool) and bool not in types
+        if bad_bool or not isinstance(value, types):
+            raise ConfigError(f"설정 `{s.path}` 형식이 올바르지 않음: {value!r}",
+                              f"{'/'.join(t.__name__ for t in types)} 형식이어야 합니다.",
+                              f"config.yaml의 `{s.path}`를 고치세요.")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if (s.min is not None and value < s.min) or (s.max is not None and value > s.max):
+                raise ConfigError(f"설정 `{s.path}` 값이 범위를 벗어남: {value!r}",
+                                  f"{s.min} 이상 {s.max} 이하여야 합니다.", f"config.yaml의 `{s.path}`를 고치세요.")
+        if s.choices is not None and value not in s.choices:
+            raise ConfigError(f"설정 `{s.path}` 값이 올바르지 않음: {value!r}",
+                              f"{', '.join(map(str, s.choices))} 중 하나여야 합니다.",
+                              f"config.yaml의 `{s.path}`를 고치세요.")
+    for root, value in raw.items():
+        if root not in ROOTS and root not in known_roots:
+            warnings.append(f"설정 키 `{root}`는 이 버전이 모릅니다(지우지 않고 그대로 둡니다)")
+        elif root in ROOTS and root not in _OPEN_BLOCKS and isinstance(value, dict):
+            known = {s.path.split(".", 1)[1].split(".")[0] for s in SETTINGS if s.path.startswith(root + ".")}
+            for key in value:
+                if key not in known:
+                    warnings.append(f"설정 키 `{root}.{key}`는 이 버전이 모릅니다(지우지 않고 그대로 둡니다)")
+    channels = raw.get("channels")
+    if isinstance(channels, dict):
+        for name, block in channels.items():
+            known = {s.path.split(".")[2] for s in SETTINGS if s.path.startswith(f"channels.{name}.")}
+            if isinstance(block, dict) and known:
+                for key in block:
+                    if key not in known:
+                        warnings.append(f"설정 키 `channels.{name}.{key}`는 이 버전이 모릅니다(그대로 둡니다)")
+    version = raw.get("config_version")
+    if isinstance(version, int) and not isinstance(version, bool) and version > CONFIG_VERSION:
+        warnings.append(f"설정 파일 버전({version})이 이 프로그램({CONFIG_VERSION})보다 새롭습니다. 아는 항목만 씁니다")
+    return warnings

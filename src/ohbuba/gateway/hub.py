@@ -1,0 +1,257 @@
+"""게이트웨이: 채널 어댑터를 모아 커널과 잇는다. 커널은 어느 채널에서 왔는지 모른다.
+
+- 출력: Sink로서 `deliver()`(출구 함수 finish()가 부른다)를 받아, 요청이 온 채널로만 보낸다.
+- 승인: Approver로서 `ask()`로 카드를 연결된 모든 채널에 띄우고, 먼저 응답한 쪽만 유효하다.
+- 입력: `submit()`이 사용자 메시지를 큐에 넣는다(한 번에 한 작업, 대기열 최대 3). 모르는 이벤트는 무시한다.
+- 어댑터의 오류는 커널을 멈추지 않는다.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from typing import Any
+
+from ohbuba.clock import Clock, SystemClock
+from ohbuba.gateway.base import ApprovalReply, ApprovalView, ChannelAdapter
+from ohbuba.gateway.cards import ApprovalPolicy, CardBroker, CardState, Reply, TaskWait, risk_of
+from ohbuba.gateway.events import (
+    AGENT_RESPONSE,
+    APPROVAL_RESPONSE,
+    ERROR,
+    PROGRESS,
+    USER_MESSAGE,
+    Event,
+    new_session_id,
+)
+from ohbuba.gateway.output import render_for_channel
+from ohbuba.gateway.queue import QueuedTask, TaskQueue
+from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
+from ohbuba.kernel.exit import Response
+from ohbuba.safety.approval import Card, action_hash
+
+BUSY_TEXT = "작업 중입니다. 대기열이 가득 차서 이 메시지는 받지 못했습니다. 잠시 뒤에 다시 보내세요."
+EXPIRED_TEXT = "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요."
+POLL_SEC = 0.05
+
+
+class Gateway:
+    def __init__(
+        self,
+        *,
+        clock: Clock | None = None,
+        policy: ApprovalPolicy | None = None,
+        max_waiting: int = 3,
+        session_id: str | None = None,
+        max_total_wait_min: float | None = None,
+    ) -> None:
+        self._clock = clock or SystemClock()
+        self.policy = policy or ApprovalPolicy()
+        self.session_id = session_id or new_session_id()
+        self.channels = Registry("channel")
+        self.attachment_handlers = Registry("attachment")  # C5가 형식별 처리기를 등록한다(자리만)
+        self.commands = Registry("command")  # C4가 채널 명령을 등록한다(자리만)
+        self.queue = TaskQueue(max_waiting)
+        self.broker = CardBroker(self.policy, self._clock)
+        self._adapters: dict[str, ChannelAdapter] = {}
+        self._remote: dict[str, bool] = {}
+        self._allowed: dict[str, set[str]] = {}
+        self.status: dict[str, str] = {}  # 채널 이름 → connected / error
+        self.errors: list[tuple[str, str]] = []  # (채널, 오류 종류)
+        self.ignored = 0  # 무시한 이벤트 수(모르는 이벤트, 허용 밖 사용자, 시작 전 메시지)
+        self.started_at: float | None = None
+        self._origin = "cli"
+        self._cond = threading.Condition()
+        self._task_wait = TaskWait()
+        self.waited_sec = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다)
+        self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
+        self._max_wait_sec = (max_total_wait_min if max_total_wait_min is not None
+                              else self.policy.max_total_wait_min) * 60
+
+    # ---------------------------------------------------------------- 연결
+    def connect(self, name: str, adapter: ChannelAdapter, *, security: SecurityDecl | None = None,
+                capabilities: Capabilities | None = None, remote: bool = False) -> Entry:
+        adapter.name = name
+        entry = self.channels.register(name, adapter, security=security, capabilities=capabilities)
+        self._adapters[name] = adapter
+        self._remote[name] = remote
+        self.status[name] = "connected"
+        return entry
+
+    def set_allowed_users(self, channel: str, user_ids: set[str] | None) -> None:
+        """허용 사용자 목록. None이면 목록을 쓰지 않는다(로컬 채널)."""
+        if user_ids is None:
+            self._allowed.pop(channel, None)
+        else:
+            self._allowed[channel] = {str(u) for u in user_ids}
+
+    def trust_of(self, channel: str, claimed: str | None = None) -> str:
+        entry = self.channels.get(channel)
+        if entry is None:
+            return "low"
+        base = entry.security.trust_for(self._remote.get(channel, False))
+        from ohbuba.gateway.registry import TRUST_LEVELS
+        if claimed in TRUST_LEVELS:  # 이벤트가 알린 등급은 선언을 넘을 수 없다
+            return min(base, claimed, key=TRUST_LEVELS.index)
+        return base
+
+    def start(self) -> None:
+        """시작 시각을 기록하고 어댑터를 시작한다. 이 시각보다 오래된 메시지는 버린다."""
+        self.started_at = self._clock.time()
+        for name, adapter in self._adapters.items():
+            self._safe(name, lambda a=adapter: a.start(self))
+        self.broadcast(PROGRESS, {"text": "지금 시작됨"})
+
+    def stop(self) -> None:
+        for name, adapter in self._adapters.items():
+            self._safe(name, adapter.stop)
+
+    # ---------------------------------------------------------------- 입력
+    def submit(self, event: Event | dict[str, Any]) -> str:
+        """이벤트 하나를 받는다. 돌려주는 값: ignored / stale / run / queued / busy / 승인 응답 결과."""
+        if not isinstance(event, Event):
+            parsed = Event.from_dict(event)
+            if parsed is None:
+                self.ignored += 1
+                return "ignored"
+            event = parsed
+        if self.started_at is not None and event.ts is not None and event.ts < self.started_at:
+            self.ignored += 1
+            return "stale"  # 시작 전에 쌓인 메시지: 오래된 명령이 나중에 실행되는 일을 막는다
+        allowed = self._allowed.get(event.channel)
+        if allowed is not None and (event.user_id is None or event.user_id not in allowed):
+            self.ignored += 1
+            return "ignored"  # 허용 목록 밖: 응답하지 않는다
+        if event.kind == APPROVAL_RESPONSE:
+            reply = self.respond(event.channel, ApprovalReply(
+                str(event.payload.get("card_id", "")), bool(event.payload.get("approved")), event.user_id,
+                str(event.payload.get("confirm", ""))), claimed_trust=event.trust)
+            return reply.result
+        if event.kind != USER_MESSAGE:
+            self.ignored += 1
+            return "ignored"
+        attachments = tuple(event.payload.get("attachments") or ())
+        result = self.queue.submit(QueuedTask(event.channel, event.user_id, str(event.payload.get("text", "")),
+                                              attachments))
+        if result == TaskQueue.BUSY:
+            self._send(event.channel, ERROR, {"code": "busy", "text": BUSY_TEXT})
+        elif result == TaskQueue.QUEUED:
+            self._send(event.channel, PROGRESS, {"text": f"대기열에 넣었습니다({self.queue.waiting()}번째)."})
+        return result
+
+    def run_pending(self, handler: Callable[[QueuedTask], None]) -> None:
+        """실행 중으로 올라온 작업을 하나씩 처리한다. 응답은 요청이 온 채널로 간다."""
+        while self.queue.running is not None:
+            task = self.queue.running
+            self._origin = task.channel
+            self.begin_task()
+            try:
+                handler(task)
+            finally:
+                self.queue.finish()
+
+    @property
+    def origin(self) -> str:
+        """지금 처리 중인(없으면 실행 중으로 올라온) 요청이 온 채널."""
+        running = self.queue.running
+        return running.channel if running is not None else self._origin
+
+    def begin_task(self) -> None:
+        self._task_wait = TaskWait()
+        self.limit_reached = None
+
+    # ---------------------------------------------------------------- 출력 (Sink)
+    def deliver(self, response: Response) -> None:
+        """출구 함수가 부른다. 비밀 가리기는 전체 텍스트에 한 번, 그 다음 채널 길이 한도로 나눈다."""
+        channel = self.origin if self.origin in self._adapters else next(iter(self._adapters), "")
+        entry = self.channels.get(channel)
+        limit = entry.capabilities.max_message_chars if entry else None
+        parts = render_for_channel(response.text, limit)
+        status = "\n".join(render_for_channel(response.status, None))
+        for index, part in enumerate(parts, 1):
+            self._send(channel, AGENT_RESPONSE, {
+                "text": part, "part": index, "parts": len(parts), "outcome": response.outcome,
+                "status": status if index == len(parts) else "",
+            })
+
+    def broadcast(self, kind: str, payload: dict[str, Any]) -> None:
+        for name in list(self._adapters):
+            self._send(name, kind, payload)
+
+    def _send(self, channel: str, kind: str, payload: dict[str, Any]) -> None:
+        adapter = self._adapters.get(channel)
+        if adapter is None:
+            return
+        event = Event(kind, self.session_id, channel, payload=payload, ts=self._clock.time())
+        self._safe(channel, lambda: adapter.send(event))
+
+    def _safe(self, channel: str, fn: Callable[[], Any]) -> Any:
+        try:
+            return fn()
+        except Exception as exc:  # 어댑터 오류는 커널을 멈추지 않는다
+            self.errors.append((channel, type(exc).__name__))
+            self.status[channel] = "error"
+            return None
+
+    # ---------------------------------------------------------------- 승인 (Approver)
+    def ask(self, card: Card) -> bool:
+        wait = self._task_wait
+        wait.count += 1
+        if wait.count > self.policy.max_approvals_per_task:
+            self.limit_reached = f"승인 요청이 한 작업에 {self.policy.max_approvals_per_task}건을 넘었습니다."
+            return False
+        if wait.seconds >= self._max_wait_sec:
+            self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
+            return False
+        risk = risk_of(getattr(card, "risk", None))
+        names = tuple(self._adapters)
+        record = self.broker.create(card.tool, card.action_hash, risk, names, origin=self.origin)
+        started = self._clock.monotonic()
+        # 비동기 채널에 먼저 띄우고, 그 자리에서 답을 읽는 채널(CLI)은 마지막에 띄운다.
+        ordered = sorted(names, key=lambda n: self.channels.get(n).capabilities.blocking_approval)
+        for name in ordered:
+            adapter = self._adapters[name]
+            can, chars, why = self.policy.decide(risk, self.trust_of(name))
+            view = ApprovalView(record.card_id, card, risk.value, can, why, chars, card.action_hash[:8],
+                                record.expires)
+            reply = self._safe(name, lambda a=adapter, v=view: a.present_approval(v))
+            if isinstance(reply, ApprovalReply):
+                self.respond(name, reply)
+            if record.state is not CardState.PENDING:
+                break
+        with self._cond:
+            while record.state is CardState.PENDING:
+                if self.broker.expire_due():
+                    break
+                self._cond.wait(POLL_SEC)
+        spent = self._clock.monotonic() - started
+        wait.seconds += spent
+        self.waited_sec += spent
+        if wait.seconds >= self._max_wait_sec:
+            self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
+        if record.state is CardState.EXPIRED:
+            self._close_others(record, "expired", except_channel=None)
+            self._send(record.origin or self.origin, ERROR, {"code": "approval_expired", "text": EXPIRED_TEXT})
+            return False
+        approved = record.state is CardState.APPROVED
+        if approved and card.action_hash:  # 실행 직전 해시 대조
+            approved = self.broker.verify_before_run(record.card_id, action_hash(card.tool, card.args))
+        return approved
+
+    def respond(self, channel: str, reply: ApprovalReply, *, claimed_trust: str | None = None) -> Reply:
+        allowed = self._allowed.get(channel)
+        user_ok = allowed is None or (reply.user_id is not None and reply.user_id in allowed)
+        with self._cond:
+            result = self.broker.respond(reply.card_id, reply.approved, channel=channel,
+                                         trust=self.trust_of(channel, claimed_trust), user_allowed=user_ok,
+                                         confirm=reply.confirm)
+            record = self.broker.get(reply.card_id)
+            if result.ok and record is not None:
+                self._close_others(record, result.result, except_channel=channel)
+            self._cond.notify_all()
+        return result
+
+    def _close_others(self, record, outcome: str, *, except_channel: str | None) -> None:
+        for name in record.channels:
+            if name != except_channel and name in self._adapters:
+                self._safe(name, lambda a=self._adapters[name]: a.close_approval(record.card_id, outcome))
