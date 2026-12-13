@@ -119,7 +119,8 @@ class BoundChecks:
     def citations(self, session: Session) -> str | None:
         if session.profile != "general":
             return None
-        return judge_citations(CitationInput(session.pending_answer, tuple(session.read_texts)))
+        pages = tuple((url, "\n".join(parts)) for url, parts in session.web_pages.items())
+        return judge_citations(CitationInput(session.pending_answer, tuple(session.read_texts), pages))
 
     def as_list(self) -> list[NamedCheck]:
         return [

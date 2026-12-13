@@ -11,6 +11,23 @@ from ohbuba.models.fake import text_response, tool_response
 from ohbuba.observe import Observer
 
 
+def test_migration_adds_cost_column_to_old_calls(tmp_path, clock):
+    db = tmp_path / "old-calls.db"
+    con = sqlite3.connect(db)
+    con.executescript(
+        "CREATE TABLE runs (id INTEGER PRIMARY KEY, session_id TEXT, started_at REAL, ended_at REAL, status TEXT);"
+        "CREATE TABLE calls (id INTEGER PRIMARY KEY, run_id INTEGER, session_id TEXT, conv_id TEXT,"
+        " purpose TEXT, model TEXT, started_at REAL, latency_sec REAL, input_tokens INTEGER,"
+        " output_tokens INTEGER, cached_tokens INTEGER, tool_calls INTEGER, slow INTEGER);"
+    )
+    con.commit()
+    con.close()
+    obs = Observer(db, clock)
+    cols = {r["name"] for r in obs._db.execute("PRAGMA table_info(calls)")}
+    assert "cost_usd" in cols
+    obs.close()
+
+
 def test_migration_adds_columns_to_step1_database(tmp_path, clock):
     db = tmp_path / "old.db"
     con = sqlite3.connect(db)
@@ -65,12 +82,21 @@ def test_user_fix_counts_and_saves_failure_case(obs):
     assert len(obs.rows("failure_cases")) == 2
 
 
-def test_spend_needs_prices_and_counts_cached_separately(obs):
+def test_spend_sums_costs_stored_on_each_call(obs):
     run = obs.start_run("s")
-    _call(obs, run, "chat", 1_000_000, 100_000)
-    assert obs.spend_usd_since(0, {"input": None, "cached_input": None, "output": None}) is None
-    prices = {"input": 10.0, "cached_input": 1.0, "output": 20.0}
-    assert obs.spend_usd_since(0, prices) == pytest.approx(10.0 + 2.0)  # 캐시 0이므로 입력 전부 10달러 + 출력 2달러
+    _call(obs, run, "chat", 1_000, 50)
+    assert obs.rows("calls")[0]["cost_usd"] is None
+    assert obs.spend_usd_since(0) == 0
+    obs.record_call(
+        run_id=run, session_id="s", conv_id="s", purpose="chat", model="m", started_at=2.0,
+        latency_sec=0.1, usage=Usage(1_000, 50, 400), tool_calls=0, slow=False, cost_usd=0.0017,
+    )
+    obs.record_call(
+        run_id=run, session_id="s", conv_id="s", purpose="chat", model="m", started_at=3.0,
+        latency_sec=0.1, usage=Usage(200_000, 0, 0), tool_calls=0, slow=False, cost_usd=0.8,
+    )
+    assert obs.spend_usd_since(0) == pytest.approx(0.0017 + 0.8)
+    assert obs.spend_usd_since(3.0) == pytest.approx(0.8)
 
 
 def test_tool_calls_do_not_store_arguments(tmp_path):

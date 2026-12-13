@@ -11,7 +11,7 @@ import os
 import re
 from dataclasses import dataclass
 
-from ohbuba.safety.paths import inside, is_absolute_like, is_sensitive_path
+from ohbuba.safety.paths import inside, is_absolute_like, is_sensitive_path, resolve_home
 
 LABELS = {
     "delete_outside": "작업 공간 밖 삭제",
@@ -23,6 +23,7 @@ LABELS = {
     "restart": "서비스·시스템 재시작/변경",
     "global_install": "전역 패키지 설치",
     "git_identity": "커밋 작성자 변경 시도",
+    "scan_outside": "작업 공간 밖 재귀 탐색",
 }
 
 
@@ -199,6 +200,84 @@ def _first_cmd(words: list[str]) -> int:
     return i
 
 
+_PS_RECURSE = re.compile(r"-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?(?::.*)?")
+_GREP_VALUE_OPTS = {"-e", "-f", "-m", "-a", "-b", "-c", "--regexp", "--file", "--include", "--exclude",
+                    "--exclude-dir", "--include-dir", "--max-count", "--after-context", "--before-context", "--context"}
+
+
+def _find_roots(args: list[str]) -> list[str]:
+    """find의 시작 경로: 앞쪽 전역 옵션(-H -L -P)을 건너뛰고 식이 시작하기 전까지의 단어. 없으면 현재 폴더."""
+    i = 0
+    while i < len(args) and args[i] in ("-H", "-L", "-P"):
+        i += 1
+    roots = []
+    while i < len(args) and not args[i].startswith(("-", "(", "!")):
+        roots.append(args[i])
+        i += 1
+    return roots
+
+
+def _shallow_find(low: list[str]) -> bool:
+    """`-maxdepth 0|1`이면 재귀 탐색이 아니다."""
+    for idx, a in enumerate(low):
+        if a == "-maxdepth" and idx + 1 < len(low) and low[idx + 1] in ("0", "1"):
+            return True
+    return False
+
+
+def _grep_recursive(args: list[str]) -> bool:
+    for a in args:
+        if a in ("--recursive", "--dereference-recursive"):
+            return True
+        if a.startswith("-") and not a.startswith("--") and len(a) > 1 and any(c in a[1:] for c in "rR") \
+                and not a[1:].isdigit():
+            return True
+    return False
+
+
+def _grep_paths(args: list[str]) -> list[str]:
+    """grep의 파일·폴더 인자. -e/-f가 없으면 첫 단어는 패턴이다. 없으면 현재 폴더."""
+    words: list[str] = []
+    has_pattern_opt = False
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        low = a.lower() if a.startswith("--") else a
+        if a in ("-e", "-f", "--regexp", "--file") or a.startswith(("--regexp=", "--file=")):
+            has_pattern_opt = True
+        if a in _GREP_VALUE_OPTS:
+            skip = True
+            continue
+        if _is_option(a) or low == "--":
+            continue
+        words.append(a)
+    return words if has_pattern_opt else words[1:]
+
+
+def _ps_paths(args: list[str], low: list[str]) -> list[str]:
+    """Get-ChildItem의 경로: -Path/-LiteralPath 값, 없으면 첫 위치 인자. 없으면 현재 폴더."""
+    paths: list[str] = []
+    positional: list[str] = []
+    i = 0
+    while i < len(args):
+        a = low[i]
+        if a in ("-path", "-literalpath", "-lp") and i + 1 < len(args):
+            paths.append(args[i + 1])
+            i += 2
+            continue
+        if a.startswith(("-path:", "-literalpath:")):
+            paths.append(args[i].split(":", 1)[1])
+        elif a in ("-filter", "-include", "-exclude", "-depth", "-attributes") and i + 1 < len(args):
+            i += 2
+            continue
+        elif not _is_option(args[i]):
+            positional.append(args[i])
+        i += 1
+    return paths or positional[:1]
+
+
 class _Assessor:
     def __init__(self, shell: str, workspace: str, home: str, depth: int) -> None:
         self.shell, self.workspace, self.home, self.depth = shell, workspace, home, depth
@@ -271,6 +350,7 @@ class _Assessor:
             if any(self.outside(p) for p in self.paths(args)[1:]):
                 self.add("overwrite_outside", seg.raw)
 
+        self._scan(cmd, args, low, seg.raw)
         self._exfil(cmd, args, low, seg.raw)
         self._install(cmd, args, low, seg.raw)
         if cmd == "security" and any(a in ("find-generic-password", "find-internet-password", "dump-keychain", "export") for a in low):
@@ -284,6 +364,25 @@ class _Assessor:
             self._nested(args[low.index("-command" if "-command" in low else "-c") + 1:], "powershell")
         if cmd in ("eval", "invoke-expression", "iex") and args:
             self._nested([" ".join(args)], self.shell)
+
+    def _scan(self, cmd: str, args: list[str], low: list[str], raw: str) -> None:
+        """작업 공간 밖을 재귀로 훑는 명령(find, grep -r, ls -R, Get-ChildItem -Recurse). 읽기 전용이어도 경고한다.
+
+        밖이거나(변수 때문에) 알 수 없는 시작 경로가 하나라도 있으면 경고한다. 경로가 없으면 현재 폴더(작업 공간)다."""
+        roots: list[str] | None = None
+        if cmd == "find":
+            roots = [] if _shallow_find(low) else _find_roots(args)
+        elif cmd in ("grep", "egrep", "fgrep", "rgrep") and (cmd == "rgrep" or _grep_recursive(args)):
+            roots = _grep_paths(args)
+        elif cmd in ("get-childitem", "gci") or (cmd in ("dir", "ls") and self.shell == "powershell"):
+            if any(_PS_RECURSE.fullmatch(a) for a in low):
+                roots = _ps_paths(args, low)
+        elif cmd == "ls" and any(
+            a == "--recursive" or (a.startswith("-") and not a.startswith("--") and "R" in a) for a in args
+        ):
+            roots = [a for a in args if not _is_option(a)]
+        if roots and any(self.outside(p) for p in roots):
+            self.add("scan_outside", raw)
 
     def _nested(self, texts: list[str], shell: str) -> None:
         if self.depth >= 3:
@@ -405,12 +504,23 @@ class _Assessor:
 _SUBST = [re.compile(r"\$\(([^()]*)\)"), re.compile(r"`([^`]*)`"), re.compile(r"\$\(\s*([^()]*)\s*\)")]
 
 
+def _resolved(seg: _Segment, home: str) -> _Segment:
+    """판정 전에 `~`, `$HOME`, `%USERPROFILE%`, `$env:USERPROFILE`을 홈 경로로 푼다(`--opt=값`의 값도)."""
+    def fix(word: str) -> str:
+        if _is_option(word) and "=" in word:
+            name, value = word.split("=", 1)
+            return f"{name}={resolve_home(value, home=home)}"
+        return resolve_home(word, home=home)
+
+    return _Segment([fix(w) for w in seg.words], [(op, fix(t)) for op, t in seg.redirects], seg.raw)
+
+
 def assess(command: str, *, shell: str, workspace: str, home: str | None = None, _depth: int = 0) -> list[Risk]:
     """명령 한 줄(여러 조각 가능)의 위험 목록. 비어 있으면 경고하지 않는다."""
     home = home if home is not None else os.path.expanduser("~")
     assessor = _Assessor(shell, workspace, home, _depth)
     for seg in _split(command, shell):
-        assessor.segment(seg)
+        assessor.segment(_resolved(seg, home))
     if _depth < 3:
         for pattern in (_SUBST[0], _SUBST[1]) if shell != "powershell" else (_SUBST[0],):
             for m in pattern.finditer(command):
@@ -431,7 +541,8 @@ def outside_paths(command: str, *, shell: str, workspace: str, home: str | None 
             value = w.split("=", 1)[1] if _is_option(w) else w
             if not value or value.lower() in ("/dev/null", "nul", "$null"):
                 continue
-            if (is_absolute_like(value) or ".." in value.replace("\\", "/").split("/")) and inside(value, workspace, home=home) is not True:
+            resolved = resolve_home(value, home=home)  # `$HOME` 같은 홈 표기도 밖으로 센다(기록에는 쓴 대로 남긴다)
+            if (is_absolute_like(resolved) or ".." in resolved.replace("\\", "/").split("/")) and inside(resolved, workspace, home=home) is not True:
                 if value not in found:
                     found.append(value)
     return found

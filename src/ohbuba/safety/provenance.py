@@ -22,30 +22,33 @@ class SourceHit:
 
 @dataclass
 class Provenance:
-    # 출처 이름 → 12글자 조각 해시 집합(조각 원문은 필요할 때 다시 찾는다)
+    window: int = WINDOW  # 겹침으로 보는 최소 글자 수(외부 문장 경고 12, 내 내용이 나가는 경고 20)
+    # 출처 이름 → window글자 조각 해시 집합(조각 원문은 필요할 때 다시 찾는다)
     _grams: dict[str, set[int]] = field(default_factory=dict)
     _texts: dict[str, str] = field(default_factory=dict)
 
     def note(self, source: str, text: str) -> None:
         text = text[:MAX_STORED_CHARS]
-        if len(text) < WINDOW:
+        if len(text) < self.window:
             return
         grams = self._grams.setdefault(source, set())
-        for i in range(len(text) - WINDOW + 1):
-            grams.add(hash(text[i:i + WINDOW]))
+        for i in range(len(text) - self.window + 1):
+            grams.add(hash(text[i:i + self.window]))
         previous = self._texts.get(source, "")
         self._texts[source] = (previous + "\n" + text if previous else text)[-MAX_STORED_CHARS:]
 
-    def check(self, value: str, trusted_texts: list[str]) -> list[SourceHit]:
-        """인자 값이 외부 문장과 12글자 이상 겹치는가. 사용자 문장과 겹치는 조각은 제외한다."""
-        if len(value) < WINDOW or not self._grams:
+    def check(self, value: str, trusted_texts: list[str], *, any_text: bool = False) -> list[SourceHit]:
+        """인자 값이 기억한 문장과 window글자 이상 겹치는가. 사용자 문장과 겹치는 조각은 제외한다.
+
+        any_text가 아니면 공백이 든 문장이나 수신자/주소만 센다(공백 없는 경로 한 토큰은 제외)."""
+        if len(value) < self.window or not self._grams:
             return []
         trusted = "\n".join(trusted_texts)
         hits: list[SourceHit] = []
         for source, grams in self._grams.items():
             start = None
-            for i in range(len(value) - WINDOW + 1):
-                piece = value[i:i + WINDOW]
+            for i in range(len(value) - self.window + 1):
+                piece = value[i:i + self.window]
                 if (
                     hash(piece) in grams
                     and not _FILLER.match(piece)
@@ -53,14 +56,14 @@ class Provenance:
                     and piece in self._texts[source]
                 ):
                     start = i if start is None else start
-                    end = i + WINDOW
+                    end = i + self.window
                 else:
                     if start is not None:
                         hits.append(SourceHit(source, value[start:end]))
                         start = None
             if start is not None:
                 hits.append(SourceHit(source, value[start:end]))
-        return _dedupe(hits)
+        return _dedupe(hits, sentence_only=not any_text)
 
 
 def _is_sentence_like(snippet: str) -> bool:
@@ -71,11 +74,11 @@ def _is_sentence_like(snippet: str) -> bool:
     return " " in snippet.strip() or "@" in snippet or "://" in snippet
 
 
-def _dedupe(hits: list[SourceHit]) -> list[SourceHit]:
+def _dedupe(hits: list[SourceHit], *, sentence_only: bool = True) -> list[SourceHit]:
     seen: set[tuple[str, str]] = set()
     out: list[SourceHit] = []
     for h in hits:
-        if not _is_sentence_like(h.snippet):
+        if sentence_only and not _is_sentence_like(h.snippet):
             continue
         key = (h.source, h.snippet)
         if key not in seen:

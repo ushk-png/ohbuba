@@ -29,6 +29,9 @@ class StatusInfo:
     instructions: tuple[str, ...] = ()
     pending_instructions: tuple[str, ...] = ()  # "#번호 내용"
     warnings: tuple[str, ...] = ()
+    spend_usd: float | None = None
+    daily_cap_usd: float | None = None
+    cap_unenforced: bool = False
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,10 @@ def format_status(info: StatusInfo) -> str:
         head.append(f"직전 입력 {info.last_input_tokens:,}토큰")
     if info.slow_call:
         head.append("느린 응답")
+    if info.cap_unenforced:
+        head.append("상한 미적용")
+    elif info.spend_usd is not None and info.daily_cap_usd is not None:
+        head.append(f"오늘 환산 ${info.spend_usd:.2f} / 상한 ${info.daily_cap_usd:.2f}")
     lines = ["── " + " · ".join(head)]
     if info.goal:
         lines.append(f"   목표: {info.goal}")
@@ -88,7 +95,10 @@ def _patch_section(patch: PatchInfo) -> str:
     )
 
 
-UNVERIFIED_NOTE = "(도구 없이 답함: 근거 미확인)"
+UNVERIFIED_NOTE = "(도구 없이 답함: 근거 미확인)"  # 이번 턴에 도구를 하나도 쓰지 않았을 때만
+FAILED_CHECK_LABEL = "검사 실패"
+FAILED_CHECK_NOTE = "아래 답은 완료 검사를 통과하지 못했습니다. 검증되지 않았으니 근거로 쓰지 마세요."
+TOOLS_UNVERIFIED_NOTE = "(도구 출력은 인용 검증 대상이 아님)"  # 도구는 썼지만 읽은 산출물(파일, 열어 본 페이지)이 없을 때
 
 
 def finish(
@@ -103,6 +113,9 @@ def finish(
     patch_error: str | None = None,
     checks_cleared: bool = True,
     unverified: bool = False,
+    tools_used: bool = False,
+    failed_check: str | None = None,
+    unchecked_answer: str | None = None,
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
 
@@ -114,7 +127,7 @@ def finish(
     if outcome == "answer":
         body = text or ""
         if unverified:
-            body += "\n\n" + UNVERIFIED_NOTE
+            body += "\n\n" + (TOOLS_UNVERIFIED_NOTE if tools_used else UNVERIFIED_NOTE)
     elif outcome == "time_limit":
         body = (
             f"실행 시간 상한({limit_min:g}분)에 닿아 코드가 실행을 멈췄습니다. "
@@ -123,6 +136,11 @@ def finish(
         )
     else:
         body = error.format() if error is not None else "오류: 알 수 없는 오류"
+        if failed_check is not None:
+            # 완료 검사에 막힌 답도 숨기지 않는다. 표시는 모델이 아니라 이 코드가 붙인다.
+            body += f"\n\n{FAILED_CHECK_LABEL}: {failed_check}\n{FAILED_CHECK_NOTE}"
+            if unchecked_answer and unchecked_answer.strip():
+                body += f"\n--- 모델의 답(검증되지 않음) ---\n{unchecked_answer.strip()}\n--- 끝 ---"
     if patch is not None:
         body += _patch_section(patch)
     elif patch_error:

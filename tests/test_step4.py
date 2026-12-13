@@ -417,6 +417,21 @@ def test_finish_adds_the_note_only_when_asked():
     assert NOTE in sink.responses[0].text and NOTE not in sink.responses[1].text
 
 
+def test_finish_picks_the_note_by_whether_tools_were_used():
+    from fakes import RecordingSink
+    from ohbuba.kernel.exit import TOOLS_UNVERIFIED_NOTE
+
+    status = StatusInfo(0, 0, 0.0, None, False)
+    sink = RecordingSink()
+    finish(sink, "answer", status, text="a", unverified=True, tools_used=True)
+    finish(sink, "answer", status, text="b", unverified=True, tools_used=False)
+    finish(sink, "answer", status, text="c", unverified=False, tools_used=True)
+    first, second, third = (r.text for r in sink.responses)
+    assert TOOLS_UNVERIFIED_NOTE in first and NOTE not in first
+    assert NOTE in second and TOOLS_UNVERIFIED_NOTE not in second
+    assert NOTE not in third and TOOLS_UNVERIFIED_NOTE not in third
+
+
 # ---- 경로 비교: 점으로 시작하는 폴더
 @pytest.mark.parametrize("changed,forbidden,allowed,fails", [
     (("github/a.yml",), (".github",), (), False),  # 점 없는 다른 폴더는 막지 않는다

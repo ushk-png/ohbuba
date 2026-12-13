@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 
 from ohbuba import auth
-from ohbuba.models.base import ModelError, ModelRequest, ModelResponse, ToolCall, Usage
+from ohbuba.models.base import ModelError, ModelRequest, ModelResponse, SearchCall, ToolCall, Usage
 
 RESPONSES_URL = "https://cli-chat-proxy.grok.com/v1/responses"
 MODELS_URL = "https://cli-chat-proxy.grok.com/v1/models"
@@ -105,10 +105,28 @@ def parse_usage(usage: dict[str, Any] | None) -> Usage:
     """제공자가 보고한 값만 읽는다. 보고되지 않은 항목은 None(추정하지 않음)."""
     usage = usage or {}
     details = usage.get("input_tokens_details") or {}
+    server_tools = usage.get("server_side_tool_usage_details") or {}
+    searches = server_tools.get("web_search_calls")
     return Usage(
         input_tokens=usage.get("input_tokens"),
         output_tokens=usage.get("output_tokens"),
         cached_tokens=details.get("cached_tokens"),
+        search_calls=searches if isinstance(searches, int) and not isinstance(searches, bool) else None,
+    )
+
+
+def parse_search_call(item: dict[str, Any]) -> SearchCall:
+    """`web_search_call` 항목에서 검색어, 주소, 결과 주소 목록만 꺼낸다."""
+    action = item.get("action") or {}
+    sources = tuple(
+        str(s["url"]) for s in (action.get("sources") or []) if isinstance(s, dict) and s.get("url")
+    )
+    return SearchCall(
+        kind=str(action.get("type") or "unknown"),
+        query=action.get("query") if isinstance(action.get("query"), str) else None,
+        url=action.get("url") if isinstance(action.get("url"), str) else None,
+        pattern=action.get("pattern") if isinstance(action.get("pattern"), str) else None,
+        sources=sources,
     )
 
 
@@ -165,9 +183,12 @@ def parse_events(events: Iterator[dict[str, Any]], *, deadline: float | None = N
     texts: list[str] = []
     calls: list[ToolCall] = []
     reasoning: list[dict[str, Any]] = []
+    searches: list[SearchCall] = []
     for item in output:
         kind = item.get("type")
-        if kind == "message":
+        if kind == "web_search_call":
+            searches.append(parse_search_call(item))
+        elif kind == "message":
             for part in item.get("content") or []:
                 if part.get("type") == "output_text" and part.get("text"):
                     texts.append(part["text"])
@@ -192,6 +213,7 @@ def parse_events(events: Iterator[dict[str, Any]], *, deadline: float | None = N
         usage=parse_usage(completed.get("usage")),
         finish_reason=finish,
         reasoning_items=tuple(reasoning),
+        searches=tuple(searches),
     )
 
 
@@ -237,14 +259,11 @@ class XaiModel:
             "input": items,
             "include": ["reasoning.encrypted_content"],
         }
-        if request.tools:
-            body.update(
-                {
-                    "tools": to_responses_tools(request.tools),
-                    "tool_choice": "auto",
-                    "parallel_tool_calls": True,
-                }
-            )
+        tools = to_responses_tools(request.tools)
+        if request.web_search:
+            tools.append({"type": "web_search"})  # 공급자 서버가 실행하는 내장 검색
+        if tools:
+            body.update({"tools": tools, "tool_choice": "auto", "parallel_tool_calls": True})
         return body
 
     def complete(self, request: ModelRequest) -> ModelResponse:

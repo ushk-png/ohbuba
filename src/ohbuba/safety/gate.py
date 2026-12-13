@@ -20,6 +20,8 @@ from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.paths import inside, is_sensitive_path
 from ohbuba.safety.provenance import Provenance
+from ohbuba.safety.secrets import redact
+from ohbuba.safety.urlrisk import decoded
 from ohbuba.tools.base import ToolEnv
 
 
@@ -30,6 +32,7 @@ class Verdict:
     grant: Grant | None = None
     outside_ok: bool = False  # 사용자가 승인한 작업 공간 밖 읽기
     carded: bool = False
+    tags: frozenset[str] = frozenset()  # 사용자가 카드에서 확인한 경고 종류(도구가 마지막 확인에 쓴다)
 
 
 class SafetyGate:
@@ -41,7 +44,9 @@ class SafetyGate:
         provenance: Provenance,
         trusted: list[str] | None = None,
         shell: str | None = None,
+        leak: Provenance | None = None,
     ) -> None:
+        self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
         self._approver = approver
         self._audit = audit
         self._prov = provenance
@@ -60,6 +65,7 @@ class SafetyGate:
         self._audit.write("call", run_id=run_id, tool=name, args=canonical, action_hash=digest)
 
         reasons: list[str] = []
+        tags: set[str] = set()
         preview: ActionPreview | None = None
         outside_read = False
         ws = env.workspace
@@ -101,6 +107,31 @@ class SafetyGate:
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"sensitive_read: {raw}")
 
+            for param in getattr(tool, "url_params", ()):
+                raw = args.get(param)
+                if not isinstance(raw, str):
+                    continue
+                if redact(raw) != raw:  # 비밀 값 모양은 카드 없이 실행을 거부한다
+                    raise ToolError(
+                        f"{name}을 실행하지 않음: 주소에 비밀 값처럼 보이는 문자열이 있음",
+                        "키, 토큰, 비밀번호 모양의 문자열이 주소로 나가면 되돌릴 수 없습니다.",
+                        "재시도하지 말고, 사용자에게 알리세요. 주소에는 비밀 값을 넣지 않습니다.",
+                    )
+                for tag, text in tool.risks(args, env) if callable(getattr(tool, "risks", None)) else []:
+                    reasons.append(text)
+                    tags.add(tag)
+                    self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
+                                      action_hash=digest, detail=f"{tag}: {text}")
+                if self._leak is not None:
+                    for hit in self._leak.check(decoded(raw), user_texts, any_text=True):
+                        reasons.append(
+                            f"내 컴퓨터 내용 유출 경고: `{hit.snippet[:60]}`은(는) {hit.source}에서 읽은 내용인데 "
+                            f"{name}의 주소에 그대로 들어 있습니다."
+                        )
+                        tags.add("url_leak")
+                        self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
+                                          action_hash=digest, detail=f"url_leak: {hit.source}: {hit.snippet}")
+
             values = [str(args[p]) for p in getattr(tool, "sensitive_params", ()) if p in args]
             if command_param:
                 values.append(str(args.get(command_param, "")))
@@ -120,6 +151,9 @@ class SafetyGate:
         if not reasons:
             return Verdict(True, outside_ok=False)
 
+        if preview is None and callable(getattr(tool, "preview", None)):
+            preview = tool.preview(args, env)  # 읽기 도구도 영향을 사실대로 말하고 싶으면 preview를 낸다
+
         if preview is None and command_param:  # 경고 이유가 위험이든 외부 문장이든 셸 카드는 같은 사실을 말한다
             preview = ActionPreview(
                 command_text=str(args.get(command_param, "")),
@@ -136,7 +170,8 @@ class SafetyGate:
         ):  # 신뢰 대상(초깃값은 비어 있음): 카드는 생략하되 기록은 남긴다
             self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                               ok=True, detail=f"신뢰 대상: {target}")
-            return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False)
+            return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False,
+                           tags=frozenset(tags))
 
         card = self._card(tool, args, preview, reasons, digest)
         approved = self._approver.ask(card)
@@ -151,7 +186,7 @@ class SafetyGate:
             )
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                           ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
-        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True)
+        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags))
 
     @staticmethod
     def _card(tool: Any, args: dict[str, Any], preview: ActionPreview | None, reasons: list[str],

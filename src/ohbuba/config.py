@@ -11,17 +11,32 @@ from typing import Any
 import yaml
 
 from ohbuba.errors import ConfigError
+from ohbuba.pricing import PriceTable, parse_price_table
 
 DEFAULTS: dict[str, Any] = {
     "budget": {
         "daily_usd": 30,
         "task_soft_limit_tokens": 1_000_000,
-        # 공개 가격표 환산용(USD / 100만 토큰). 비워 두면 하루 상한을 적용하지 못한다.
-        "price_usd_per_mtok": {"input": None, "cached_input": None, "output": None},
+        # 공개 가격표 환산용(USD / 100만 토큰). 비어 있거나 형식이 틀리면 하루 상한을 적용하지 않는다.
+        "prices_usd_per_mtok": {
+            "default": {"input": 2.00, "cached_input": 0.50, "output": 6.00},
+            "long_context": {
+                "threshold_tokens": 200_000,
+                "input": 4.00,
+                "cached_input": 1.00,
+                "output": 12.00,
+            },
+        },
+        "price_note": (
+            "docs.x.ai/developers/pricing, 2026-12-13 확인. "
+            "구독(OAuth)이라 청구액이 아닌 환산값"
+        ),
+        # 공급자 내장 검색 1회당 환산액(공개 단가 1,000회 $5). 응답은 호출 횟수를 보고하므로 횟수에 곱한다.
+        "search_usd_per_call": 0.005,
     },
     "model": {"provider": "xai", "name": "grok-4.7", "cache_key": "per_session"},
     "context": {
-        "working_set_max_tokens": 40_000,
+        "working_set_max_tokens": 120_000,  # 사용자 결정(작업 8이 40,000에 걸려 120,000으로 올림). 경고는 70%
         "warn_at": 0.7,
         "tool_output_max_chars": 8000,
         "tool_output_max_lines": 200,
@@ -32,6 +47,8 @@ DEFAULTS: dict[str, Any] = {
     "tools": {
         "edit": {"require_range": True},
         "shell": {"container": False, "warn_risky": True, "env_secrets": "strip"},
+        # 공급자 내장 웹 검색. 끄면 모델 요청에 검색 도구를 싣지 않는다(web_fetch는 그대로 쓸 수 있다).
+        "web": {"search_enabled": True},
     },
     "policy": {
         "workspace": ["~/code/**"],
@@ -125,8 +142,22 @@ class Config:
         return int(self.raw["budget"]["task_soft_limit_tokens"])
 
     @property
-    def prices(self) -> dict[str, float | None]:
-        return dict(self.raw["budget"]["price_usd_per_mtok"])
+    def search_usd_per_call(self) -> float:
+        value = self.raw.get("budget", {}).get("search_usd_per_call", 0.005)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            return 0.0
+        return float(value)
+
+    @property
+    def web_search_enabled(self) -> bool:
+        web = (self.raw.get("tools") or {}).get("web") or {}
+        return bool(web.get("search_enabled", True))
+
+    def price_table(self) -> PriceTable | None:
+        budget = self.raw.get("budget")
+        if not isinstance(budget, dict):
+            return None
+        return parse_price_table(budget.get("prices_usd_per_mtok"))
 
     @property
     def workspace_patterns(self) -> list[str]:

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -25,13 +26,15 @@ from ohbuba.errors import ModelError, OhbubaError, ToolError
 from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
-from ohbuba.models.base import Model, ModelRequest
+from ohbuba.models.base import Model, ModelRequest, SearchCall
 from ohbuba.observe import Observer
+from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.gate import SafetyGate
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
+from ohbuba.safety.urlrisk import decoded
 from ohbuba.tools.base import (
     Prepared,
     ToolEnv,
@@ -41,11 +44,17 @@ from ohbuba.tools.base import (
     definitions_hash,
 )
 from ohbuba.tools.files_read import mark_prefetched_full
+from ohbuba.tools.web_fetch import normalize_url
 
 # 완료 검사: 통과하면 None, 실패하면 모델에게 줄 실패 설명(문자열). 1~3단계의 목록은 비어 있다.
 CompletionCheck = Callable[[Session], str | None]
 
 NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "일을 시작했다"로 세지 않는다
+
+
+LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작되는 크기(경고 문구용)
+LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
+_URL = re.compile(r"https?://\S+")
 
 
 @dataclass
@@ -62,6 +71,7 @@ class _RunState:
     warnings: list[str] = field(default_factory=list)
     retry_next: bool = False
     soft_limit_warned: bool = False
+    tools_used: bool = False
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -76,6 +86,9 @@ class _Ending:
     error: OhbubaError | None = None
     checks_cleared: bool = False
     unverified: bool = False  # 읽은 산출물 없이 나간 일반 프로필 답
+    tools_used: bool = False  # 이번 턴에 도구(내장 검색 포함)를 한 번이라도 썼는가
+    failed_check: str | None = None  # 완료 검사에 막혀 끝났을 때 그 사유(첫 줄)
+    unchecked_answer: str | None = None  # 그때 모델이 낸, 검증되지 않은 답
 
 
 class _Actions:
@@ -147,10 +160,12 @@ class Kernel:
         self._audit = audit
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
         self._provenance = Provenance()
+        self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
         self._gate = SafetyGate(
             approver=self._approver,
             audit=audit,
             provenance=self._provenance,
+            leak=self._leak,
             trusted=list(config.raw.get("policy", {}).get("trusted") or []),
         )
         self._sink = sink
@@ -167,6 +182,7 @@ class Kernel:
         )
         self._tool_defs = tools.definitions()
         session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
+        self._context_cap = config.context_max_tokens  # 세션 중 사용자가 확인하면 올라간다
         self._last_patch_hash: str | None = None
         self._last_run_warnings: tuple[str, ...] = ()
         self._passed_checks: list[str] = []
@@ -189,6 +205,7 @@ class Kernel:
         self._run = run
         self.last_run_id = run.run_id
         self._session.read_texts.clear()  # 인용 검사는 이번 턴에 읽은 산출물만 본다
+        self._session.web_pages.clear()
         ending = _Ending("error", "internal_error")
         try:
             self._accept(user_message, run)
@@ -223,6 +240,9 @@ class Kernel:
             patch_error=patch_error,
             checks_cleared=ending.checks_cleared,
             unverified=ending.unverified,
+            tools_used=ending.tools_used,
+            failed_check=ending.failed_check,
+            unchecked_answer=ending.unchecked_answer,
         )
 
     # ------------------------------------------------------------ 상태
@@ -233,6 +253,13 @@ class Kernel:
         decisions = [e.text for e in self._ledger.entries(kind="decision")][-3:]
         pending = tuple(f"#{e.id} {e.text}" for e in self._ledger.entries(kind="instruction", status="pending"))
         goal = plan.goal if plan else (session.user_texts[-1].strip().split("\n")[0][:60] if session.user_texts else None)
+        spent = self._spent_today()
+        unenforced = spent is None
+        budget = dict(
+            spend_usd=None if unenforced else spent,
+            daily_cap_usd=None if unenforced else self._config.daily_usd,
+            cap_unenforced=unenforced,
+        )
         if run is None:
             return StatusInfo(
                 run_id=self.last_run_id or 0, calls=0, run_seconds=0.0,
@@ -240,6 +267,7 @@ class Kernel:
                 decisions=tuple(decisions), remaining_steps=plan.remaining if plan else (),
                 instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
                 pending_instructions=pending, warnings=self._last_run_warnings,
+                **budget,
             )
         return StatusInfo(
             run_id=run.run_id,
@@ -253,6 +281,7 @@ class Kernel:
             instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
             pending_instructions=pending,
             warnings=tuple(run.warnings),
+            **budget,
         )
 
     def _tail(self) -> TailState:
@@ -281,6 +310,7 @@ class Kernel:
                 # 사용자가 쓴 글이 아니라 파일에서 온 문장이므로 출처를 남겨 외부 문장 경고에 쓴다
                 self._provenance.note(f"미리 붙인 파일({snip.display})", redact(snip.body))
                 self._session.read_texts.append(redact(snip.body))  # 코드가 읽어 붙인 것도 읽은 산출물이다
+                self._note_local_read(f"미리 붙인 파일({snip.display})", snip.body)
                 if snip.complete:
                     mark_prefetched_full(self._env, snip.path)
             self._observer.record_event(run.run_id, "prefetch", f"{len(snippets)}개 파일")
@@ -316,7 +346,7 @@ class Kernel:
         if spent is None:
             if "no_price" not in session.notices:
                 session.notices.add("no_price")
-                run.warn("일일 상한 미적용: 설정의 budget.price_usd_per_mtok 가격표가 비어 있음")
+                run.warn("일일 상한 미적용: 설정의 budget.prices_usd_per_mtok 가격표가 비어 있거나 형식이 틀림")
         elif spent >= config.daily_usd:
             return self._stop(
                 run, "budget_limit", "하루 상한에 닿음",
@@ -327,7 +357,9 @@ class Kernel:
         size = session.last_input_tokens
         if size is None:
             size = estimate_messages_tokens(messages)
-        cap = config.context_max_tokens
+        cap = self._context_cap
+        if size > cap and self._ask_to_raise_cap(run, size, cap):
+            cap = self._context_cap
         if size > cap:
             return self._stop(
                 run, "context_limit", "맥락이 작업 세트 상한을 넘음",
@@ -338,10 +370,42 @@ class Kernel:
             run.warn(f"맥락 {size / cap:.0%}({size:,}/{cap:,}토큰): 새 세션이나 /정리를 권함")
         return None
 
+    def _ask_to_raise_cap(self, run: _RunState, size: int, cap: int) -> bool:
+        """상한에 닿으면 멈추기 전에 사용자에게 계속할지 묻는다. 확인하면 상한을 올려 이어 간다.
+
+        올리는 폭은 설정한 상한의 절반이다(현재 크기 + 그 폭). 물을 수 없거나 거절하면 False(멈춤)다."""
+        step = max(1, self._config.context_max_tokens // 2)
+        new_cap = size + step
+        pricing_note = (
+            f" 입력이 {LONG_CONTEXT_NOTE_TOKENS:,}토큰 이상이면 가격표의 긴 맥락 단가가 적용됩니다."
+            if new_cap >= LONG_CONTEXT_NOTE_TOKENS else ""
+        )
+        digest = action_hash("context_limit", {"size": size, "cap": cap, "new_cap": new_cap})
+        card = Card(
+            title="맥락이 작업 세트 상한을 넘었습니다. 계속할까요?",
+            tool="context_limit",
+            command_text=f"작업 세트 상한 {cap:,}토큰 → {new_cap:,}토큰으로 올리고 이어 가기",
+            impact="입력 토큰이 늘어 호출마다 비용과 시간이 늘 수 있습니다." + pricing_note
+                   + " 이 세션 안에서만 올라가며 설정 파일은 바뀌지 않습니다.",
+            reversible="올린 상한은 되돌릴 수 없지만(세션 안), 이미 쓴 토큰은 취소되지 않습니다. 거절하면 지금 멈춥니다.",
+            reasons=[f"직전 호출 입력 {size:,}토큰이 상한 {cap:,}토큰을 넘음"],
+            action_hash=digest,
+            args={"size": size, "cap": cap, "new_cap": new_cap},
+        )
+        approved = self._approver.ask(card)
+        self._audit.write("approval" if approved else "denial", run_id=run.run_id, tool="context_limit",
+                          args=f"{cap}->{new_cap}", action_hash=digest, detail=f"맥락 {size:,}토큰, 상한 올리기")
+        if approved:
+            self._context_cap = new_cap
+            run.warn(f"맥락 상한을 {cap:,}에서 {new_cap:,}토큰으로 올림(사용자 확인, 이 세션만)")
+        return approved
+
     def _spent_today(self) -> float | None:
         now = self._clock.time()
         midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
-        return self._observer.spend_usd_since(midnight.timestamp(), self._config.prices)
+        if self._config.price_table() is None:
+            return None
+        return self._observer.spend_usd_since(midnight.timestamp())
 
     def _loop(self, run: _RunState) -> _Ending:
         session = self._session
@@ -366,6 +430,7 @@ class Kernel:
                 model=self._config.model_name,
                 purpose="retry" if run.retry_next else "chat",
                 timeout_sec=max(1.0, limit_sec - self._elapsed(run)),
+                web_search=self._config.web_search_enabled,
             )
             run.retry_next = False
             wall_start = self._clock.time()
@@ -386,6 +451,16 @@ class Kernel:
             if slow:
                 run.slow_call = True
                 self._observer.record_event(run.run_id, "slow_call", f"latency={latency:.1f}s")
+            usage = response.usage
+            table = self._config.price_table()
+            cost = (
+                None
+                if table is None
+                else call_cost_usd(
+                    usage.input_tokens, usage.cached_tokens, usage.output_tokens, table,
+                    search_calls=usage.search_calls, search_usd_per_call=self._config.search_usd_per_call,
+                )
+            )
             self._observer.record_call(
                 run_id=run.run_id,
                 session_id=session.session_id,
@@ -394,10 +469,12 @@ class Kernel:
                 model=request.model,
                 started_at=wall_start,
                 latency_sec=latency,
-                usage=response.usage,
+                usage=usage,
                 tool_calls=len(response.tool_calls),
                 slow=slow,
+                cost_usd=cost,
             )
+            self._record_searches(run, response.searches)
             if not run.soft_limit_warned and (
                 self._observer.run_tokens(run.run_id) > self._config.task_soft_limit_tokens
             ):
@@ -454,11 +531,13 @@ class Kernel:
                 continue
             return _Ending(
                 "answer", "answered", text=redact(self._assemble_answer(response.text)), checks_cleared=True,
-                unverified=session.profile == "general" and not session.read_texts,
+                unverified=session.profile == "general" and not session.read_texts and not session.web_pages,
+                tools_used=run.tools_used,
             )
 
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str) -> dict[str, Any]:
         started = self._clock.monotonic()
+        run.tools_used = True
         prepared: Prepared | None = None
         try:
             prepared = self._tools.prepare(name, raw_args)
@@ -478,8 +557,15 @@ class Kernel:
         text = redact(result.text)  # 모델 입력에는 가려진 값만 간다
         if prepared is not None and getattr(prepared.tool, "external_source", False):
             self._provenance.note(f"{name}({self._source_label(prepared.args)})", text)
-            if result.ok:
+            web = result.meta.get("web")
+            if result.ok and web:  # 가져온 페이지: 모델에게 보여 준 부분만 근거가 된다
+                shown = redact(str(web["shown"]))
+                for key in {normalize_url(str(web["requested"])), normalize_url(str(web["final"]))}:
+                    self._session.web_pages.setdefault(key, []).append(shown)
+            elif result.ok:
                 self._session.read_texts.append(text)
+        if result.ok and name in ("files_read", "shell_run"):
+            self._note_local_read(f"{name}({self._source_label(prepared.args) if prepared else '?'})", text)
         if repeat_n >= self._config.limit("repeat_warn_at"):
             text += (
                 f"\n[경고] 같은 도구를 같은 인자로 {repeat_n}번째 호출했습니다. "
@@ -499,8 +585,42 @@ class Kernel:
         )
         return {"role": "tool", "tool_call_id": call_id, "content": text}
 
+    def _note_local_read(self, source: str, text: str) -> None:
+        """내 컴퓨터에서 읽은 내용을 유출 기억에 넣는다. 주소 문자열은 내용이 아니므로 뺀다."""
+        self._leak.note(source, _URL.sub(" ", redact(text)))
+
+    def _record_searches(self, run: _RunState, searches: tuple[SearchCall, ...]) -> None:
+        """공급자 서버가 실행한 검색을 감사 기록에 남기고, 사후 경고를 상태 줄에 띄운다.
+
+        검색은 서버에서 모델 호출 도중에 실행되어 코드가 실행 전에 막을 수 없다. 그래서 검색어를 응답에서 읽은 뒤
+        내 컴퓨터에서 읽은 내용이 20글자 이상 들어 있었는지, 비밀 값 모양이 있었는지 확인해 알린다."""
+        run.tools_used = run.tools_used or bool(searches)
+        for call in searches:
+            subject = call.query or call.pattern or call.url or ""
+            detail = f"{call.kind}"
+            if call.url:
+                detail += f" url={call.url}"
+            if call.pattern:
+                detail += f" pattern={call.pattern}"
+            if call.sources:
+                detail += f" 결과 주소 {len(call.sources)}개: " + ", ".join(call.sources)
+            self._audit.write("web_search", run_id=run.run_id, tool="web_search", args=subject, detail=detail)
+            for text in (call.query, call.pattern, call.url):
+                if not text:
+                    continue
+                for hit in self._leak.check(decoded(text), self._session.user_texts, any_text=True):
+                    run.warn(f"검색어에 내 컴퓨터 내용이 나감(사후 확인): `{hit.snippet[:40]}` ← {hit.source}")
+                    self._audit.write("warning", run_id=run.run_id, tool="web_search", args=subject,
+                                      detail=f"url_leak: {hit.source}: {hit.snippet}")
+                if redact(text) != text:
+                    run.warn("검색어에 비밀 값처럼 보이는 문자열이 있었음(이미 전송됨)")
+                    self._audit.write("warning", run_id=run.run_id, tool="web_search", args=subject,
+                                      detail="검색어에 비밀 값 모양(이미 전송됨)")
+
     @staticmethod
     def _source_label(args: dict[str, Any]) -> str:
+        if isinstance(args.get("url"), str):
+            return args["url"][:100]  # 웹 출처는 주소 전체가 보여야 경고가 쓸모 있다
         for key in ("path", "command", "pattern"):
             if isinstance(args.get(key), str):
                 return args[key][:40]
@@ -535,10 +655,12 @@ class Kernel:
             intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
                                               action_hash=verdict.grant.hash)
         self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
+        self._env.approved_risks = verdict.tags
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
             self._env.grant, self._env.outside_ok = None, False
+            self._env.approved_risks = frozenset()
         self._audit.write("result", run_id=run.run_id, tool=name, action_hash=action_hash(name, args),
                           ok=result.ok, detail=result.text)
         if intent is not None:
@@ -648,11 +770,16 @@ class Kernel:
 
     def _check_stop(self, run: _RunState, failure: str, why: str) -> _Ending:
         detail = failure.splitlines()[0][:300]
-        return self._stop(
+        ending = self._stop(
             run, "check_failed", "검사 실패",
             f"{why} {detail}",
             "같은 방식으로 다시 시도하지 말고 사용자에게 알리세요.",
         )
+        answer = redact(self._session.pending_answer or "")
+        # 검증되지 않은 답과 사유를 감사 기록에 남긴다(전체 원문, 비밀은 가림). 사용자에게는 출구가 코드로 표시를 붙인다.
+        self._audit.write("check_failed", run_id=run.run_id, tool="completion_check", args=answer,
+                          detail=f"{why} {detail}")
+        return dataclasses.replace(ending, failed_check=detail, unchecked_answer=answer)
 
     def _assemble_answer(self, model_text: str) -> str:
         """코드 작업의 답은 패치와 검사 결과로 조립한다. 마지막 요약 호출은 하지 않는다."""
@@ -694,6 +821,7 @@ class Kernel:
         session.conversation.clear()
         session.user_texts.clear()
         session.read_texts.clear()
+        session.web_pages.clear()
         session.pending_answer = ""
         return "대화를 비웠습니다. 장부, 계획, 최근 산출물 참조는 그대로입니다."
 

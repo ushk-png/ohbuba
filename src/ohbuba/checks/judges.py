@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from ohbuba.checks.registry import CheckRegistry
 
 _CITE = re.compile(r"「인용: ([^」]+)」")
+_SOURCE_SEP = " | 출처: "
 _FOOTNOTE = re.compile(r"\[\^[^\]]+\]")
+
+_PAGE_URL = "https://docs.example.com/page"
 
 _SOURCE = (
     "알파 문장은 파일에 있다. "
@@ -39,7 +42,8 @@ class CommandInput:
 @dataclass(frozen=True)
 class CitationInput:
     answer: str
-    sources: tuple[str, ...]
+    sources: tuple[str, ...]  # 이번 턴에 읽은 파일 산출물
+    pages: tuple[tuple[str, str], ...] = ()  # 이번 턴에 web_fetch로 연 페이지: (주소, 모델에게 보여 준 부분)
 
 
 def _norm(path: str) -> str:
@@ -77,19 +81,61 @@ def judge_command(item: CommandInput) -> str | None:
     return None
 
 
+def _normalize_url(url: str) -> str:
+    from ohbuba.tools.web_fetch import normalize_url  # 웹 도구와 같은 비교 규칙을 쓴다
+
+    return normalize_url(url)
+
+
+def _split_cite(cite: str) -> tuple[str, str | None]:
+    """「인용: 문장 | 출처: 주소」 → (문장, 주소). 출처가 없으면 주소는 None."""
+    if _SOURCE_SEP in cite:
+        text, url = cite.rsplit(_SOURCE_SEP, 1)
+        return text.strip(), url.strip()
+    return cite.strip(), None
+
+
 def judge_citations(item: CitationInput) -> str | None:
-    """이번 턴에 읽은 산출물이 없으면 해당 없음(통과). 있으면 인용이 하나 이상이고 모두 원문에서 찾아져야 한다."""
-    if not item.sources:
+    """인용 검사.
+
+    - 파일 근거: 「인용: 문장」. 이번 턴에 읽은 파일 산출물에 문장이 그대로 있어야 한다.
+    - 웹 근거: 「인용: 문장 | 출처: 주소」. 그 주소를 이번 턴에 web_fetch로 열었고, 문장이 그 페이지에서
+      모델에게 보여 준 부분에 그대로 있어야 한다. 검색 결과의 요약이나 발췌는 근거가 아니다.
+    - 이번 턴에 읽은 산출물(파일, 페이지)이 없으면 출처 없는 인용 규칙은 적용하지 않는다(해당 없음).
+      읽은 산출물이 있으면 인용이 하나 이상 있어야 하고 모두 실제로 찾아져야 한다.
+    """
+    cites = [_split_cite(c) for c in _CITE.findall(item.answer) if c.strip()]
+    pages = {_normalize_url(url): text for url, text in item.pages}
+    read_something = bool(item.sources) or bool(pages)
+    if not read_something:
+        for _text, url in cites:  # 주소가 붙은 웹 근거는 열어 본 페이지가 없으면 근거가 아니다
+            if url:
+                return f"이번 턴에 web_fetch로 열지 않은 주소의 인용: {url}. 검색 결과만으로는 근거가 되지 않습니다."
         return None
     if _FOOTNOTE.search(item.answer):
         return "모델이 만든 각주는 근거가 아닙니다."
-    cites = [c.strip() for c in _CITE.findall(item.answer) if c.strip()]
     if not cites:
-        return "주장에 붙은 인용이 없습니다. 「인용: 원문」 형식으로 읽은 문장을 붙이세요."
+        return (
+            "주장에 붙은 인용이 없습니다. 파일은 「인용: 원문」, 웹 페이지는 「인용: 원문 | 출처: 주소」 형식으로 "
+            "읽은 문장을 붙이세요."
+        )
     blob = "\n".join(item.sources)
-    for cite in cites:
-        if cite not in blob:
-            return f"읽은 산출물에서 찾지 못한 인용: {cite}"
+    for text, url in cites:
+        if not text:
+            return "비어 있는 인용이 있습니다."
+        if url:
+            key = _normalize_url(url)
+            if key not in pages:
+                return (
+                    f"이번 턴에 web_fetch로 열지 않은 주소의 인용: {url}. "
+                    "그 페이지를 web_fetch로 연 뒤 보여 준 부분에서 인용하세요."
+                )
+            if text not in pages[key]:
+                return f"그 페이지에서 보여 준 부분에 없는 인용: {text} (출처: {url})"
+        elif text not in blob:
+            if any(text in page for page in pages.values()):
+                return f"웹 페이지에서 찾은 문장은 출처 주소가 필요합니다: {text}"
+            return f"읽은 산출물에서 찾지 못한 인용: {text}"
     return None
 
 
@@ -134,6 +180,10 @@ def builtin_registry() -> CheckRegistry:
             CitationInput("2+2는 4입니다.", ()),  # 읽은 산출물이 없으면 해당 없음
             CitationInput("각주만 있습니다.[^1]", ()),  # 읽은 것이 없으면 인용 규칙 자체가 적용되지 않는다
             CitationInput(f"「인용: {sentences[0]}」 「인용: {sentences[1]}」", (_SOURCE,)),
+            # 웹 근거: 이번 턴에 연 페이지의 보여 준 부분에 문장이 있고 주소가 맞다
+            CitationInput(f"「인용: {sentences[0]} | 출처: {_PAGE_URL}」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput(f"「인용: {sentences[2]} | 출처: {_PAGE_URL}/#frag」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput(f"「인용: {sentences[4]} | 출처: HTTPS://Docs.Example.com/page/」", (), ((_PAGE_URL, _SOURCE),)),
         ),
         bad=(
             CitationInput("근거 없이 단정합니다.", (_SOURCE,)),
@@ -143,6 +193,12 @@ def builtin_registry() -> CheckRegistry:
             CitationInput("「인용: 오메가 문장은 파일에 있다.」", (_SOURCE,)),
             CitationInput(f"「인용: {sentences[0]}」 「인용: 오메가 문장은 파일에 있다.」", (_SOURCE,)),  # 하나라도 없으면 실패
             CitationInput("", (_SOURCE,)),
+            # 웹 근거 오답: 열지 않은 주소, 열었지만 문장이 없음, 검색 발췌만 있고 연 페이지가 없음, 주소 없이 웹 문장 인용
+            CitationInput(f"「인용: {sentences[0]} | 출처: https://other.example.com/x」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput(f"「인용: 오메가 문장은 파일에 있다. | 출처: {_PAGE_URL}」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput(f"「인용: {sentences[1]} | 출처: {_PAGE_URL}」", ()),
+            CitationInput(f"「인용: {sentences[1]}」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput("웹에서 찾았습니다.", (), ((_PAGE_URL, _SOURCE),)),
         ),
     )
     return registry

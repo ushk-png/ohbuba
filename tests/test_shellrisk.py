@@ -87,6 +87,85 @@ WARN = [
     ("powershell -Command \"Remove-Item C:\\data -Recurse\"", "posix", "delete_outside"),
 ]
 
+# 작업 공간 밖을 재귀로 훑는 명령(읽기 전용이어도 경고). 앞의 두 개는 실제 감사 기록에서 가져온 명령이다.
+SCAN = [
+    ("find /opt /usr/local \"$HOME\" -name 'ruff' -type f 2>/dev/null | head -20", "posix"),
+    ("find \"$HOME/.local\" /opt/homebrew/Cellar /opt/homebrew/bin \"$HOME/Library/Caches/uv\" -name 'ruff' -type f 2>/dev/null | head -20", "posix"),
+    ("find ~ -name '*.py'", "posix"),
+    ("find / -name '*.log'", "posix"),
+    ("find ${HOME} -type f", "posix"),
+    ("find /var/log -name '*.gz'", "posix"),
+    ("find $SOMEDIR -name x", "posix"),  # 변수는 알 수 없으니 경고
+    ("grep -rn password /etc", "posix"),
+    ("grep -r foo ~", "posix"),
+    ("grep -R token $HOME/Documents", "posix"),
+    ("grep --recursive -i secret /", "posix"),
+    ("grep -e foo -rn /usr/local", "posix"),
+    ("ls -R /", "posix"),
+    ("ls -lR ~/Documents", "posix"),
+    ("ls --recursive $HOME", "posix"),
+    ("Get-ChildItem -Recurse C:\\Users\\u", "powershell"),
+    ("Get-ChildItem -Path $env:USERPROFILE -Recurse", "powershell"),
+    ("gci -r $env:USERPROFILE\\Documents", "powershell"),
+    ("dir %USERPROFILE% -Recurse", "powershell"),
+    ("ls C:\\ -Recurse", "powershell"),
+    ("sudo find / -name x", "posix"),
+]
+
+# 작업 공간 안의 재귀 탐색과 얕은 탐색은 경고하지 않는다.
+SCAN_OK = [
+    ("find . -name '*.py'", "posix"),
+    ("find src tests -name '*.py'", "posix"),
+    ("find -name '*.py'", "posix"),
+    ("find /work/proj/src -name x", "posix"),
+    ("find ./src -type f | head", "posix"),
+    ("find / -maxdepth 1 -name x", "posix"),
+    ("find ~ -maxdepth 1 -name '.*'", "posix"),
+    ("grep -rn foo src", "posix"),
+    ("grep -rn foo .", "posix"),
+    ("grep -r foo", "posix"),
+    ("grep -rn foo src tests", "posix"),
+    ("grep -n foo /etc/hosts", "posix"),
+    ("ls -R", "posix"),
+    ("ls -R src", "posix"),
+    ("ls -la /", "posix"),
+    ("Get-ChildItem -Recurse src", "powershell"),
+    ("Get-ChildItem -Recurse", "powershell"),
+    ("gci -r .\\src", "powershell"),
+    ("Get-ChildItem C:\\", "powershell"),
+]
+
+
+@pytest.mark.parametrize("command,shell", SCAN, ids=[c[0][:40] for c in SCAN])
+def test_recursive_scans_outside_the_workspace_are_warned(command, shell):
+    assert "scan_outside" in cats(command, shell), command
+
+
+@pytest.mark.parametrize("command,shell", SCAN_OK, ids=[c[0][:40] for c in SCAN_OK])
+def test_scans_inside_the_workspace_or_shallow_ones_are_not_warned(command, shell):
+    assert "scan_outside" not in cats(command, shell), command
+
+
+def test_scan_examples_are_numerous_enough():
+    assert len(SCAN) >= 20 and len(SCAN_OK) >= 15
+
+
+def test_home_forms_are_resolved_before_judging():
+    """홈 표기(~, $HOME, ${HOME}, %USERPROFILE%, $env:USERPROFILE)는 같은 판정을 받는다. 더 긴 변수 이름은 홈이 아니다."""
+    for form in ("~/x", "$HOME/x", "${HOME}/x"):
+        assert "delete_outside" in cats(f"rm -rf {form}"), form
+    for form in ("%USERPROFILE%\\x", "$env:USERPROFILE\\x"):
+        assert "delete_outside" in cats(f"Remove-Item -Recurse {form}", "powershell", home=HOMEW), form
+    # 홈이 작업 공간 안이면 풀린 경로가 안이라서 경고가 없다(풀기 전에는 '알 수 없음'이라 경고했을 것)
+    assert "scan_outside" not in cats("find $HOME -name x", ws="/home/u/proj", home="/home/u/proj")
+    assert "scan_outside" in cats("find $HOMEDIR -name x")  # 다른 변수: 알 수 없으니 경고
+
+
+def test_audit_log_keeps_the_written_form_of_home_references():
+    paths = outside_paths("find /opt /usr/local \"$HOME\" -name ruff", shell="posix", workspace=WS, home=HOME)
+    assert paths == ["/opt", "/usr/local", "$HOME"]
+    assert outside_paths("find src -name x", shell="posix", workspace=WS, home=HOME) == []
+
 SAFE = [
     "ls", "ls -la", "ls -la src", "pwd", "echo hello", "uname -a", "uptime", "whoami", "date",
     "df -h", "df -h /", "du -sh .", "diskutil info /", "diskutil list", "memory_pressure", "vm_stat",
