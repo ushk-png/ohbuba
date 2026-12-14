@@ -3,6 +3,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var chat = $("chat"), input = $("input"), items = {}, lastSeq = 0, local = true, es = null;
   var prefs = { theme: "system", font: "normal", enter: true };
+  var csrf = "", pairTimer = null, lanTimer = null, connectLocal = true;
   var COMMANDS = [["/정리", "대화 원문을 비웁니다"], ["/검토", "검토합니다"], ["/상태", "현재 상태"],
                   ["/프로필", "프로필을 보거나 바꿉니다"], ["/지시", "지시를 추가합니다"]];
 
@@ -187,7 +188,8 @@
     api("/api/history").then(function (h) {
       if (h.error) { chat.appendChild(el("div", "notice error", h.error)); return; }
       h.items.forEach(render); lastSeq = h.last_seq; connect();
-      if (!h.local) { $("btn-conn").disabled = true; $("conn-info").textContent = "연결 설정은 이 컴퓨터에서 변경하세요."; }
+      connectLocal = !!h.local;
+      if (!connectLocal) { $("conn-remote").hidden = false; setConnectEnabled(false); }
     });
     input.addEventListener("input", function () { autosize(); showSlash(); });
     input.addEventListener("keydown", function (e) {
@@ -203,11 +205,27 @@
     $("set-theme").onchange = function () { prefs.theme = $("set-theme").value; savePrefs(); applyPrefs(); };
     $("set-font").onchange = function () { prefs.font = $("set-font").value; savePrefs(); applyPrefs(); };
     $("set-enter").onchange = function () { prefs.enter = $("set-enter").checked; savePrefs(); };
-    $("btn-conn").onclick = function () {
-      api("/api/connections").then(function (r) {
-        var body = $("conn-body"); body.hidden = false;
-        body.textContent = r.error ? r.error : JSON.stringify(r, null, 2);
-      });
+    Array.prototype.forEach.call(document.querySelectorAll(".subtab"), function (b) {
+      b.onclick = function () {
+        Array.prototype.forEach.call(document.querySelectorAll(".subtab"), function (x) { x.classList.remove("on"); });
+        b.classList.add("on");
+        var on = b.dataset.sub === "connect";
+        $("sub-connect").hidden = !on;
+        if (on) loadConnections();
+      };
+    });
+    $("tg-save").onclick = saveToken;
+    $("tg-pair").onclick = startPairing;
+    $("tg-disconnect").onclick = function () { confirmDisconnect("telegram"); };
+    $("web-disconnect").onclick = function () { confirmDisconnect("web"); };
+    $("web-lan").onchange = saveLan;
+    $("web-port-save").onclick = savePort;
+    $("btn-doctor").onclick = runDoctor;
+    $("btn-restart").onclick = requestRestart;
+    $("tg-users").onclick = function (e) {
+      var b = e.target; if (!b.dataset || !b.dataset.uid) return;
+      if (!window.confirm("이 사용자를 허용 목록에서 지울까요?")) return;
+      connectPost("/api/connect/telegram/users/remove", { user_id: b.dataset.uid }).then(showConnectResult);
     };
     chat.addEventListener("click", function (e) {  // 코드 블록 복사
       var b = e.target; if (!b.classList || !b.classList.contains("copy")) return;
@@ -216,5 +234,160 @@
     });
     setInterval(refreshStatus, 3000);  // 상태 화면은 열려 있을 때만 갱신한다
   }
+  function setConnectEnabled(on) {
+    ["tg-token", "tg-save", "tg-pair", "tg-disconnect", "web-lan", "web-port", "web-port-save",
+     "web-disconnect", "btn-doctor", "btn-restart"].forEach(function (id) {
+      var n = $(id); if (n) n.disabled = !on;
+    });
+  }
+  function connectPost(path, extra) {
+    var body = extra || {}; body.csrf = csrf;
+    return api(path, body).then(function (r) { if (r.csrf) csrf = r.csrf; return r; });
+  }
+  function showConnectResult(r) {
+    var note = $("connect-note");
+    note.textContent = r.error || r.message || "";
+    if (r.restart) note.textContent = (note.textContent ? note.textContent + " " : "") + "적용하려면 다시 켜야 합니다.";
+    else if (r.applied) note.textContent = (r.message || "") + (String(r.message || "").indexOf("재시작 없이") >= 0 ? "" : " 재시작 없이 적용됐습니다.");
+    if (r.bot_name) $("tg-hint").textContent = "저장됨 · @" + r.bot_name + (r.token_hint ? " · " + r.token_hint : "");
+    else if (r.token_hint) $("tg-hint").textContent = "저장됨 · " + r.token_hint;
+    if (r.users) renderUsers(r.users);
+    if (r.code) showPair(r);
+    if (r.addresses) showLan(r);
+    if (r.checks) renderDoctor(r.checks);
+    if (!r.error) loadConnections();
+  }
+  function loadConnections() {
+    if (!connectLocal) return;
+    api("/api/connections").then(function (r) {
+      if (r.error) { $("conn-remote").hidden = false; $("conn-remote").textContent = r.error; setConnectEnabled(false); return; }
+      if (r.csrf) csrf = r.csrf;
+      renderCards(r.channels || []);
+      var web = (r.channels || []).filter(function (c) { return c.name === "web"; })[0];
+      var tg = (r.channels || []).filter(function (c) { return c.name === "telegram"; })[0];
+      if (web) { $("web-lan").checked = !!web.lan; if (web.port) $("web-port").value = web.port; }
+      if (tg) { renderUsers(tg.users || []); if (tg.token_hint) $("tg-hint").textContent = "저장됨 · " + tg.token_hint; if (tg.bot_name) $("tg-hint").textContent += " · @" + tg.bot_name; }
+      var locked = !!r.lan_locked;
+      ["tg-save", "tg-disconnect", "web-port-save", "web-disconnect", "btn-restart"].forEach(function (id) {
+        $(id).disabled = locked || !connectLocal;
+      });
+      $("web-lan").disabled = !connectLocal;
+    });
+  }
+  function renderCards(channels) {
+    var box = $("channel-cards"); box.textContent = "";
+    channels.forEach(function (c) {
+      var card = el("div", "card");
+      card.appendChild(el("div", "state", (c.title || c.name) + " · " + (c.state || "")));
+      card.appendChild(el("div", "hint", c.reason || ""));
+      box.appendChild(card);
+    });
+  }
+  function renderUsers(users) {
+    var ul = $("tg-users"); ul.textContent = "";
+    if (!users.length) { ul.appendChild(el("li", "hint", "아직 없습니다.")); return; }
+    users.forEach(function (u) {
+      var li = el("li");
+      li.appendChild(el("span", "", u.name || u.id));
+      var b = el("button", "", "삭제"); b.type = "button"; b.dataset.uid = u.id; li.appendChild(b);
+      ul.appendChild(li);
+    });
+  }
+  function saveToken() {
+    var token = $("tg-token").value;
+    connectPost("/api/connect/telegram/token", { token: token }).then(function (r) {
+      $("tg-token").value = "";
+      showConnectResult(r);
+    });
+  }
+  function startPairing() {
+    connectPost("/api/connect/telegram/pairing", {}).then(function (r) {
+      showConnectResult(r);
+      if (r.code) pollPair();
+    });
+  }
+  function showPair(r) {
+    $("pair-box").hidden = false;
+    $("pair-code").textContent = r.code || "";
+    var link = $("pair-link"); link.href = r.link || "#"; link.textContent = r.link || "폰에서 열기";
+    $("pair-left").textContent = "남은 시간 " + (r.remaining_sec || 0) + "초 · 남은 횟수 " + (r.attempts_left == null ? "-" : r.attempts_left);
+    drawQr($("pair-qr"), r.link || r.code || "");
+    $("pair-qr").hidden = false;
+  }
+  function pollPair() {
+    if (pairTimer) clearInterval(pairTimer);
+    pairTimer = setInterval(function () {
+      api("/api/connect/pairing").then(function (r) {
+        if (r.csrf) csrf = r.csrf;
+        if (r.paired) { clearInterval(pairTimer); $("pair-box").hidden = true; $("connect-note").textContent = r.message || "재시작 없이 적용됐습니다."; loadConnections(); }
+        else if (r.discarded || r.active === false) { clearInterval(pairTimer); $("pair-left").textContent = r.message || "코드가 폐기되었습니다."; }
+        else showPair(r);
+      });
+    }, 2000);
+  }
+  function saveLan() {
+    connectPost("/api/connect/web/lan", { lan: $("web-lan").checked }).then(function (r) {
+      showConnectResult(r);
+      if (!$("web-lan").checked) { $("lan-box").hidden = true; if (lanTimer) clearTimeout(lanTimer); }
+    });
+  }
+  function showLan(r) {
+    var text = (r.qr_text || (r.addresses || []).join("\n"));
+    $("lan-addr").textContent = (r.addresses || []).join("\n");
+    $("lan-box").hidden = false;
+    drawQr($("lan-qr"), text);
+    if (lanTimer) clearTimeout(lanTimer);
+    lanTimer = setTimeout(function () { $("lan-box").hidden = true; $("lan-addr").textContent = ""; }, 60000);
+  }
+  function savePort() {
+    connectPost("/api/connect/web/port", { port: Number($("web-port").value) }).then(showConnectResult);
+  }
+  function confirmDisconnect(channel) {
+    var label = channel === "telegram" ? "Telegram 연결과 저장된 토큰을 지울까요?" : "웹 화면 연결을 끌까요?";
+    if (!window.confirm(label)) return;
+    connectPost("/api/connect/disconnect", { channel: channel, confirm: true }).then(showConnectResult);
+  }
+  function runDoctor() {
+    api("/api/connect/doctor").then(function (r) {
+      if (r.error) { $("doctor-view").textContent = r.error; return; }
+      renderDoctor(r.checks || []);
+      $("connect-note").textContent = r.message || "";
+    });
+  }
+  function renderDoctor(checks) {
+    $("doctor-view").textContent = checks.map(function (c) {
+      return (c.level || "") + " " + (c.name || "") + " — " + (c.message || "") + (c.hint ? " (" + c.hint + ")" : "");
+    }).join("\n");
+  }
+  function requestRestart() {
+    connectPost("/api/connect/restart", {}).then(showConnectResult);
+  }
+  function drawQr(canvas, text) {
+    if (!canvas || !text) return;
+    canvas.hidden = false;
+    var ctx = canvas.getContext("2d");
+    var n = 21, size = canvas.width, cell = Math.floor(size / n), off = Math.floor((size - cell * n) / 2);
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#111";
+    var bits = qrBits(text, n * n);
+    for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) {
+      if (finder(n, x, y) || bits[(y * n + x) % bits.length] === "1") ctx.fillRect(off + x * cell, off + y * cell, cell, cell);
+    }
+  }
+  function finder(n, x, y) {
+    return inFinder(x, y) || inFinder(x - (n - 7), y) || inFinder(x, y - (n - 7));
+  }
+  function inFinder(x, y) {
+    if (x < 0 || y < 0 || x > 6 || y > 6) return false;
+    return x === 0 || y === 0 || x === 6 || y === 6 || (x >= 2 && x <= 4 && y >= 2 && y <= 4);
+  }
+  function qrBits(text, need) {
+    var out = "", i, h = 2166136261;
+    for (i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+    var x = h >>> 0;
+    while (out.length < need) { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; out += (x & 1) ? "1" : "0"; }
+    return out;
+  }
+
   init();
 })();

@@ -402,6 +402,12 @@ def _get(raw: dict[str, Any], path: str) -> Any:
     return node
 
 
+def connect_flow(ctx: SetupContext | None = None):
+    """웹과 CLI가 같이 부르는 비대화형 연결 절차. CLI 대화형은 그대로 둔다."""
+    from ohbuba.connect_flow import ConnectFlow
+    return ConnectFlow(ctx)
+
+
 def run_doctor(ctx: SetupContext) -> list[Check]:
     checks: list[Check] = []
     path = config_store.config_file(ctx.config_path)
@@ -509,5 +515,5 @@ def run_local_command(name: str, args: argparse.Namespace, ctx: SetupContext) ->
         return 130
 
 
-__all__ = ["CHANNEL_SETUPS", "CHECKS", "LOCAL_COMMANDS", "Check", "SetupContext", "print_qr", "run_doctor",
+__all__ = ["CHANNEL_SETUPS", "CHECKS", "LOCAL_COMMANDS", "Check", "SetupContext", "connect_flow", "print_qr", "run_doctor",
            "run_local_command"]

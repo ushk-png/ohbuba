@@ -36,9 +36,53 @@
       </label>
       <label class="row"><input type="checkbox" id="set-enter"> Enter로 보내기</label>
       <p class="hint" id="attach-info"></p>
-      <p class="hint" id="conn-info"></p>
-      <button type="button" id="btn-conn">연결 설정 보기</button>
-      <pre id="conn-body" hidden></pre>
+      <div class="subtabs">
+        <button type="button" class="subtab on" data-sub="general">일반</button>
+        <button type="button" class="subtab" data-sub="connect">연결</button>
+      </div>
+      <div id="sub-connect" hidden>
+        <p id="conn-remote" class="hint" hidden>이 컴퓨터에서 변경하세요.</p>
+        <div id="channel-cards"></div>
+        <section class="connect-block">
+          <h3>Telegram</h3>
+          <ol class="steps"><li>봇 토큰 입력</li><li>페어링</li><li>확인</li></ol>
+          <p class="hint">이 컴퓨터에서만 입력할 수 있고, 저장 후에는 다시 볼 수 없습니다.</p>
+          <label>봇 토큰
+            <input id="tg-token" type="password" autocomplete="off" spellcheck="false">
+          </label>
+          <button type="button" id="tg-save">토큰 저장</button>
+          <p id="tg-hint" class="hint"></p>
+          <button type="button" id="tg-pair">페어링 시작</button>
+          <div id="pair-box" hidden>
+            <p id="pair-code" class="mono"></p>
+            <p><a id="pair-link" href="#" rel="noopener noreferrer">폰에서 열기</a></p>
+            <canvas id="pair-qr" width="168" height="168" hidden></canvas>
+            <p id="pair-left" class="hint"></p>
+          </div>
+          <h3>허용 사용자</h3>
+          <ul id="tg-users"></ul>
+          <button type="button" id="tg-disconnect">Telegram 연결 해제</button>
+        </section>
+        <section class="connect-block">
+          <h3>웹 화면</h3>
+          <label class="row"><input type="checkbox" id="web-lan"> 같은 와이파이에서 접속</label>
+          <div id="lan-box" hidden>
+            <p id="lan-addr" class="mono"></p>
+            <canvas id="lan-qr" width="168" height="168"></canvas>
+            <p class="hint">주소와 QR은 잠시 뒤 가립니다.</p>
+          </div>
+          <label>포트 <input id="web-port" type="number" min="1" max="65535" inputmode="numeric"></label>
+          <button type="button" id="web-port-save">포트 저장</button>
+          <button type="button" id="web-disconnect">웹 연결 해제</button>
+          <p id="web-note" class="hint"></p>
+        </section>
+        <section class="connect-block">
+          <button type="button" id="btn-doctor">점검</button>
+          <button type="button" id="btn-restart">다시 켜기</button>
+          <pre id="doctor-view"></pre>
+          <p id="connect-note" class="hint"></p>
+        </section>
+      </div>
     </aside>
   </main>
   <div id="slash" hidden></div>

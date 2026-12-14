@@ -10,11 +10,14 @@ from pathlib import Path
 from typing import TextIO
 
 from ohbuba import auth
+from ohbuba import logs as logs_mod
+from ohbuba import service as service_mod
 from ohbuba.checks.replay import load_cases, run_cases
 from ohbuba.checks.runtime import BoundChecks
 from ohbuba.clock import Clock
 from ohbuba.commands import handle_command
 from ohbuba.config import Config, load_config, ohbuba_home
+from ohbuba.devrun import run_dev
 from ohbuba.errors import ConfigError, OhbubaError
 from ohbuba.gateway.cli import CLI_CAPABILITIES, CLI_SECURITY, CliAdapter
 from ohbuba.gateway.events import USER_MESSAGE, Event
@@ -64,11 +67,21 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
     run = sub.add_parser("run", help="메시지 하나를 처리하고 끝냅니다")
     _add_common(run, "_sub")
-    run.add_argument("message")
+    run.add_argument("message", nargs="?", default=None,
+                     help="처리할 메시지. 없으면 웹 화면을 켭니다(`ohbuba web`과 같음, 자동 재시작 없음)")
+    run.add_argument("--port", type=int, default=None)
+    run.add_argument("--lan", action="store_true")
+    run.add_argument("--log-file", type=Path, default=None, help=argparse.SUPPRESS)
     web = sub.add_parser("web", help="웹 채팅 화면을 켭니다(기본 127.0.0.1:8765)")
     _add_common(web, "_sub")
     web.add_argument("--port", type=int, default=None, help="포트(기본 설정의 channels.web.port, 이미 쓰이면 다음 빈 포트)")
     web.add_argument("--lan", action="store_true", help="같은 네트워크의 다른 기기에서 접속(http는 암호화되지 않음)")
+    web.add_argument("--log-file", type=Path, default=None, help=argparse.SUPPRESS)  # 서비스가 쓴다: 가려서 돌려 쓰는 로그
+    dev = sub.add_parser("dev", help="웹과 Telegram을 켜고 파일이 바뀌면 자동으로 다시 시작합니다(개발용)")
+    dev.add_argument("--port", type=int, default=None)
+    dev.add_argument("--lan", action="store_true")
+    service = sub.add_parser("service", help="macOS 백그라운드 서비스(LaunchAgent) 관리")
+    service_mod.add_arguments(service)
     sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
     sub.add_parser("logout", help="저장된 xAI 로그인 토큰을 지웁니다")
     sub.add_parser("replay", help="저장된 실패 사례 검사를 다시 돌립니다")
@@ -109,6 +122,8 @@ def main(
     err = stderr or sys.stderr
     inp = stdin or sys.stdin
     args = build_parser().parse_args(argv)
+    if getattr(args, "log_file", None):  # 서비스: 출력을 가려서 돌려 쓰는 로그 파일로 보낸다
+        out = err = logs_mod.LogStream(args.log_file)
     workspace_arg = getattr(args, "workspace_sub", None) or args.workspace
     config_arg = getattr(args, "config_sub", None) or args.config
 
@@ -121,6 +136,16 @@ def main(
             return 0
         if args.command == "replay":
             return _replay(out, workspace_arg)
+        if args.command == "service":
+            return service_mod.run_service(args, out)
+        if args.command == "dev":
+            top = [t for opt, val in (("--workspace", workspace_arg), ("--config", config_arg),
+                                      ("--profile", getattr(args, "profile_sub", None) or args.profile)) if val
+                   for t in (opt, str(val))]
+            rest = (["--port", str(args.port)] if args.port is not None else []) + (["--lan"] if args.lan else [])
+            return run_dev(rest, top, out, config_arg)
+        if args.command == "run" and args.message is None:  # 메시지 없이 `ohbuba run`: 평소용 실행(웹 화면, 자동 재시작 없음)
+            args.command = "web"
         if args.command in LOCAL_COMMANDS.names():
             return run_local_command(args.command, args, SetupContext(out=out, inp=inp, config_path=config_arg))
 
