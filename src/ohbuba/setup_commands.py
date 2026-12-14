@@ -358,7 +358,32 @@ def _check_allowed_users(ctx: SetupContext, config: Config, setting: Any, value:
 
 
 def _check_attachments(ctx: SetupContext, config: Config, setting: Any, value: Any) -> list[Check]:
-    return [Check(OK, "첨부 폴더", "파일 첨부(C5)가 아직 없어 점검하지 않음")]
+    """첨부 폴더: 권한(소유자 전용), 사용 용량, 보관 기간이 지난 파일 수, PDF 추출 도구 설치 여부."""
+    import importlib.util
+    import sys
+    import time as _time
+
+    from ohbuba.attachments.names import uploads_root
+
+    out: list[Check] = []
+    root = uploads_root()
+    days = int(config.raw.get("attachments", {}).get("keep_days", 30))
+    if root.is_dir():
+        files = [f for f in root.rglob("*") if f.is_file()]
+        total = sum(f.stat().st_size for f in files)
+        old = sum(1 for f in files if f.stat().st_mtime < _time.time() - days * 86400)
+        loose = sys.platform != "win32" and any((d.stat().st_mode & 0o077) for d in [root, *[x for x in root.iterdir() if x.is_dir()]])
+        out.append(Check(WARN if loose else OK, "첨부 폴더 권한", "다른 사용자가 열 수 있는 권한이 있음" if loose else "소유자 전용",
+                         f"chmod -R go-rwx {root}" if loose else ""))
+        out.append(Check(WARN if old else OK, "첨부 보관", f"{len(files)}개, {total // 1024}KB, 보관 기간({days}일) 지난 파일 {old}개",
+                         "ohbuba를 다시 켜면 지난 파일을 지웁니다" if old else ""))
+    else:
+        out.append(Check(OK, "첨부 폴더", "아직 첨부한 파일이 없음"))
+    if importlib.util.find_spec("pypdf") is None:
+        out.append(Check(WARN, "PDF 글자 추출", "pypdf가 설치되어 있지 않음(PDF만 못 읽음)", "pip install 'ohbuba[attachments]'"))
+    else:
+        out.append(Check(OK, "PDF 글자 추출", "pypdf 설치됨"))
+    return out
 
 
 # 설정 스키마의 `check` 이름 → 점검 함수. 스키마에 점검 이름을 붙이면 doctor가 이 표에서 찾는다

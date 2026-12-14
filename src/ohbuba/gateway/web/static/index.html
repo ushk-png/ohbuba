@@ -35,7 +35,7 @@
         <select id="set-font"><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select>
       </label>
       <label class="row"><input type="checkbox" id="set-enter"> Enter로 보내기</label>
-      <p class="hint" id="attach-info">첨부: 파일 처리는 다음 단계(C5)에서 연결합니다.</p>
+      <p class="hint" id="attach-info"></p>
       <p class="hint" id="conn-info"></p>
       <button type="button" id="btn-conn">연결 설정 보기</button>
       <pre id="conn-body" hidden></pre>
@@ -45,7 +45,8 @@
   <footer>
     <div id="chips"></div>
     <div class="composer">
-      <button type="button" id="btn-attach" disabled title="파일 첨부는 C5에서 연결합니다">첨부</button>
+      <button type="button" id="btn-attach" title="파일 첨부">첨부</button>
+      <input type="file" id="file-input" multiple hidden>
       <textarea id="input" rows="1" placeholder="메시지 입력…" aria-label="메시지"></textarea>
       <button type="button" id="btn-send" class="primary">보내기</button>
     </div>

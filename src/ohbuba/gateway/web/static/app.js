@@ -100,13 +100,52 @@
     setTimeout(function () { if (progressNode && progressNode.textContent === text) { progressNode.remove(); progressNode = null; } }, 6000);
   }
 
+  var staged = [], attachInfo = null;
+  function renderChips() {
+    var box = $("chips"); box.textContent = "";
+    staged.forEach(function (f) {
+      var chip = el("span", "chip", f.name + " "); var x = el("button", "chip-x", "×"); x.type = "button"; x.setAttribute("aria-label", f.name + " 빼기");
+      x.onclick = function () { staged = staged.filter(function (s) { return s !== f; }); api("/unstage", { id: f.id }); renderChips(); };
+      chip.appendChild(x); box.appendChild(chip);
+    });
+  }
+  function upload(file) {
+    var info = attachInfo || {};
+    if (staged.length >= (info.max_files || 5)) { setProgress("한 메시지에 파일은 " + (info.max_files || 5) + "개까지입니다."); return; }
+    if (info.max_file_mb && file.size > info.max_file_mb * 1024 * 1024) { setProgress("파일이 너무 큽니다(최대 " + info.max_file_mb + "MB): " + file.name); return; }
+    fetch("/upload", { method: "POST", credentials: "same-origin", headers: { "X-File-Name": encodeURIComponent(file.name || "image.png") }, body: file })
+      .then(function (r) { return r.json(); })
+      .then(function (r) { if (r.error) { setProgress(r.error); return; } staged.push(r); renderChips(); })
+      .catch(function () { setProgress("파일을 올리지 못했습니다."); });
+  }
   function send() {
-    var text = input.value.trim(); if (!text) return;
-    input.value = ""; autosize(); hideSlash();
-    api(text.charAt(0) === "/" ? "/command" : "/message", { text: text }).then(function (r) {
+    var text = input.value.trim(); if (!text && !staged.length) return;
+    var ids = staged.map(function (s) { return s.id; });
+    input.value = ""; staged = []; renderChips(); autosize(); hideSlash();
+    api(text.charAt(0) === "/" ? "/command" : "/message", { text: text, attachments: ids }).then(function (r) {
       if (r.error) setProgress(r.error);
     });
   }
+  function loadAttachInfo() {
+    api("/api/state").then(function (s) {
+      attachInfo = s.attachments || null;
+      if (attachInfo) $("attach-info").textContent = attachInfo.enabled
+        ? "첨부: " + attachInfo.allowed.join(", ") + " · 파일당 " + attachInfo.max_file_mb + "MB, 한 메시지 " + attachInfo.max_files + "개 · " + attachInfo.keep_days + "일 보관. 첨부 내용은 모델 제공자(xAI)로 전달됩니다. 바꾸는 것은 이 컴퓨터의 config.yaml에서만."
+        : "첨부: 꺼져 있습니다.";
+      $("btn-attach").disabled = !(attachInfo && attachInfo.enabled);
+    });
+  }
+  loadAttachInfo();
+  $("btn-attach").onclick = function () { $("file-input").click(); };
+  $("file-input").onchange = function (e) { Array.prototype.forEach.call(e.target.files, upload); e.target.value = ""; };
+  document.addEventListener("dragover", function (e) { e.preventDefault(); });
+  document.addEventListener("drop", function (e) {
+    e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files) Array.prototype.forEach.call(e.dataTransfer.files, upload);
+  });
+  input.addEventListener("paste", function (e) {
+    var items = (e.clipboardData && e.clipboardData.files) || [];
+    if (items.length) { e.preventDefault(); Array.prototype.forEach.call(items, upload); }
+  });
   function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 160) + "px"; }
   function hideSlash() { $("slash").hidden = true; }
   function showSlash() {

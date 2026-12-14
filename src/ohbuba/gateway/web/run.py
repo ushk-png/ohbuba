@@ -6,6 +6,8 @@ import threading
 import time
 from typing import Any, TextIO
 
+from ohbuba.attachments.intake import Intake
+from ohbuba.attachments.store import cleanup
 from ohbuba.channel_commands import attach_telegram, register_channel_commands
 from ohbuba.commands import handle_command
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
@@ -47,13 +49,19 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     out.write("끝내려면 Ctrl+C\n")
     out.flush()
 
+    intake = Intake(config.raw, session.session_id, gateway.notify)  # 웹과 Telegram의 첨부가 같은 길로 들어온다
+    adapter.attach_limits = intake.limits
+    cleanup(intake.limits.keep_days)
+
     def handler(task: Any) -> None:
         notice = handle_command(task.text, kernel, observer) if task.text.startswith("/") else None
         if notice is not None:
             if notice:
                 gateway.notify(notice, task.channel)
             return
-        kernel.handle(task.text)
+        text, images = intake.prepare(task)
+        if text:
+            kernel.handle(text, images)
 
     try:
         while until is None or not until.is_set():

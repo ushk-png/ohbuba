@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
+from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
 from ohbuba.safety import shellrisk
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
@@ -24,6 +26,10 @@ from ohbuba.safety.secrets import redact
 from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.tools.base import ToolEnv
+
+
+def _is_upload(raw: str) -> bool:
+    return is_upload_path(Path(os.path.expanduser(raw)))
 
 
 @dataclass(frozen=True)
@@ -103,7 +109,7 @@ class SafetyGate:
                 if not isinstance(raw, str):
                     continue
                 location = inside(raw, ws_root, home=home)
-                if location is not True:
+                if location is not True and not _is_upload(raw):  # 첨부 보관 폴더 읽기는 카드 없이 허용
                     outside_read = True
                     reasons.append(f"작업 공간 밖 읽기: {raw}")
                     self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,

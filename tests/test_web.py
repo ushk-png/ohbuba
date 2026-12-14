@@ -6,10 +6,12 @@ import http.client
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from fakes import FakeClock
+from ohbuba.attachments.store import Limits as store_limits
 from ohbuba.gateway.cards import ApprovalPolicy
 from ohbuba.gateway.events import AGENT_RESPONSE, Event
 from ohbuba.gateway.hub import Gateway
@@ -465,3 +467,91 @@ def test_markdown_links_open_safely_and_formats_work():
 def test_markdown_quote_in_link_label_cannot_break_out_of_attribute():
     out = to_html('[a](https://x.com/" onmouseover="alert(1))')
     assert 'onmouseover="' not in out
+
+
+# ------------------------------------------------------------------ C5: 웹 올리기
+
+
+def upload(rig, name, data, *, cookie="default", origin="default", length=None):
+    conn = http.client.HTTPConnection("127.0.0.1", rig.port, timeout=5)
+    h = {"Host": f"127.0.0.1:{rig.port}", "X-File-Name": name,
+         "Origin": f"http://127.0.0.1:{rig.port}" if origin == "default" else origin,
+         "Content-Length": str(len(data) if length is None else length)}
+    if cookie == "default" and rig.cookie:
+        h["Cookie"] = f"{COOKIE}={rig.cookie}"
+    conn.putrequest("POST", "/upload", skip_host=True, skip_accept_encoding=True)
+    for k, v in h.items():
+        conn.putheader(k, v)
+    conn.endheaders()
+    conn.send(data if length is None else data[:length])
+    resp = conn.getresponse()
+    raw = resp.read()
+    conn.close()
+    return resp.status, json.loads(raw or b"{}")
+
+
+def test_upload_requires_login_and_same_origin(rig):
+    assert upload(rig, "a.txt", b"hi")[0] == 401
+    rig.login()
+    assert upload(rig, "a.txt", b"hi", origin="http://evil.example")[0] == 403
+    assert upload(rig, "a.txt", b"hi")[0] == 200
+
+
+def test_upload_refuses_bad_type_and_oversize_without_reading(rig):
+    rig.login()
+    status, body = upload(rig, "run.exe", b"MZ")
+    assert status == 400 and "받지 않는" in body["error"]
+    rig.adapter.attach_limits = store_limits(max_file_bytes=100)
+    status, body = upload(rig, "big.txt", b"a" * 50, length=50)
+    assert status == 200
+    conn = http.client.HTTPConnection("127.0.0.1", rig.port, timeout=5)
+    conn.putrequest("POST", "/upload", skip_host=True, skip_accept_encoding=True)
+    for k, v in {"Host": f"127.0.0.1:{rig.port}", "X-File-Name": "big.txt", "Content-Length": "5000000000",
+                 "Origin": f"http://127.0.0.1:{rig.port}", "Cookie": f"{COOKIE}={rig.cookie}"}.items():
+        conn.putheader(k, v)
+    conn.endheaders()  # 본문을 보내지 않아도 크기만 보고 바로 거절한다
+    resp = conn.getresponse()
+    assert resp.status == 413
+    conn.close()
+
+
+def test_uploaded_file_travels_with_the_message_and_temp_is_removed_on_unstage(rig):
+    rig.login()
+    status, item = upload(rig, "../../note.txt", "안녕".encode())
+    assert status == 200 and item["name"] == "note.txt"  # 경로 부분은 서버가 뺀다
+    staged_path = rig.adapter._staged[item["id"]].path
+    assert Path(staged_path).read_bytes() == "안녕".encode()
+    resp, raw = rig.req("POST", "/unstage", {"id": item["id"]})
+    assert resp.status == 200 and not Path(staged_path).exists()
+
+    _, item2 = upload(rig, "memo.md", b"# hi")
+    resp, raw = rig.req("POST", "/message", {"text": "읽어줘", "attachments": [item2["id"]]})
+    assert json.loads(raw)["result"] == "run"
+    task = rig.gw.queue.running
+    assert [a.name for a in task.attachments] == ["memo.md"] and Path(task.attachments[0].path).exists()
+    history = json.loads(rig.req("GET", "/api/history")[1])
+    assert any("📎 memo.md" in i.get("text", "") for i in history["items"])
+
+
+def test_message_may_be_attachments_only_but_not_empty(rig):
+    rig.login()
+    assert rig.req("POST", "/message", {"text": "", "attachments": []})[0].status == 400
+    _, item = upload(rig, "a.txt", b"x")
+    assert json.loads(rig.req("POST", "/message", {"text": "", "attachments": [item["id"]]})[1])["result"] == "run"
+
+
+def test_unknown_attachment_ids_are_ignored(rig):
+    rig.login()
+    resp, raw = rig.req("POST", "/message", {"text": "hi", "attachments": ["nope"]})
+    assert json.loads(raw)["result"] == "run" and rig.gw.queue.running.attachments == ()
+
+
+def test_state_reports_attachment_limits_and_stage_is_cleaned_on_stop(rig):
+    rig.login()
+    state = json.loads(rig.req("GET", "/api/state")[1])
+    assert state["attachments"]["max_files"] == 5 and "pdf" in state["attachments"]["allowed"]
+    _, item = upload(rig, "a.txt", b"x")
+    staged = Path(rig.adapter._staged[item["id"]].path)
+    rig.server.stop()
+    assert not staged.exists()
+    rig.server._httpd = None  # fixture의 close()가 다시 멈추려 하지 않게

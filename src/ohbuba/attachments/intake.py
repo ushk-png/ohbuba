@@ -1,0 +1,43 @@
+"""작업 큐에서 나온 첨부를 검사·저장해 모델 입력(글과 이미지 경로)으로 바꾼다. 웹과 Telegram이 같은 길을 쓴다."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from ohbuba.attachments.errors import AttachmentError
+from ohbuba.attachments.store import Limits, Stored, discard_source, process, render_for_model
+
+FIRST_NOTICE = "알림: 첨부한 파일의 내용은 모델 제공자(xAI)로 전달됩니다. 민감한 파일은 올리지 마세요."
+
+
+class Intake:
+    def __init__(self, raw: dict[str, Any], session_id: str, notify: Callable[[str, str | None], None]) -> None:
+        self.limits = Limits.from_raw(raw)
+        self.session_id = session_id
+        self.images_ok = str((raw.get("model") or {}).get("provider", "xai")) == "xai"  # 이미지 입력을 확인한 공급자
+        self._notify = notify
+        self._told = False
+
+    def prepare(self, task: Any) -> tuple[str, tuple[str, ...]]:
+        """(모델에 줄 글, 함께 보낼 이미지 경로들). 받지 않은 파일은 이유를 채널에 알린다."""
+        text = str(task.text)
+        attachments = list(getattr(task, "attachments", ()) or ())
+        if not attachments:
+            return text, ()
+        stored: list[Stored] = []
+        for index, att in enumerate(attachments):
+            try:
+                if index >= self.limits.max_files:
+                    raise AttachmentError(f"한 메시지에는 파일 {self.limits.max_files}개까지만 받습니다: {att.name}")
+                stored.append(process(att, self.session_id, self.limits))
+            except AttachmentError as exc:
+                self._notify(f"첨부를 받지 않았습니다: {exc.reason}", task.channel)
+            finally:
+                discard_source(att)
+        if stored and not self._told:
+            self._told = True
+            self._notify(FIRST_NOTICE, task.channel)
+        note = render_for_model(stored, self.images_ok)
+        images = tuple(str(s.path) for s in stored if s.kind == "image" and s.model_image and self.images_ok)
+        return (f"{text}\n\n{note}" if text else note) if note else text, images

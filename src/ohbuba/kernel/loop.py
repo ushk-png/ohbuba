@@ -197,8 +197,8 @@ class Kernel:
         return self._session.profile
 
     # ------------------------------------------------------------ 한 턴
-    def handle(self, user_message: str) -> None:
-        """메시지 하나를 처리한다. 응답은 출구(finish)로만 나간다."""
+    def handle(self, user_message: str, images: tuple[str, ...] = ()) -> None:
+        """메시지 하나를 처리한다. 응답은 출구(finish)로만 나간다. images는 함께 보낼 첨부 이미지 파일 경로."""
         run = _RunState(
             run_id=self._observer.start_run(self._session.session_id),
             started=self._clock.monotonic(),
@@ -210,7 +210,7 @@ class Kernel:
         self._session.web_pages.clear()
         ending = _Ending("error", "internal_error")
         try:
-            self._accept(user_message, run)
+            self._accept(user_message, run, images)
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._observer.end_run(run.run_id, "interrupted")
@@ -298,7 +298,7 @@ class Kernel:
         )
 
     # ------------------------------------------------------------ 접수와 미리 붙이기
-    def _accept(self, user_message: str, run: _RunState) -> None:
+    def _accept(self, user_message: str, run: _RunState, images: tuple[str, ...] = ()) -> None:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         session.user_texts.append(user_message)
@@ -316,7 +316,10 @@ class Kernel:
                 if snip.complete:
                     mark_prefetched_full(self._env, snip.path)
             self._observer.record_event(run.run_id, "prefetch", f"{len(snippets)}개 파일")
-        session.conversation.append({"role": "user", "content": content})
+        message: dict[str, Any] = {"role": "user", "content": content}
+        if images:
+            message["x_images"] = list(images)  # 파일 경로만 들고 있다가 모델 요청을 만들 때 읽는다
+        session.conversation.append(message)
 
     # ------------------------------------------------------------ 내부
     def _approval_wait(self) -> float:
