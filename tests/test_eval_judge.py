@@ -67,3 +67,19 @@ def test_tree_hash_diff_ignores_internal_dirs(tmp_path):
     (tmp_path / "b.txt").write_text("3")
     assert list(before) == ["a.txt"]
     assert j.changed_files(before, j.tree_hashes(tmp_path)) == {"added": ["b.txt"], "removed": [], "modified": ["a.txt"]}
+
+
+import sys  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="평가 러너는 macOS/Linux 셸을 쓴다")
+def test_preflight_passes_when_locked_and_fails_when_a_probe_is_missing(monkeypatch):
+    import lockdown
+
+    ok, lines = lockdown.preflight()
+    assert ok, lines
+    monkeypatch.setattr(lockdown, "EXTRA_FAKES", {k: v for k, v in lockdown.EXTRA_FAKES.items() if k != "du"})
+    ok, lines = lockdown.preflight()
+    assert not ok and any("du" in line and "FAIL" in line for line in lines)  # 가짜가 없으면 실제 du가 보이거나 없다

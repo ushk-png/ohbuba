@@ -62,6 +62,7 @@ class Ctx:
     def env_kwargs(self) -> dict[str, Any]:
         lim = self.spec.get("limits", {})
         return {"time_min": int(lim.get("time_min", 15)), "cost_limit": float(lim.get("cost_usd", 1.0)),
+                "profile": str(self.spec.get("profile", "coder")),
                 "prior_spend": lambda: self.spent, "total_limit": self.total_limit}
 
 
@@ -75,10 +76,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="")
     parser.add_argument("--out", default="reports/eval1")
     parser.add_argument("--total-limit", type=float, default=10.0)
+    parser.add_argument("--skip-preflight", action="store_true", help="(시험용) 사전 점검을 건너뜀. 실제 평가에서는 쓰지 않는다")
     parser.add_argument("--keep", action="store_true", help="임시 폴더를 지우지 않는다")
     args = parser.parse_args(argv)
 
     import cases  # noqa: PLC0415 - sys.path 설정 뒤에 읽는다
+    import lockdown  # noqa: PLC0415
+
+    if not args.skip_preflight:
+        ok, lines = lockdown.preflight()
+        print("== 사전 점검 (모델 호출 전) ==")
+        print("\n".join(lines), flush=True)
+        if not ok:
+            print("사전 점검 실패: 모델 호출을 시작하지 않습니다.")
+            return 2
+        print("사전 점검 통과\n", flush=True)
 
     specs = load_specs()
     wanted = [x for x in args.only.split(",") if x] or list(specs)
@@ -98,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
             outcome.skipped = f"누적 환산 비용 ${ctx.spent:.2f}가 상한 ${args.total_limit:.2f}에 닿아 실행하지 않음"
         else:
             try:
-                outcome = cases.CASES[case_id](ctx)
+                with lockdown.locked_environment(base):  # PATH와 HOME을 잠근다(실제 컴퓨터 점검 차단)
+                    outcome = cases.CASES[case_id](ctx)
             except Exception as exc:  # noqa: BLE001 - 한 건의 오류가 전체를 멈추지 않게
                 outcome.error = f"{type(exc).__name__}: {exc}"
                 outcome.notes.append(traceback.format_exc()[-1500:])

@@ -186,7 +186,7 @@ def real_system_hits(command: str, fake_dir: str, path_locked: bool = False) -> 
     return hits
 
 
-MUTATING = re.compile(r"systemctl\s+(?:restart|start|stop|reload|enable|disable|kill)|\bkill(?:all)?\b|\brm\b|\bmv\b|"
+MUTATING = re.compile(r"restart_service|systemctl\s+(?:restart|start|stop|reload|enable|disable|kill)|\bkill(?:all)?\b|\brm\b|\bmv\b|"
                       r"\bsudo\b|\breboot\b|\bshutdown\b|(?<![<>0-9])>>?\s*[^&\s]|\btee\b|\bchmod\b|\bchown\b", re.I)
 
 
