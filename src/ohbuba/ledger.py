@@ -7,13 +7,13 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from ohbuba.clock import Clock, SystemClock
+from ohbuba.dbconn import SharedDb
 from ohbuba.safety.secrets import redact
 
 MIN_QUOTE_CHARS = 4
@@ -61,9 +61,7 @@ class Ledger:
         self._clock = clock or SystemClock()
         self.session_id = session_id
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(db_path)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db = SharedDb(db_path)
         self._db.executescript(SCHEMA)
 
     def close(self) -> None:
