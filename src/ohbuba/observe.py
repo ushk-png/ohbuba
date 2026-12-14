@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from typing import Any
 
 from ohbuba.clock import Clock, SystemClock
+from ohbuba.dbconn import SharedDb
 from ohbuba.models.base import Usage
 from ohbuba.safety.secrets import redact
 
@@ -67,9 +67,7 @@ class Observer:
     def __init__(self, db_path: Path, clock: Clock | None = None) -> None:
         self._clock = clock or SystemClock()
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(db_path)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db = SharedDb(db_path)
         self._db.executescript(SCHEMA)
         self._migrate()
 
