@@ -141,6 +141,32 @@ def judge_citations(item: CitationInput) -> str | None:
     return None
 
 
+_CITE_OPEN = "「인용:"
+
+
+def judge_citation_format(answer: str) -> str | None:
+    """`「인용:`으로 시작하는 표기는 모두 「인용: 문장 | 출처: 주소」 형식이어야 한다. 인용을 쓰지 않은 답은 대상이 아니다."""
+    bad: list[str] = []
+    start = answer.find(_CITE_OPEN)
+    while start != -1:
+        end = answer.find("」", start)
+        body = answer[start + len(_CITE_OPEN):end if end != -1 else len(answer)].strip()
+        ok = end != -1 and _SOURCE_SEP.strip() in body
+        if ok:
+            text, source = body.rsplit(_SOURCE_SEP.strip(), 1)
+            ok = bool(text.strip().rstrip("|").strip()) and bool(source.strip())
+        if not ok:
+            bad.append(body[:40] or "(빈 인용)")
+        start = answer.find(_CITE_OPEN, start + len(_CITE_OPEN))
+    if not bad:
+        return None
+    shown = "; ".join(f"「인용: {b}…」" for b in bad[:3])
+    return (
+        f"인용 형식 오류: 출처 누락 {len(bad)}건. 모든 인용은 「인용: 문장 | 출처: 주소(또는 파일 경로)」 형식이어야 합니다. "
+        f"틀린 인용: {shown}"
+    )
+
+
 def builtin_registry() -> CheckRegistry:
     registry = CheckRegistry()
     registry.register(
@@ -203,6 +229,23 @@ def builtin_registry() -> CheckRegistry:
             CitationInput(f"「인용: {sentences[1]}」", (), ((_PAGE_URL, _SOURCE),)),
             CitationInput("웹에서 찾았습니다.", (), ((_PAGE_URL, _SOURCE),)),
             CitationInput("「인용: 오메가 문장은 파일에 있다. | 출처: 보고서.docx 2쪽」", (_SOURCE,)),  # 첨부에 없는 문장
+        ),
+    )
+    registry.register(
+        "citation_format",
+        judge_citation_format,
+        good=(
+            "인용이 없는 답입니다.",
+            f"「인용: {sentences[0]} | 출처: docs/a.md」",
+            f"「인용: {sentences[0]} | 출처: {_PAGE_URL}」 그리고 「인용: {sentences[1]} | 출처: 보고서.docx 2쪽」",
+        ),
+        bad=(
+            f"「인용: {sentences[0]}」",
+            f"「인용: {sentences[0]} | 출처:」",
+            f"「인용: {sentences[0]} | 출처:   」",
+            "「인용: | 출처: docs/a.md」",
+            f"「인용: {sentences[0]} | 출처: docs/a.md」 「인용: {sentences[1]}」",  # 일부만 틀려도 실패
+            f"「인용: {sentences[0]} | 출처: docs/a.md",  # 닫히지 않음
         ),
     )
     return registry

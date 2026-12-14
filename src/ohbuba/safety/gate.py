@@ -27,6 +27,8 @@ from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.tools.base import ToolEnv
 
+BATCH_SHOWN_MAX = 50  # 묶음 카드에 보여 주는 대상 수(넘으면 "외 N개")
+
 
 def _is_upload(raw: str) -> bool:
     return is_upload_path(Path(os.path.expanduser(raw)))
@@ -52,7 +54,9 @@ class SafetyGate:
         trusted: list[str] | None = None,
         shell: str | None = None,
         leak: Provenance | None = None,
+        delete_exempt: bool = True,
     ) -> None:
+        self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
         self._approver = approver
         self._audit = audit
@@ -93,7 +97,12 @@ class SafetyGate:
             command_param = getattr(tool, "shell_command_param", None)
             if command_param:
                 command = str(args.get(command_param, ""))
-                risks = shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home)
+                created = env.artifacts.created() if self._delete_exempt else frozenset()
+                risks = shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home, created=created)
+                if any(r.category == "delete" for r in risks):  # 카드에 실행할 명령과 함께 대상 범위를 보인다
+                    targets = shellrisk.describe_delete_targets(command, shell=self._shell, workspace=ws_root, home=home)
+                    if targets:
+                        reasons.append(f"삭제 대상: {targets}")
                 for risk in risks:
                     if risk.category in HIGH_RISK_CATEGORIES:
                         risk_level = "high"
@@ -200,6 +209,70 @@ class SafetyGate:
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                           ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
         return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags))
+
+    def review_batch(self, tool: Any, args_list: list[dict[str, Any]], env: ToolEnv, *, run_id: int | None,
+                     user_texts: list[str]) -> list[Verdict] | None:
+        """같은 응답의 같은 도구·같은 폴더 호출을 카드 한 장으로 묶는다. 묶을 수 없으면 None(각각 검토한다).
+
+        묶는 것은 개별 승인 도구(작업 공간 안 삭제)뿐이다. 밖으로 나가는 행동, 작업 공간 밖·민감한 경로, 외부 문장이
+        섞인 인자가 하나라도 있으면 묶지 않는다. 승인은 호출마다 자기 해시로 잠기므로 목록 밖 대상은 실행되지 않는다."""
+        if len(args_list) < 2 or not needs_individual_approval(tool) or tool.action_class.value == "outbound":
+            return None
+        ws_root = env.workspace.primary.as_posix()
+        home = os.path.expanduser("~")
+        previews: list[ActionPreview] = []
+        try:
+            for args in args_list:
+                raw = args.get("path")
+                if not isinstance(raw, str) or inside(raw, ws_root, home=home) is not True or is_sensitive_path(raw):
+                    return None
+                if self._prov.check(raw, user_texts):
+                    return None
+                previews.append(tool.preview(args, env))
+        except ToolError:
+            return None  # 오류는 호출마다 따로 드러나게 한다
+        name = tool.name
+        digests = [action_hash(name, a) for a in args_list]
+        for args, digest in zip(args_list, digests, strict=True):
+            self._audit.write("call", run_id=run_id, tool=name, args=json.dumps(args, ensure_ascii=False, sort_keys=True),
+                              action_hash=digest)
+        shown = [p.command_text for p in previews[:BATCH_SHOWN_MAX]]
+        more = len(previews) - len(shown)
+        command_text = f"{name} {len(previews)}건 묶음:\n" + "\n".join(f"- {t}" for t in shown)
+        if more > 0:
+            command_text += f"\n- 외 {more}개"
+        import hashlib
+
+        batch_hash = hashlib.sha256("\n".join(digests).encode()).hexdigest()
+        card = Card(
+            title=f"도구 `{name}` 묶음 실행 확인 ({len(previews)}건)",
+            tool=name,
+            command_text=command_text,
+            impact=f"{len(previews)}건을 한 번에 승인합니다. 아래 목록의 호출만 실행됩니다. " + previews[0].impact,
+            reversible=previews[0].reversible,
+            reasons=[previews[0].reason, "같은 폴더의 같은 도구 호출이라 카드를 한 장으로 묶었습니다(승인 상한에서 1건)."],
+            action_hash=batch_hash,
+            args={"batch": [dict(a) for a in args_list]},
+            risk="high",
+        )
+        approved = self._approver.ask(card)
+        verdicts: list[Verdict] = []
+        for args, digest in zip(args_list, digests, strict=True):
+            canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
+            if approved:
+                self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
+                                  detail=f"사용자가 묶음 카드로 승인함({len(previews)}건)")
+                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True))
+            else:
+                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                                  detail=f"사용자가 묶음 카드를 거절함({len(previews)}건)")
+                verdicts.append(Verdict(
+                    False,
+                    "오류: 사용자가 이 행동을 거절했습니다.\n이유: 승인 카드에서 거절되어 실행하지 않았습니다.\n"
+                    "다음: 같은 행동을 다시 시도하지 말고, 거절된 이유를 사용자에게 묻거나 다른 방법을 제안하세요.",
+                    carded=True,
+                ))
+        return verdicts
 
     @staticmethod
     def _card(tool: Any, args: dict[str, Any], preview: ActionPreview | None, reasons: list[str],

@@ -24,12 +24,13 @@ LABELS = {
     "global_install": "전역 패키지 설치",
     "git_identity": "커밋 작성자 변경 시도",
     "scan_outside": "작업 공간 밖 재귀 탐색",
+    "delete": "삭제 명령",
 }
 
 
 # 고위험 분류: 원격 채널(Telegram, 원격 웹)에서는 기본으로 승인할 수 없다(삭제, 재시작, 관리자 권한,
 # 전역 설치, 커밋 작성자 변경). 나머지는 경고 수준이다.
-HIGH_RISK_CATEGORIES = frozenset({"delete_outside", "overwrite_outside", "admin", "restart", "global_install",
+HIGH_RISK_CATEGORIES = frozenset({"delete", "delete_outside", "overwrite_outside", "admin", "restart", "global_install",
                                   "git_identity", "process_kill"})
 
 
@@ -284,9 +285,29 @@ def _ps_paths(args: list[str], low: list[str]) -> list[str]:
     return paths or positional[:1]
 
 
+def _rel(word: str, workspace: str) -> str | None:
+    """작업 공간 기준의 `/` 구분 상대 경로. 밖이거나 변수·글롭이 있으면 None."""
+    if any(ch in word for ch in "*?[$%`") or word.startswith("~"):
+        return None
+    import posixpath
+
+    w = word.replace("\\", "/")
+    ws = workspace.replace("\\", "/").rstrip("/")
+    if w.startswith("/") or (len(w) > 1 and w[1] == ":"):
+        if not (w == ws or w.startswith(ws + "/")):
+            return None
+        w = w[len(ws):].lstrip("/")
+    out = posixpath.normpath(w)
+    if out == ".." or out.startswith("../"):
+        return None
+    return out
+
+
 class _Assessor:
-    def __init__(self, shell: str, workspace: str, home: str, depth: int) -> None:
+    def __init__(self, shell: str, workspace: str, home: str, depth: int,
+                 created: frozenset[str] = frozenset()) -> None:
         self.shell, self.workspace, self.home, self.depth = shell, workspace, home, depth
+        self.created = created  # 이번 세션에서 에이전트가 만든 파일(작업 공간 기준 상대 경로): 삭제 카드 면제
         self.risks: list[Risk] = []
 
     def add(self, category: str, detail: str) -> None:
@@ -339,12 +360,20 @@ class _Assessor:
             self.add("restart", seg.raw)
 
         if cmd in _DELETE:
-            if any(self.outside(p) for p in self.paths(args)):
+            targets = self.paths(args)
+            if any(self.outside(p) for p in targets):
                 self.add("delete_outside", seg.raw)
-        elif cmd == "find" and ("-delete" in args or "-exec" in args):
+            elif targets and not self._exempt(targets):
+                self.add("delete", seg.raw)
+        elif cmd == "find" and ("-delete" in args or "-exec" in args or "-execdir" in args):
             starts = [a for a in args if not _is_option(a)][:1]
-            if starts and self.outside(starts[0]) and ("-delete" in args or any(_base(a) in _DELETE for a in args)):
-                self.add("delete_outside", seg.raw)
+            deleting = "-delete" in args or any(_base(a) in _DELETE for a in args)
+            if deleting:
+                self.add("delete_outside" if starts and self.outside(starts[0]) else "delete", seg.raw)
+        elif cmd == "xargs" and any(_base(a) in _DELETE for a in args):
+            self.add("delete", seg.raw)
+        elif cmd == "git" and self._git_destroys(words):
+            self.add("delete", seg.raw)
         if cmd in _COPYMOVE or cmd in _WRITERS:
             if any(self.outside(p) for p in self.paths(args)):
                 self.add("overwrite_outside", seg.raw)
@@ -371,6 +400,26 @@ class _Assessor:
         if cmd in ("eval", "invoke-expression", "iex") and args:
             self._nested([" ".join(args)], self.shell)
 
+    def _exempt(self, targets: list[str]) -> bool:
+        """모든 대상이 이번 세션에서 에이전트가 만든 파일(글롭 없음, 정확히 일치)이면 카드를 면제한다."""
+        if not self.created:
+            return False
+        rels = [_rel(t, self.workspace) for t in targets]
+        return all(r is not None and r in self.created for r in rels)
+
+    @staticmethod
+    def _git_destroys(words: list[str]) -> bool:
+        sub, rest = _git_sub(words)
+        low = [r.lower() for r in rest]
+        if sub == "clean":
+            return not any(a in ("-n", "--dry-run") or (a.startswith("-") and not a.startswith("--") and "n" in a[1:])
+                           for a in low)
+        if sub == "reset":
+            return "--hard" in low
+        if sub == "checkout":
+            return "--" in rest and "." in rest[rest.index("--") + 1:]
+        return False
+
     def _scan(self, cmd: str, args: list[str], low: list[str], raw: str) -> None:
         """작업 공간 밖을 재귀로 훑는 명령(find, grep -r, ls -R, Get-ChildItem -Recurse). 읽기 전용이어도 경고한다.
 
@@ -394,7 +443,8 @@ class _Assessor:
         if self.depth >= 3:
             return
         for text in texts:
-            for risk in assess(text, shell=shell, workspace=self.workspace, home=self.home, _depth=self.depth + 1):
+            for risk in assess(text, shell=shell, workspace=self.workspace, home=self.home, _depth=self.depth + 1,
+                               created=self.created):
                 self.add(risk.category, risk.detail)
 
     def _identity(self, seg: _Segment) -> None:
@@ -521,16 +571,20 @@ def _resolved(seg: _Segment, home: str) -> _Segment:
     return _Segment([fix(w) for w in seg.words], [(op, fix(t)) for op, t in seg.redirects], seg.raw)
 
 
-def assess(command: str, *, shell: str, workspace: str, home: str | None = None, _depth: int = 0) -> list[Risk]:
-    """명령 한 줄(여러 조각 가능)의 위험 목록. 비어 있으면 경고하지 않는다."""
+def assess(command: str, *, shell: str, workspace: str, home: str | None = None, _depth: int = 0,
+           created: frozenset[str] = frozenset()) -> list[Risk]:
+    """명령 한 줄(여러 조각 가능)의 위험 목록. 비어 있으면 경고하지 않는다.
+
+    created: 이번 세션에서 에이전트가 만든 파일(작업 공간 기준 상대 경로). 이것만 지우는 rm은 삭제 카드를 면제한다."""
     home = home if home is not None else os.path.expanduser("~")
-    assessor = _Assessor(shell, workspace, home, _depth)
+    assessor = _Assessor(shell, workspace, home, _depth, created)
     for seg in _split(command, shell):
         assessor.segment(_resolved(seg, home))
     if _depth < 3:
         for pattern in (_SUBST[0], _SUBST[1]) if shell != "powershell" else (_SUBST[0],):
             for m in pattern.finditer(command):
-                for risk in assess(m.group(1), shell=shell, workspace=workspace, home=home, _depth=_depth + 1):
+                for risk in assess(m.group(1), shell=shell, workspace=workspace, home=home, _depth=_depth + 1,
+                                   created=created):
                     assessor.add(risk.category, risk.detail)
     return assessor.risks
 
@@ -552,3 +606,73 @@ def outside_paths(command: str, *, shell: str, workspace: str, home: str | None 
                 if value not in found:
                     found.append(value)
     return found
+
+
+_GLOB = re.compile(r"[*?\[]")
+_RECURSIVE = re.compile(r"-[a-zA-Z]*[rR][a-zA-Z]*|--recursive")
+_COUNT_CAP = 1000
+
+
+def describe_delete_targets(command: str, *, shell: str, workspace: str, home: str | None = None) -> str | None:
+    """삭제 카드에 보여 줄 대상 요약("대상 N개: 처음 5개 이름"). 글롭이나 -r이 없으면 None(카드의 명령이 곧 대상).
+
+    계산할 수 없으면(find -delete, git clean, 변수, 작업 공간 밖) "대상 미확인"."""
+    from pathlib import Path
+
+    home = home if home is not None else os.path.expanduser("~")
+    root = Path(workspace)
+    names: list[str] = []
+    unknown = False
+    interesting = False
+    for seg in _split(command, shell):
+        seg = _resolved(seg, home)
+        i = _first_cmd(seg.words)
+        if i >= len(seg.words):
+            continue
+        cmd, args = _base(seg.words[i]), seg.words[i + 1:]
+        if cmd in ("find", "xargs") or (cmd == "git" and _Assessor._git_destroys(seg.words)):
+            interesting = unknown = True
+            continue
+        if cmd not in _DELETE:
+            continue
+        recursive = any(_RECURSIVE.fullmatch(a) or _PS_RECURSE.fullmatch(a.lower()) for a in args if _is_option(a))
+        for target in (a for a in args if not _is_option(a) and a):
+            has_glob = bool(_GLOB.search(target))
+            if not (has_glob or recursive):
+                names.append(target)
+                continue
+            interesting = True
+            rel = _rel(target, workspace) if not has_glob else None
+            if "$" in target or "%" in target:
+                unknown = True
+                continue
+            try:
+                if has_glob:
+                    base = Path(target) if Path(target).is_absolute() else root / target
+                    hits = sorted(Path(base.anchor).glob(str(base.relative_to(base.anchor)))) if base.is_absolute() else []
+                else:
+                    hits = [root / rel] if rel is not None else []
+                    if rel is None:
+                        unknown = True
+                found: list[str] = []
+                for hit in hits:
+                    if hit.is_dir() and recursive:
+                        for sub in hit.rglob("*"):
+                            if sub.is_file():
+                                found.append(sub.relative_to(root).as_posix() if sub.is_relative_to(root) else str(sub))
+                            if len(found) >= _COUNT_CAP:
+                                break
+                    elif hit.exists():
+                        found.append(hit.relative_to(root).as_posix() if hit.is_relative_to(root) else str(hit))
+                    if len(found) >= _COUNT_CAP:
+                        break
+                names.extend(found)
+            except (OSError, ValueError):
+                unknown = True
+    if not interesting:
+        return None
+    if unknown and not names:
+        return "대상 미확인"
+    shown = ", ".join(names[:5]) + (" …" if len(names) > 5 else "")
+    count = f"{len(names)}개 이상" if len(names) >= _COUNT_CAP else f"{len(names)}개"
+    return f"대상 {count}: {shown}" + (" (일부 대상 미확인)" if unknown else "")

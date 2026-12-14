@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from ohbuba.checks.constraints import Constraints, constraints_from
 from ohbuba.checks.judges import (
     CitationInput,
     CommandInput,
     ScopeInput,
+    judge_citation_format,
     judge_citations,
     judge_command,
     judge_scope,
 )
-from ohbuba.checks.runner import run_module
+from ohbuba.checks.runner import run_command, run_module
+from ohbuba.checks.testdetect import TestCommand, detect_test_command
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
+from ohbuba.safety.approval import Approver, Card
 
 _SKIP = (".ohbuba/",)
 
@@ -71,9 +76,10 @@ def changed_paths(session: Session) -> tuple[str, ...] | None:
 class BoundChecks:
     """kernel의 장부와 세션을 읽어 등록된 판정 함수에 넘긴다."""
 
-    def __init__(self, ledger: Ledger, timeout_sec: int) -> None:
+    def __init__(self, ledger: Ledger, timeout_sec: int, approver: Approver | None = None) -> None:
         self._ledger = ledger
         self._timeout = timeout_sec
+        self._approver = approver  # 자동 감지한 테스트 명령을 처음 쓸 때 한 번 묻는다(없으면 물을 수 없음 = 거절)
 
     def _rules(self, session: Session) -> Constraints:
         return constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
@@ -94,15 +100,44 @@ class BoundChecks:
         if not changed:
             return judge_command(CommandInput(False, False, False))
         rules = self._rules(session)
-        if not rules.tests:
-            return judge_command(CommandInput(
-                True, False, False,
-                "지정된 테스트가 없습니다. /지시 테스트 tests/파일.py 로 지정하세요.",
-            ))
-        ok, summary = run_module(
-            "pytest", ["-q", "--tb=line", *list(rules.tests)], session.workspace.primary, self._timeout
-        )
+        if rules.tests:  # 사용자가 지정한 것이 우선
+            ok, summary = run_module(
+                "pytest", ["-q", "--tb=line", *list(rules.tests)], session.workspace.primary, self._timeout
+            )
+            return judge_command(CommandInput(True, True, ok, summary))
+        command = self._auto_command(session)
+        if command is None:  # 테스트 없음: 실패로 보지 않고 답 끝에 한 줄만 알린다
+            session.tests_unspecified = True
+            return None
+        ok, summary = run_command(list(command.argv), session.workspace.primary, self._timeout, name=command.label)
         return judge_command(CommandInput(True, True, ok, summary))
+
+    def _auto_command(self, session: Session) -> TestCommand | None:
+        """승인된 자동 감지 명령. 처음에는 감지해서 확인 카드를 한 번 띄운다. 거절하면 이후 다시 묻지 않는다."""
+        if isinstance(session.auto_test, TestCommand):
+            return session.auto_test
+        if session.auto_test_declined:
+            return None
+        detected = detect_test_command(session.workspace.primary)
+        if detected is None:
+            return None
+        card = Card(
+            title="완료 검사에 쓸 테스트 명령 확인",
+            tool="completion_check",
+            command_text=detected.label,
+            impact="작업 복사본에서 이 명령을 실행해 코드 변경을 검사합니다(프로젝트의 테스트 코드가 실행됩니다).",
+            reversible="검사는 파일을 바꾸지 않지만, 테스트 코드가 하는 일은 알 수 없습니다.",
+            reasons=["`/지시 테스트`로 지정한 테스트가 없어 작업 공간에서 자동으로 찾았습니다. "
+                     "승인하면 이 세션에서는 다시 묻지 않습니다."],
+            action_hash=hashlib.sha256(" ".join(detected.argv).encode()).hexdigest(),
+            args={"argv": list(detected.argv)},
+        )
+        approved = self._approver is not None and self._approver.ask(card)
+        if approved:
+            session.auto_test = detected
+            return detected
+        session.auto_test_declined = True
+        return None
 
     def lint(self, session: Session) -> str | None:
         if session.profile != "coder":
@@ -122,10 +157,14 @@ class BoundChecks:
         pages = tuple((url, "\n".join(parts)) for url, parts in session.web_pages.items())
         return judge_citations(CitationInput(session.pending_answer, tuple(session.read_texts), pages))
 
+    def citation_format(self, session: Session) -> str | None:
+        return judge_citation_format(session.pending_answer)  # 인용을 쓴 답에만 적용, 두 프로필 모두
+
     def as_list(self) -> list[NamedCheck]:
         return [
             NamedCheck("scope", self.scope),
             NamedCheck("tests", self.tests),
             NamedCheck("lint", self.lint),
             NamedCheck("citations", self.citations),
+            NamedCheck("citation_format", self.citation_format),
         ]

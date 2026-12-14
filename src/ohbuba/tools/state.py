@@ -44,3 +44,13 @@ class ArtifactLog:
             seen.pop(path, None)
             seen[path] = action
         return list(seen.items())[-n:]
+
+    def created(self) -> frozenset[str]:
+        """이번 세션에서 도구가 새로 만든 파일(작업 공간 기준 상대 경로). 나중에 지워진 것은 뺀다."""
+        made: set[str] = set()
+        for path, action in self._entries:
+            if action == "생성":
+                made.add(path)
+            elif action == "삭제":
+                made.discard(path)
+        return frozenset(made)

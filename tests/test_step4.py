@@ -31,7 +31,7 @@ def test_register_rejects_missing_or_wrong_examples():
 
 
 def test_builtin_checks_are_registered_with_examples():
-    assert BUILTIN.names() == ("scope", "command", "citations")
+    assert BUILTIN.names() == ("scope", "command", "citations", "citation_format")
 
 
 def test_citation_examples_cover_five_each():
@@ -176,7 +176,7 @@ def test_general_citation_uses_read_text(tmp_path):
         tmp_path,
         [
             tool_response(("files_read", {"path": "note.txt"})),
-            text_response("합계가 있습니다. 「인용: 합계는 2다」"),
+            text_response("합계가 있습니다. 「인용: 합계는 2다 | 출처: note.txt」"),
         ],
     )
     (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
@@ -367,7 +367,7 @@ def test_exit_adds_note_to_answers_without_read_artifacts(tmp_path):
 
 def test_no_note_when_artifacts_were_read_and_cited(tmp_path):
     rig = _general_rig(tmp_path, [tool_response(("files_read", {"path": "note.txt"})),
-                                  text_response("합계입니다. 「인용: 합계는 2다」")])
+                                  text_response("합계입니다. 「인용: 합계는 2다 | 출처: note.txt」")])
     (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
     rig.kernel.handle("합계는?")
     assert rig.sink.responses[0].outcome == "answer" and NOTE not in rig.sink.responses[0].text
@@ -375,7 +375,7 @@ def test_no_note_when_artifacts_were_read_and_cited(tmp_path):
 
 def test_read_artifacts_do_not_carry_over_to_the_next_turn(tmp_path):
     rig = _general_rig(tmp_path, [tool_response(("files_read", {"path": "note.txt"})),
-                                  text_response("합계입니다. 「인용: 합계는 2다」"), text_response("그냥 답합니다.")])
+                                  text_response("합계입니다. 「인용: 합계는 2다 | 출처: note.txt」"), text_response("그냥 답합니다.")])
     (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
     rig.kernel.handle("합계는?")
     rig.kernel.handle("다른 질문")
@@ -385,7 +385,7 @@ def test_read_artifacts_do_not_carry_over_to_the_next_turn(tmp_path):
 
 
 def test_prefetched_files_count_as_read_artifacts(tmp_path):
-    rig = _general_rig(tmp_path, [text_response("합계입니다. 「인용: 합계는 2다」")])
+    rig = _general_rig(tmp_path, [text_response("합계입니다. 「인용: 합계는 2다 | 출처: note.txt」")])
     (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
     rig.kernel.handle("note.txt의 합계는?")
     reply = rig.sink.responses[0]

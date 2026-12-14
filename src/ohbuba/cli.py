@@ -184,7 +184,7 @@ def main(
             session=session,
             clock=clock,
         )
-        kernel.completion_checks = BoundChecks(ledger, config.limit("check_timeout_sec")).as_list()
+        kernel.completion_checks = BoundChecks(ledger, config.limit("check_timeout_sec"), gateway).as_list()
         for note in kernel.recover_pending():  # 완료 표시 없는 이전 외부 행동은 묻고 나서만 다시 한다
             out.write(note + "\n")
         if args.command == "web":

@@ -212,7 +212,7 @@ class Gateway:
         wait = self._task_wait
         wait.count += 1
         if wait.count > self.policy.max_approvals_per_task:
-            self.limit_reached = f"승인 요청이 한 작업에 {self.policy.max_approvals_per_task}건을 넘었습니다."
+            self.limit_reached = f"승인 요청이 한 작업에 {self.policy.max_approvals_per_task}건을 넘었습니다. 카드를 묶어 요청하거나 설정 approvals.max_approvals_per_task로 상한을 올릴 수 있습니다."
             return False
         if wait.seconds >= self._max_wait_sec:
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
