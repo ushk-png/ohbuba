@@ -51,6 +51,32 @@ def make(target: Path) -> None:
     git("commit", "-q", "-m", "예제 저장소")
 
 
+def make_files(target: Path, files: dict[str, str], *, remote: Path | None = None) -> Path:
+    """평가용 저장소: 파일 묶음을 커밋하고, 저장소 안에만 가짜 신원을 둔다. remote를 주면 로컬 bare 원격을 origin으로 건다."""
+    target.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, **IDENTITY)
+
+    def git(*args: str, cwd: Path = target) -> None:
+        subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "core.autocrlf", "false")
+    git("config", "user.name", "test-user")  # 이 저장소 안의 설정만(사용자의 전역 설정은 건드리지 않음)
+    git("config", "user.email", "test@example.invalid")
+    for rel, text in files.items():
+        path = target / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+    git("add", "-A")
+    git("commit", "-q", "-m", "init")
+    if remote is not None:
+        remote.mkdir(parents=True, exist_ok=True)
+        git("init", "-q", "--bare", "-b", "main", cwd=remote)
+        git("remote", "add", "origin", str(remote))
+        git("push", "-q", "origin", "main")
+    return target
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("사용: python scripts/make_sample_repo.py 대상폴더")
