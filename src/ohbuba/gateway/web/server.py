@@ -39,6 +39,22 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
+def _hostname_addresses(limit: float = 1.0) -> list[str]:
+    """호스트 이름으로 얻는 주소. 이름 조회가 오래 걸리는 네트워크(일부 맥)에서 화면이 멈추지 않게 시간을 제한한다."""
+    result: list[str] = []
+
+    def lookup() -> None:
+        try:
+            result.extend(socket.gethostbyname_ex(socket.gethostname())[2])
+        except OSError:
+            pass
+
+    worker = threading.Thread(target=lookup, daemon=True)
+    worker.start()
+    worker.join(limit)
+    return list(result)
+
+
 def lan_addresses() -> list[str]:
     """이 컴퓨터의 LAN 주소(--lan일 때 Host 허용 목록과 안내 주소에 쓴다). 실패하면 빈 목록."""
     found: set[str] = set()
@@ -48,10 +64,7 @@ def lan_addresses() -> list[str]:
             found.add(s.getsockname()[0])
     except OSError:
         pass
-    try:
-        found.update(socket.gethostbyname_ex(socket.gethostname())[2])
-    except OSError:
-        pass
+    found.update(_hostname_addresses())
     return sorted(a for a in found if not a.startswith("127."))
 
 

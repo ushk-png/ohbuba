@@ -467,3 +467,16 @@ def test_port_lookup_is_skipped_on_windows(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     assert who_uses(8765, lambda cmd: "p1\ncx\n") is None
     assert "다른 프로그램이" in explain_busy(8765, 8766, lambda cmd: "p1\ncx\n")
+
+
+def test_lan_address_lookup_does_not_hang_on_slow_hostname(monkeypatch):
+    import threading
+
+    from ohbuba.gateway.web import server
+
+    release = threading.Event()
+    monkeypatch.setattr(server.socket, "gethostbyname_ex", lambda name: (release.wait(5), (name, [], ["10.1.2.3"]))[1])
+    start = time.monotonic()
+    assert server._hostname_addresses(limit=0.2) == []
+    assert time.monotonic() - start < 2
+    release.set()
