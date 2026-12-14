@@ -43,7 +43,17 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}
 .panel[hidden]{display:none}
 .panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem}
 .panel label{display:block;margin:.7rem 0}.panel label.row{display:flex;gap:.5rem;align-items:center}
-.panel select{width:100%;margin-top:.2rem;padding:.4rem;background:var(--bg)}
+.panel select,.panel input[type=number],.panel input[type=password]{width:100%;margin-top:.2rem;padding:.4rem;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px}
+.subtabs{display:flex;gap:.4rem;margin:.6rem 0}
+.subtab{background:transparent;color:var(--text)}
+.subtab.on{background:var(--me);color:#fff;border-color:transparent}
+.connect-block{border-top:1px solid var(--line);margin-top:.8rem;padding-top:.4rem}
+.card{border:1px solid var(--line);border-radius:8px;padding:.5rem .7rem;margin:.5rem 0}
+.card .state{font-weight:600}
+.steps{margin:.2rem 0 .4rem 1.1rem}
+#pair-box canvas,#lan-box canvas{background:#fff;border-radius:4px}
+#tg-users{list-style:none;padding:0;margin:.3rem 0}
+#tg-users li{display:flex;justify-content:space-between;gap:.4rem;align-items:center;margin:.3rem 0}
 .panel dl{margin:0}.panel dt{color:var(--muted);font-size:.85em;margin-top:.6rem}.panel dd{margin:.1rem 0}
 .hint{color:var(--muted);font-size:.85em}
 .warn{color:var(--warn)}
