@@ -9,6 +9,7 @@ import plistlib
 import re
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
