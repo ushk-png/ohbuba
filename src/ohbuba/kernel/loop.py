@@ -42,6 +42,7 @@ from ohbuba.tools.base import (
     ToolRegistry,
     ToolResult,
     definitions_hash,
+    tool_error_text,
 )
 from ohbuba.tools.files_read import mark_prefetched_full
 from ohbuba.tools.web_fetch import normalize_url
@@ -599,9 +600,10 @@ class Kernel:
         try:
             prepared = self._tools.prepare(name, raw_args)
         except ToolError as exc:
-            result = ToolResult(ok=False, text=exc.format(), keep_full=True)
-            self._audit.write("call", run_id=run.run_id, tool=name, args=raw_args, ok=False,
-                              detail="인자 검사에서 거절: " + exc.what)
+            result = ToolResult(ok=False, text=tool_error_text(exc), keep_full=True, tool_error=True)
+            self._audit.write("call", run_id=run.run_id, tool=name, args=raw_args, ok=False, detail="인자 검사 오류")
+            self._audit.write("tool_error", run_id=run.run_id, tool=name, args=raw_args, ok=False,
+                              detail="인자 검사에서 도구 오류: " + exc.what)
         else:
             result = self._gated_run(run, prepared, verdict)
         latency = self._clock.monotonic() - started
@@ -721,6 +723,11 @@ class Kernel:
             self._env.approved_risks = frozenset()
         self._audit.write("result", run_id=run.run_id, tool=name, action_hash=action_hash(name, args),
                           ok=result.ok, detail=result.text)
+        if result.tool_error:  # 사용자 거절(denial)과 구분해서 남긴다
+            self._audit.write("tool_error", run_id=run.run_id, tool=name, args=canonical,
+                              action_hash=action_hash(name, args), ok=False,
+                              detail=("승인됨, 실행 중 오류: " if verdict.grant is not None else "도구 오류: ")
+                              + result.text.splitlines()[0])
         if intent is not None:
             self._audit.finish_intent(intent)  # 완료 표시는 결과 기록 뒤에
         if getattr(tool, "writes_files", False):
