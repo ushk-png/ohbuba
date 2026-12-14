@@ -32,6 +32,7 @@ class StatusInfo:
     spend_usd: float | None = None
     daily_cap_usd: float | None = None
     cap_unenforced: bool = False
+    test_command: str | None = None  # 자동 감지해 승인된 완료 검사 테스트 명령(`/지시 테스트`로 바꿀 수 있음)
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,8 @@ def format_status(info: StatusInfo) -> str:
         lines.append("   남은 단계: " + " → ".join(info.remaining_steps))
     if info.instructions:
         lines.append("   지시: " + " / ".join(info.instructions))
+    if info.test_command:
+        lines.append(f"   테스트 명령(자동 감지): {info.test_command} — /지시 테스트 tests/파일.py 로 바꿀 수 있음")
     if info.pending_instructions:
         lines.append("   미확인 지시: " + " / ".join(info.pending_instructions)
                      + "  (확정: /지시 확정 번호, 버리기: /지시 취소 번호)")

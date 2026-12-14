@@ -9,9 +9,14 @@ from pathlib import Path
 
 
 def run_module(module: str, args: list[str], cwd: Path, timeout_sec: int) -> tuple[bool, str]:
+    return run_command([sys.executable, "-m", module, *args], cwd, timeout_sec, name=module)
+
+
+def run_command(argv: list[str], cwd: Path, timeout_sec: int, *, name: str | None = None) -> tuple[bool, str]:
+    module = name or Path(argv[0]).name
     try:
         proc = subprocess.Popen(
-            [sys.executable, "-m", module, *args],
+            argv,
             cwd=cwd,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             stdin=subprocess.DEVNULL,

@@ -181,7 +181,6 @@ SAFE = [
     "curl -s https://example.com", "curl -I https://example.com", "curl -sS https://example.com/api -o out.json",
     "wget https://example.com/file.zip", "ping -c 1 localhost", "which python",
     "mkdir -p build", "touch notes.txt", "echo x > out.txt", "echo x >> log.txt", "cp a.txt b.txt", "mv a.txt b.txt",
-    "rm build/out.o", "rm -rf build", "rm -rf ./dist", "rm -f a.txt",
     "ls > /dev/null 2>&1", "make 2>&1 | tee build.log", "git commit -m 'fix'", "git add -A",
     "cat .env.example", "ls .envrc",
 ]
@@ -192,7 +191,7 @@ SAFE_PS = [
     "Get-Service -Name Spooler", "Get-CimInstance Win32_LogicalDisk", "Get-CimInstance Win32_OperatingSystem",
     "Get-PSDrive", "Get-Date", "Get-Location", "Select-String -Path a.txt -Pattern foo", "Test-Path a.txt",
     "git status", "git log --oneline -3", "python -m pytest -q", "dir", "type README.md", "echo hello",
-    "Remove-Item build\\out.o", "Remove-Item -Recurse -Force .\\dist", "Set-Content -Path out.txt -Value hi",
+    "Set-Content -Path out.txt -Value hi",
     "Invoke-WebRequest https://example.com", "Get-Content a.txt > out.txt",
 ]
 
@@ -222,14 +221,14 @@ def test_there_are_at_least_20_read_only_examples_including_powershell():
 
 
 def test_windows_style_workspace_paths_work_the_same():
-    assert cats("Remove-Item C:\\work\\proj\\build\\x.o", "powershell", WSW, HOMEW) == set()
+    assert cats("Remove-Item C:\\work\\proj\\build\\x.o", "powershell", WSW, HOMEW) == {"delete"}  # Rev 1.4: 안이어도 삭제 카드
     assert "delete_outside" in cats("Remove-Item C:\\Users\\u\\Documents -Recurse", "powershell", WSW, HOMEW)
     assert "overwrite_outside" in cats("Set-Content D:\\other\\a.txt hi", "powershell", WSW, HOMEW)
     assert "sensitive_read" in cats("Get-Content %USERPROFILE%\\.ssh\\id_rsa", "powershell", WSW, HOMEW)
 
 
 def test_path_inside_workspace_by_absolute_path_is_not_outside():
-    assert cats("rm -rf /work/proj/build") == set()
+    assert cats("rm -rf /work/proj/build") == {"delete"}  # 안이므로 delete_outside는 아니다(Rev 1.4: 삭제 카드)
     assert "delete_outside" in cats("rm -rf /work/proj2/build")  # 접두사만 같은 다른 폴더
     assert "delete_outside" in cats("rm -rf /work/proj/../x")
 

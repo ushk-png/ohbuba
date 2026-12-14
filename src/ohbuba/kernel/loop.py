@@ -31,7 +31,7 @@ from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
-from ohbuba.safety.gate import SafetyGate
+from ohbuba.safety.gate import SafetyGate, Verdict
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
@@ -168,6 +168,7 @@ class Kernel:
             provenance=self._provenance,
             leak=self._leak,
             trusted=list(config.raw.get("policy", {}).get("trusted") or []),
+            delete_exempt=bool(config.raw.get("tools", {}).get("shell", {}).get("delete_exempt_session_created", True)),
         )
         self._sink = sink
         self._session = session
@@ -269,6 +270,7 @@ class Kernel:
                 decisions=tuple(decisions), remaining_steps=plan.remaining if plan else (),
                 instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
                 pending_instructions=pending, warnings=self._last_run_warnings,
+                test_command=self._test_label(),
                 **budget,
             )
         return StatusInfo(
@@ -283,8 +285,13 @@ class Kernel:
             instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
             pending_instructions=pending,
             warnings=tuple(run.warnings),
+            test_command=self._test_label(),
             **budget,
         )
+
+    def _test_label(self) -> str | None:
+        auto = self._session.auto_test
+        return getattr(auto, "label", None)
 
     def _tail(self) -> TailState:
         artifacts = tuple(f"{p}({a})" for p, a in self._env.artifacts.recent(5))
@@ -354,7 +361,8 @@ class Kernel:
         if isinstance(approval_limit, str) and approval_limit:
             return self._stop(
                 run, "approval_limit", "승인 대기 상한에 닿음", approval_limit,
-                "요청을 더 작게 나누거나, 컴퓨터에서 바로 승인하며 다시 요청하세요.",
+                "요청을 더 작게 나누거나, 컴퓨터에서 바로 승인하며 다시 요청하세요. "
+                "같은 폴더의 같은 종류 요청은 한 번에 묶어 요청하면 카드 한 장으로 셉니다.",
             )
         if definitions_hash(self._tools.definitions()) != session.tools_hash:
             return self._stop(
@@ -517,6 +525,7 @@ class Kernel:
             session.conversation.append(assistant)
 
             if response.tool_calls:
+                batched = self._batch_verdicts(run, response.tool_calls)
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
                 for index, call in enumerate(response.tool_calls):
                     if self._over_limit(run):
@@ -529,7 +538,8 @@ class Kernel:
                                 }
                             )
                         return self._time_limit(run)
-                    session.conversation.append(self._run_tool(run, call.id, call.name, call.arguments))
+                    session.conversation.append(
+                        self._run_tool(run, call.id, call.name, call.arguments, batched.get(call.id)))
                 continue
 
             if not response.text:
@@ -555,7 +565,34 @@ class Kernel:
                 tools_used=run.tools_used,
             )
 
-    def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str) -> dict[str, Any]:
+    def _batch_verdicts(self, run: _RunState, calls: list[Any]) -> dict[str, Verdict]:
+        """한 응답 안의 같은 도구·같은 폴더 개별 승인 호출을 카드 한 장으로 묶고 호출별 판정을 돌려준다."""
+        groups: dict[tuple[str, str], list[tuple[str, Prepared]]] = {}
+        for call in calls:
+            try:
+                prepared = self._tools.prepare(call.name, call.arguments)
+            except ToolError:
+                continue
+            raw = prepared.args.get("path")
+            if getattr(prepared.tool, "approval", "none") != "each" or not isinstance(raw, str):
+                continue
+            try:
+                folder = self._env.workspace.display(self._env.workspace.resolve(raw).parent)
+            except ToolError:
+                continue
+            groups.setdefault((call.name, folder), []).append((call.id, prepared))
+        out: dict[str, Verdict] = {}
+        for items in groups.values():
+            if len(items) < 2 or self._over_limit(run):
+                continue
+            verdicts = self._gate.review_batch(items[0][1].tool, [p.args for _, p in items], self._env,
+                                               run_id=run.run_id, user_texts=self._session.user_texts)
+            if verdicts is not None:
+                out.update({cid: v for (cid, _), v in zip(items, verdicts, strict=True)})
+        return out
+
+    def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str,
+                  verdict: Verdict | None = None) -> dict[str, Any]:
         started = self._clock.monotonic()
         run.tools_used = True
         prepared: Prepared | None = None
@@ -566,7 +603,7 @@ class Kernel:
             self._audit.write("call", run_id=run.run_id, tool=name, args=raw_args, ok=False,
                               detail="인자 검사에서 거절: " + exc.what)
         else:
-            result = self._gated_run(run, prepared)
+            result = self._gated_run(run, prepared, verdict)
         latency = self._clock.monotonic() - started
 
         if name not in NON_WORK_TOOLS:
@@ -646,11 +683,12 @@ class Kernel:
                 return args[key][:40]
         return "?"
 
-    def _gated_run(self, run: _RunState, prepared: Prepared) -> ToolResult:
+    def _gated_run(self, run: _RunState, prepared: Prepared, verdict: Verdict | None = None) -> ToolResult:
         """게이트 검토 → 승인 해시 대조 → 의도 기록 → 실행 → 결과 기록 → 완료 표시 → 자동 커밋."""
         name, args, tool = prepared.name, prepared.args, prepared.tool
-        verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
-                                    user_texts=self._session.user_texts)
+        if verdict is None:
+            verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
+                                        user_texts=self._session.user_texts)
         if not verdict.proceed:
             return ToolResult(False, verdict.message, keep_full=True)
         if getattr(tool, "writes_files", False):
@@ -761,6 +799,7 @@ class Kernel:
 
     def _first_check_failure(self) -> str | None:
         self._passed_checks = []
+        self._session.tests_unspecified = False
         for check in self.completion_checks:
             failure = check(self._session)
             if failure is not None:
@@ -809,8 +848,15 @@ class Kernel:
             rules = constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
             head = "검사 통과, 화면 확인 대기" if rules.visual else "검사 통과"
             lines = [head, *[f"- {name}: 통과" for name in self._passed_checks]]
-            return "\n".join(lines)
-        return model_text
+            return "\n".join(lines) + self._unspecified_note()
+        return model_text + (self._unspecified_note() if session.profile == "coder" and changed else "")
+
+    def _unspecified_note(self) -> str:
+        session = self._session
+        if not session.tests_unspecified:
+            return ""
+        session.tests_unspecified = False  # 한 번만 붙인다
+        return "\n(테스트 미지정: 코드 변경은 검증되지 않음)"
 
     def _replay_block(self) -> str | None:
         cases = self._observer.rows("failure_cases")

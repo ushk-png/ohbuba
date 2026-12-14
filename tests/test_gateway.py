@@ -244,6 +244,7 @@ def test_approval_count_limit_stops_the_task():
     a.replies = [lambda v: ApprovalReply(v.card_id, True, "u1")] * 3
     assert gw.ask(card_for()) is True and gw.ask(card_for()) is True
     assert gw.ask(card_for()) is False and "2건" in gw.limit_reached
+    assert "묶어" in gw.limit_reached and "max_approvals_per_task" in gw.limit_reached  # Rev 1.4: 안내
 
 
 # ------------------------------------------------------------------ 큐

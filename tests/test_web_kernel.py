@@ -427,8 +427,8 @@ def test_exit_label_for_the_four_cases(tmp_path):
     url = "https://docs.example.com/run"
     cases = {
         "도구 없음": ([text_response("답")], (True, False)),
-        "셸만(출력 인용)": ([tool_response(_shell()), text_response("「인용: 합계는-2다-입니다-정말로」")], (False, False)),
-        "파일 읽음": ([tool_response(("files_read", {"path": "n.txt"})), text_response("「인용: 합계는 2다」")], (False, False)),
+        "셸만(출력 인용)": ([tool_response(_shell()), text_response("「인용: 합계는-2다-입니다-정말로 | 출처: 셸 출력」")], (False, False)),
+        "파일 읽음": ([tool_response(("files_read", {"path": "n.txt"})), text_response("「인용: 합계는 2다 | 출처: n.txt」")], (False, False)),
         "웹 가져옴": ([tool_response(fetch(url)), text_response(f"「인용: {PAGE_TEXT[:20]} | 출처: {url}」")], (False, False)),
         "검색만": ([text_response("요약", searches=(SearchCall("search", query="q"),), search_calls=1)], (False, True)),
         "읽기 실패": ([tool_response(("files_read", {"path": "missing.txt"})), text_response("없대요")], (False, True)),
@@ -568,7 +568,7 @@ def test_secrets_in_an_unchecked_answer_are_masked_in_screen_and_audit(tmp_path)
 
 
 def test_a_passed_check_has_no_failure_label_and_no_audit_row(tmp_path):
-    rig, _ = make(tmp_path, [tool_response(("files_read", {"path": "n.txt"})), text_response("「인용: 합계는 2다」")])
+    rig, _ = make(tmp_path, [tool_response(("files_read", {"path": "n.txt"})), text_response("「인용: 합계는 2다 | 출처: n.txt」")])
     (rig.workspace_root / "n.txt").write_text("합계는 2다\n", encoding="utf-8")
     rig.kernel.handle("합계?")
     assert "검사 실패" not in rig.sink.responses[0].text and rig.audit.rows("check_failed") == []

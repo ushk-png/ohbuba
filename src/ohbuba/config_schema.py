@@ -62,6 +62,8 @@ SETTINGS: tuple[Setting, ...] = (
     _s("approvals.max_total_wait_min", (int, float), 30, "한 작업에서 승인을 기다린 시간 합계 상한(분)", min=1,
        max=1440),
     _s("approvals.max_approvals_per_task", int, 5, "한 작업의 승인 요청 건수 상한", min=1, max=100),
+    _s("tools.shell.delete_exempt_session_created", bool, True,
+       "셸 삭제 명령(rm 등)의 확인 카드를, 이번 세션에서 에이전트가 만든 파일만 지울 때는 생략"),
     _s("queue.max_waiting", int, 3, "작업 대기열 길이", min=0, max=50),
     _s("pairing.code_digits", int, 6, "페어링 코드 자리수", min=4, max=12),
     _s("pairing.code_ttl_min", (int, float), 5, "페어링 코드 유효 시간(분)", min=1, max=60),
