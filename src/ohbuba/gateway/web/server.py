@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -26,6 +27,7 @@ COOKIE = "ohbuba_session"
 MAX_BODY = 1_000_000
 MAX_TEXT = 100_000
 CHUNK = 64 * 1024
+MAX_PERSISTED = 20
 BLOCK_AFTER = 5
 BLOCK_SEC = 60
 PORT_TRIES = 20
@@ -64,7 +66,8 @@ class _Httpd(ThreadingHTTPServer):
 class WebServer:
     def __init__(self, adapter: WebAdapter, *, host: str = "127.0.0.1", port: int = 8765, lan: bool = False,
                  clock: Clock | None = None, audit: AuditLog | None = None,
-                 extra_hosts: tuple[str, ...] = (), session_id: str = "") -> None:
+                 extra_hosts: tuple[str, ...] = (), session_id: str = "", session_file: Path | None = None,
+                 login_file: Path | None = None) -> None:
         self.adapter = adapter
         self.lan = lan
         self.host = "0.0.0.0" if lan and host == "127.0.0.1" else host
@@ -76,6 +79,10 @@ class WebServer:
         self.token = secrets.token_urlsafe(32)  # 256비트, 시작할 때마다 새로 만든다
         self._token_used = False
         self._sessions: set[str] = set()
+        # 개발 실행·서비스에서는 재시작해도 이미 로그인한 브라우저가 이어지게 쿠키의 해시만 파일에 둔다(원본 값은 저장하지 않는다)
+        self._session_file = session_file
+        self._login_file = login_file
+        self._persisted: list[str] = self._load_hashes()
         self._fails: dict[str, int] = {}
         self._blocked: dict[str, float] = {}
         self._lock = threading.Lock()
@@ -153,6 +160,9 @@ class WebServer:
                 self._fails.pop(client, None)
                 value = secrets.token_urlsafe(32)
                 self._sessions.add(value)
+                self._persist(value)
+                if self._login_file is not None:  # 한 번 쓴 접속 주소는 파일에서 지운다
+                    self._login_file.unlink(missing_ok=True)
                 return value
             self._fails[client] = self._fails.get(client, 0) + 1
             if self._fails[client] >= BLOCK_AFTER:
@@ -162,7 +172,35 @@ class WebServer:
 
     def has_session(self, cookie_value: str | None) -> bool:
         with self._lock:
-            return bool(cookie_value) and any(secrets.compare_digest(cookie_value, s) for s in self._sessions)
+            if not cookie_value:
+                return False
+            if any(secrets.compare_digest(cookie_value, s) for s in self._sessions):
+                return True
+            digest = hashlib.sha256(cookie_value.encode()).hexdigest()
+            return any(secrets.compare_digest(digest, h) for h in self._persisted)
+
+    def _load_hashes(self) -> list[str]:
+        if self._session_file is None:
+            return []
+        try:
+            data = json.loads(self._session_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [h for h in data if isinstance(h, str) and len(h) == 64][-MAX_PERSISTED:] if isinstance(data, list) else []
+
+    def _persist(self, value: str) -> None:
+        if self._session_file is None:
+            return
+        self._persisted = [*self._persisted, hashlib.sha256(value.encode()).hexdigest()][-MAX_PERSISTED:]
+        try:
+            self._session_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._session_file.with_name(self._session_file.name + ".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self._persisted, f)
+            os.replace(tmp, self._session_file)
+        except OSError:
+            pass  # 저장하지 못해도 이번 실행에서는 로그인이 유지된다
 
     def _record(self, detail: str) -> None:
         if self._audit is not None:

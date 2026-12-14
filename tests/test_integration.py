@@ -67,7 +67,7 @@ class Stack:
         self.out, self.err = io.StringIO(), io.StringIO()
         self.gateway = Gateway(policy=self.config.approval_policy())
         root = tmp_path / "ws"
-        root.mkdir()
+        root.mkdir(exist_ok=True)
         self.model = FakeModel(steps)
         self.observer = Observer(ohbuba_home / "state.db")
         self.session = new_session(Workspace([root]))

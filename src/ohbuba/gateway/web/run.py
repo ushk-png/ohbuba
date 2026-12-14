@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import threading
 import time
+from pathlib import Path
 from typing import Any, TextIO
 
+from ohbuba import interrupt
 from ohbuba.attachments.intake import Intake
 from ohbuba.attachments.store import cleanup
 from ohbuba.channel_commands import attach_telegram, register_channel_commands
 from ohbuba.commands import handle_command
+from ohbuba.config import ohbuba_home
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.server import WebServer
+from ohbuba.portinfo import explain_busy
 
 
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,
@@ -30,12 +36,22 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
 
     adapter = WebAdapter(config.approval_policy(), state_fn=state)
     gateway.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
+    persist = bool(os.environ.get("OHBUBA_PERSIST_SESSIONS"))  # 개발 실행·서비스: 재시작해도 로그인한 브라우저가 이어진다
+    login_path = Path(os.environ["OHBUBA_LOGIN_FILE"]) if os.environ.get("OHBUBA_LOGIN_FILE") else None
     server = WebServer(adapter, host=str(cfg["host"]), port=port, lan=lan, audit=audit,
-                       session_id=session.session_id)
+                       session_id=session.session_id,
+                       session_file=ohbuba_home() / "web-sessions.json" if persist else None, login_file=login_path)
     register_channel_commands(gateway, kernel)  # /상태 /중지 /정리 /검토 /프로필(C4)
     telegram = attach_telegram(config, gateway, err, config_path=getattr(args, "config_sub", None) or args.config)
     server.start()
     gateway.start()
+    if port and server.port != port:  # 포트가 이미 쓰이면 누가 쓰는지 설명한다(그 프로그램을 끄지는 않는다)
+        out.write(explain_busy(port, server.port) + "\n")
+    previous = interrupt.consume()  # 지난 실행이 재시작·종료로 끊은 작업이 있으면 알린다
+    if previous is not None:
+        gateway.notify(previous[0], "web")
+        if previous[1] != "web":
+            gateway.notify(previous[0], previous[1])
     if telegram is not None:
         state = gateway.status.get("telegram")
         out.write("Telegram도 함께 켰습니다.\n" if state == "connected" else
@@ -46,12 +62,19 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         out.write("같은 네트워크의 다른 기기에서는 아래 주소를 여세요. http라 암호화되지 않으니 믿을 수 있는 망에서만 쓰세요.\n")
         for url in server.lan_urls():
             out.write(f"  {url}\n")
+    if login_path is not None:  # 서비스: `ohbuba service status`가 읽는다(소유자 전용, 한 번 쓰면 지워진다)
+        login_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(login_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(server.login_url())
     out.write("끝내려면 Ctrl+C\n")
     out.flush()
 
     intake = Intake(config.raw, session.session_id, gateway.notify)  # 웹과 Telegram의 첨부가 같은 길로 들어온다
     adapter.attach_limits = intake.limits
     cleanup(intake.limits.keep_days)
+
+    cut: dict[str, Any] = {}
 
     def handler(task: Any) -> None:
         notice = handle_command(task.text, kernel, observer) if task.text.startswith("/") else None
@@ -61,8 +84,19 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             return
         text, images = intake.prepare(task)
         if text:
-            kernel.handle(text, images)
+            try:
+                kernel.handle(text, images)
+            except KeyboardInterrupt:  # 재시작·종료로 작업이 끊김: 표시를 남겨 다음 시작 때 알린다
+                cut.update(channel=task.channel, running=True, waiting=gateway.queue.waiting(),
+                           cards=len(adapter.pending_cards()))
+                raise
 
+    def on_term(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    old_term = None
+    if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
+        old_term = signal.signal(signal.SIGTERM, on_term)  # 재시작·서비스 중지(SIGTERM)도 같은 방식으로 정리한다
     try:
         while until is None or not until.is_set():
             if gateway.queue.running is not None:
@@ -72,6 +106,10 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     except KeyboardInterrupt:
         out.write("\n웹 화면을 끕니다.\n")
     finally:
+        if cut:
+            interrupt.record(cut["channel"], cut["running"], cut["waiting"], cut["cards"])
+        if old_term is not None:
+            signal.signal(signal.SIGTERM, old_term)
         server.stop()
         gateway.stop()
     return 0
