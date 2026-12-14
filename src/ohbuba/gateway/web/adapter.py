@@ -7,13 +7,18 @@
 from __future__ import annotations
 
 import queue
+import secrets
+import tempfile
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+from ohbuba.attachments.names import clean_name
+from ohbuba.attachments.store import Limits
 from ohbuba.gateway.base import ApprovalReply, ApprovalView, ChannelAdapter, Inbox
 from ohbuba.gateway.cards import ApprovalPolicy, Risk, risk_of
-from ohbuba.gateway.events import AGENT_RESPONSE, ERROR, PROGRESS, USER_MESSAGE, Event
+from ohbuba.gateway.events import AGENT_RESPONSE, ERROR, PROGRESS, USER_MESSAGE, Attachment, Event
 from ohbuba.gateway.registry import Capabilities, SecurityDecl
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.safety.secrets import redact
@@ -32,6 +37,9 @@ class WebAdapter(ChannelAdapter):
                  state_fn: Callable[[], dict[str, Any]] | None = None) -> None:
         self.policy = policy or ApprovalPolicy()
         self.state_fn = state_fn
+        self.attach_limits = Limits()
+        self._staged: dict[str, Attachment] = {}
+        self._stage_dir: Path | None = None
         self.inbox: Inbox | None = None
         self.gateway: Any = None  # 서버가 응답 전달과 중지에 쓴다(게이트웨이가 연결해 준다)
         self._lock = threading.RLock()
@@ -139,12 +147,60 @@ class WebAdapter(ChannelAdapter):
                     self._update(seq, state=state)
 
     # ------------------------------------------------------------ 화면이 부르는 일
-    def post_message(self, text: str, *, local: bool, session_id: str) -> str:
+    # ------------------------------------------------------------ 첨부(올린 파일은 보내기 전까지 임시 폴더에 둔다)
+    def stage_path(self) -> Path:
+        """올린 파일을 받을 새 임시 파일 경로(소유자 전용 폴더 안, 무작위 이름)."""
+        with self._lock:
+            if self._stage_dir is None:
+                self._stage_dir = Path(tempfile.mkdtemp(prefix="ohbuba-web-"))
+            return self._stage_dir / secrets.token_hex(8)
+
+    def stage(self, name: str, path: Path, size: int) -> dict[str, Any] | None:
+        """올린 파일을 등록한다. 한꺼번에 쌓아 둘 수 있는 수를 넘으면 None."""
+        with self._lock:
+            if len(self._staged) >= self.attach_limits.max_files * 4:
+                return None
+            token = secrets.token_urlsafe(12)
+            shown = clean_name(name)
+            self._staged[token] = Attachment(shown, "image" if shown.rsplit(".", 1)[-1].lower() in
+                                             ("png", "jpg", "jpeg", "webp", "gif") else "document", size, str(path))
+            return {"id": token, "name": shown, "size": size}
+
+    def unstage(self, token: str) -> None:
+        with self._lock:
+            att = self._staged.pop(token, None)
+        if att is not None and att.path:
+            Path(att.path).unlink(missing_ok=True)
+
+    def take(self, tokens: list[str]) -> list[Attachment]:
+        with self._lock:
+            return [att for t in tokens if (att := self._staged.pop(t, None)) is not None]
+
+    def cleanup_stage(self) -> None:
+        with self._lock:
+            d, self._stage_dir, self._staged = self._stage_dir, None, {}
+        if d is not None:
+            for f in d.glob("*"):
+                f.unlink(missing_ok=True)
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+
+    def post_message(self, text: str, *, local: bool, session_id: str, attachments: list[Attachment] | None = None) -> str:
         who = "web-local" if local else "web-remote"
-        event = Event(USER_MESSAGE, session_id, "web", who, {"text": text}, trust="high" if local else "medium")
+        payload: dict[str, Any] = {"text": text}
+        if attachments:
+            payload["attachments"] = tuple(attachments)
+        event = Event(USER_MESSAGE, session_id, "web", who, payload, trust="high" if local else "medium")
         result = self.inbox.submit(event) if self.inbox else "ignored"
         if result in ("run", "queued"):
-            self.add_user_message(text, who)
+            shown = text + ("\n" if text and attachments else "") + " ".join(f"📎 {a.name}" for a in attachments or [])
+            self.add_user_message(shown, who)
+        else:
+            for a in attachments or []:  # 받지 못한 메시지의 첨부는 지운다
+                if a.path:
+                    Path(a.path).unlink(missing_ok=True)
         return result
 
     def respond(self, card_id: str, approved: bool, confirm: str, *, local: bool) -> dict[str, str]:

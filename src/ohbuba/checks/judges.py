@@ -91,6 +91,8 @@ def _split_cite(cite: str) -> tuple[str, str | None]:
     """「인용: 문장 | 출처: 주소」 → (문장, 주소). 출처가 없으면 주소는 None."""
     if _SOURCE_SEP in cite:
         text, url = cite.rsplit(_SOURCE_SEP, 1)
+        if "://" not in url:  # 첨부 파일 출처(파일명 쪽/시트): 파일 근거와 같은 규칙으로 문장만 확인한다
+            return text.strip(), None
         return text.strip(), url.strip()
     return cite.strip(), None
 
@@ -182,6 +184,7 @@ def builtin_registry() -> CheckRegistry:
             CitationInput(f"「인용: {sentences[0]}」 「인용: {sentences[1]}」", (_SOURCE,)),
             # 웹 근거: 이번 턴에 연 페이지의 보여 준 부분에 문장이 있고 주소가 맞다
             CitationInput(f"「인용: {sentences[0]} | 출처: {_PAGE_URL}」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput(f"「인용: {sentences[1]} | 출처: 보고서.docx 2쪽」", (_SOURCE,)),  # 첨부 파일 출처
             CitationInput(f"「인용: {sentences[2]} | 출처: {_PAGE_URL}/#frag」", (), ((_PAGE_URL, _SOURCE),)),
             CitationInput(f"「인용: {sentences[4]} | 출처: HTTPS://Docs.Example.com/page/」", (), ((_PAGE_URL, _SOURCE),)),
         ),
@@ -199,6 +202,7 @@ def builtin_registry() -> CheckRegistry:
             CitationInput(f"「인용: {sentences[1]} | 출처: {_PAGE_URL}」", ()),
             CitationInput(f"「인용: {sentences[1]}」", (), ((_PAGE_URL, _SOURCE),)),
             CitationInput("웹에서 찾았습니다.", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput("「인용: 오메가 문장은 파일에 있다. | 출처: 보고서.docx 2쪽」", (_SOURCE,)),  # 첨부에 없는 문장
         ),
     )
     return registry

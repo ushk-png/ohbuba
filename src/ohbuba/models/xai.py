@@ -5,10 +5,12 @@ API 키는 쓰지 않는다. 토큰은 ohbuba.auth가 관리하고, 이 모듈�
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -42,6 +44,20 @@ def build_headers(token: str, *, conv_id: str, model: str, agent_id: str) -> dic
     }
 
 
+_MEDIA = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
+
+
+def _image_part(path: str) -> dict[str, Any]:
+    """저장된 첨부 이미지(메타데이터를 뺀 것)를 Responses API의 input_image로 바꾼다."""
+    p = Path(path)
+    media = _MEDIA.get(p.suffix.lstrip(".").lower(), "image/png")
+    try:
+        data = base64.b64encode(p.read_bytes()).decode("ascii")
+    except OSError:
+        return {"type": "input_text", "text": f"[이미지를 읽지 못함: {p.name}]"}
+    return {"type": "input_image", "image_url": f"data:{media};base64,{data}"}
+
+
 def to_responses_input(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """대화(채팅 형식)를 Responses API의 (instructions, input 항목들)로 바꾼다."""
     instructions: list[str] = []
@@ -51,9 +67,10 @@ def to_responses_input(messages: list[dict[str, Any]]) -> tuple[str, list[dict[s
         if role == "system":
             instructions.append(str(message["content"]))
         elif role == "user":
-            items.append(
-                {"role": "user", "content": [{"type": "input_text", "text": message["content"]}]}
-            )
+            parts: list[dict[str, Any]] = [{"type": "input_text", "text": message["content"]}]
+            for path in message.get("x_images") or []:
+                parts.append(_image_part(path))
+            items.append({"role": "user", "content": parts})
         elif role == "assistant":
             items.extend(message.get("x_reasoning") or [])
             if message.get("content"):

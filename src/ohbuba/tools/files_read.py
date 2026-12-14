@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ohbuba.attachments.names import is_upload_path, label_of_stored
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
@@ -32,6 +34,13 @@ def render_numbered(lines: list[str], start: int, end: int) -> str:
     return "\n".join(f"{n:>{width}}\t{lines[n - 1]}" for n in range(start, end + 1))
 
 
+def shown_upload(path: Any) -> str:
+    """장부에 적는 첨부 이름: `이름(해시8)`. 해시는 저장 이름의 앞 8자다."""
+    label = label_of_stored(path)
+    prefix = path.name.split("-", 1)[0]
+    return f"{label}({prefix})"
+
+
 class FilesRead:
     name = "files_read"
     action_class = ActionClass.READ
@@ -52,7 +61,7 @@ class FilesRead:
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         ws = env.workspace
-        path = ws.resolve(args["path"], allow_outside=env.outside_ok)
+        path = ws.resolve(args["path"], allow_outside=env.outside_ok, allow_uploads=True)
         shown = ws.display(path)
         if ws.fs.is_dir(path):
             raise ToolError(
@@ -66,6 +75,8 @@ class FilesRead:
                 "작업 공간 안에 그 경로의 파일이 없습니다.",
                 "files_search로 파일 이름이나 내용을 찾아 경로를 확인하세요.",
             )
+        if is_upload_path(path):  # 읽은 첨부는 산출물 장부에 이름, 해시, 시각으로 남긴다
+            env.artifacts.record(shown_upload(path), f"첨부 읽음 {datetime.now(UTC):%Y-%m-%dT%H:%MZ}")
         ranged = "start_line" in args or "end_line" in args
         mtime = ws.fs.mtime_ns(path)
         if not ranged and env.read_cache.is_unchanged(path, mtime):

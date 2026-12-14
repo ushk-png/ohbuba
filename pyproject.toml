@@ -16,12 +16,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# PDF 글자 추출(C5). 없으면 PDF만 "추출 도구 없음"으로 안내하고 나머지 형식은 그대로 동작
+attachments = [
+    "pypdf>=5",
+]
 # OS 보안 저장소(키체인 등)에 봇 토큰 저장, 터미널 QR 표시(C4). 없으면 600 파일과 링크·코드만 쓴다
 channels = [
     "keyring>=25",
     "qrcode>=8",
 ]
 dev = [
+    "pypdf>=5",
     "pytest>=8",
     "ruff>=0.6",
 ]

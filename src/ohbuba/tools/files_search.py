@@ -48,7 +48,7 @@ class FilesSearch:
                 f"{exc}",
                 "정규식을 고쳐 다시 호출하세요. 글자 그대로 찾으려면 특수문자를 \\로 이스케이프하세요.",
             ) from exc
-        base = ws.resolve(args.get("path", "."), allow_outside=env.outside_ok)
+        base = ws.resolve(args.get("path", "."), allow_outside=env.outside_ok, allow_uploads=True)
         if not (ws.fs.is_dir(base) or ws.fs.is_file(base)):
             raise ToolError(
                 f"검색할 경로가 없음: {ws.display(base)}",

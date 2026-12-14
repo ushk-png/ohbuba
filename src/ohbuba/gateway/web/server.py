@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.gateway.web.adapter import WebAdapter
@@ -25,6 +25,7 @@ from ohbuba.safety.audit import AuditLog
 COOKIE = "ohbuba_session"
 MAX_BODY = 1_000_000
 MAX_TEXT = 100_000
+CHUNK = 64 * 1024
 BLOCK_AFTER = 5
 BLOCK_SEC = 60
 PORT_TRIES = 20
@@ -104,6 +105,7 @@ class WebServer:
 
     def stop(self) -> None:
         self.closing.set()
+        self.adapter.cleanup_stage()
         if self._httpd is not None:
             self._httpd.shutdown()
             self._httpd.server_close()
@@ -258,6 +260,55 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 return None
             return data
 
+        def _upload(self) -> None:
+            """파일 하나를 받는다(본문이 곧 파일). 크기는 받는 동안 세어 한도를 넘으면 바로 끊는다."""
+            limits = adapter.attach_limits
+            if not limits.enabled:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "파일 첨부가 꺼져 있습니다"})
+                return
+            name = unquote(self.headers.get("X-File-Name") or "")
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if not name or ext not in limits.allowed:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": f"받지 않는 형식입니다(허용: {', '.join(limits.allowed)})"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or -1)
+            except ValueError:
+                length = -1
+            if length < 0:
+                self._json(HTTPStatus.LENGTH_REQUIRED, {"error": "파일 크기를 알 수 없습니다"})
+                return
+            if length > limits.max_file_bytes:
+                self.close_connection = True  # 본문을 읽지 않고 끊는다
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                           {"error": f"파일이 너무 큽니다(최대 {limits.max_file_bytes // (1024 * 1024)}MB)"})
+                return
+            dest = adapter.stage_path()
+            got = 0
+            try:
+                with dest.open("wb") as out:
+                    while got < length:
+                        chunk = self.rfile.read(min(CHUNK, length - got))
+                        if not chunk:
+                            break
+                        got += len(chunk)
+                        out.write(chunk)
+                os.chmod(dest, 0o600)
+            except OSError:
+                dest.unlink(missing_ok=True)
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "파일을 저장하지 못했습니다"})
+                return
+            if got != length:
+                dest.unlink(missing_ok=True)
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "파일이 다 올라오지 않았습니다"})
+                return
+            item = adapter.stage(name, dest, got)
+            if item is None:
+                dest.unlink(missing_ok=True)
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "올려 둔 파일이 너무 많습니다"})
+                return
+            self._json(HTTPStatus.OK, item)
+
         # ---------------------------------------------------------- GET
         def do_GET(self) -> None:
             split = urlsplit(self.path)
@@ -312,6 +363,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 state["stop_available"] = gw.queue.running is not None
             state["pending_cards"] = adapter.pending_cards()
             state["lan"] = server.lan
+            lim = adapter.attach_limits
+            state["attachments"] = {"enabled": lim.enabled, "allowed": list(lim.allowed), "max_file_mb": lim.max_file_bytes // (1024 * 1024),
+                                    "max_files": lim.max_files, "keep_days": lim.keep_days}
             return state
 
         def _connections(self) -> dict[str, Any]:
@@ -363,24 +417,35 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:
             if not self._gate(post=True):
                 return
+            path = urlsplit(self.path).path
+            if path == "/upload":
+                self._upload()
+                return
             data = self._body()
             if data is None:
                 return
-            path = urlsplit(self.path).path
             local = self._local()
             gw = adapter.gateway
             if path == "/message":
                 text = str(data.get("text", "")).strip()
-                if not text or len(text) > MAX_TEXT:
+                ids = data.get("attachments") or []
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "첨부 목록 형식이 올바르지 않습니다"})
+                    return
+                if (not text and not ids) or len(text) > MAX_TEXT:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "메시지가 비었거나 너무 깁니다"})
                     return
-                result = adapter.post_message(text, local=local, session_id=server.session_id)
+                result = adapter.post_message(text, local=local, session_id=server.session_id,
+                                              attachments=adapter.take(ids))
                 self._json(HTTPStatus.OK, {"result": result})
             elif path == "/approve":
                 card_id = str(data.get("card_id", ""))
                 result = adapter.respond(card_id, bool(data.get("approved")), str(data.get("confirm", "")),
                                          local=local)
                 self._json(HTTPStatus.OK, result)
+            elif path == "/unstage":
+                adapter.unstage(str(data.get("id", "")))
+                self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/stop":
                 if gw is not None:
                     gw.request_stop()
