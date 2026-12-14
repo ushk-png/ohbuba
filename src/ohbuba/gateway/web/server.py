@@ -19,6 +19,8 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ohbuba.clock import Clock, SystemClock
+from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow
+from ohbuba.errors import OhbubaError
 from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.safety.audit import AuditLog
 
@@ -76,6 +78,7 @@ class WebServer:
         self.token = secrets.token_urlsafe(32)  # 256비트, 시작할 때마다 새로 만든다
         self._token_used = False
         self._sessions: set[str] = set()
+        self._csrf: dict[str, str] = {}
         self._fails: dict[str, int] = {}
         self._blocked: dict[str, float] = {}
         self._lock = threading.Lock()
@@ -84,6 +87,8 @@ class WebServer:
         self.closing = threading.Event()
         self._httpd: _Httpd | None = None
         self._thread: threading.Thread | None = None
+        self.connect_flow = ConnectFlow(clock=self._clock)
+        self.connect_flow.ctx.api_factory = self._connect_api
 
     # ------------------------------------------------------------ 시작과 종료
     def start(self) -> None:
@@ -170,6 +175,35 @@ class WebServer:
 
     def record_denied(self, detail: str) -> None:
         self._record(detail)
+
+    def _connect_api(self, token: str) -> Any:
+        from ohbuba.gateway.telegram import BotApi
+        return BotApi(token, timeout=20)
+
+    def csrf_for(self, session: str) -> str:
+        """세션에 묶인 CSRF. 응답 본문에만 주고 로그에는 남기지 않는다."""
+        with self._lock:
+            token = self._csrf.get(session)
+            if not token:
+                token = secrets.token_urlsafe(24)
+                self._csrf[session] = token
+            return token
+
+    def csrf_ok(self, session: str | None, given: Any) -> bool:
+        if not session or not isinstance(given, str) or not given:
+            return False
+        with self._lock:
+            expected = self._csrf.get(session)
+        return bool(expected) and secrets.compare_digest(given, expected)
+
+    def lan_locked(self) -> bool:
+        """서버가 LAN 모드이거나 설정에서 같은 와이파이를 허용하면 민감한 변경을 막는다."""
+        if self.lan:
+            return True
+        try:
+            return self.connect_flow.lan_locked()
+        except OhbubaError:
+            return False
 
 
 def _static(name: str) -> bytes:
@@ -329,10 +363,16 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             elif path == "/api/state":
                 self._json(HTTPStatus.OK, self._state())
             elif path == "/api/connections":
-                if not self._local():  # 연결 설정은 127.0.0.1에서 온 요청만. 원격에서는 보기도 막고 안내만 한다
+                if not self._local():  # 연결 조회는 loopback만. 원격은 비밀 관련 필드를 주지 않는다
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
                 else:
-                    self._json(HTTPStatus.OK, self._connections())
+                    body = self._connections()
+                    body["csrf"] = server.csrf_for(self._cookie() or "")
+                    self._json(HTTPStatus.OK, body)
+            elif path == "/api/connect/pairing":
+                self._connect_get()
+            elif path == "/api/connect/doctor":
+                self._connect_get(doctor=True)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
 
@@ -369,9 +409,27 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             return state
 
         def _connections(self) -> dict[str, Any]:
+            cards = server.connect_flow.cards().as_dict()
             gw = adapter.gateway
-            return {"channels": dict(gw.status) if gw else {}, "lan": server.lan, "port": server.port,
-                    "note": "연결 설정(채널 추가·삭제, 허용 사용자, 승인 정책, 접속 모드)은 터미널의 ohbuba 명령으로 바꿉니다."}
+            cards["runtime"] = dict(gw.status) if gw else {}
+            cards["lan"] = server.lan
+            cards["port"] = server.port
+            cards["local_only"] = True
+            cards["lan_locked"] = server.lan_locked()
+            cards["pairing"] = _public_pairing(server.connect_flow.poll_pairing().data)
+            return cards
+
+        def _connect_get(self, *, doctor: bool = False) -> None:
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            if doctor:
+                self._json(HTTPStatus.OK, server.connect_flow.doctor().as_dict())
+                return
+            view = server.connect_flow.poll_pairing()
+            body = view.as_dict()
+            body["csrf"] = server.csrf_for(self._cookie() or "")
+            self._json(HTTPStatus.OK, body)
 
         def _events(self, query: dict[str, list[str]]) -> None:
             try:
@@ -466,10 +524,87 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 if data.get("new"):
                     adapter.post_message("/정리", local=local, session_id=server.session_id)
                 self._json(HTTPStatus.OK, {"result": "ok"})
+            elif path.startswith("/api/connect"):
+                self._connect_post(path, data)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
 
+        def _connect_post(self, path: str, data: dict[str, Any]) -> None:
+            """변경·삭제·재시작은 loopback + CSRF. LAN이 켜져 있으면 토큰·삭제·해제·포트는 거부한다."""
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            if not server.csrf_ok(self._cookie(), data.get("csrf")):
+                self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                return
+            flow = server.connect_flow
+            sensitive = path in {
+                "/api/connect/telegram/token", "/api/connect/telegram/users/remove",
+                "/api/connect/disconnect", "/api/connect/web/port", "/api/connect/restart",
+            }
+            if sensitive and server.lan_locked():
+                self._deny(HTTPStatus.FORBIDDEN, LAN_DENIED)
+                return
+            if path == "/api/connect/web/lan" and server.lan and data.get("lan") is not False:
+                # 이미 LAN으로 떠 있으면 끄는 것만 허용(loopback에서)
+                self._deny(HTTPStatus.FORBIDDEN, LAN_DENIED)
+                return
+            try:
+                result = _dispatch_connect(flow, path, data, server)
+            except ConnectError as exc:
+                self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "message": exc.what, "why": exc.why,
+                                                    "next": exc.next_step})
+                return
+            if result is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
+                return
+            body = result.as_dict()
+            body.pop("token", None)
+            self._json(HTTPStatus.OK if result.ok else HTTPStatus.BAD_REQUEST, body)
+
     return Handler
+
+
+def _public_pairing(data: dict[str, Any]) -> dict[str, Any]:
+    """연결 카드용 요약. 코드와 링크는 페어링 조회에서만 준다."""
+    return {
+        "active": bool(data.get("active")),
+        "paired": bool(data.get("paired")),
+        "remaining_sec": data.get("remaining_sec") or 0,
+        "attempts_left": data.get("attempts_left"),
+        "discarded": bool(data.get("discarded")),
+        "bot_name": data.get("bot_name"),
+    }
+
+
+def _dispatch_connect(flow: ConnectFlow, path: str, data: dict[str, Any], server: WebServer) -> Any:
+    if path == "/api/connect/telegram/token":
+        return flow.verify_token(str(data.get("token") or ""))
+    if path == "/api/connect/telegram/pairing":
+        return flow.start_pairing()
+    if path == "/api/connect/telegram/users/remove":
+        return flow.remove_user(str(data.get("user_id") or ""))
+    if path == "/api/connect/disconnect":
+        return flow.disconnect(str(data.get("channel") or ""), confirm=bool(data.get("confirm")))
+    if path == "/api/connect/web/lan":
+        if "lan" not in data:
+            raise ConnectError("LAN 값이 없습니다.", "저장하지 않았습니다.", "켜기 또는 끄기를 지정하세요.")
+        result = flow.set_web(lan=bool(data.get("lan")))
+        if data.get("lan") and not server.lan:
+            # 주소와 QR 문자열은 loopback 응답에만. 로그에는 쓰지 않는다.
+            return result
+        result.data.pop("addresses", None)
+        result.data.pop("qr_text", None)
+        return result
+    if path == "/api/connect/web/port":
+        try:
+            port = int(data.get("port"))
+        except (TypeError, ValueError):
+            raise ConnectError("포트가 숫자가 아닙니다.", "저장하지 않았습니다.", "숫자 포트를 입력하세요.") from None
+        return flow.set_web(port=port)
+    if path == "/api/connect/restart":
+        return flow.restart()
+    return None
 
 
 def static_dir() -> Path:
