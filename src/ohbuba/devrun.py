@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -164,4 +166,15 @@ def run_dev(passthrough: list[str], top: list[str], out: TextIO, config_path: Pa
         return subprocess.Popen(child_command(passthrough, top), env=env)  # type: ignore[return-value]
 
     sup = Supervisor(spawn, lambda: snapshot([base], [config_file]), out, request_path=request, base=base.parent)
-    return sup.run()
+
+    def on_term(signum: int, frame: Any) -> None:  # `kill`로 끝내도 자식(웹 프로세스)이 남지 않게 같은 정리 경로를 탄다
+        raise KeyboardInterrupt
+
+    old = None
+    if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
+        old = signal.signal(signal.SIGTERM, on_term)
+    try:
+        return sup.run()
+    finally:
+        if old is not None:
+            signal.signal(signal.SIGTERM, old)

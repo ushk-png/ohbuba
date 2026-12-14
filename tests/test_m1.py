@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import plistlib
 import re
 import stat
@@ -169,6 +170,7 @@ def test_service_restart_calls_launchctl_kickstart(monkeypatch):
     monkeypatch.setenv(restart.ENV_SERVICE, "1")
     monkeypatch.setenv(restart.ENV_LABEL, "com.ohbuba.test")
     monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)  # Windows에는 getuid가 없다
     monkeypatch.setattr("ohbuba.restart.subprocess.Popen", lambda cmd, **kw: calls.append(cmd))
     result = restart.request_restart()
     assert result.ok and result.mode == "service"
@@ -440,3 +442,21 @@ def test_run_web_records_interrupted_task_and_announces_it_next_time(tmp_path, o
     wait_for(lambda: any("중단되었습니다" in i.get("text", "") for i in s2.history()), "중단 알림")
     assert not interrupt.marker_path().exists()
     s2.close()
+
+
+def test_dev_command_passes_web_options_and_top_level_options(monkeypatch, tmp_path):
+    from ohbuba.cli import main
+
+    seen = {}
+    monkeypatch.setattr("ohbuba.cli.run_dev", lambda rest, top, out, cfg: seen.update(rest=rest, top=top) or 0)
+    assert main(["--workspace", str(tmp_path), "--profile", "general", "dev", "--port", "9100", "--lan"]) == 0
+    assert seen["rest"] == ["--port", "9100", "--lan"]
+    assert seen["top"] == ["--workspace", str(tmp_path), "--profile", "general"]
+
+
+def test_run_without_message_means_web_and_with_message_stays_one_shot(monkeypatch):
+    from ohbuba.cli import build_parser
+
+    args = build_parser().parse_args(["run"])
+    assert args.message is None and args.port is None and args.lan is False
+    assert build_parser().parse_args(["run", "안녕"]).message == "안녕"

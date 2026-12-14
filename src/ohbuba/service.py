@@ -107,6 +107,7 @@ class Service:
             "RunAtLoad": bool(autostart), "KeepAlive": False, "EnvironmentVariables": env,
             "StandardOutPath": str(logs_dir() / "launchd.log"), "StandardErrorPath": str(logs_dir() / "launchd.log"),
             "ProcessType": "Interactive",
+            "ThrottleInterval": 2,  # 기본 10초면 restart가 그만큼 늦게 시작된다
         }
         blob = plistlib.dumps(data)
         if self.installed():
@@ -152,6 +153,10 @@ class Service:
         if code != 0:
             self.say(f"멈추지 못했습니다: {text}")
             return 1
+        for _ in range(40):  # bootout은 바로 돌아오지만 프로세스가 내려가는 데 잠깐 걸린다
+            if not self.state()[0]:
+                break
+            self.sleep(0.25)
         self.say("멈췄습니다.")
         return 0
 

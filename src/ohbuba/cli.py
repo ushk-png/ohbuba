@@ -78,7 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
     web.add_argument("--lan", action="store_true", help="같은 네트워크의 다른 기기에서 접속(http는 암호화되지 않음)")
     web.add_argument("--log-file", type=Path, default=None, help=argparse.SUPPRESS)  # 서비스가 쓴다: 가려서 돌려 쓰는 로그
     dev = sub.add_parser("dev", help="웹과 Telegram을 켜고 파일이 바뀌면 자동으로 다시 시작합니다(개발용)")
-    dev.add_argument("rest", nargs=argparse.REMAINDER, help="`ohbuba web`에 넘길 옵션(--port, --lan 등)")
+    dev.add_argument("--port", type=int, default=None)
+    dev.add_argument("--lan", action="store_true")
     service = sub.add_parser("service", help="macOS 백그라운드 서비스(LaunchAgent) 관리")
     service_mod.add_arguments(service)
     sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
@@ -141,7 +142,8 @@ def main(
             top = [t for opt, val in (("--workspace", workspace_arg), ("--config", config_arg),
                                       ("--profile", getattr(args, "profile_sub", None) or args.profile)) if val
                    for t in (opt, str(val))]
-            return run_dev(args.rest, top, out, config_arg)
+            rest = (["--port", str(args.port)] if args.port is not None else []) + (["--lan"] if args.lan else [])
+            return run_dev(rest, top, out, config_arg)
         if args.command == "run" and args.message is None:  # 메시지 없이 `ohbuba run`: 평소용 실행(웹 화면, 자동 재시작 없음)
             args.command = "web"
         if args.command in LOCAL_COMMANDS.names():
