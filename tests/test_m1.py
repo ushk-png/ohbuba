@@ -351,7 +351,8 @@ def test_interrupt_marker_roundtrip_and_privacy(ohbuba_home):
 # ------------------------------------------------------------------ 포트 안내
 
 
-def test_port_explanation_names_the_program_without_killing_it():
+def test_port_explanation_names_the_program_without_killing_it(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")  # Windows에서는 조회를 건너뛰는 것이 정상이라 플랫폼을 고정한다
     calls = []
 
     def runner(cmd):
@@ -460,3 +461,9 @@ def test_run_without_message_means_web_and_with_message_stays_one_shot(monkeypat
     args = build_parser().parse_args(["run"])
     assert args.message is None and args.port is None and args.lan is False
     assert build_parser().parse_args(["run", "안녕"]).message == "안녕"
+
+
+def test_port_lookup_is_skipped_on_windows(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert who_uses(8765, lambda cmd: "p1\ncx\n") is None
+    assert "다른 프로그램이" in explain_busy(8765, 8766, lambda cmd: "p1\ncx\n")
