@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import json
+import os
+import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -66,6 +68,18 @@ def _now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _write_bytes(path: Path, data: bytes) -> None:
+    """임시 파일(600)에 바이트 그대로 쓰고 바꿔 끼운다."""
+    from ohbuba.schedule.store import private
+
+    tmp = path.with_name(path.name + f".{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
+    private(path)
+
+
 class ScheduleFolderGuard:
     """예약 정의 파일(schedules/*.yaml)이 도구 실행 중에 바뀌면 되돌린다(셸 문자열 판정을 빠져나간 경우의 둘째 장치)."""
 
@@ -90,9 +104,7 @@ class ScheduleFolderGuard:
             path = self.root / name
             try:
                 if name in snap:
-                    from ohbuba.schedule.store import write_private
-
-                    write_private(path, snap[name].decode("utf-8", errors="replace"))
+                    _write_bytes(path, snap[name])  # 바이트 그대로(Windows 줄바꿈 변환 없이)
                 else:
                     path.unlink(missing_ok=True)
             except OSError:

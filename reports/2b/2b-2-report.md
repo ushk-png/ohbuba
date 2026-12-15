@@ -35,7 +35,7 @@
 - 새 시험 26개(`tests/test_2b2_unattended.py`. 가짜 모델, 가짜 채널, 가짜 시계, 임시 HOME, 가짜 PATH, 모델 호출 없음)
 - 전체 1416개 통과(2B-1 때 1390 + 26), `ruff check .` 통과
 - 처음 전체 실행(-x)에서 `test_integration.py::test_approval_card_appears_on_both_and_closes_on_the_other_when_answered`가 한 번 실패(`observe.spend_usd_since`에서 None, 스레드 경합으로 보임). 혼자 다시 돌리면 이 변경 전후 모두 통과하고, 이어서 돌린 전체 실행은 1416개 모두 통과. 이 PR과 관계없는 기존의 불안정한 시험으로 보이지만 기록해 둡니다
-- CI: PR 화면의 결과를 봐 주세요(보고서를 쓰는 시점에는 아직 실행 전)
+- CI: 첫 커밋(7d6293b, 3a82412)에서 ubuntu·macOS 4개는 통과, Windows 4개(py3.11·3.13 × push·pull_request)가 `test_schedule_file_changed_by_a_tool_is_restored` 하나로 실패. 예약 파일을 되돌릴 때 텍스트 모드로 써서 Windows 줄바꿈이 두 번 바뀐 실제 버그였고, 바이트 그대로 쓰도록 고쳤습니다. 고친 커밋의 CI 결과는 PR 화면을 봐 주세요
 - 실제 모델 호출: 없음(비용 $0)
 
 ## 결정한 것 (설계의 "사용자가 정할 것" 기본값)
