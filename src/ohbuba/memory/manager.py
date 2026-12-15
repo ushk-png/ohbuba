@@ -23,6 +23,7 @@ class MemorySettings:
     max_entry_chars: int = 300
     max_entries: int = 200
     max_saves_per_day: int = 20
+    remote_view: bool = True
 
     @classmethod
     def from_raw(cls, raw: dict) -> MemorySettings:
@@ -44,6 +45,7 @@ class MemorySettings:
             max_entry_chars=pos("max_entry_chars", d.max_entry_chars),
             max_entries=pos("max_entries", d.max_entries),
             max_saves_per_day=pos("max_saves_per_day", d.max_saves_per_day),
+            remote_view=bool(m.get("remote_view", True)),
         )
 
 

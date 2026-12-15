@@ -179,8 +179,32 @@
   }
 
   function toggle(id) {
-    var p = $(id); var open = p.hidden; $("panel-status").hidden = true; $("panel-settings").hidden = true; p.hidden = !open;
+    var p = $(id); var open = p.hidden; $("panel-status").hidden = true; $("panel-settings").hidden = true; $("panel-memory").hidden = true; p.hidden = !open;
     if (id === "panel-status") refreshStatus();
+    if (id === "panel-memory") loadMemory();
+  }
+
+  function memCall(body) {
+    return api("/api/memory", body).then(function (r) { if (r.message) $("mem-note").textContent = r.message; loadMemory(true); });
+  }
+  function loadMemory(keepNote) {
+    var url = "/api/memory?q=" + encodeURIComponent($("mem-q").value) + "&kind=" + encodeURIComponent($("mem-kind").value);
+    fetch(url, { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (r) {
+      var ul = $("mem-list"); ul.textContent = "";
+      if (!keepNote) $("mem-note").textContent = r.note || (r.problems || []).join(" / ");
+      if (r.mode) $("mem-mode").value = r.mode;
+      (r.items || []).forEach(function (it) {
+        var li = el("li", "", "[" + it.id + "] " + it.kind + " · " + it.ts + " · " + it.scope + " — " + it.text);
+        var del = el("button", "", "삭제"); del.onclick = function () { memCall({ op: "delete", id: it.id }); }; li.appendChild(del);
+        if (r.editable) {
+          var ed = el("button", "", "수정");
+          ed.onclick = function () { var t = window.prompt("새 내용", it.text); if (t) memCall({ op: "update", id: it.id, text: t }); };
+          li.appendChild(ed);
+        }
+        ul.appendChild(li);
+      });
+      if (!(r.items || []).length) ul.appendChild(el("li", "", "저장된 기억이 없습니다."));
+    });
   }
 
   function init() {
@@ -197,6 +221,11 @@
     });
     $("btn-send").onclick = send;
     $("btn-status").onclick = function () { toggle("panel-status"); };
+    $("btn-memory").onclick = function () { toggle("panel-memory"); };
+    $("mem-q").addEventListener("input", function () { loadMemory(); });
+    $("mem-kind").onchange = function () { loadMemory(); };
+    $("mem-mode").onchange = function () { memCall({ op: "mode", mode: $("mem-mode").value }); };
+    $("mem-undo").onclick = function () { memCall({ op: "undo" }); };
     $("btn-settings").onclick = function () { toggle("panel-settings"); };
     Array.prototype.forEach.call(document.querySelectorAll("[data-close]"), function (b) { b.onclick = function () { $(b.dataset.close).hidden = true; }; });
     $("btn-stop").onclick = function () { api("/stop", {}); };

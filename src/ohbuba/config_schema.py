@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 1
+CONFIG_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -80,6 +80,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("memory.max_entries", int, 200, "기억 항목 전체 개수 상한", min=1, max=5000),
     _s("memory.max_saves_per_day", int, 20, "하루 기억 저장 횟수 상한", min=1, max=1000),
     _s("memory.load_budget_tokens", int, 2000, "세션 시작 때 불러오는 기억의 토큰 예산", min=100, max=20000),
+    _s("memory.remote_view", bool, True, "Telegram 등 원격 채널에서 기억 목록·검색을 보여 줌(항목당 80자, 검색 5건)"),
     _s("memory.session_index", bool, True, "지난 대화(사용자 발화와 최종 답변)를 검색 색인에 기록"),
     _s("memory.index_tool_output", bool, False, "도구 원본 출력도 색인에 포함(지금은 켜도 기록하지 않음: 기본 제외)"),
     _s("memory.session_retention_days", int, 0, "세션 기록 보관 일수(0=무제한). 지우면 색인도 함께 지움", min=0, max=3650),

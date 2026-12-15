@@ -411,6 +411,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._events(query)
             elif path == "/api/history":
                 self._json(HTTPStatus.OK, {**adapter.history(local=self._local()), "local": self._local()})
+            elif path == "/api/memory":
+                fn = adapter.memory_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "기억 화면을 쓸 수 없습니다"})
+                else:
+                    q = {k: v[0] for k, v in query.items()}
+                    self._json(HTTPStatus.OK, fn({"op": "list", "q": q.get("q", ""), "kind": q.get("kind", "")},
+                                                  not self._local()))
             elif path == "/api/state":
                 self._json(HTTPStatus.OK, self._state())
             elif path == "/api/connections":
@@ -566,6 +574,11 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     return
                 self._json(HTTPStatus.OK, {"result": adapter.post_message(text, local=local,
                                                                            session_id=server.session_id)})
+            elif path == "/api/memory":
+                if adapter.memory_fn is None or data.get("op") not in ("delete", "undo", "update", "mode", "refresh"):
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "알 수 없는 요청입니다"})
+                else:
+                    self._json(HTTPStatus.OK, adapter.memory_fn(data, not local))
             elif path == "/settings":
                 if "profile" in data:
                     if data["profile"] not in ("coder", "general"):

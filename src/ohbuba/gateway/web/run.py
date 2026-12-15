@@ -19,6 +19,30 @@ from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapte
 from ohbuba.gateway.web.server import WebServer
 from ohbuba.portinfo import explain_busy
 
+REMOTE_CHARS = 80
+
+
+def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any]:
+    """웹 '기억' 탭의 목록·검색과 수정·삭제·되돌리기. 동작은 `/기억` 명령과 같은 처리부를 거친다."""
+    manager = kernel._memory
+    op = data.get("op")
+    if op != "list":
+        line = {"delete": f"삭제 {data.get('id', '')}", "undo": "되돌리기", "refresh": "새로고침",
+                "update": f"수정 {data.get('id', '')} {data.get('text', '')}",
+                "mode": f"모드 {data.get('mode', '')}"}[str(op)]
+        return {"message": kernel.memory_command(line, remote=remote)}
+    if remote and not manager.settings.remote_view:
+        return {"items": [], "mode": manager.settings.save_mode, "note": "원격에서는 기억을 보여 주지 않도록 설정되어 있습니다."}
+    q, kind = str(data.get("q", "")).strip(), str(data.get("kind", ""))
+    entries = manager.search(q) if q else manager.store.active()
+    if kind:
+        entries = [e for e in entries if e.kind == kind]
+    if remote and q:
+        entries = entries[:5]
+    items = [{"id": e.id, "kind": e.kind, "ts": e.ts, "scope": e.scope,
+              "text": e.text[:REMOTE_CHARS] + "…" if remote and len(e.text) > REMOTE_CHARS else e.text} for e in entries]
+    return {"items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}
+
 
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,
             out: TextIO, err: TextIO, *, until: threading.Event | None = None) -> int:
@@ -35,6 +59,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                 "profile": kernel.profile, "model": config.model_name, "warnings": list(info.warnings)}
 
     adapter = WebAdapter(config.approval_policy(), state_fn=state)
+    adapter.memory_fn = lambda data, remote: memory_api(kernel, data, remote)
     gateway.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
     persist = bool(os.environ.get("OHBUBA_PERSIST_SESSIONS"))  # 개발 실행·서비스: 재시작해도 로그인한 브라우저가 이어진다
     login_path = Path(os.environ["OHBUBA_LOGIN_FILE"]) if os.environ.get("OHBUBA_LOGIN_FILE") else None
@@ -77,7 +102,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     cut: dict[str, Any] = {}
 
     def handler(task: Any) -> None:
-        notice = handle_command(task.text, kernel, observer) if task.text.startswith("/") else None
+        notice = handle_command(task.text, kernel, observer, task.channel) if task.text.startswith("/") else None
         if notice is not None:
             if notice:
                 gateway.notify(notice, task.channel)
