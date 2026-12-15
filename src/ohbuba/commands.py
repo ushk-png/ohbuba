@@ -12,7 +12,7 @@ from ohbuba.observe import Observer
 HELP = (
     "명령: /지시 [내용|금지 경로|허용 경로|테스트 경로|화면|확정 번호|취소 번호] · "
     "/프로필 [coder|general] · /검토 · /정리 · /평가 성공|실패 · "
-    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /상태 · /종료"
+    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /백업 목록|복원 <세션ID> · /상태 · /종료"
 )
 
 
@@ -87,6 +87,20 @@ def handle_command(line: str, kernel: Kernel, observer: Observer) -> str | None:
             return "다시 시킬 이전 요청이 아직 없습니다."
         observer.add_redo(kernel.last_run_id)
         return f"run #{kernel.last_run_id}의 '같은 일을 다시 시킨 횟수'를 올렸습니다."
+
+    if name == "/백업":
+        from ohbuba.config import ohbuba_home
+        from ohbuba.safety import backup
+        sub, _, arg = rest.partition(" ")
+        if sub == "목록" or not sub:
+            rows = backup.list_sessions(ohbuba_home())
+            if not rows:
+                return "비git 폴더 편집 백업이 없습니다."
+            return "\n".join(f"{r['session']}: 백업 {r['backed_up']}개, 새로 만듦 {r['created']}개, 백업 못 함 {r['skipped']}개"
+                             for r in rows)
+        if sub == "복원" and arg.strip():
+            return backup.restore(ohbuba_home(), arg.strip())
+        return "사용법: /백업 목록 · /백업 복원 <세션ID>"
 
     if name == "/상태":
         return format_status(kernel.status_info())

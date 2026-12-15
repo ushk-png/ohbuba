@@ -20,7 +20,7 @@ from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
 from ohbuba.checks.runtime import changed_paths
 from ohbuba.clock import Clock, SystemClock
-from ohbuba.config import Config
+from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
 from ohbuba.errors import ModelError, OhbubaError, ToolError
 from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
@@ -31,6 +31,7 @@ from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.gate import SafetyGate, Verdict
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
@@ -170,6 +171,7 @@ class Kernel:
             leak=self._leak,
             trusted=list(config.raw.get("policy", {}).get("trusted") or []),
             delete_exempt=bool(config.raw.get("tools", {}).get("shell", {}).get("delete_exempt_session_created", True)),
+            nongit=BackupConfig.from_raw(config.raw),
         )
         self._sink = sink
         self._session = session
@@ -182,6 +184,8 @@ class Kernel:
             limits=ToolLimits.from_config(config),
             actions=_Actions(self),
             session_id=session.session_id,
+            backup=BackupStore(ohbuba_home(), session.session_id, session.workspace.original_root,
+                               BackupConfig.from_raw(config.raw)),
         )
         self._tool_defs = tools.definitions()
         session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
