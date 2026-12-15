@@ -479,8 +479,10 @@ class _Assessor:
             self.add("restart", raw)
 
     def _exfil(self, cmd: str, args: list[str], low: list[str], raw: str) -> None:
-        if cmd == "curl" and self.shell != "powershell":
+        if cmd == "curl":  # PowerShell 6+에서 curl은 curl.exe다(별칭이 아님). 두 형식을 모두 본다
             self._curl_upload(args, raw)
+            if self.shell == "powershell":
+                self._ps_upload(low, raw)
         elif cmd in _PS_NETWORK and self.shell == "powershell":
             self._ps_upload(low, raw)
         elif cmd == "wget":
