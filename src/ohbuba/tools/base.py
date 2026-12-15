@@ -76,6 +76,7 @@ class ToolEnv:
     grant: Grant | None = None  # 게이트가 이번 호출에 내준 승인 증표
     outside_ok: bool = False  # 사용자가 승인한 작업 공간 밖 읽기
     approved_risks: frozenset[str] = frozenset()  # 사용자가 카드에서 확인한 경고 종류(예: private_address)
+    backup: Any = None  # 비git 폴더 편집 백업 보관소(safety.backup.BackupStore)
 
 
 class Tool(Protocol):

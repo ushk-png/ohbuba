@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import getpass as getpass_module
+import logging
 import socket
 import time
 from collections.abc import Callable
@@ -408,6 +409,17 @@ def connect_flow(ctx: SetupContext | None = None):
     return ConnectFlow(ctx)
 
 
+def _backup_cleanup_check(config: Config) -> Check:
+    """보존 기간이 지난 비git 편집 백업을 정리한다. 지우기 전 목록을 로그와 점검 결과에 남긴다."""
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety import backup
+    days = int(config.raw.get("safety", {}).get("backup_retention_days", 7))
+    removed = backup.cleanup(ohbuba_home(), days)
+    if removed:
+        logging.getLogger("ohbuba").info("오래된 비git 편집 백업 삭제(%d일 초과): %s", days, ", ".join(removed))
+    return Check(OK, "편집 백업", f"{days}일이 지난 백업 {len(removed)}개 정리" + (": " + ", ".join(removed) if removed else ""))
+
+
 def run_doctor(ctx: SetupContext) -> list[Check]:
     checks: list[Check] = []
     path = config_store.config_file(ctx.config_path)
@@ -424,6 +436,7 @@ def run_doctor(ctx: SetupContext) -> list[Check]:
         return checks
     checks.append(Check(OK, "설정 검증", "형식과 범위가 맞음"))
     checks += [Check(WARN, "설정 경고", w) for w in config.warnings]
+    checks.append(_backup_cleanup_check(config))
     for setting in SETTINGS:
         if setting.check in CHECKS:
             checks += CHECKS[setting.check](ctx, config, setting, _get(config.raw, setting.path))
