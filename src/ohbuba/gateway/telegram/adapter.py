@@ -49,7 +49,7 @@ TELEGRAM_CAPABILITIES = Capabilities(
            "pairing": True},
 )
 
-COMMANDS = ("정리", "검토", "프로필", "상태", "중지", "잠금")
+COMMANDS = ("정리", "검토", "프로필", "상태", "중지", "예약", "잠금")
 LOCK_COMMAND = "잠금"
 LOCKED_TEXT = "잠금 중입니다. 컴퓨터에서 `ohbuba connect telegram`으로 다시 여세요."
 LOCKED_NOW_TEXT = "잠갔습니다. 이제 이 채팅의 메시지와 승인 버튼은 실행되지 않습니다. 컴퓨터에서 `ohbuba connect telegram`으로 다시 열 수 있습니다."

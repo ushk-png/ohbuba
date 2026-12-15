@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 
 from ohbuba.checks.constraints import classify_instruction, path_error
 from ohbuba.kernel.exit import format_status
@@ -12,8 +13,26 @@ from ohbuba.observe import Observer
 HELP = (
     "명령: /지시 [내용|금지 경로|허용 경로|테스트 경로|화면|확정 번호|취소 번호] · "
     "/프로필 [coder|general] · /검토 · /정리 · /평가 성공|실패 · "
-    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /상태 · /종료"
+    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /상태 · /예약 [만들기|실행|일시정지|재개|수정|삭제|기록] · /종료"
 )
+
+NOTHING_TO_RESUME = "이어 갈 일시 정지된 작업이 없습니다."
+
+
+def _resume_schedules() -> str:
+    """모든 예약이 일시 정지(사용량 소진 등)되어 있으면 풀고 안내 문구를 돌려준다. 실패해도 /재개는 계속(fail-open)."""
+    try:
+        from ohbuba.config import ohbuba_home
+        from ohbuba.schedule.store import ScheduleStore
+
+        store = ScheduleStore(ohbuba_home(), {})
+        state = store.read_global()
+        if not state.get("paused"):
+            return ""
+        store.write_global({"paused": False, "resumed_at": datetime.now(UTC).isoformat(timespec="seconds")})
+        return "멈춰 있던 예약 실행도 다시 켰습니다. 다음 실행 시각부터 예약이 동작합니다."
+    except Exception:
+        return ""
 
 
 def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str | None = None) -> str | None:
@@ -66,7 +85,11 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
         return kernel.tidy()
 
     if name == "/재개":
-        return kernel.resume()
+        note = _resume_schedules()  # 사용량 소진 등으로 멈춘 예약도 함께 재개(2B-3)
+        text = kernel.resume()
+        if note and text == NOTHING_TO_RESUME:
+            return note
+        return "\n".join(t for t in (text, note) if t)
 
     if name == "/평가":
         if kernel.last_run_id is None:
@@ -96,5 +119,10 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
 
     if name == "/상태":
         return format_status(kernel.status_info())
+
+    if name == "/예약":  # 2B-4: 사용자 입력으로만 예약을 다룬다
+        from ohbuba.schedule.commands import schedule_command
+
+        return schedule_command(rest, kernel, channel)
 
     return f"알 수 없는 명령: {name}\n{HELP}"

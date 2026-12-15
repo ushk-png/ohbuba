@@ -205,6 +205,18 @@ class Observer:
         ).fetchone()
         return float(row["s"])
 
+    def spend_usd_for_run(self, run_id: int) -> float:
+        """실행(run) 하나의 환산 비용 합(실패한 호출 포함). 예약 실행의 1회 비용 상한이 쓴다."""
+        row = self._db.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE run_id = ?", (run_id,)).fetchone()
+        return float(row["s"] or 0) if row is not None else 0.0
+
+    def spend_usd_for_session(self, session_id: str) -> float:
+        """세션 하나의 환산 비용 합(실패한 호출 포함). 예약 실행 기록의 cost_usd가 쓴다."""
+        row = self._db.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE session_id = ?", (session_id,)).fetchone()
+        return float(row["s"] or 0) if row is not None else 0.0
+
     # 읽기용 (시험과 보고서)
     def rows(self, table: str, **where: Any) -> list[dict[str, Any]]:
         if table not in {"runs", "calls", "events", "tool_calls", "failure_cases"}:

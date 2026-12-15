@@ -38,6 +38,7 @@ class WebAdapter(ChannelAdapter):
         self.policy = policy or ApprovalPolicy()
         self.state_fn = state_fn
         self.memory_fn: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None  # 웹 '기억' 탭(run.py가 연결)
+        self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
         self.attach_limits = Limits()
         self._staged: dict[str, Attachment] = {}
         self._stage_dir: Path | None = None
@@ -82,6 +83,11 @@ class WebAdapter(ChannelAdapter):
             backlog = [e for e in self._log if e[0] > after]
             self._subs.append(sub)
             return sub, backlog
+
+    def has_viewer(self) -> bool:
+        """브라우저가 열려 있어 카드를 볼 사람이 있는가(이벤트 구독이 하나라도 있으면)."""
+        with self._lock:
+            return bool(self._subs)
 
     def unsubscribe(self, sub: queue.Queue) -> None:
         with self._lock:

@@ -71,7 +71,8 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
 
 
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,
-            out: TextIO, err: TextIO, *, until: threading.Event | None = None) -> int:
+            out: TextIO, err: TextIO, *, until: threading.Event | None = None, model: Any = None,
+            clock: Any = None) -> int:
     cfg = config.raw["channels"]["web"]
     lan = bool(args.lan or cfg.get("lan"))
     port = args.port if args.port is not None else int(cfg["port"])
@@ -86,6 +87,10 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
 
     adapter = WebAdapter(config.approval_policy(), state_fn=state)
     adapter.memory_fn = lambda data, remote: memory_api(kernel, data, remote)
+    from ohbuba.schedule.web_api import ScheduleWeb
+
+    adapter.schedule_fn = ScheduleWeb(lambda: config.raw, workdir=lambda: str(session.workspace.original_root),
+                                      clock=clock)
     gateway.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
     persist = bool(os.environ.get("OHBUBA_PERSIST_SESSIONS"))  # 개발 실행·서비스: 재시작해도 로그인한 브라우저가 이어진다
     login_path = Path(os.environ["OHBUBA_LOGIN_FILE"]) if os.environ.get("OHBUBA_LOGIN_FILE") else None
@@ -111,6 +116,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                                         "steps": [{k: v for k, v in s.items() if k != "at"} for s in steps],
                                         "agent": server.agent_state()}, store=False)
         tg = runtime.adapter
+        if getattr(gateway, "schedule_running", None):
+            return  # 예약 실행의 단계는 이 컴퓨터 화면에만(Telegram에는 끝난 뒤 결과 한 줄만 간다)
         if tg is not None and hasattr(tg, "on_progress"):
             tg.on_progress(step)
 
@@ -170,11 +177,25 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     old_term = None
     if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
         old_term = signal.signal(signal.SIGTERM, on_term)  # 재시작·서비스 중지(SIGTERM)도 같은 방식으로 정리한다
+    schedules = None
+    try:  # 예약(2B-2): 켜져 있으면 작업 스레드가 쉴 때 예약을 실행한다. 실패해도 웹 서버는 계속(fail-open)
+        from ohbuba.schedule.runner import build_schedule_loop
+
+        schedules = build_schedule_loop(config, model, observer, gateway, out, clock=clock,
+                                        web_base=lambda: f"http://127.0.0.1:{server.port}")
+        if schedules is not None:
+            schedules.start()
+    except Exception as exc:
+        err.write(f"예약 실행을 켜지 못했습니다({type(exc).__name__}). 웹 화면은 계속 동작합니다.\n")
+        schedules = None
+
     try:
         while until is None or not until.is_set():
             if gateway.queue.running is not None:
                 gateway.run_pending(handler)
             else:
+                if schedules is not None:  # 사용자 작업이 없을 때만 시작한다(사용자 작업 우선)
+                    schedules.step(user_busy=gateway.queue.running is not None)
                 time.sleep(0.1)
     except KeyboardInterrupt:
         out.write("\n웹 화면을 끕니다.\n")
@@ -183,6 +204,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             interrupt.record(cut["channel"], cut["running"], cut["waiting"], cut["cards"])
         if old_term is not None:
             signal.signal(signal.SIGTERM, old_term)
+        if schedules is not None:
+            schedules.stop()
         runtime.stop()
         server.stop()
         gateway.stop()

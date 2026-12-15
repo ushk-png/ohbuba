@@ -43,7 +43,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}
 .panel[hidden]{display:none}
 .panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem}
 .panel label{display:block;margin:.7rem 0}.panel label.row{display:flex;gap:.5rem;align-items:center}
-.panel select,.panel input[type=number],.panel input[type=password]{width:100%;margin-top:.2rem;padding:.4rem;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px}
+.panel select,.panel input[type=number],.panel input[type=password]{width:100%;margin-top:.2rem;padding:.4rem;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
 .subtabs{display:flex;gap:.4rem;margin:.6rem 0}
 .subtab{background:transparent;color:var(--text)}
 .subtab.on{background:var(--me);color:#fff;border-color:transparent}
@@ -102,3 +102,17 @@ textarea{flex:1;resize:none;max-height:10rem;padding:.5rem .7rem;border:1px soli
 .steps.wizard li.now{background:var(--accent);color:#fff}
 .steps.wizard li.done{color:#16a34a}
 #tg-block .row{display:flex;gap:.4rem;flex-wrap:wrap}
+.panel.schedule{width:30rem}
+.sch-list,.sch-runs{list-style:none;padding:0;margin:.6rem 0}
+.sch-item,.sch-run{border-top:1px solid var(--line);padding:.6rem 0}
+.sch-item.off{opacity:.75}
+.sch-head{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.sch-pill{font-size:.8em;border:1px solid var(--line);border-radius:1rem;padding:0 .5rem}
+.sch-pill.on{border-color:var(--accent)}.sch-pill.bad{border-color:var(--danger)}
+.sch-badge{font-size:.8em;background:var(--accent);color:#fff;border-radius:1rem;padding:0 .5rem}
+.sch-actions{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.4rem}
+.sch-form input,.sch-form textarea{width:100%;margin-top:.2rem;padding:.4rem;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+.sch-form input[type=radio],.sch-form input[type=checkbox]{width:auto}
+.sch-form fieldset{border:1px solid var(--line);border-radius:6px;margin:.7rem 0}
+.sch-card pre,.sch-run pre{white-space:pre-wrap;word-break:break-word;font-size:.85em}
+.hint.warn{color:var(--warn)}
