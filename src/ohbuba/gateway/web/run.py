@@ -67,7 +67,27 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                        session_id=session.session_id,
                        session_file=ohbuba_home() / "web-sessions.json" if persist else None, login_file=login_path)
     register_channel_commands(gateway, kernel)  # /상태 /중지 /정리 /검토 /프로필(C4)
-    telegram = attach_telegram(config, gateway, err, config_path=getattr(args, "config_sub", None) or args.config)
+    config_path = getattr(args, "config_sub", None) or args.config
+    telegram = attach_telegram(config, gateway, err, config_path=config_path)
+    from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
+    from ohbuba.telegram_runtime import TelegramRuntime
+    runtime = TelegramRuntime(gateway, config_path=config_path, err=err)
+    runtime.attach_initial(telegram, SecretStore().load(TELEGRAM_TOKEN)[0] if telegram is not None else None)
+    server.telegram_runtime = runtime
+    server.config_path = config_path
+    gw_level = str(config.raw.get("approvals", {}).get("default_level") or "few")
+    gateway.approval_default = gateway.approval_level = gw_level
+
+    def on_progress(step: dict[str, Any], steps: list[dict[str, Any]]) -> None:
+        adapter._emit("progress_state", {"step": {k: v for k, v in step.items() if k != "at"},
+                                        "steps": [{k: v for k, v in s.items() if k != "at"} for s in steps],
+                                        "agent": server.agent_state()}, store=False)
+        tg = runtime.adapter
+        if tg is not None and hasattr(tg, "on_progress"):
+            tg.on_progress(step)
+
+    gateway.progress_listeners.append(on_progress)
+    server.connect_flow.ctx.config_path = config_path
     server.start()
     gateway.start()
     if port and server.port != port:  # 포트가 이미 쓰이면 누가 쓰는지 설명한다(그 프로그램을 끄지는 않는다)
@@ -135,6 +155,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             interrupt.record(cut["channel"], cut["running"], cut["waiting"], cut["cards"])
         if old_term is not None:
             signal.signal(signal.SIGTERM, old_term)
+        runtime.stop()
         server.stop()
         gateway.stop()
     return 0

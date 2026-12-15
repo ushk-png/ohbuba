@@ -109,6 +109,10 @@ class WebServer:
         self._thread: threading.Thread | None = None
         self.connect_flow = ConnectFlow(clock=self._clock)
         self.connect_flow.ctx.api_factory = self._connect_api
+        self.telegram_runtime: Any = None
+        self.config_path: Any = None
+        self.model_problem: str | None = None
+        self.connect_flow.on_change = self._telegram_changed
 
     # ------------------------------------------------------------ 시작과 종료
     def start(self) -> None:
@@ -228,8 +232,42 @@ class WebServer:
         self._record(detail)
 
     def _connect_api(self, token: str) -> Any:
+        import os
+
         from ohbuba.gateway.telegram import BotApi
-        return BotApi(token, timeout=20)
+        from ohbuba.gateway.telegram.api import API_BASE
+        return BotApi(token, base_url=os.environ.get("OHBUBA_TELEGRAM_API_BASE") or API_BASE, timeout=20)
+
+    def agent_state(self) -> dict[str, Any]:
+        """U5 상태 표시: On / Ready / Off 와 이유."""
+        gw = self.adapter.gateway
+        if self.model_problem:
+            return {"label": "Off", "reason": self.model_problem}
+        if gw is None:
+            return {"label": "Ready", "reason": "대기 중"}
+        steps = gw.progress_steps
+        last = steps[-1] if steps else None
+        if last is not None and last.get("kind") in ("paused", "paused_end") and gw.queue.running is None:
+            text = str(last.get("text", ""))
+            kind = text.rsplit("|", 1)[-1] if "|" in text else ""
+            why = {"quota": "xAI 사용량이 소진됐습니다", "auth": "로그인이 만료됐습니다"}.get(kind, "작업이 멈춰 있습니다")
+            return {"label": "Off", "reason": "일시 정지, /재개 · " + why}
+        if gw.queue.running is not None:
+            if self.adapter.pending_cards():
+                return {"label": "On", "reason": "승인을 기다리는 중"}
+            return {"label": "On", "reason": "작업 중"}
+        return {"label": "Ready", "reason": "대기 중, 바로 쓸 수 있음"}
+
+    def _telegram_changed(self, what: str) -> None:
+        rt = self.telegram_runtime
+        if rt is None:
+            return
+        if what == "pairing_start":
+            rt.pause_for_pairing()
+        elif what == "pairing_end":
+            rt.resume_after_pairing()
+        else:
+            rt.sync()
 
     def csrf_for(self, session: str) -> str:
         """세션에 묶인 CSRF. 응답 본문에만 주고 로그에는 남기지 않는다."""
@@ -421,6 +459,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                                                   not self._local()))
             elif path == "/api/state":
                 self._json(HTTPStatus.OK, self._state())
+            elif path == "/api/config":
+                self._config_get()
             elif path == "/api/connections":
                 if not self._local():  # 연결 조회는 loopback만. 원격은 비밀 관련 필드를 주지 않는다
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
@@ -453,6 +493,54 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             self._security_headers()
             self.end_headers()
 
+        def _approval_level(self, data: dict[str, Any], local: bool) -> None:
+            gw = adapter.gateway
+            level = str(data.get("level", ""))
+            if gw is None or level not in ("always", "few", "all"):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 수준은 매번 확인, 적게 확인, 모두 허용 중 하나입니다"})
+                return
+            save = bool(data.get("save_default"))
+            if save:
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                    return
+                from ohbuba import config_store
+                config_store.update({"approvals.default_level": level}, path=server.config_path)
+            gw.set_approval_level(level, save_default=save)
+            self._json(HTTPStatus.OK, {"level": level, "saved": save})
+
+        def _config_get(self) -> None:
+            from ohbuba.config import load_config
+            from ohbuba.config_schema import SETTINGS
+            cfg = load_config(server.config_path)
+            values = {}
+            for setting in SETTINGS:
+                node: Any = cfg.raw
+                for part in setting.path.split("."):
+                    node = node.get(part) if isinstance(node, dict) else None
+                values[setting.path] = node
+            gw = adapter.gateway
+            self._json(HTTPStatus.OK, {"values": values, "local": self._local(),
+                                       "level": getattr(gw, "approval_level", "few"),
+                                       "default_level": values.get("approvals.default_level")})
+
+        def _config_post(self, data: dict[str, Any]) -> None:
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            changes = data.get("changes")
+            if not isinstance(changes, dict) or not changes:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "바꿀 항목이 없습니다"})
+                return
+            from ohbuba import config_store
+            from ohbuba.errors import ConfigError
+            try:
+                config_store.update({str(k): v for k, v in changes.items()}, path=server.config_path)
+            except ConfigError as exc:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": exc.format().splitlines()[0]})
+                return
+            self._json(HTTPStatus.OK, {"ok": True, "message": "저장했습니다. config.yaml에 남아 다시 켜도 유지됩니다."})
+
         def _state(self) -> dict[str, Any]:
             state = dict(adapter.state_fn() if adapter.state_fn else {})
             gw = adapter.gateway
@@ -461,6 +549,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 state["channels"] = dict(gw.status)
                 state["stop_available"] = gw.queue.running is not None
             state["pending_cards"] = adapter.pending_cards()
+            state["agent"] = server.agent_state()
             state["lan"] = server.lan
             lim = adapter.attach_limits
             state["attachments"] = {"enabled": lim.enabled, "allowed": list(lim.allowed), "max_file_mb": lim.max_file_bytes // (1024 * 1024),
@@ -476,6 +565,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             cards["local_only"] = True
             cards["lan_locked"] = server.lan_locked()
             cards["pairing"] = _public_pairing(server.connect_flow.poll_pairing().data)
+            if server.telegram_runtime is not None:
+                cards["telegram"] = server.telegram_runtime.state()
             return cards
 
         def _connect_get(self, *, doctor: bool = False) -> None:
@@ -559,6 +650,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 card_id = str(data.get("card_id", ""))
                 result = adapter.respond(card_id, bool(data.get("approved")), str(data.get("confirm", "")),
                                          local=local)
+                if data.get("same_kind") and data.get("approved") and adapter.gateway is not None:
+                    tool = next((i.get("tool") for i in list(adapter._items.values()) if i.get("card_id") == card_id), None)
+                    if tool:
+                        adapter.gateway.allow_kind_for_task(str(tool))
                 self._json(HTTPStatus.OK, result)
             elif path == "/unstage":
                 adapter.unstage(str(data.get("id", "")))
@@ -588,6 +683,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 if data.get("new"):
                     adapter.post_message("/정리", local=local, session_id=server.session_id)
                 self._json(HTTPStatus.OK, {"result": "ok"})
+            elif path == "/api/approvals/level":
+                self._approval_level(data, local)
+            elif path == "/api/config":
+                self._config_post(data)
             elif path.startswith("/api/connect"):
                 self._connect_post(path, data)
             else:
@@ -646,6 +745,19 @@ def _dispatch_connect(flow: ConnectFlow, path: str, data: dict[str, Any], server
         return flow.verify_token(str(data.get("token") or ""))
     if path == "/api/connect/telegram/pairing":
         return flow.start_pairing()
+    if path == "/api/connect/telegram/reconnect":
+        rt = server.telegram_runtime
+        if rt is not None:
+            rt.paused_for_pairing = False
+            rt.sync()
+        return flow.telegram_state(rt)
+    if path == "/api/connect/telegram/unlock":
+        from ohbuba.telegram_runtime import unlock
+        unlock(flow.ctx.config_path)
+        rt = server.telegram_runtime
+        if rt is not None:
+            rt.sync()
+        return flow.telegram_state(rt)
     if path == "/api/connect/telegram/users/remove":
         return flow.remove_user(str(data.get("user_id") or ""))
     if path == "/api/connect/disconnect":

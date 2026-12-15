@@ -132,6 +132,9 @@ class TelegramAdapter(ChannelAdapter):
         self.pair_failures = 0
         self.errors: list[str] = []  # 오류 종류만 남긴다(내용에 토큰이 섞이지 않게)
         self.status = "stopped"
+        self._status_msgs: dict[int, int] = {}
+        self._status_last = 0.0
+        self._pending_status: str | None = None
         self._inbox: Inbox | None = None
         self._session = ""
         self._offset: int | None = None
@@ -204,6 +207,7 @@ class TelegramAdapter(ChannelAdapter):
         failures = 0
         while not self._stop.is_set():
             try:
+                self.flush_progress()
                 self.poll_once()
                 failures = 0
                 self.status = "connected"
@@ -443,12 +447,60 @@ class TelegramAdapter(ChannelAdapter):
         except TelegramError as exc:
             self.errors.append(f"answer:{exc.code}")
 
+    # ---------------------------------------------------------------- 진행 상황 (U6)
+    def on_progress(self, step: dict[str, Any]) -> None:
+        """상태 메시지 하나를 고쳐 현재 단계를 보인다. 갱신은 5초 이상 간격. 승인·오류·정지는 따로 보낸다."""
+        if self.locked:
+            return
+        kind = str(step.get("kind"))
+        text = str(step.get("text") or "")
+        now = self._clock.monotonic()
+        if kind in ("approval", "paused", "paused_end"):
+            return  # 승인 요청과 일시 정지는 별도 메시지로 간다
+        if kind in ("done", "stopped"):
+            self._status_msgs.clear()
+            self._pending_status = None
+            return
+        line = f"{step.get('n', 1)}번째 단계 · {text}"
+        if kind == "start" or not self._status_msgs:
+            for chat_id in self._chats():
+                sent = self._say(chat_id, line)
+                if isinstance(sent, dict) and sent.get("message_id"):
+                    self._status_msgs[chat_id] = int(sent["message_id"])
+            self._status_last = now
+            self._pending_status = None
+            return
+        if now - self._status_last < 5.0:
+            self._pending_status = line
+            return
+        self._edit_status(line, now)
+
+    def _edit_status(self, line: str, now: float) -> None:
+        for chat_id, mid in list(self._status_msgs.items()):
+            try:
+                self.api.send("editMessageText", {"chat_id": chat_id, "message_id": mid, "text": _clean(line)})
+            except TelegramError:
+                pass
+        self._status_last = now
+        self._pending_status = None
+
+    def flush_progress(self) -> None:
+        """5초 안에 밀린 마지막 단계를 간격이 지난 뒤 반영한다(폴링 루프에서 부른다)."""
+        if self._pending_status is not None and self._status_msgs:
+            now = self._clock.monotonic()
+            if now - self._status_last >= 5.0:
+                self._edit_status(self._pending_status, now)
+
     # ---------------------------------------------------------------- 나가는 것
     def send(self, event: Event) -> None:
         if self.locked:
             return
         payload = event.payload
+        if event.kind == PROGRESS and not payload.get("persist"):
+            return  # 지나가는 진행 안내는 상태 메시지(on_progress)가 대신한다
         if event.kind == AGENT_RESPONSE:
+            self._status_msgs.clear()
+            self._pending_status = None
             texts = self._response_part(payload)
             if int(payload.get("part") or 1) >= min(int(payload.get("parts") or 1), self.max_parts):
                 self._stop_typing()

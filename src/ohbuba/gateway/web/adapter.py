@@ -112,12 +112,20 @@ class WebAdapter(ChannelAdapter):
     def add_user_message(self, text: str, who: str) -> None:
         self._emit("item", {"type": "user", "text": text, "who": who})
 
+    def take_steps(self) -> list[str]:
+        gw = self.gateway
+        steps = [str(s.get("text", "")) for s in getattr(gw, "progress_steps", [])] if gw is not None else []
+        return steps
+
     def send(self, event: Event) -> None:
         payload = event.payload
         if event.kind == AGENT_RESPONSE:
             text = str(payload.get("text", ""))
-            self._emit("item", {"type": "assistant", "text": text, "html": to_html(text),
-                                "status": str(payload.get("status", "")), "outcome": payload.get("outcome")})
+            body, notes = split_memory_notes(text)
+            self._emit("item", {"type": "assistant", "text": body, "html": to_html(body),
+                                "status": str(payload.get("status", "")), "outcome": payload.get("outcome"),
+                                "memory_notes": notes, "steps": self.take_steps(),
+                                "part": int(payload.get("part") or 1)})
         elif event.kind == ERROR:
             self._emit("item", {"type": "notice", "level": "error", "text": str(payload.get("text", ""))})
         elif event.kind == PROGRESS:
@@ -216,3 +224,28 @@ class WebAdapter(ChannelAdapter):
 
     def risk_label(self, value: str) -> str:
         return {Risk.WARNING: "경고", Risk.EXTERNAL: "외부 행동", Risk.HIGH: "고위험"}[risk_of(value)]
+
+
+_MEMORY_PREFIXES = ("기억 저장:", "기억 수정:", "기억 삭제:", "기억 설정")
+
+
+def split_memory_notes(text: str) -> tuple[str, list[dict[str, str]]]:
+    """답 끝에 붙은 기억 알림 줄을 떼어 한 줄 표시로 바꾼다(웹에서만)."""
+    lines = text.rstrip().split("\n")
+    notes: list[dict[str, str]] = []
+    while lines and (lines[-1].startswith(_MEMORY_PREFIXES) or (notes and not lines[-1].strip())):
+        line = lines.pop()
+        if not line.strip():
+            continue
+        if line.startswith("기억 저장:"):
+            label = "기억 저장됨"
+        elif line.startswith("기억 수정:"):
+            label = "기억 수정됨"
+        elif line.startswith("기억 삭제:"):
+            label = "기억 삭제됨"
+        else:
+            label = "기억 설정 바뀜"
+        notes.insert(0, {"label": label, "detail": line, "undo": line.startswith(("기억 저장:", "기억 수정:", "기억 삭제:"))})
+    if not notes:
+        return text, []
+    return "\n".join(lines).rstrip(), notes

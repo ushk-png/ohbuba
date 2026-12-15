@@ -14,7 +14,15 @@ from typing import Any
 
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.gateway.base import ApprovalReply, ApprovalView, ChannelAdapter
-from ohbuba.gateway.cards import ApprovalPolicy, CardBroker, CardState, Reply, TaskWait, risk_of
+from ohbuba.gateway.cards import (
+    ApprovalPolicy,
+    CardBroker,
+    CardState,
+    Reply,
+    Risk,
+    TaskWait,
+    risk_of,
+)
 from ohbuba.gateway.events import (
     AGENT_RESPONSE,
     APPROVAL_RESPONSE,
@@ -29,10 +37,27 @@ from ohbuba.gateway.queue import QueuedTask, TaskQueue
 from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
 from ohbuba.kernel.exit import Response
 from ohbuba.safety.approval import Card, action_hash
+from ohbuba.safety.secrets import redact
 
 BUSY_TEXT = "작업 중입니다. 대기열이 가득 차서 이 메시지는 받지 못했습니다. 잠시 뒤에 다시 보내세요."
 EXPIRED_TEXT = "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요."
 POLL_SEC = 0.05
+
+
+LEVELS = ("always", "few", "all")
+LEVEL_LABELS = {"always": "매번 확인", "few": "적게 확인", "all": "모두 허용(경고만)"}
+_IRREVERSIBLE_WORDS = ("삭제", "덮어쓰", "재시작", "관리자", "프로세스 종료", "전역", "작성자")
+
+
+def classify_card(card: Card) -> str:
+    """승인 카드의 위험 분류: reversible(읽기·되돌릴 수 있음) / irreversible / outbound. 기존 risk 값을 쓴다."""
+    risk = risk_of(getattr(card, "risk", None))
+    text = " ".join([card.title, card.command_text, card.impact, *card.reasons])
+    if risk is Risk.EXTERNAL:
+        return "outbound"
+    if risk is Risk.HIGH or card.tool in ("files_delete",) or any(w in text for w in _IRREVERSIBLE_WORDS):
+        return "irreversible"
+    return "reversible"
 
 
 class Gateway:
@@ -63,6 +88,12 @@ class Gateway:
         self._origin = "cli"
         self._cond = threading.Condition()
         self._task_wait = TaskWait()
+        self.approval_level = "always"  # 웹 서버가 설정의 기본값(few)을 넣는다
+        self.approval_default = "always"
+        self._same_kind: set[str] = set()
+        self.progress_listeners: list[Any] = []
+        self.progress_steps: list[dict[str, Any]] = []
+        self.progress_started: float | None = None
         self.waited_sec = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다)
         self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
         self.stop_requested = False  # 사용자가 중지를 눌렀다(커널이 다음 호출 전에 작업을 멈춘다)
@@ -151,7 +182,14 @@ class Gateway:
             try:
                 handler(task)
             finally:
+                stopped = self.stop_requested
                 self.queue.finish()
+                n = len(self.progress_steps)
+                paused = bool(self.progress_steps) and self.progress_steps[-1].get("kind") == "paused"
+                if paused and not stopped:
+                    self.progress_event("paused_end", str(self.progress_steps[-1].get("text")))
+                else:
+                    self.progress_event("stopped" if stopped else "done", "중단됨" if stopped else f"{n}단계 완료")
 
     @property
     def origin(self) -> str:
@@ -161,6 +199,8 @@ class Gateway:
 
     def begin_task(self) -> None:
         self._task_wait = TaskWait()
+        self._same_kind.clear()
+        self.progress_event("start", "받았습니다. 작업을 시작합니다")
         self.limit_reached = None
         self.stop_requested = False
 
@@ -207,8 +247,66 @@ class Gateway:
             self.status[channel] = "error"
             return None
 
+    # ---------------------------------------------------------------- 승인 수준 (U3)
+    def set_approval_level(self, level: str, *, save_default: bool = False) -> str:
+        if level not in LEVELS:
+            raise ValueError(level)
+        self.approval_level = level
+        if save_default:
+            self.approval_default = level
+        self.notify(f"승인 수준을 '{LEVEL_LABELS[level]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
+        return level
+
+    def allow_kind_for_task(self, tool: str) -> None:
+        self._same_kind.add(tool)
+
+    def _auto_allowed(self, card: Card) -> str | None:
+        """카드 없이 진행해도 되면 이유 문구, 아니면 None."""
+        level = self.approval_level
+        if level == "always":
+            return None
+        kind = classify_card(card)
+        if card.tool in self._same_kind and not self._remote_high(card):
+            return "이 작업 동안 같은 종류 허용"
+        if level == "few":
+            return "되돌릴 수 있는 작업" if kind == "reversible" else None
+        if level == "all":
+            if self._remote_high(card):
+                return None  # 원격에서 온 고위험은 기존 규칙대로 카드(원격 승인 불가)
+            return "모두 허용(경고만)"
+        return None
+
+    def _remote_high(self, card: Card) -> bool:
+        origin = self.origin
+        remote = self._remote.get(origin, False)
+        return remote and risk_of(getattr(card, "risk", None)) is Risk.HIGH and not self.policy.approve_high_risk_remote
+
+    # ---------------------------------------------------------------- 진행 상황 (U6)
+    def progress_event(self, kind: str, text: str) -> None:
+        now = self._clock.monotonic()
+        if kind == "start":
+            self.progress_steps = []
+            self.progress_started = now
+        started = self.progress_started if self.progress_started is not None else now
+        step = {"kind": kind, "text": redact(text)[:120], "n": len(self.progress_steps) + (0 if kind in ("done", "stopped") else 1),
+                "elapsed": round(now - started, 1), "at": now}
+        if kind not in ("done", "stopped"):
+            self.progress_steps.append(step)
+        for fn in list(self.progress_listeners):
+            try:
+                fn(step, list(self.progress_steps))
+            except Exception:
+                pass
+
     # ---------------------------------------------------------------- 승인 (Approver)
     def ask(self, card: Card) -> bool:
+        why = self._auto_allowed(card)
+        if why is not None:
+            kind = classify_card(card)
+            mark = "⚠ 되돌릴 수 없는 작업 실행: " if kind == "irreversible" else "확인 없이 진행: "
+            self.progress_event("auto", mark + card.title)
+            return True
+        self.progress_event("approval", "승인을 기다리는 중")
         wait = self._task_wait
         wait.count += 1
         if wait.count > self.policy.max_approvals_per_task:
