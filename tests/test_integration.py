@@ -177,6 +177,7 @@ def test_approval_card_appears_on_both_and_closes_on_the_other_when_answered(sta
         tool_response(("shell_run", {"command": OUTSIDE})), text_response("첫째 끝",),
         tool_response(("shell_run", {"command": OUTSIDE})), text_response("둘째 끝"),
     ])
+    s.gateway.approval_level = "always"  # 카드 전달 자체를 보는 시험(기본 '적게 확인'은 이 경고 카드를 건너뜀)
     # 1) Telegram에서 승인 → 웹 카드가 닫힌다
     s.web_say("카드 시험 1")
     wait_for(lambda: s.state()["pending_cards"], "웹에 카드")

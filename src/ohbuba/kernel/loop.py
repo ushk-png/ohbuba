@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from ohbuba import prefetch, worktree
@@ -68,6 +69,44 @@ NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "�
 LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작되는 크기(경고 문구용)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
+
+
+def _progress(approver: Any, kind: str, text: str) -> None:
+    fn = getattr(approver, "progress_event", None)
+    if callable(fn):
+        try:
+            fn(kind, text)
+        except Exception:
+            pass
+
+
+def _tool_step(name: str, args: dict[str, Any]) -> str:
+    """진행 줄 문구. 파일 이름과 명령 이름 정도만 넣는다(내용·비밀은 넣지 않음)."""
+    path = args.get("path") if isinstance(args, dict) else None
+    fname = Path(str(path)).name if isinstance(path, str) and path else ""
+    if name == "files_read":
+        return f"파일 읽는 중: {fname}" if fname else "파일 읽는 중"
+    if name in ("files_edit",):
+        return f"파일 고치는 중: {fname}" if fname else "파일 고치는 중"
+    if name == "files_delete":
+        return f"⚠ 파일 지우는 중: {fname}" if fname else "⚠ 파일 지우는 중"
+    if name == "files_search":
+        return "파일 찾는 중"
+    if name == "shell_run":
+        cmd = str(args.get("command", "")).strip().split()
+        word = Path(cmd[0]).name if cmd else ""
+        if word.startswith("rm"):
+            return "⚠ 삭제 명령 실행 중"
+        return f"명령 실행 중: {word}" if word and word.replace("-", "").replace("_", "").isalnum() else "명령 실행 중"
+    if name in ("web_fetch",):
+        return "웹 페이지 여는 중"
+    if name == "git_push":
+        return "원격 저장소로 보내는 중"
+    if name == "session_search":
+        return "지난 대화 찾는 중"
+    if name.startswith("memory"):
+        return "기억 다루는 중"
+    return f"{name} 실행 중"
 
 
 @dataclass
@@ -276,6 +315,7 @@ class Kernel:
 
     def _pause(self, run: _RunState, exc: ProviderPause) -> _Ending:
         self._paused = _Paused(elapsed=self._elapsed(run), kind=exc.kind)
+        _progress(self._approver, "paused", "일시 정지됨(" + str(exc.what)[:60] + "), /재개|" + str(exc.kind))
         self._observer.record_event(run.run_id, "paused", f"{exc.kind}: {exc.what}")
         self._save_snapshot()
         return _Ending("paused", "paused", text=pause_text(exc))
@@ -635,7 +675,10 @@ class Kernel:
             wall_start = self._clock.time()
             mono_start = self._clock.monotonic()
             try:
+                _progress(self._approver, "model", "생각하는 중")
                 response = self._model.complete(request)
+                if not response.tool_calls:
+                    _progress(self._approver, "writing", "답변 쓰는 중")
             except ProviderPause as exc:
                 return self._pause(run, exc)
             except ModelError as exc:
@@ -885,6 +928,7 @@ class Kernel:
         if verdict.grant is not None:
             intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
                                               action_hash=verdict.grant.hash)
+        _progress(self._approver, "tool", _tool_step(name, args))
         self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
         self._env.approved_risks = verdict.tags
         try:

@@ -50,10 +50,10 @@ def _safe(text: str) -> str:
 
 def _reason_for_token(exc: TelegramError) -> str:
     """토큰 검증 실패를 쉬운 한국어로. 토큰 원문과 API 설명은 넣지 않는다."""
-    if exc.code == 401:
-        return "봇 토큰이 틀렸거나 재발급되었습니다. BotFather에서 토큰을 다시 확인하세요."
+    if exc.code in (401, 404):
+        return "토큰이 올바르지 않습니다(Telegram이 거부함). BotFather에서 토큰을 다시 확인하세요."
     if exc.code == 0:
-        return "Telegram에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 시도하세요."
+        return "인터넷에서 Telegram에 닿지 않습니다. 네트워크(프록시, 방화벽)를 확인한 뒤 다시 시도하세요."
     if exc.code == 409:
         return "다른 곳에서 같은 봇을 이미 쓰고 있습니다. 그 프로그램을 끈 뒤 다시 시도하세요."
     return "봇 토큰을 확인하지 못했습니다. 잠시 뒤 다시 시도하세요."
@@ -83,6 +83,18 @@ class ConnectFlow:
         self._bot_name: str | None = None
         self._names: dict[str, str] = {}  # 사용자 ID → 표시 이름(메모리, config에는 ID만)
         self._paired_now: list[str] = []
+        self.on_change: Any = None  # 실행 중 Telegram 어댑터에 변경을 알린다(U1)
+
+    def _changed(self, what: str) -> None:
+        if self.on_change is not None:
+            try:
+                self.on_change(what)
+            except Exception:
+                pass
+
+    def telegram_state(self, runtime: Any) -> FlowResult:
+        state = runtime.state() if runtime is not None else {}
+        return FlowResult(True, str(state.get("reason") or ""), {"telegram": state, "applied": True})
 
     def cards(self) -> FlowResult:
         config = self._config()
@@ -155,6 +167,7 @@ class ConnectFlow:
         self.ctx.secret_store().save(TELEGRAM_TOKEN, raw)
         self._bot_name = username
         self._drop_pairing()
+        self._changed("token")
         return FlowResult(True, f"봇 @{username}을 확인했습니다. 저장했습니다.", {
             "bot_name": username, "token_hint": mask(raw), "applied": True, "restart": False,
         })
@@ -183,9 +196,11 @@ class ConnectFlow:
         adapter = TelegramAdapter(api, clock=self.clock, allowed_user_ids=allowed, pairing=pairing,
                                   poll_timeout=0, on_paired=self._note_paired)
         adapter.bind(_NullInbox())
+        self._changed("pairing_start")
         try:
             adapter.prepare()
         except TelegramError as exc:
+            self._changed("pairing_end")
             raise ConnectError(_reason_for_token(exc), "페어링을 시작하지 않았습니다.",
                                "네트워크를 확인하세요.") from None
         code = pairing.new_code()
@@ -226,8 +241,11 @@ class ConnectFlow:
                 "channels.telegram.allowed_user_ids": users,
                 "channels.telegram.locked": False,
             })
+            self._pairing_done = True
             self._drop_pairing()
-            return FlowResult(True, APPLY_NOW, {
+            self._pairing_done = False
+            self._changed("pairing_end")
+            return FlowResult(True, "연결됨. " + APPLY_NOW + " 봇에게 메시지를 보내 보세요.", {
                 "active": False, "paired": True, "applied": True, "restart": False,
                 "users": [{"id": uid, "name": self._names.get(uid) or uid} for uid in users],
             })
@@ -256,6 +274,7 @@ class ConnectFlow:
         if not users:
             changes["channels.telegram.enabled"] = False
         self.ctx.update(changes)
+        self._changed("users")
         return FlowResult(True, APPLY_NOW, {
             "applied": True, "restart": False,
             "users": [{"id": u, "name": self._names.get(u) or u} for u in users],
@@ -275,6 +294,7 @@ class ConnectFlow:
             self._names.clear()
             self._bot_name = None
             self._drop_pairing()
+            self._changed("disconnect")
             return FlowResult(True, "Telegram 연결을 끊었습니다. " + APPLY_NOW, {
                 "applied": True, "restart": False, "channel": "telegram",
             })
@@ -403,10 +423,15 @@ class ConnectFlow:
     def _drop_pairing(self) -> None:
         if self._pairing is not None:
             self._pairing.discard()
+            was_active = True
+        else:
+            was_active = False
         self._pairing = None
         self._adapter = None
         self._code = None
         self._link = None
+        if was_active and not getattr(self, "_pairing_done", False):
+            self._changed("pairing_end")
 
     def _note_paired(self, user_id: str) -> None:
         self._paired_now.append(str(user_id))

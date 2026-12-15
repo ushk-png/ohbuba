@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,10 @@ SETTINGS: tuple[Setting, ...] = (
     _s("attachments.extract_max_chars", int, 100_000, "추출 글자 수 상한", min=1000, max=10_000_000),
     _s("attachments.allowed", list, ["png", "jpg", "jpeg", "webp", "gif", "txt", "md", "pdf", "docx", "xlsx"],
        "허용 확장자"),
+    _s("approvals.default_level", str, "few",
+       "승인 수준 기본값: always(매번 확인) | few(적게 확인) | all(모두 허용, 경고만)",
+       choices=("always", "few", "all")),
+    _s("ui.details_always_open", bool, False, "웹 답변의 '자세히'를 항상 펼침"),
     _s("approvals.card_ttl_min", (int, float), 10, "승인 카드 만료(분)", min=0.5, max=1440),
     _s("approvals.confirm_hash_chars", int, 0, "원격 외부 행동 카드의 해시 앞자리 입력 길이(0이면 버튼만). 로컬 전용",
        min=0, max=12),
