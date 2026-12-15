@@ -79,6 +79,7 @@ PROTECTED_CONFIG_KEYS: tuple[str, ...] = (
     "channels.web.lan",
     "channels.web.host",
     "pairing.",
+    "schedule.",  # 예약 사용 여부, 예약 비용·시간 상한(2-B)
 )
 
 

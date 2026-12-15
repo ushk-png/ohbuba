@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 3
+CONFIG_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,23 @@ SETTINGS: tuple[Setting, ...] = (
     _s("pairing.code_digits", int, 6, "페어링 코드 자리수", min=4, max=12),
     _s("pairing.code_ttl_min", (int, float), 5, "페어링 코드 유효 시간(분)", min=1, max=60),
     _s("pairing.max_attempts", int, 3, "페어링 코드 시도 횟수", min=1, max=10),
+    # 예약 작업(2-B). 기본은 꺼짐이고 사용자가 켜야 한다. 2B-1은 저장소와 스케줄러 중심만 쓴다(실행·상한·알림은 2B-2~2B-5)
+    _s("schedule.enabled", bool, False, "예약 작업 사용(기본 꺼짐, 사용자가 켬)"),
+    _s("schedule.default_timezone", str, "Asia/Seoul", "예약의 기본 시간대(IANA 이름)"),
+    _s("schedule.tick_sec", (int, float), 30, "실행 시각이 지난 예약을 찾는 주기(초)", min=5, max=300),
+    _s("schedule.catchup_grace_min", (int, float), 30, "놓친 실행을 늦게 실행할 수 있는 유예(분)", min=0, max=1440),
+    _s("schedule.max_queue", int, 5, "실행을 기다릴 수 있는 예약 수(넘으면 건너뛰고 기록)", min=0, max=50),
+    _s("schedule.max_schedules", int, 20, "동시에 켜 둘 수 있는 예약 수(넘으면 만들 때 거부)", min=1, max=200),
+    _s("schedule.min_interval_min", int, 30, "간격 예약의 최소 간격(분). 30분보다 짧게는 못 한다", min=30, max=10080),
+    _s("schedule.default_limits.max_minutes", (int, float), 15, "1회 실행 시간 상한 기본값(분, 최대 25)", min=1, max=25),
+    _s("schedule.default_limits.max_cost_usd", (int, float), 1.0, "1회 실행 비용 상한 기본값(USD)", min=0.01, max=5),
+    _s("schedule.default_limits.max_steps", int, 40, "1회 실행 단계 수(도구 호출) 상한 기본값", min=1, max=200),
+    _s("schedule.default_on_approval_needed", str, "stop", "승인이 필요할 때 기본 동작: stop | skip | wait",
+       choices=("stop", "skip", "wait")),
+    _s("schedule.default_memory", str, "read", "예약 실행의 기억 사용 기본값: read(읽기만) | off",
+       choices=("read", "off")),
+    _s("schedule.default_notify", str, "always", "알림 기본값: always | on_issue | digest",
+       choices=("always", "on_issue", "digest")),
 )
 BY_PATH = {s.path: s for s in SETTINGS}
 ROOTS = frozenset(s.path.split(".")[0] for s in SETTINGS)
