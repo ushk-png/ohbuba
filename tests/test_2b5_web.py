@@ -170,7 +170,8 @@ def test_edit_from_screen_changes_limits_and_scope_and_keeps_never_scopes_with_n
     fields = {"max_minutes": "25", "max_cost_usd": "2", "scope": "write"}
     _, prev = post(web, {"op": "preview", "id": "s1", "fields": fields})
     assert "예약 실행에서 하지 않습니다" in prev["card"] and prev["never"] == ["irreversible"]
-    status, out = post(web, {"op": "save", "id": "s1", "fields": fields, "hash": prev["hash"]})
+    assert prev["needs_nongit_ack"] is True  # 시험 폴더는 git이 아님(2-B 후속 #5)
+    status, out = post(web, {"op": "save", "id": "s1", "fields": fields, "hash": prev["hash"], "nongit_ack": True})
     assert status == 200 and "예약 실행에서는 하지 않습니다" in out["message"]
     s = st.load("s1")
     assert s.limits["max_minutes"] == 25 and s.limits["max_cost_usd"] == 2.0 and s.prompt == PROMPT

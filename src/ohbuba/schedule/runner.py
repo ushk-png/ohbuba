@@ -106,6 +106,15 @@ class UnattendedRunner:
         approver = UnattendedApprover(sched, ohbuba_home=home, gateway=self.gateway,
                                       policy=self.config.approval_policy(), clock=self.clock)
         self.last_approver = approver
+        from ohbuba.schedule.nongit import CONFIRMED_NOTE, RUN_NOTE, is_git_folder
+
+        scope_note = None
+        if "reversible" in approver.allowed and not is_git_folder(sched.workdir):
+            if sched.nongit_edit_confirmed:
+                scope_note = CONFIRMED_NOTE
+            else:  # 비git 폴더인데 확인 기록이 없음: 파일 수정을 미리 허용하지 않는다(읽기만)
+                approver.allowed = frozenset(approver.allowed - {"reversible"})
+                scope_note = RUN_NOTE
         from datetime import UTC, datetime
 
         from ohbuba.clock import SystemClock
@@ -121,6 +130,8 @@ class UnattendedRunner:
         base = {"unattended": True, "approval_scope": sorted(approver.allowed), "memory": approver.memory,
                 "on_approval_needed": approver.mode, "cost_allowance_usd": allowance, "cost_allowance_by": why,
                 "max_steps": approver.max_steps}
+        if scope_note is not None:
+            base["scope_note"] = scope_note
         try:
             root = Path(sched.workdir).expanduser().resolve()
             refuse_unsafe_root(root)

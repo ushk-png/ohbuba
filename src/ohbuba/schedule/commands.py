@@ -22,6 +22,7 @@ from typing import Any
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.safety.scope import Scope
 from ohbuba.safety.secrets import redact
+from ohbuba.schedule.nongit import NONGIT_WARNING, settle
 from ohbuba.schedule.present import (
     NEVER_UNATTENDED,
     STATUS_ICON,
@@ -315,8 +316,11 @@ def _edit(store: ScheduleStore, sid: str, text: str, kernel: Any) -> str:
         if unverified is None:
             return f"예약 {sid}의 파일은 저장 기록과 같습니다. 바꿀 항목을 적어 주세요. " + USAGE
         sched = current if current.created_by in CREATED_BY else replace(current, created_by="user_command")
-        body = "예약 파일 다시 확인(직접 고친 내용)\n" + render_card(sched, store.cfg, _now(kernel), created_by=sched.created_by)
-        if not _ask(kernel, f"예약 {sid} 파일 확인", body, sched.to_yaml(), f"{unverified}. 지금 내용으로 다시 저장할지 확인합니다."):
+        sched, _, note = settle(sched, ack=True)  # 비git 폴더 경고는 같은 카드에 붙이고, 허용하면 확인 기록을 남긴다
+        body = "예약 파일 다시 확인(직접 고친 내용)\n" + render_card(sched, store.cfg, _now(kernel), created_by=sched.created_by,
+                                                            notes=[note] if note else None)
+        if not _ask(kernel, f"예약 {sid} 파일 확인", body, sched.to_yaml(), f"{unverified}. 지금 내용으로 다시 저장할지 확인합니다."
+                    + (f" {NONGIT_WARNING}." if note else "")):
             return "저장하지 않았습니다. 이 예약은 확인할 때까지 실행되지 않습니다."
         store.save(sched)
         return f"예약 {sid}을(를) 지금 내용으로 다시 저장했습니다." + _scope_note(sched)
@@ -328,10 +332,20 @@ def _edit(store: ScheduleStore, sid: str, text: str, kernel: Any) -> str:
     new_warnings = [w for w in checked.warnings if w not in current.warnings]
     if new_warnings:  # 사용자 입력이 틀리면 기본값으로 바꾸지 않고 저장하지 않는다
         return "저장하지 않았습니다: " + "; ".join(new_warnings)
-    if "prompt" in edits and checked.prompt != current.prompt or unverified is not None:
-        why = "지시문을 바꿉니다." if checked.prompt != current.prompt else f"{unverified}."
-        body = "예약 수정 확인\n" + render_card(checked, store.cfg, _now(kernel), created_by=checked.created_by)
-        if not _ask(kernel, f"예약 {sid} 수정 확인", body, checked.to_yaml(), why + " 카드로 다시 확인합니다."):
+    _, nongit_needed, _ = settle(checked)
+    checked, _, nongit_note = settle(checked, ack=True)
+    prompt_changed = "prompt" in edits and checked.prompt != current.prompt
+    if prompt_changed or unverified is not None or nongit_needed:
+        whys = []
+        if prompt_changed:
+            whys.append("지시문을 바꿉니다.")
+        elif unverified is not None:
+            whys.append(f"{unverified}.")
+        if nongit_needed:  # 비git 폴더에서 파일 수정을 처음 허용: 경고 카드 한 번(보호 카드라 원격 승인 불가)
+            whys.append(f"{NONGIT_WARNING}.")
+        body = "예약 수정 확인\n" + render_card(checked, store.cfg, _now(kernel), created_by=checked.created_by,
+                                             notes=[nongit_note] if nongit_note else None)
+        if not _ask(kernel, f"예약 {sid} 수정 확인", body, checked.to_yaml(), " ".join(whys) + " 카드로 다시 확인합니다."):
             return "저장하지 않았습니다."
     store.save(checked)
     shown = ", ".join(f"{k}" for k in edits)

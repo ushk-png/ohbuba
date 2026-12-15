@@ -46,7 +46,7 @@
         <label>1회 비용 상한 <select id="sf-cost"></select></label>
         <fieldset class="sf-scope"><legend>확인 없이 할 수 있는 일</legend>
           <label class="row"><input type="radio" name="sf-scope" value="read" checked> 읽기만</label>
-          <label class="row"><input type="radio" name="sf-scope" value="write"> 파일 수정 포함(작업 폴더 안, 되돌릴 수 있는 수정)</label>
+          <label class="row"><input type="radio" name="sf-scope" value="write"> 파일 수정 포함(작업 폴더 안 수정. git이 아닌 폴더에서는 고친 파일을 되돌릴 수 없어 저장 전에 한 번 더 확인)</label>
           <div id="sf-never" hidden><p class="hint" id="sf-never-text"></p><label class="row"><input type="checkbox" id="sf-drop-never"> 이 범위 빼기</label></div>
         </fieldset>
         <details><summary>더 보기(비워 두면 기본값)</summary>
@@ -62,6 +62,7 @@
       <div id="sch-preview" class="card sch-card" hidden>
         <div class="title" id="sp-title"></div>
         <pre id="sp-body" class="mono"></pre>
+        <label id="sp-nongit-row" class="row warn-box" hidden><input type="checkbox" id="sp-nongit"> <span id="sp-nongit-text"></span>. 알고 있으며, 이 예약이 확인 없이 파일을 고치도록 허용합니다</label>
         <div class="actions"><button type="button" id="sp-cancel">고치기</button><button type="button" id="sp-save" class="primary">이대로 저장</button></div>
       </div>
       <div id="sch-history" hidden><h3 id="sh-title"></h3><p id="sh-note" class="hint"></p><ul id="sh-list" class="sch-runs"></ul></div>

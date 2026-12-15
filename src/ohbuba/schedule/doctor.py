@@ -99,6 +99,12 @@ def schedule_checks(home: Path, raw: dict[str, Any], *, now: datetime | None = N
     for sid, why in unverified:
         out.append(("warn", "예약 파일 확인", f"{sid}: {why}. 확인할 때까지 실행되지 않습니다",
                     f"웹 화면 예약 탭의 '파일 확인' 또는 /예약 수정 {sid}"))
+    from ohbuba.schedule.nongit import NONGIT_WARNING, edits_unrecoverable
+
+    for s in items:
+        if s.error is None and s.runnable and edits_unrecoverable(s) and not s.nongit_edit_confirmed:
+            out.append(("warn", "비git 폴더의 파일 수정", f"{s.id}: {NONGIT_WARNING}. 확인 기록이 없어 실행 때 읽기만 합니다",
+                        f"웹 화면 예약 탭에서 수정해 확인하거나 범위를 '읽기만'으로 바꾸세요(/예약 수정 {s.id} 범위=read)"))
     if not broken and not warned:
         out.append(("ok", "예약 파일 형식", f"예약 {len(items)}개, 형식과 값이 맞음", ""))
     cap = int(s_cfg.get("max_schedules", 20))
