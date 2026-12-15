@@ -756,6 +756,7 @@
         var lim = it.limits || {};
         li.appendChild(el("div", "meta", "상한: " + (lim.max_minutes || "-") + "분 · $" + (lim.max_cost_usd || "-") + " · " + (lim.max_steps || "-") + "단계 · 범위: " + it.approval_scope.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ")));
         if (it.never && it.never.length) li.appendChild(el("div", "hint warn", it.never.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ") + ": " + r.never_note));
+        if (it.nongit_edits) li.appendChild(el("div", "hint warn", "git이 아닌 폴더라 고친 파일을 되돌릴 수 없습니다" + (it.nongit_edit_confirmed ? "(저장할 때 확인함)" : ". 확인 기록이 없어 실행 때 읽기만 합니다. [수정]에서 확인하세요")));
         if (it.unverified) li.appendChild(el("div", "hint warn", it.unverified + ". 확인할 때까지 실행되지 않습니다."));
         if (it.failures >= 2) li.appendChild(el("div", "hint warn", "연속 실패 " + it.failures + "회"));
       }
@@ -817,11 +818,14 @@
   }
   function showPreview(r, save) {
     if (r.error) return;
-    sch.preview = { hash: r.hash, id: r.id, save: save };
+    sch.preview = { hash: r.hash, id: r.id, save: save, nongit: !!r.needs_nongit_ack };
     $("sp-title").textContent = r.title;
     $("sp-body").textContent = r.card;
     $("sch-preview").hidden = false;
-    $("sp-save").disabled = false;
+    $("sp-nongit-row").hidden = !r.needs_nongit_ack;
+    $("sp-nongit").checked = false;
+    $("sp-nongit-text").textContent = r.nongit_warning || "";
+    $("sp-save").disabled = !!r.needs_nongit_ack;  // 비git 폴더 경고는 확인란을 켜야 저장
     $("sch-preview").scrollIntoView({ block: "nearest" });
   }
   $("sf-preview").onclick = function () {
@@ -831,12 +835,14 @@
   };
   $("sch-form").addEventListener("input", function () { sch.preview = null; $("sp-save").disabled = true; });
   $("sf-cancel").onclick = function () { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; };
+  $("sp-nongit").onchange = function () { if (sch.preview) $("sp-save").disabled = !$("sp-nongit").checked; };
   $("sp-cancel").onclick = function () { $("sch-preview").hidden = true; sch.preview = null; };
   $("sp-save").onclick = function () {
     var p = sch.preview; if (!p) return;
     var body = p.save === "confirm_save" ? { op: "confirm_save", id: p.id, hash: p.hash }
       : { op: "save", fields: formFields(), hash: p.hash };
     if (p.save === "save") { if (sch.editing) body.id = sch.editing; else body.new_id = p.id; }
+    if (p.nongit) body.nongit_ack = $("sp-nongit").checked;
     $("sp-save").disabled = true;
     schCall(body).then(function (r) {
       if (r.ok) { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; sch.preview = null; }

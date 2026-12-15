@@ -20,6 +20,7 @@ import yaml
 
 from ohbuba.safety.approval import action_hash
 from ohbuba.safety.secrets import redact
+from ohbuba.schedule.nongit import NONGIT_WARNING, edits_unrecoverable, settle
 from ohbuba.schedule.present import (
     NEVER_NOTE,
     NEVER_UNATTENDED,
@@ -37,6 +38,7 @@ from ohbuba.schedule.store import CREATED_BY, MEMORY, NOTIFY, ON_APPROVAL, Sched
 MINUTES = (5, 15, 25)
 COSTS = (0.5, 1.0, 2.0)
 SCOPE_CHOICES = {"read": ("읽기만", ["read"]), "write": ("파일 수정 포함", ["read", "reversible"])}
+SCOPE_RISK = "git이 아닌 폴더에서는 예약이 고친 파일을 되돌릴 수 없어, 저장 전에 한 번 더 확인합니다"
 HISTORY_ROWS = 20
 RESULT_SHOW_CHARS = 4000
 LOCAL_ONLY = "이 컴퓨터에서 변경하세요. 예약 설정은 보호 항목이라 원격에서 바꾸지 않습니다."
@@ -158,6 +160,7 @@ class ScheduleWeb:
                 scope_choice="write" if "reversible" in (s.approval_scope or []) else "read",
                 notify=s.notify, memory=s.memory, on_approval_needed=s.on_approval_needed, expires=s.expires,
                 failures=consecutive_failures(runs), unverified=store.verify(s.id), warnings=list(s.warnings),
+                nongit_edits=edits_unrecoverable(s), nongit_edit_confirmed=s.nongit_edit_confirmed,
             )
             if not remote:  # 지시문 전문은 이 컴퓨터에서만(원격에는 한 줄 결과만 보인다)
                 item["prompt"] = s.prompt
@@ -170,7 +173,7 @@ class ScheduleWeb:
             "paused": bool(g.get("paused")), "host_note": host_note(),
             "never_note": NEVER_NOTE, "defaults": self.defaults(),
             "choices": {"max_minutes": list(MINUTES), "max_cost_usd": list(COSTS),
-                        "scope": {k: v[0] for k, v in SCOPE_CHOICES.items()},
+                        "scope": {k: v[0] for k, v in SCOPE_CHOICES.items()}, "scope_risk": SCOPE_RISK,
                         "notify": list(NOTIFY), "memory": list(MEMORY), "on_approval_needed": list(ON_APPROVAL)},
             "max_schedules": int(s_cfg.get("max_schedules", 20)),
         }
@@ -320,13 +323,22 @@ class ScheduleWeb:
         sched, editing = self._build(data)
         if not editing:
             self.store().check(sched)  # 켜진 예약 수 상한 등은 미리 알려 준다
+        # 비git 폴더 경고: 확인이 필요하면 '확인한 뒤 저장될 모습'(기록 포함)으로 카드와 해시를 만든다
+        settled, needs, note = settle(sched, ack=True)
         title = "예약 수정 확인" if editing else "새 예약 확인"
-        card = render_card(sched, self.cfg(), self.now(), created_by=sched.created_by)
-        return {"ok": True, "title": title, "card": card, "hash": self._hash(sched), "id": sched.id,
-                "never": [x for x in sched.approval_scope or [] if x in NEVER_UNATTENDED]}
+        card = render_card(settled, self.cfg(), self.now(), created_by=settled.created_by, notes=[note] if note else None)
+        out = {"ok": True, "title": title, "card": card, "hash": self._hash(settled), "id": settled.id,
+               "never": [x for x in settled.approval_scope or [] if x in NEVER_UNATTENDED],
+               "needs_nongit_ack": settle(sched)[1]}
+        if out["needs_nongit_ack"]:
+            out["nongit_warning"] = NONGIT_WARNING
+        return out
 
     def op_save(self, data: dict[str, Any]) -> dict[str, Any]:
         sched, editing = self._build(data)
+        sched, needs, _ = settle(sched, ack=data.get("nongit_ack") is True)
+        if needs:
+            raise WebScheduleError(NONGIT_WARNING + ". 미리보기의 확인란을 켜야 저장됩니다(또는 '읽기만'으로 바꾸세요)")
         if str(data.get("hash") or "") != self._hash(sched):
             raise WebScheduleError("미리보기 뒤에 내용이 바뀌었습니다. 미리보기를 다시 보고 저장하세요")
         if not editing:
@@ -359,12 +371,21 @@ class ScheduleWeb:
 
     def op_confirm_preview(self, data: dict[str, Any]) -> dict[str, Any]:
         sched, why = self._current_for_confirm(data)
-        card = render_card(sched, self.cfg(), self.now(), created_by=sched.created_by,
-                           notes=[f"{why}. 지금 파일 내용 그대로 다시 저장할지 확인합니다"])
-        return {"ok": True, "title": f"예약 {sched.id} 파일 확인", "card": card, "hash": self._hash(sched), "id": sched.id}
+        settled, _, note = settle(sched, ack=True)
+        notes = [f"{why}. 지금 파일 내용 그대로 다시 저장할지 확인합니다"] + ([note] if note else [])
+        card = render_card(settled, self.cfg(), self.now(), created_by=settled.created_by, notes=notes)
+        needs = settle(sched)[1]
+        out = {"ok": True, "title": f"예약 {sched.id} 파일 확인", "card": card, "hash": self._hash(settled),
+               "id": sched.id, "needs_nongit_ack": needs}
+        if needs:
+            out["nongit_warning"] = NONGIT_WARNING
+        return out
 
     def op_confirm_save(self, data: dict[str, Any]) -> dict[str, Any]:
         sched, _ = self._current_for_confirm(data)
+        sched, needs, _ = settle(sched, ack=data.get("nongit_ack") is True)
+        if needs:
+            raise WebScheduleError(NONGIT_WARNING + ". 확인란을 켜야 저장됩니다")
         if str(data.get("hash") or "") != self._hash(sched):
             raise WebScheduleError("확인한 뒤에 파일이 또 바뀌었습니다. 다시 확인하세요")
         self.store().save(sched)

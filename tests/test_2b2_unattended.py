@@ -267,7 +267,15 @@ def test_scope_snapshot_is_a_copy_and_unknown_or_protected_is_never_preallowed(t
     assert mystery.calls == 0 and status == "approval_stopped" and record["approvals"][0]["scope"] == "unknown"
 
 
-def test_in_scope_action_runs_without_card(tmp_path):
+def test_in_scope_action_runs_without_card(tmp_path, monkeypatch):
+    from ohbuba.gitutil import GitResult
+    from ohbuba.schedule import nongit
+
+    class OkGit:  # 작업 폴더가 git 저장소인 경우(비git 폴더는 2-B 후속 시험에서 따로 본다)
+        def run(self, args, cwd):
+            return GitResult(0, str(cwd), "")
+
+    monkeypatch.setitem(nongit._GIT, "runner", OkGit())
     ch = Channel(answer=False)
     gw = gateway_with(ch, level="always")  # 사용자가 매번 확인으로 두어도 예약은 스냅샷만 본다
     writer = FakeTool("fake_write", Scope.REVERSIBLE)

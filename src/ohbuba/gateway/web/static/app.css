@@ -116,3 +116,4 @@ textarea{flex:1;resize:none;max-height:10rem;padding:.5rem .7rem;border:1px soli
 .sch-form fieldset{border:1px solid var(--line);border-radius:6px;margin:.7rem 0}
 .sch-card pre,.sch-run pre{white-space:pre-wrap;word-break:break-word;font-size:.85em}
 .hint.warn{color:var(--warn)}
+.warn-box{border:1px solid var(--warn);border-radius:6px;padding:.4rem;color:var(--warn)}

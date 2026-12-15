@@ -35,7 +35,7 @@ from ohbuba.schedule.spec import ScheduleError, Spec, parse, zone
 NOTICE_KEEP = 500
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 FIELDS = ("id", "name", "schedule", "timezone", "prompt", "workdir", "limits", "approval_scope",
-          "on_approval_needed", "memory", "notify", "enabled", "expires", "created_by")
+          "on_approval_needed", "memory", "notify", "enabled", "expires", "created_by", "nongit_edit_confirmed")
 ON_APPROVAL = ("stop", "skip", "wait")
 MEMORY = ("read", "off")  # 저장을 허용하는 선택지는 두지 않는다
 NOTIFY = ("always", "on_issue", "digest")
@@ -84,6 +84,7 @@ class Schedule:
     enabled: bool = True
     expires: str | None = None
     created_by: str | None = None
+    nongit_edit_confirmed: bool = False  # 비git 폴더에서 파일 수정을 허용한다고 사용자가 확인함(2-B 후속 #5)
     spec: Spec | None = None  # 읽을 때 계산(파일에는 쓰지 않음)
     warnings: list[str] = field(default_factory=list)
     error: str | None = None  # 파일이 깨졌으면 사유. 이때 예약은 꺼진 것으로 본다
@@ -109,6 +110,8 @@ class Schedule:
             data.pop("expires")
         if data["created_by"] is None:
             data.pop("created_by")
+        if not data["nongit_edit_confirmed"]:
+            data.pop("nongit_edit_confirmed")  # 확인하지 않았으면 파일에 쓰지 않는다(기존 파일 모양 유지)
         return yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
 
 
@@ -187,6 +190,10 @@ def from_dict(raw: Any, cfg: dict[str, Any], *, file_id: str | None = None) -> S
     created_by = raw.get("created_by")
     if created_by is not None and created_by not in CREATED_BY:
         warnings.append(f"created_by 값 {created_by!r}은(는) {', '.join(CREATED_BY)} 중 하나가 아닙니다")
+    nongit_ok = raw.get("nongit_edit_confirmed", False)
+    if not isinstance(nongit_ok, bool):
+        warnings.append(f"nongit_edit_confirmed 값 {nongit_ok!r}이(가) 참/거짓이 아니라 확인하지 않은 것으로 봅니다")
+        nongit_ok = False
     name = raw.get("name") or sid
     sched = Schedule(
         id=sid, name=str(name), schedule=raw["schedule"], prompt=prompt, workdir=workdir, timezone=str(tz_name),
@@ -196,7 +203,8 @@ def from_dict(raw: Any, cfg: dict[str, Any], *, file_id: str | None = None) -> S
                                    d.get("default_on_approval_needed", "stop"), warnings),
         memory=_choice(raw, "memory", MEMORY, d.get("default_memory", "read"), warnings),
         notify=_choice(raw, "notify", NOTIFY, d.get("default_notify", "always"), warnings),
-        enabled=enabled, expires=expires, created_by=created_by, spec=spec, warnings=warnings)
+        enabled=enabled, expires=expires, created_by=created_by, nongit_edit_confirmed=nongit_ok, spec=spec,
+        warnings=warnings)
     if expires is not None:
         try:
             sched.expired(datetime.now(UTC))
