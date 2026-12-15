@@ -127,10 +127,10 @@ class TelegramRuntime:
                 self._stop_adapter()
             self.paused_for_pairing = True
 
-    def resume_after_pairing(self) -> None:
+    def resume_after_pairing(self) -> dict[str, Any]:
         with self._lock:
             self.paused_for_pairing = False
-        self.sync()
+        return self.sync()
 
     def stop(self) -> None:
         with self._lock:

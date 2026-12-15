@@ -1,0 +1,264 @@
+"""승인 분류(Rev 2.2). 도구 호출 하나를 여섯 분류 중 하나로 정하고, 보호 대상인지 판정한다.
+
+분류 이름(코드 값 → 화면 이름)은 다음 단계(예약 작업의 approval_scope)도 그대로 쓴다.
+
+- read          읽기
+- reversible    되돌릴 수 있음(git 작업 복사본 안 수정 등)
+- irreversible  되돌릴 수 없음(삭제, 비git 덮어쓰기)
+- external      외부 전송
+- system        서버·시스템 명령
+- config        설정 변경
+- unknown       분류 없음(도구가 분류를 선언하지 않음. 카드가 뜨는 쪽으로 처리)
+
+"적게 확인"은 read와 reversible만 카드 없이 진행한다. 보호 대상(protected)은 승인 수준과 상관없이 항상 카드가 뜬다:
+OhBuba 설정 폴더(~/.ohbuba/) 아래 쓰기, 승인·기억 저장 모드·예산·실행 한도·토큰·인증·보안 설정, 실행 중인 웹 서버의
+API 호출, ohbuba 명령 실행. 셸 명령은 문자열로 판단하므로 놓치는 경우가 있다(커널의 설정 감시가 한 번 더 막는다).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from enum import StrEnum
+from typing import Any
+
+
+class Scope(StrEnum):
+    READ = "read"
+    REVERSIBLE = "reversible"
+    IRREVERSIBLE = "irreversible"
+    EXTERNAL = "external"
+    SYSTEM = "system"
+    CONFIG = "config"
+    UNKNOWN = "unknown"
+
+
+LABELS: dict[str, str] = {
+    Scope.READ: "읽기",
+    Scope.REVERSIBLE: "되돌릴 수 있음",
+    Scope.IRREVERSIBLE: "되돌릴 수 없음",
+    Scope.EXTERNAL: "외부 전송",
+    Scope.SYSTEM: "서버·시스템 명령",
+    Scope.CONFIG: "설정 변경",
+    Scope.UNKNOWN: "분류 없음",
+}
+
+# 여러 근거가 겹치면 더 조심해야 하는 쪽을 고른다
+_PRIORITY = (Scope.CONFIG, Scope.IRREVERSIBLE, Scope.EXTERNAL, Scope.SYSTEM, Scope.UNKNOWN, Scope.REVERSIBLE, Scope.READ)
+
+FEW_AUTO = frozenset({Scope.READ, Scope.REVERSIBLE})  # "적게 확인"에서 카드 없이 진행하는 분류
+
+# 셸 위험 종류 → 분류
+SHELL_SCOPE: dict[str, Scope] = {
+    "delete": Scope.IRREVERSIBLE,
+    "delete_outside": Scope.IRREVERSIBLE,
+    "overwrite_outside": Scope.IRREVERSIBLE,
+    "exfil": Scope.EXTERNAL,
+    "sensitive_read": Scope.READ,
+    "scan_outside": Scope.READ,
+    "admin": Scope.SYSTEM,
+    "process_kill": Scope.SYSTEM,
+    "restart": Scope.SYSTEM,
+    "global_install": Scope.SYSTEM,
+    "git_identity": Scope.CONFIG,
+}
+
+# 항상 카드(모두 허용에서도)가 뜨는 설정 키. 점으로 끝나면 그 아래 전부
+PROTECTED_CONFIG_KEYS: tuple[str, ...] = (
+    "approvals.",  # 승인 수준과 승인 기본값, 승인 우회 설정 전부
+    "approval_channel",
+    "memory.save_mode",
+    "memory.enabled",
+    "budget.",  # 하루 예산
+    "run_time_limit_min",  # 실행 한도
+    "limits.",
+    "provider.on_quota_exhausted",
+    "policy.",  # 작업 공간, 신뢰 대상, 밖 읽기 승인(보안)
+    "tools.shell.",  # 위험 명령 경고, 삭제 면제(보안)
+    "channels.telegram.",  # 토큰·허용 사용자·잠금(인증)
+    "channels.web.lan",
+    "channels.web.host",
+    "pairing.",
+)
+
+
+def label(scope: str) -> str:
+    return LABELS.get(scope, LABELS[Scope.UNKNOWN])
+
+
+def strongest(*scopes: str) -> Scope:
+    present = {Scope(s) for s in scopes if s in Scope._value2member_map_}
+    for s in _PRIORITY:
+        if s in present:
+            return s
+    return Scope.UNKNOWN
+
+
+def tool_scope(tool: Any) -> Scope:
+    """도구가 선언한 기본 분류. 없거나 틀리면 unknown(카드가 뜨는 쪽)."""
+    value = getattr(tool, "approval_scope", None)
+    return Scope(value) if isinstance(value, str) and value in Scope._value2member_map_ else Scope.UNKNOWN
+
+
+def is_protected_key(path: str) -> bool:
+    for key in PROTECTED_CONFIG_KEYS:
+        if key.endswith("."):
+            if path.startswith(key) or path == key[:-1]:
+                return True
+        elif path == key or path.startswith(key + "."):
+            return True
+    return False
+
+
+# ------------------------------------------------------------------ 경로
+def _norm(path: str) -> str:
+    text = path.replace("\\", "/")
+    if not text:
+        return text
+    text = os.path.normpath(text).replace("\\", "/")
+    return text.rstrip("/") or "/"
+
+
+def home_dirs(ohbuba_home: str) -> list[str]:
+    """OhBuba 설정 폴더를 가리키는 표기들(쓴 그대로, 심볼릭 링크를 푼 경로)."""
+    out = [_norm(ohbuba_home)]
+    try:
+        real = _norm(os.path.realpath(ohbuba_home))
+        if real not in out:
+            out.append(real)
+    except OSError:
+        pass
+    return out
+
+
+def _expand(raw: str, home: str) -> str:
+    text = raw.strip()
+    if text == "~" or text.startswith(("~/", "~\\")):
+        text = home + text[1:]
+    for var in ("${HOME}", "$HOME"):
+        if text.startswith(var):
+            text = home + text[len(var):]
+    return text
+
+
+def under_ohbuba_home(raw: str, *, ohbuba_home: str, home: str) -> bool:
+    """경로가 OhBuba 설정 폴더(~/.ohbuba 또는 OHBUBA_HOME) 아래인가."""
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    path = _norm(_expand(raw, home))
+    candidates = [path]
+    try:
+        candidates.append(_norm(os.path.realpath(path)))
+    except OSError:
+        pass
+    for root in home_dirs(ohbuba_home):
+        for c in candidates:
+            if c == root or c.startswith(root + "/"):
+                return True
+    return False  # 프로젝트 안의 .ohbuba/worktrees(작업 복사본)는 설정 폴더가 아니다
+
+
+_SECRET_PART = re.compile(r"secret|token|session|auth|login|cookie|key|credential", re.I)
+
+
+def is_auth_file(raw: str) -> bool:
+    """OhBuba 폴더 안의 토큰·인증·세션 파일(읽기도 보호)."""
+    name = _norm(raw).rsplit("/", 1)[-1]
+    return bool(_SECRET_PART.search(name))
+
+
+# ------------------------------------------------------------------ 셸
+_LOCAL_HOST = re.compile(r"(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::(\d+))?", re.I)
+_WEB_PATHS = re.compile(r"/(?:api/|approve\b|command\b|settings\b|message\b|stop\b|unstage\b|upload\b|events\b|\?token=)")
+_READ_CMDS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "rg", "ls", "wc", "stat", "file", "diff", "type",
+              "get-content", "gc", "select-string", "sls"}
+_CLI_READONLY = {"doctor", "channels", "--help", "-h", "help", "--version", "-v"}
+_KEY_TOOLS = {"security", "keyring", "secret-tool", "cmdkey"}
+
+
+def local_api_hit(text: str, web_port: int | None = None) -> str | None:
+    """실행 중인 OhBuba 웹 서버(로컬 주소)를 부르는가. 부르면 그 조각."""
+    base = web_port or 8765
+    for m in _LOCAL_HOST.finditer(text):
+        port = int(m.group(1)) if m.group(1) else None
+        rest = text[m.end():m.end() + 40]
+        if (port is not None and base <= port < base + 20) or _WEB_PATHS.match(rest):
+            words = rest.split()
+            return m.group(0) + (words[0] if words and not rest[:1].isspace() else "")
+    return None
+
+
+def _cli_sub(words: list[str]) -> tuple[bool, str | None]:
+    """조각이 ohbuba 명령을 부르는가와 그 하위 명령."""
+    from ohbuba.safety.shellrisk import _base, _first_cmd, _is_option
+
+    i = _first_cmd(words)
+    if i >= len(words):
+        return False, None
+    base = _base(words[i])
+    rest = words[i + 1:]
+    if base in ("uv", "pipx", "poetry") and rest[:1] == ["run"]:
+        return _cli_sub(rest[1:])
+    if base.startswith("python") or base == "py":
+        if len(rest) >= 2 and rest[0] == "-m" and rest[1] == "ohbuba":
+            rest = rest[2:]
+        else:
+            return False, None
+    elif base != "ohbuba":
+        return False, None
+    skip = False
+    for w in rest:
+        if skip:
+            skip = False
+            continue
+        if w == "--config":
+            skip = True
+            continue
+        if w.startswith("--config="):
+            continue
+        if _is_option(w) and w.lower() not in _CLI_READONLY:
+            continue
+        return True, w.lower()
+    return True, None
+
+
+def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, web_port: int | None = None) -> list[str]:
+    """셸 명령이 보호 대상(설정 폴더 쓰기·인증 파일, 웹 서버 API, ohbuba 명령, 키체인)을 건드리면 이유 목록."""
+    from ohbuba.safety.shellrisk import _ASSIGN_WORD, _base, _first_cmd, _resolved, _split
+
+    reasons: list[str] = []
+    roots = [r.lower() for r in home_dirs(ohbuba_home)] + [(home.rstrip("/") + "/.ohbuba").lower()]
+    expanded = _expand(command, home).replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/").lower()
+    mentions_home = any(r in expanded for r in roots)  # 프로젝트 안의 .ohbuba/worktrees는 해당하지 않는다
+    segs = [_resolved(s, home) for s in _split(command, shell)]
+    if mentions_home:
+        read_only = True
+        auth = False
+        for seg in segs:
+            i = _first_cmd(seg.words)
+            if seg.redirects or i >= len(seg.words) or _base(seg.words[i]) not in _READ_CMDS:
+                read_only = False
+            for w in seg.words[i + 1:]:
+                if under_ohbuba_home(w, ohbuba_home=ohbuba_home, home=home) and is_auth_file(w):
+                    auth = True
+        if auth:
+            reasons.append("OhBuba의 토큰·인증·세션 파일을 다룹니다.")
+        elif not read_only:
+            reasons.append("OhBuba 설정 폴더(~/.ohbuba/)의 파일을 바꿀 수 있는 명령입니다.")
+    hit = local_api_hit(command, web_port)
+    if hit:
+        reasons.append(f"실행 중인 OhBuba 웹 서버를 직접 부릅니다({hit}). 승인 수준·설정은 사용자 화면에서만 바꿉니다.")
+    for seg in segs:
+        is_cli, sub = _cli_sub(seg.words)
+        if is_cli and sub not in _CLI_READONLY:
+            reasons.append(f"ohbuba 명령을 실행합니다({sub or '대화'}). 설정·연결·인증을 바꾸거나 다른 에이전트를 켤 수 있습니다.")
+            break
+    for seg in segs:
+        i = _first_cmd(seg.words)
+        if any(_ASSIGN_WORD.match(w) and w.upper().startswith("OHBUBA_") for w in seg.words[:i]):
+            reasons.append("OHBUBA_ 환경변수를 바꿔 실행합니다(설정 폴더·서버 주소가 바뀔 수 있음).")
+            break
+        if i < len(seg.words) and _base(seg.words[i]) in _KEY_TOOLS and "ohbuba" in seg.raw.lower():
+            reasons.append("OS 보안 저장소의 OhBuba 토큰을 다룹니다.")
+            break
+    return reasons

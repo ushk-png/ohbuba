@@ -298,8 +298,7 @@
     note.textContent = r.error || r.message || "";
     if ($("tg-error")) $("tg-error").textContent = (r.ok === false || r.error) ? [r.error, r.message, r.why, r.next].filter(Boolean).join(" ") : "";
     if (r.telegram) showTelegram(r.telegram);
-    if (r.restart) note.textContent = (note.textContent ? note.textContent + " " : "") + "적용하려면 다시 켜야 합니다.";
-    else if (r.applied) note.textContent = (r.message || "") + (String(r.message || "").indexOf("재시작 없이") >= 0 ? "" : " 재시작 없이 적용됐습니다.");
+    if (r.restart) addRestartButton(note);  // 문구는 서버가 실제 반영을 확인하고 정한다(Rev 2.2 V2)
     if (r.bot_name) $("tg-hint").textContent = "저장됨 · @" + r.bot_name + (r.token_hint ? " · " + r.token_hint : "");
     else if (r.token_hint) $("tg-hint").textContent = "저장됨 · " + r.token_hint;
     if (r.users) renderUsers(r.users);
@@ -371,7 +370,7 @@
     pairTimer = setInterval(function () {
       api("/api/connect/pairing").then(function (r) {
         if (r.csrf) csrf = r.csrf;
-        if (r.paired) { clearInterval(pairTimer); $("pair-box").hidden = true; $("connect-note").textContent = r.message || "재시작 없이 적용됐습니다."; loadConnections(); }
+        if (r.paired) { clearInterval(pairTimer); $("pair-box").hidden = true; var pn = $("connect-note"); pn.textContent = r.message || "연결됐습니다."; if (r.restart) addRestartButton(pn); loadConnections(); }
         else if (r.discarded || r.active === false) { clearInterval(pairTimer); $("pair-left").textContent = r.message || "코드가 폐기되었습니다."; }
         else showPair(r);
       });
@@ -409,6 +408,10 @@
     $("doctor-view").textContent = checks.map(function (c) {
       return (c.level || "") + " " + (c.name || "") + " — " + (c.message || "") + (c.hint ? " (" + c.hint + ")" : "");
     }).join("\n");
+  }
+  function addRestartButton(note) {
+    var b = el("button", "restart-now", "지금 재시작"); b.type = "button"; b.onclick = requestRestart;
+    note.appendChild(document.createTextNode(" ")); note.appendChild(b);
   }
   function requestRestart() {
     connectPost("/api/connect/restart", {}).then(showConnectResult);
@@ -562,11 +565,15 @@
     if (LOCAL_PREFS[key]) { prefs[LOCAL_PREFS[key]] = value; savePrefs(); applyPrefs(); $("connect-note").textContent = "이 브라우저에 저장했습니다."; return; }
     var changes = {}; changes[key] = value;
     connectPost("/api/config", { changes: changes }).then(function (r) {
-      $("connect-note").textContent = r.error || r.message || "";
+      var note = $("connect-note"); note.textContent = r.error || r.message || "";
+      if (r.restart) addRestartButton(note);
+      (r.pending_keys || []).forEach(function (k) { restartPending[k] = true; });
+      (r.applied_keys || []).forEach(function (k) { delete restartPending[k]; });
       if (key === "ui.details_always_open") detailsOpen = !!value;
       loadSettings();
     });
   }
+  var restartPending = {};  // 저장했지만 실행 중인 서버에 아직 반영되지 않은 항목(서버가 확인해 알려 줌)
   function settingRow(key, value) {
     var meta = NAMES[key] || [fallbackName(key), ""];
     var row = el("div", "set-row");
@@ -590,6 +597,10 @@
       var wrap = el("div", "row"); wrap.appendChild(ctl); if (unitOf(key)) wrap.appendChild(el("span", "hint", unitOf(key))); wrap.appendChild(b); row.appendChild(wrap);
     } else {
       row.appendChild(el("div", "", Array.isArray(value) ? value.join(", ") : String(value)));
+    }
+    if (restartPending[key]) {  // 재시작이 필요한 항목은 그 옆에 사실과 [지금 재시작]을 둔다
+      var rh = el("div", "hint restart-hint", "저장됨, 재시작 후 적용. 재시작이 필요합니다.");
+      addRestartButton(rh); row.appendChild(rh);
     }
     if (currentGroup === "고급") row.appendChild(el("div", "key-name", key));
     row.dataset.key = key;

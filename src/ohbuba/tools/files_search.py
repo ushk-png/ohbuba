@@ -10,6 +10,7 @@ from typing import Any
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.paths import is_sensitive_path
+from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 MAX_FILE_BYTES = 2_000_000
@@ -20,6 +21,7 @@ TIME_BUDGET_SEC = 20.0
 class FilesSearch:
     name = "files_search"
     action_class = ActionClass.READ
+    approval_scope = Scope.READ
     path_params = ("path",)
     external_source = True
     parameters: dict[str, Any] = {

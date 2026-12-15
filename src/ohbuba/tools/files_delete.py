@@ -6,12 +6,14 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass, ActionPreview
+from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 
 class FilesDelete:
     name = "files_delete"
     action_class = ActionClass.WORKSPACE_WRITE
+    approval_scope = Scope.IRREVERSIBLE
     approval = "each"
     sensitive_params = ("path",)
     writes_files = True

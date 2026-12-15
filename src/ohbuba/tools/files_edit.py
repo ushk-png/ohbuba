@@ -11,6 +11,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
+from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.files_read import render_numbered
 
@@ -28,6 +29,7 @@ def _norm_lines(text: str) -> list[str]:
 class FilesEdit:
     name = "files_edit"
     action_class = ActionClass.WORKSPACE_WRITE
+    approval_scope = Scope.REVERSIBLE
     sensitive_params = ("path",)
     writes_files = True
     parameters: dict[str, Any] = {

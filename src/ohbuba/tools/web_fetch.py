@@ -23,6 +23,7 @@ import httpx
 from ohbuba.errors import ToolError
 from ohbuba.safety import urlrisk
 from ohbuba.safety.actions import ActionClass, ActionPreview
+from ohbuba.safety.scope import Scope
 from ohbuba.safety.secrets import redact
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
@@ -161,6 +162,7 @@ def check_url(url: str) -> None:
 class WebFetch:
     name = "web_fetch"
     action_class = ActionClass.READ
+    approval_scope = Scope.READ
     url_params = ("url",)  # 게이트가 내 컴퓨터 내용이 주소에 실리는지 본다
     external_source = True
     parameters: dict[str, Any] = {

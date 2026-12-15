@@ -25,8 +25,8 @@ ERROR = "오류"
 RESTART_UNAVAILABLE = "이 실행은 스스로 다시 켤 수 없습니다"
 LOCAL_ONLY = "이 컴퓨터에서만 입력할 수 있고, 저장 후에는 다시 볼 수 없습니다."
 LAN_DENIED = "같은 와이파이 접속이 켜져 있으면 이 컴퓨터에서만 바꿀 수 있습니다."
-APPLY_NOW = "재시작 없이 적용됐습니다."
-NEEDS_RESTART = "저장했습니다. 적용하려면 다시 켜야 합니다."
+APPLY_NOW = "재시작 없이 적용됐습니다."  # 실행 중인 어댑터에서 확인했을 때만 쓴다(Rev 2.2 V2)
+NEEDS_RESTART = "저장됨, 재시작 후 적용. 재시작이 필요합니다."
 
 
 class ConnectError(OhbubaError):
@@ -85,12 +85,27 @@ class ConnectFlow:
         self._paired_now: list[str] = []
         self.on_change: Any = None  # 실행 중 Telegram 어댑터에 변경을 알린다(U1)
 
-    def _changed(self, what: str) -> None:
+    def _changed(self, what: str) -> Any:
+        """실행 중인 Telegram에 알리고, 알린 뒤의 실제 상태를 돌려준다(없거나 실패하면 None)."""
         if self.on_change is not None:
             try:
-                self.on_change(what)
+                return self.on_change(what)
             except Exception:
-                pass
+                return None
+        return None
+
+    @staticmethod
+    def _verified(state: Any, *, want_running: bool) -> bool:
+        """알린 뒤의 상태가 기대와 맞는가. 확인할 수 없으면 False(=재시작 후 적용이라고 말한다)."""
+        if not isinstance(state, dict) or "running" not in state:
+            return False
+        if want_running:
+            return bool(state.get("running")) and state.get("label") == "On"
+        return not state.get("running")
+
+    def _apply_note(self, state: Any, *, want_running: bool) -> tuple[str, dict[str, Any]]:
+        ok = self._verified(state, want_running=want_running)
+        return (APPLY_NOW if ok else NEEDS_RESTART), {"applied": ok, "restart": not ok}
 
     def telegram_state(self, runtime: Any) -> FlowResult:
         state = runtime.state() if runtime is not None else {}
@@ -167,10 +182,13 @@ class ConnectFlow:
         self.ctx.secret_store().save(TELEGRAM_TOKEN, raw)
         self._bot_name = username
         self._drop_pairing()
-        self._changed("token")
-        return FlowResult(True, f"봇 @{username}을 확인했습니다. 저장했습니다.", {
-            "bot_name": username, "token_hint": mask(raw), "applied": True, "restart": False,
-        })
+        state = self._changed("token")
+        tg = self._config().raw["channels"]["telegram"]
+        message, data = f"봇 @{username}을 확인했습니다. 저장했습니다.", {"applied": False, "restart": False}
+        if tg.get("enabled") and tg.get("allowed_user_ids"):  # 이미 연결된 봇의 토큰을 바꿈: 실제로 다시 켜졌는지 본다
+            note, data = self._apply_note(state, want_running=True)
+            message += " " + note
+        return FlowResult(True, message, {"bot_name": username, "token_hint": mask(raw), **data})
 
     def start_pairing(self) -> FlowResult:
         """코드를 만들고 바로 반환한다. 폰이 열 때까지 기다리지 않는다."""
@@ -244,9 +262,9 @@ class ConnectFlow:
             self._pairing_done = True
             self._drop_pairing()
             self._pairing_done = False
-            self._changed("pairing_end")
-            return FlowResult(True, "연결됨. " + APPLY_NOW + " 봇에게 메시지를 보내 보세요.", {
-                "active": False, "paired": True, "applied": True, "restart": False,
+            note, applied = self._apply_note(self._changed("pairing_end"), want_running=True)
+            return FlowResult(True, "연결됨. " + note + " 봇에게 메시지를 보내 보세요.", {
+                "active": False, "paired": True, **applied,
                 "users": [{"id": uid, "name": self._names.get(uid) or uid} for uid in users],
             })
         self._expire_if_needed()
@@ -274,9 +292,9 @@ class ConnectFlow:
         if not users:
             changes["channels.telegram.enabled"] = False
         self.ctx.update(changes)
-        self._changed("users")
-        return FlowResult(True, APPLY_NOW, {
-            "applied": True, "restart": False,
+        note, applied = self._apply_note(self._changed("users"), want_running=bool(users))
+        return FlowResult(True, note, {
+            **applied,
             "users": [{"id": u, "name": self._names.get(u) or u} for u in users],
         })
 
@@ -294,14 +312,13 @@ class ConnectFlow:
             self._names.clear()
             self._bot_name = None
             self._drop_pairing()
-            self._changed("disconnect")
-            return FlowResult(True, "Telegram 연결을 끊었습니다. " + APPLY_NOW, {
-                "applied": True, "restart": False, "channel": "telegram",
-            })
+            note, applied = self._apply_note(self._changed("disconnect"), want_running=False)
+            return FlowResult(True, "Telegram 연결을 끊었습니다. " + note, {**applied, "channel": "telegram"})
         if name == "web":
+            # 지금 이 화면을 보내는 서버가 꺼지는 설정이라 실행 중에는 끄지 않는다(끄면 응답과 화면이 끊긴다).
             self.ctx.update({"channels.web.enabled": False, "channels.web.lan": False})
-            return FlowResult(True, "웹 화면을 껐습니다. " + APPLY_NOW, {
-                "applied": True, "restart": False, "channel": "web",
+            return FlowResult(True, "웹 화면 끄기를 저장했습니다. " + NEEDS_RESTART, {
+                "applied": False, "restart": True, "channel": "web",
             })
         raise ConnectError("알 수 없는 채널입니다.", "바꾼 것은 없습니다.", "web 또는 telegram을 지정하세요.")
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass, ActionPreview
+from ohbuba.safety.scope import Scope
 from ohbuba.safety.secrets import redact
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
@@ -18,6 +19,7 @@ _DEFAULT_BRANCHES = {"main", "master", "trunk", "develop"}
 class GitPush:
     name = "git_push"
     action_class = ActionClass.OUTBOUND
+    approval_scope = Scope.EXTERNAL
     sensitive_params = ("remote", "branch")
     parameters: dict[str, Any] = {
         "type": "object",
