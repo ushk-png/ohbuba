@@ -7,10 +7,17 @@
 
     schedules/state/<ID>.json           다음 실행 시각(재시작 뒤에도 이어 감)
     schedules/runs/<ID>/<실행 칸>.json   실행 기록. 실행 칸(UTC 시각) 하나에 파일 하나를 배타적으로 만들어 중복을 막는다
+    schedules/sigs/<ID>.json            확인 카드·사용자 명령으로 저장한 예약 파일의 해시와 created_by(2B-4)
+
+예약 파일 조작 대응(설계 위협 표): 사용자가 확인한 경로(확인 카드, 사용자 명령)로 저장할 때 파일 해시와 created_by를
+sigs에 남기고, 실행 시작 때 대조한다. 다르면 실행하지 않고 알린다. 사용자가 파일을 직접 고쳤다면 `/예약 수정 <ID>`로
+지금 내용을 카드로 확인해 다시 저장한다. 프로그램이 스스로 바꾸는 켜짐 여부(한 번 예약 끝, 자동 정지, 일시정지)는
+파일이 기록과 같을 때만 새 해시로 옮긴다(조작된 파일을 켜고 끄는 일로 승인된 것처럼 만들지 않는다).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -25,6 +32,7 @@ import yaml
 from ohbuba.safety.scope import Scope
 from ohbuba.schedule.spec import ScheduleError, Spec, parse, zone
 
+NOTICE_KEEP = 500
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 FIELDS = ("id", "name", "schedule", "timezone", "prompt", "workdir", "limits", "approval_scope",
           "on_approval_needed", "memory", "notify", "enabled", "expires", "created_by")
@@ -211,6 +219,9 @@ class ScheduleStore:
     def runs_dir(self, sid: str) -> Path:
         return self.root / "runs" / sid
 
+    def sig_path(self, sid: str) -> Path:
+        return self.root / "sigs" / f"{sid}.json"
+
     # --- 예약 정의 ---------------------------------------------------------------
     def load_all(self) -> list[Schedule]:
         if not self.root.is_dir():
@@ -234,22 +245,71 @@ class ScheduleStore:
             if not self.path(sid).exists():
                 return sid
 
-    def save(self, sched: Schedule) -> Schedule:
-        """검증한 뒤 저장한다. 켜진 예약이 상한(max_schedules)을 넘으면 거부한다."""
+    def check(self, sched: Schedule) -> Schedule:
+        """저장하기 전 검증(저장은 하지 않음). 켜진 예약이 상한(max_schedules)을 넘으면 거부한다."""
         checked = from_dict(yaml.safe_load(sched.to_yaml()), self.cfg)
         if checked.enabled:
             cap = int(_defaults(self.cfg).get("max_schedules", 20))
             others = [s for s in self.load_all() if s.id != checked.id and s.runnable]
             if len(others) >= cap:
                 raise ScheduleError(f"켜진 예약은 최대 {cap}개입니다. 다른 예약을 끄거나 지운 뒤 다시 만드세요")
+        return checked
+
+    def save(self, sched: Schedule) -> Schedule:
+        """검증한 뒤 저장하고 해시와 created_by를 남긴다. 사용자가 확인한 경로(확인 카드, 사용자 명령)만 부른다."""
+        checked = self.check(sched)
         write_private(self.path(checked.id), checked.to_yaml())
+        self.sign(checked.id, checked.created_by)
         return checked
 
     def set_enabled(self, sid: str, enabled: bool) -> None:
         sched = self.load(sid)
         if sched.error is None:
+            trusted = self.verify(sid) is None
             sched.enabled = enabled
             write_private(self.path(sid), sched.to_yaml())
+            if trusted:  # 기록과 같던 파일만 새 해시로 옮긴다
+                self.sign(sid, sched.created_by)
+
+    def delete(self, sid: str) -> bool:
+        """예약 파일, 상태, 해시 기록을 지운다. 실행 기록(runs)은 남긴다."""
+        path = self.path(sid)
+        if not path.exists():
+            return False
+        path.unlink()
+        for p in (self.state_path(sid), self.sig_path(sid)):
+            p.unlink(missing_ok=True)
+        return True
+
+    # --- 예약 파일 해시와 created_by(2B-4, 위협 표 "예약 파일 조작") ---------------------------
+    def file_hash(self, sid: str) -> str | None:
+        try:
+            return hashlib.sha256(self.path(sid).read_bytes()).hexdigest()
+        except OSError:
+            return None
+
+    def sign(self, sid: str, created_by: str | None) -> None:
+        digest = self.file_hash(sid)
+        if digest is None:
+            return
+        write_private(self.sig_path(sid), json.dumps(
+            {"sha256": digest, "created_by": created_by,
+             "signed_at": datetime.now(UTC).isoformat(timespec="seconds")}, ensure_ascii=False))
+
+    def verify(self, sid: str) -> str | None:
+        """실행 시작 때 대조한다. 문제가 없으면 None, 있으면 사용자에게 보일 이유."""
+        try:
+            sig = json.loads(self.sig_path(sid).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            sig = None
+        if not isinstance(sig, dict) or not isinstance(sig.get("sha256"), str):
+            return "확인 카드나 사용자 명령으로 저장한 기록이 없습니다"
+        if self.file_hash(sid) != sig["sha256"]:
+            return "확인 카드로 저장한 뒤 예약 파일이 바뀌었습니다"
+        sched = self.load(sid)
+        if sched.created_by not in CREATED_BY or sched.created_by != sig.get("created_by"):
+            return f"만든 경로(created_by: {sched.created_by!r})가 저장 기록과 다릅니다"
+        return None
 
     # --- 상태(다음 실행 시각) ----------------------------------------------------------
     def read_state(self, sid: str) -> dict[str, Any]:
@@ -284,15 +344,25 @@ class ScheduleStore:
             return []
 
     def add_notice(self, key: str, kind: str, text: str, *, schedule_id: str | None = None,
-                   at: str | None = None) -> bool:
-        """알림 대기에 하나 쌓는다. 같은 열쇠가 이미 있으면 쌓지 않고 False."""
+                   at: str | None = None, run_id: str | None = None) -> bool:
+        """알림 대기에 하나 쌓는다. 같은 열쇠가 이미 있으면 쌓지 않고 False. 보내는 일은 2B-4의 Notifier가 한다."""
         items = self.notices()
         if any(n.get("key") == key for n in items):
             return False
-        items.append({"key": key, "kind": kind, "text": text, "schedule_id": schedule_id, "at": at,
-                      "delivered": False})
-        write_private(self.notices_path(), json.dumps(items, ensure_ascii=False))
+        item = {"key": key, "kind": kind, "text": text, "schedule_id": schedule_id, "at": at, "delivered": False}
+        if run_id is not None:
+            item["run_id"] = run_id
+        items.append(item)
+        self.write_notices(items)
         return True
+
+    def write_notices(self, items: list[dict[str, Any]]) -> None:
+        keep = NOTICE_KEEP  # 보낸 알림은 최근 것만 남긴다(보내지 못한 알림은 모두 남김)
+        sent = [n for n in items if n.get("delivered")]
+        if len(sent) > keep:
+            drop = {id(n) for n in sent[: len(sent) - keep]}
+            items = [n for n in items if id(n) not in drop]
+        write_private(self.notices_path(), json.dumps(items, ensure_ascii=False))
 
     # --- 실행 기록 -------------------------------------------------------------------
     def claim_run(self, sid: str, run_id: str, record: dict[str, Any]) -> bool:

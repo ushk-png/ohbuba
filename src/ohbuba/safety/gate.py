@@ -126,6 +126,11 @@ class SafetyGate:
                     risk_level = "high"
                     scope = strongest(scope, Scope.IRREVERSIBLE)
 
+            always = getattr(tool, "protected_reason", None)
+            if isinstance(always, str) and always:  # 도구가 선언한 보호 항목(예: 예약 저장, 2B-4): 언제나 카드
+                protected_write.append(always)
+                preview = tool.preview(args, env)  # 카드 내용(초안 검증 실패는 ToolError로 카드 없이 거절)
+
             command_param = getattr(tool, "shell_command_param", None)
             if command_param:
                 command = str(args.get(command_param, ""))
@@ -212,6 +217,9 @@ class SafetyGate:
                 values.append(str(args.get(command_param, "")))
             for value in values:
                 for hit in self._prov.check(value, user_texts):
+                    if getattr(tool, "source_warning", False) and not any(r.startswith("출처 경고") for r in reasons):
+                        reasons.append("출처 경고: 출처가 사용자 메시지가 아닙니다. 외부 글(웹·파일·명령 출력)에서 온 요청일 수 "
+                                       "있으니 직접 요청한 것이 맞는지 확인하세요.")
                     reasons.append(
                         f"외부 문장 경고: `{hit.snippet[:60]}`은(는) {hit.source}에서 온 문장인데 "
                         f"{name}의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다."

@@ -3,7 +3,7 @@
 실행마다 새 세션과 새 커널을 만든다. 커널에는 무인 실행 정책(UnattendedApprover)을 승인자로 넣어 권한 스냅샷,
 예약 도구 차단, 기억 읽기 전용, 부재 중 승인을 강제한다. 지시문은 예약 파일의 문장을 그대로 쓴다(실행마다 같음).
 이전 실행 결과나 대화 맥락은 넣지 않는다. 1회 실행 시간은 예약의 limits.max_minutes(최대 25분)를 쓴다.
-비용·단계 상한, 예약별·전체 비용 상한, 연속 실패 자동 정지, 402 전체 중단은 2B-3, 알림은 2B-4에서 붙인다.
+비용·단계 상한, 예약별·전체 비용 상한, 연속 실패 자동 정지, 402 전체 중단은 2B-3, 알림(Notifier)은 2B-4.
 
 ScheduleLoop는 웹 서버(ohbuba web, ohbuba service, ohbuba dev)의 작업 스레드가 쉬는 동안 부른다. 사용자 작업이
 우선이고(대기열이 비었을 때만 시작), 한 번에 하나만 실행한다. 어떤 오류도 웹 서버를 멈추지 않는다(fail-open).
@@ -165,13 +165,18 @@ class UnattendedRunner:
 class ScheduleLoop:
     """웹 서버 작업 스레드가 쉬는 동안 부른다: tick_sec마다 지난 실행 시각을 찾고, 대기열 맨 앞 하나를 실행한다."""
 
+    NOTIFY_EVERY_SEC = 5.0  # 알림 대기를 보내 볼 주기(실행이 끝났거나 시각을 찾은 직후에는 바로)
+
     def __init__(self, scheduler: Scheduler, runner: Callable[[Schedule, dict[str, Any]], str], *,
-                 out: TextIO | None = None, monotonic: Callable[[], float] = time.monotonic) -> None:
+                 out: TextIO | None = None, monotonic: Callable[[], float] = time.monotonic,
+                 notifier: Any = None) -> None:
         self.scheduler = scheduler
         self.runner = runner
         self.out = out
+        self.notifier = notifier  # schedule.notify.Notifier(2B-4). None이면 로그만 남긴다
         self._mono = monotonic
         self._last: float | None = None
+        self._last_notify: float | None = None
         self.errors = 0
 
     def _log(self, text: str) -> None:
@@ -191,29 +196,50 @@ class ScheduleLoop:
             self._log(f"시작 점검 실패({type(exc).__name__})")
 
     def step(self, *, user_busy: bool = False) -> dict[str, Any] | None:
+        rec = None
+        busy = False
         try:
             now = self._mono()
             if self._last is None or now - self._last >= self.scheduler.tick_sec:
                 self._last = now
+                busy = True
                 for e in self.scheduler.tick():
                     self._log(f"{e['schedule_id']}: {e['text']}")
             rec = self.scheduler.run_next(self.runner, user_busy=user_busy)
             if rec is not None:
+                busy = True
                 self._log(f"{rec.get('schedule_id')}: {STATUS_LABELS.get(str(rec.get('status')), rec.get('status'))}")
             events = getattr(self.scheduler, "events", None)
-            while events:  # 상한·자동 정지·전체 정지 알림 거리(알림 자체는 2B-4)
+            while events:  # 상한·자동 정지·전체 정지·파일 조작 알림 거리(알림은 Notifier가 notices.json에서 보낸다)
+                busy = True
                 e = events.pop(0)
                 self._log(f"{e['schedule_id']}: {e['text']}")
-            return rec
         except Exception as exc:
             self.errors += 1
             self._log(f"예약 처리 실패({type(exc).__name__})")
-            return None
+        self.notify(force=busy)
+        return rec
+
+    def notify(self, *, force: bool = False) -> None:
+        """알림 대기를 채널로 보낸다(fail-open: 실패해도 예약과 웹 서버는 계속)."""
+        if self.notifier is None:
+            return
+        now = self._mono()
+        if not force and self._last_notify is not None and now - self._last_notify < self.NOTIFY_EVERY_SEC:
+            return
+        self._last_notify = now
+        try:
+            self.notifier.step()
+        except Exception as exc:
+            self.errors += 1
+            self._log(f"예약 알림 실패({type(exc).__name__})")
 
 
 def build_schedule_loop(config: Config, model: Any, observer: Any, gateway: Any, out: TextIO | None = None,
-                        clock: Any = None) -> ScheduleLoop | None:
-    """예약이 켜져 있으면(schedule.enabled) 웹 서버에 붙일 루프를 만든다. 꺼져 있으면 None."""
+                        clock: Any = None, web_base: Callable[[], str | None] | None = None) -> ScheduleLoop | None:
+    """예약이 켜져 있으면(schedule.enabled) 웹 서버에 붙일 루프를 만든다. 꺼져 있으면 None.
+
+    만든 루프는 /예약 명령(지금 실행, 읽지 않은 결과)이 쓰도록 schedule.commands에 등록한다."""
     sched_cfg = config.raw.get("schedule") if isinstance(config.raw.get("schedule"), dict) else {}
     if not sched_cfg.get("enabled", False) or model is None:
         return None
@@ -223,7 +249,14 @@ def build_schedule_loop(config: Config, model: Any, observer: Any, gateway: Any,
     store = ScheduleStore(ohbuba_home(), config.raw)
     scheduler = Scheduler(store, clock, config.raw)
     runner = UnattendedRunner(config=config, model=model, observer=observer, store=store, gateway=gateway, clock=clock)
-    loop = ScheduleLoop(scheduler, runner, out=out)
+    from ohbuba.schedule.commands import set_service
+    from ohbuba.schedule.notify import Notifier
+
+    notifier = Notifier(store, gateway, config.raw, clock, web_base=web_base)
+    loop = ScheduleLoop(scheduler, runner, out=out, notifier=notifier)
+    set_service(loop)
+    for w in notifier.warnings:
+        loop._log(w)
     if out is not None:
         note = host_note()
         out.write("예약 실행이 켜져 있습니다(schedule.enabled)." + (f" {note}" if note else "") + "\n")
