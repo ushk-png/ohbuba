@@ -230,6 +230,8 @@ def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, we
     roots = [r.replace("\\", "/").lower() for r in home_dirs(ohbuba_home)]
     roots.append((home.replace("\\", "/").rstrip("/") + "/.ohbuba").lower())
     expanded = _expand(command, home).replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/").lower()
+    for var in ("$env:userprofile", "$env:home", "%userprofile%"):
+        expanded = expanded.replace(var, home.lower())
     expanded = expanded.replace("\\", "/")  # Windows 경로도 같은 모양으로 비교한다
     mentions_home = any(r in expanded for r in roots)  # 프로젝트 안의 .ohbuba/worktrees는 해당하지 않는다
     segs = [_resolved(s, home) for s in _split(command, shell)]
