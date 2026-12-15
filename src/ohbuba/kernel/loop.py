@@ -10,8 +10,9 @@ import dataclasses
 import hashlib
 import json
 import re
+import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -20,13 +21,21 @@ from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
 from ohbuba.checks.runtime import changed_paths
 from ohbuba.clock import Clock, SystemClock
-from ohbuba.config import Config
+from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
 from ohbuba.errors import ModelError, OhbubaError, ToolError
 from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
-from ohbuba.models.base import Model, ModelRequest, SearchCall
+from ohbuba.models.base import Model, ModelRequest, SearchCall, Usage
+from ohbuba.models.recovery import (
+    BILLED_KINDS,
+    ProviderError,
+    ProviderPause,
+    RecoveringModel,
+    RetryPolicy,
+    pause_text,
+)
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
@@ -77,6 +86,12 @@ class _RunState:
     def warn(self, text: str) -> None:
         if text not in self.warnings:
             self.warnings.append(text)
+
+
+@dataclass(frozen=True)
+class _Paused:
+    elapsed: float  # 정지할 때까지 쓴 실행 시간(재개해도 이 시간부터 센다)
+    kind: str
 
 
 @dataclass(frozen=True)
@@ -152,9 +167,14 @@ class Kernel:
         approver: Approver | None = None,
         clock: Clock | None = None,
         checks: list[CompletionCheck] | None = None,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
         self._config = config
-        self._model = model
+        self._paused: _Paused | None = None  # 일시 정지한 작업(/재개로 이어 감)
+        self._model = RecoveringModel(
+            model, RetryPolicy.from_raw(config.raw), sleep=sleep or time.sleep,
+            notice=self._notice, on_failed_attempt=self._record_failed, compact=self._compact_request,
+        )
         self._tools = tools
         self._observer = observer
         self._ledger = ledger
@@ -198,11 +218,69 @@ class Kernel:
         return self._session.profile
 
     # ------------------------------------------------------------ 한 턴
-    def handle(self, user_message: str, images: tuple[str, ...] = ()) -> None:
+    def resume(self) -> str:
+        """일시 정지한 작업을 이어 간다. 정지 시간은 실행 시간 상한에서 뺀다."""
+        paused = self._paused
+        if paused is None:
+            return "이어 갈 일시 정지된 작업이 없습니다."
+        self.handle("", resume=paused)
+        return ""
+
+    def _notice(self, text: str) -> None:
+        if self._run is not None:
+            self._run.warn(text)
+
+    def _record_failed(self, request: ModelRequest, exc: ProviderError) -> None:
+        """실패한 호출도 일일 예산에 합산한다. 서버가 처리했을 수 있는 실패(5xx, 시간 초과)는 입력 토큰을 추정해 잡는다."""
+        run = self._run
+        if run is None or exc.kind not in BILLED_KINDS:
+            return
+        tokens = estimate_messages_tokens(request.messages)
+        table = self._config.price_table()
+        cost = None if table is None else call_cost_usd(tokens, 0, 0, table)
+        self._observer.record_call(
+            run_id=run.run_id, session_id=self._session.session_id, conv_id=request.conv_id, purpose="failed",
+            model=request.model, started_at=self._clock.time(), latency_sec=0.0,
+            usage=Usage(input_tokens=tokens, output_tokens=0, cached_tokens=0), tool_calls=0, slow=False,
+            cost_usd=cost,
+        )
+
+    @staticmethod
+    def _compact_request(request: ModelRequest) -> ModelRequest | None:
+        """문맥 초과 때: 시스템 지시와 이번 턴(마지막 사용자 메시지부터)만 남긴다."""
+        msgs = request.messages
+        last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=None)
+        if last_user is None:
+            return None
+        kept = [m for m in msgs[:last_user] if m.get("role") == "system"] + msgs[last_user:]
+        if len(kept) >= len(msgs):
+            return None
+        return replace(request, messages=kept)
+
+    def _pause(self, run: _RunState, exc: ProviderPause) -> _Ending:
+        self._paused = _Paused(elapsed=self._elapsed(run), kind=exc.kind)
+        self._observer.record_event(run.run_id, "paused", f"{exc.kind}: {exc.what}")
+        self._save_snapshot()
+        return _Ending("paused", "paused", text=pause_text(exc))
+
+    def _save_snapshot(self) -> None:
+        """정지 시점의 대화를 파일에 남긴다(턴 경계라 대화는 끝난 도구 결과까지 일관된다)."""
+        session = self._session
+        try:
+            path = ohbuba_home() / "paused" / f"{session.session_id}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            plan = dataclasses.asdict(session.plan) if session.plan is not None and dataclasses.is_dataclass(session.plan) else None
+            path.write_text(json.dumps({"conversation": session.conversation, "plan": plan}, ensure_ascii=False),
+                            encoding="utf-8")
+        except (OSError, TypeError, ValueError):
+            pass  # 저장하지 못해도 메모리의 대화로 이어 갈 수 있다
+
+    def handle(self, user_message: str, images: tuple[str, ...] = (), *, resume: _Paused | None = None) -> None:
         """메시지 하나를 처리한다. 응답은 출구(finish)로만 나간다. images는 함께 보낼 첨부 이미지 파일 경로."""
+        self._paused = None
         run = _RunState(
             run_id=self._observer.start_run(self._session.session_id),
-            started=self._clock.monotonic(),
+            started=self._clock.monotonic() - (resume.elapsed if resume else 0.0),
             wait_base=self._approval_wait(),
         )
         self._run = run
@@ -211,7 +289,8 @@ class Kernel:
         self._session.web_pages.clear()
         ending = _Ending("error", "internal_error")
         try:
-            self._accept(user_message, run, images)
+            if resume is None:
+                self._accept(user_message, run, images)
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._observer.end_run(run.run_id, "interrupted")
@@ -465,6 +544,8 @@ class Kernel:
             mono_start = self._clock.monotonic()
             try:
                 response = self._model.complete(request)
+            except ProviderPause as exc:
+                return self._pause(run, exc)
             except ModelError as exc:
                 if self._over_limit(run):
                     return self._time_limit(run)

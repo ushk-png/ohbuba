@@ -17,6 +17,14 @@ import httpx
 
 from ohbuba import auth
 from ohbuba.models.base import ModelError, ModelRequest, ModelResponse, SearchCall, ToolCall, Usage
+from ohbuba.models.recovery import (
+    AUTH,
+    SERVER,
+    TIMEOUT,
+    ProviderError,
+    classify_http,
+    parse_retry_after,
+)
 
 RESPONSES_URL = "https://cli-chat-proxy.grok.com/v1/responses"
 MODELS_URL = "https://cli-chat-proxy.grok.com/v1/models"
@@ -185,16 +193,20 @@ def parse_events(events: Iterator[dict[str, Any]], *, deadline: float | None = N
             break
         elif kind in ("error", "response.failed"):
             detail = event.get("error") or (event.get("response") or {}).get("error") or event
+            if "server_error" in str(detail).lower() or "overloaded" in str(detail).lower():
+                raise ProviderError("모델 서버 오류(스트림 중)", str(detail)[:300], "같은 요청을 다시 보냅니다.",
+                                    kind=SERVER)
             raise ModelError(
                 "모델 응답이 실패로 끝남",
                 str(detail)[:300],
                 "같은 요청을 그대로 다시 보내도 소용없을 수 있습니다. 사용자에게 알리세요.",
             )
     if completed is None:
-        raise ModelError(
+        raise ProviderError(
             "모델 응답이 끝나기 전에 스트림이 닫힘",
-            "완료 이벤트(response.completed)를 받지 못했습니다.",
-            "한 번 다시 시도하고, 계속되면 사용자에게 알리세요.",
+            "완료 이벤트(response.completed)를 받지 못했습니다. 받은 부분 응답은 버립니다.",
+            "같은 요청을 다시 보냅니다.",
+            kind=TIMEOUT,
         )
     output = completed.get("output") or [done_items[k] for k in sorted(done_items)]
     texts: list[str] = []
@@ -234,11 +246,12 @@ def parse_events(events: Iterator[dict[str, Any]], *, deadline: float | None = N
     )
 
 
-def _timeout_error() -> ModelError:
-    return ModelError(
+def _timeout_error() -> ProviderError:
+    return ProviderError(
         "모델 호출이 시간 안에 끝나지 않음",
         "응답이 제한 시간 안에 오지 않았습니다.",
         "사용자에게 알리고 잠시 뒤 다시 시도하게 하세요.",
+        kind=TIMEOUT,
     )
 
 
@@ -304,24 +317,18 @@ class XaiModel:
                         break
                     if response.status_code != 200:
                         response.read()
-                        raise ModelError(
-                            f"모델 호출이 거절됨(HTTP {response.status_code})",
-                            response.text[:300],
-                            "모델 이름과 로그인 상태를 확인하세요. 같은 요청을 다시 보내도 소용없습니다."
-                            if response.status_code < 500
-                            else "잠시 뒤 한 번 다시 시도하고, 계속되면 사용자에게 알리세요.",
-                        )
+                        raise classify_http(response.status_code, response.text,
+                                            parse_retry_after(response.headers.get("retry-after")))
                     return parse_events(iter_sse(response.iter_lines()), deadline=deadline)
+        except auth.AuthError as exc:  # 토큰 갱신이 거절됨: 다시 로그인해야 한다
+            raise ProviderError(exc.what, exc.why, exc.next_step, kind=AUTH) from exc
         except httpx.TimeoutException as exc:
             raise _timeout_error() from exc
         except httpx.HTTPError as exc:
-            raise ModelError(
+            raise ProviderError(
                 "모델 서버와 통신하지 못함",
                 type(exc).__name__,
-                "네트워크 상태를 확인한 뒤 사용자에게 알리세요.",
+                "네트워크 상태를 확인한 뒤 다시 시도합니다.",
+                kind=TIMEOUT,
             ) from exc
-        raise ModelError(  # 두 번째 시도도 401
-            "모델 호출이 인증에 실패함(HTTP 401)",
-            "토큰을 갱신해도 거절됐습니다.",
-            f"`{auth.LOGIN_COMMAND}`으로 다시 로그인하세요.",
-        )
+        raise classify_http(401, "")  # 두 번째 시도도 401

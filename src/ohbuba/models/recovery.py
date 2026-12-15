@@ -1,0 +1,183 @@
+"""공급자 오류 분류와 복구(2A-1). 재시도는 모델 호출에만 하고, 도구 실행은 절대 다시 하지 않는다.
+
+모델 호출 하나가 실패하면 그 턴의 입력(대화와 이미 실행된 도구 결과)은 그대로 둔 채 같은 요청을 다시 보낸다.
+스트리밍 도중 끊기면 받은 부분 응답은 버린다(응답은 완료 이벤트에서만 만들어지므로 부분 응답이 남지 않는다).
+"""
+
+from __future__ import annotations
+
+import random
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from ohbuba.errors import ModelError, OhbubaError
+from ohbuba.models.base import Model, ModelRequest, ModelResponse
+
+# 오류 종류
+AUTH, QUOTA, RATE, SERVER, TIMEOUT, CONTEXT, CONTENT, OTHER = (
+    "auth", "quota", "rate_limit", "server", "timeout", "context", "content", "other")
+BILLED_KINDS = (SERVER, TIMEOUT)  # 서버가 요청을 처리했을 수 있어 입력 비용을 예산에 미리 잡는다
+LOGIN_HINT = "다시 로그인이 필요합니다. 터미널에서 `ohbuba login`을 실행한 뒤 `/재개`를 입력하세요."
+
+
+class ProviderError(ModelError):
+    """분류된 공급자 오류. kind, HTTP 상태, Retry-After(초)를 들고 있다."""
+
+    def __init__(self, what: str, why: str, next_step: str, *, kind: str, status: int | None = None,
+                 retry_after: float | None = None) -> None:
+        super().__init__(what, why, next_step)
+        self.kind = kind
+        self.status = status
+        self.retry_after = retry_after
+
+
+class ProviderPause(OhbubaError):
+    """재시도를 더 하지 않고 작업을 일시 정지해야 한다. kind는 정지 원인."""
+
+    def __init__(self, what: str, why: str, next_step: str, *, kind: str) -> None:
+        super().__init__(what, why, next_step)
+        self.kind = kind
+
+
+def classify_http(status: int, body: str, retry_after: float | None = None) -> ProviderError:
+    text = body[:300]
+    low = body.lower()
+    if status == 401:
+        return ProviderError("모델 호출이 인증에 실패함(HTTP 401)", "토큰을 갱신해도 거절됐습니다.", LOGIN_HINT,
+                             kind=AUTH, status=status)
+    if status == 402:
+        return ProviderError("xAI 사용량이 소진됨(HTTP 402)", text,
+                             "xAI 계정의 사용량을 확인한 뒤 `/재개`를 입력하세요.", kind=QUOTA, status=status)
+    if status == 429:
+        return ProviderError("요청이 너무 많음(HTTP 429)", text, "잠시 기다렸다가 다시 시도합니다.",
+                             kind=RATE, status=status, retry_after=retry_after)
+    if status >= 500:
+        return ProviderError(f"모델 서버 오류(HTTP {status})", text, "잠시 뒤 다시 시도합니다.",
+                             kind=SERVER, status=status, retry_after=retry_after)
+    if status in (400, 413) and any(k in low for k in ("context length", "context_length", "maximum context",
+                                                          "too long", "too many tokens", "context window")):
+        return ProviderError(f"맥락이 모델 한도를 넘음(HTTP {status})", text, "대화를 줄여 다시 시도합니다.",
+                             kind=CONTEXT, status=status)
+    if status in (400, 403) and any(k in low for k in ("content policy", "content_policy", "safety", "moderation",
+                                                          "refus", "violat")):
+        return ProviderError(f"모델이 요청을 거부함(HTTP {status})", text,
+                             "요청 표현을 바꾸거나 다른 방식으로 나눠서 시켜 보세요. 같은 요청을 다시 보내도 소용없습니다.",
+                             kind=CONTENT, status=status)
+    return ProviderError(f"모델 호출이 거절됨(HTTP {status})", text,
+                         "모델 이름과 로그인 상태를 확인하세요. 같은 요청을 다시 보내도 소용없습니다.",
+                         kind=OTHER, status=status)
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Retry-After 헤더(초 숫자). 날짜 형식은 쓰지 않는다."""
+    if not value:
+        return None
+    try:
+        seconds = float(value.strip())
+    except ValueError:
+        return None
+    return seconds if seconds >= 0 else None
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    max_attempts_429: int = 4
+    max_attempts_5xx: int = 3
+    max_attempts_timeout: int = 1
+    base_delay_sec: float = 1.0
+    max_retry_wait_sec: float = 60.0
+    on_quota_exhausted: str = "pause"  # pause | stop
+    pause_notify: bool = True
+
+    @classmethod
+    def from_raw(cls, raw: dict) -> RetryPolicy:
+        provider = raw.get("provider", {}) or {}
+        retry = provider.get("retry", {}) or {}
+        d = cls()
+
+        def pos(key: str, default: float) -> float:
+            try:
+                v = float(retry.get(key, default))
+            except (TypeError, ValueError):
+                return default
+            return v if v > 0 else default
+
+        mode = str(provider.get("on_quota_exhausted", "pause"))
+        return cls(
+            max_attempts_429=int(pos("max_attempts_429", d.max_attempts_429)),
+            max_attempts_5xx=int(pos("max_attempts_5xx", d.max_attempts_5xx)),
+            max_attempts_timeout=int(pos("max_attempts_timeout", d.max_attempts_timeout)),
+            base_delay_sec=pos("base_delay_sec", d.base_delay_sec),
+            max_retry_wait_sec=pos("max_retry_wait_sec", d.max_retry_wait_sec),
+            on_quota_exhausted=mode if mode in ("pause", "stop") else "pause",
+            pause_notify=bool(provider.get("pause_notify", True)),
+        )
+
+
+class RecoveringModel:
+    """Model을 감싸 오류를 분류대로 처리한다. 대기와 알림은 주입된 함수로 한다(시험에서 바꾼다)."""
+
+    def __init__(
+        self,
+        inner: Model,
+        policy: RetryPolicy,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        jitter: Callable[[], float] = lambda: random.uniform(0.0, 0.25),
+        notice: Callable[[str], None] = lambda text: None,
+        on_failed_attempt: Callable[[ModelRequest, ProviderError], None] = lambda req, err: None,
+        compact: Callable[[ModelRequest], ModelRequest | None] = lambda req: None,
+    ) -> None:
+        self._inner, self._policy = inner, policy
+        self._sleep, self._jitter, self._notice = sleep, jitter, notice
+        self._on_failed, self._compact = on_failed_attempt, compact
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        counts: dict[str, int] = {}
+        waited = 0.0
+        compacted = False
+        while True:
+            try:
+                return self._inner.complete(request)
+            except ProviderError as exc:
+                self._on_failed(request, exc)
+                kind = exc.kind
+                if kind == QUOTA:
+                    if self._policy.on_quota_exhausted == "stop":
+                        raise
+                    raise ProviderPause(exc.what, exc.why, exc.next_step, kind=kind) from exc
+                if kind == AUTH:
+                    raise ProviderPause(exc.what, exc.why, exc.next_step, kind=kind) from exc
+                if kind == CONTENT or kind == OTHER:
+                    raise
+                if kind == CONTEXT:
+                    smaller = None if compacted else self._compact(request)
+                    if smaller is None:
+                        raise
+                    compacted = True
+                    request = smaller
+                    self._notice("맥락이 한도를 넘어 이전 대화를 압축하고 다시 시도합니다.")
+                    continue
+                limit = {RATE: self._policy.max_attempts_429, SERVER: self._policy.max_attempts_5xx,
+                         TIMEOUT: self._policy.max_attempts_timeout}.get(kind, 0)
+                counts[kind] = counts.get(kind, 0) + 1
+                if counts[kind] > limit:
+                    raise ProviderPause(exc.what, exc.why,
+                                        f"{counts[kind] - 1}번 다시 시도했지만 계속 실패했습니다. 잠시 뒤 `/재개`를 입력하세요.",
+                                        kind=kind) from exc
+                delay = exc.retry_after if exc.retry_after is not None else (
+                    self._policy.base_delay_sec * (2 ** (counts[kind] - 1)) + self._jitter())
+                if waited + delay > self._policy.max_retry_wait_sec:
+                    raise ProviderPause(exc.what, exc.why,
+                                        f"다시 시도 대기가 {self._policy.max_retry_wait_sec:g}초를 넘어 멈춥니다. "
+                                        "잠시 뒤 `/재개`를 입력하세요.", kind=kind) from exc
+                if counts[kind] >= 2:
+                    self._notice(f"잠시 기다리는 중({exc.what}, {counts[kind]}번째 재시도, {delay:.0f}초)")
+                self._sleep(delay)
+                waited += delay
+
+
+def pause_text(exc: ProviderPause) -> str:
+    tail = "" if "/재개" in exc.next_step else " 준비되면 `/재개`를 입력하세요."
+    return f"작업을 일시 정지했습니다. {exc.what}\n이유: {exc.why}\n다음: {exc.next_step}{tail}"

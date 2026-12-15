@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 from ohbuba.errors import OhbubaError
 from ohbuba.safety.secrets import redact
 
-Outcome = Literal["answer", "time_limit", "error"]
+Outcome = Literal["answer", "time_limit", "error", "paused"]
 PATCH_PREVIEW_LINES = 120
 
 
@@ -131,6 +131,8 @@ def finish(
         body = text or ""
         if unverified:
             body += "\n\n" + (TOOLS_UNVERIFIED_NOTE if tools_used else UNVERIFIED_NOTE)
+    elif outcome == "paused":
+        body = text or "작업을 일시 정지했습니다. `/재개`로 이어 갈 수 있습니다."
     elif outcome == "time_limit":
         body = (
             f"실행 시간 상한({limit_min:g}분)에 닿아 코드가 실행을 멈췄습니다. "
