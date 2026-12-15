@@ -37,6 +37,12 @@ class Workspace:
     def primary(self) -> Path:
         return self.roots[0]
 
+    def in_git(self) -> bool:
+        """작업 공간이 첫 커밋이 있는 git 저장소인가(작업 복사본이 이미 있으면 그렇다)."""
+        if self.worktree is not None:
+            return True
+        return self.git.run(["rev-parse", "HEAD"], self.original_root).rc == 0
+
     def ensure_worktree(self, session_id: str) -> Path:
         """코드를 고치기 전에 작업 복사본을 만든다(이미 있으면 그대로). 이후 모든 도구가 거기서 일한다."""
         if self.worktree is None:

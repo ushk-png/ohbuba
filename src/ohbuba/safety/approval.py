@@ -35,17 +35,20 @@ class Card:
     dry_run: str | None = None
     action_hash: str = ""
     args: dict[str, Any] = field(default_factory=dict)  # 승인 대상 인자(실행 때 다시 해시로 대조)
+    warning: str | None = None  # 맨 위에 크게 보일 경고. reasons의 첫 줄에도 들어가 모든 채널에 보인다
     risk: str = "warning"  # warning(경고) / external(외부 행동) / high(고위험): 채널별 승인 정책이 읽는다
 
     def render(self) -> str:
-        lines = [
-            "┌─ 승인이 필요합니다 ─────────────────────────",
+        lines = ["┌─ 승인이 필요합니다 ─────────────────────────"]
+        if self.warning:
+            lines.append(f"│ ⚠ {self.warning}")
+        lines += [
             f"│ {self.title}",
             "│ 명령: " + redact(self.command_text).replace("\n", "\n│       "),
             f"│ 예상 영향: {self.impact}",
             f"│ 되돌릴 수 있나: {self.reversible}",
         ]
-        lines += [f"│ 이유: {reason}" for reason in self.reasons]
+        lines += [f"│ 이유: {reason}" for reason in self.reasons if reason != self.warning]
         if self.dry_run:
             lines.append("│ 미리 돌려 본 결과:\n│   " + redact(self.dry_run).strip().replace("\n", "\n│   "))
         lines.append(f"│ 확인 코드(해시): {self.action_hash[:12]}")
