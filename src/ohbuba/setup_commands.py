@@ -433,6 +433,13 @@ def run_doctor(ctx: SetupContext) -> list[Check]:
     level = {"ok": OK, "warn": WARN, "fail": FAIL}
     for lv, name, msg, hint in memory_checks(ohbuba_home(), config.raw, rebuild=ctx.rebuild_index):
         checks.append(Check(level[lv], name, msg, hint))
+    try:  # 예약(2B-5): 실행기 동작, 파일 형식, 실패가 많은 예약. 점검 자체가 실패해도 doctor는 계속
+        from ohbuba.schedule.doctor import schedule_checks
+
+        for lv, name, msg, hint in schedule_checks(ohbuba_home(), config.raw):
+            checks.append(Check(level[lv], name, msg, hint))
+    except Exception as exc:
+        checks.append(Check(WARN, "예약 점검", f"점검하지 못했습니다({type(exc).__name__})"))
     for entry in CHANNEL_SETUPS.entries():
         checks += entry.obj.doctor(ctx, config)
     return checks

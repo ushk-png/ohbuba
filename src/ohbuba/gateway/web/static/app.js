@@ -6,7 +6,7 @@
   var detailsOpen = false;
   var csrf = "", pairTimer = null, lanTimer = null, connectLocal = true;
   var COMMANDS = [["/정리", "대화 원문을 비웁니다"], ["/검토", "검토합니다"], ["/상태", "현재 상태"],
-                  ["/프로필", "프로필을 보거나 바꿉니다"], ["/지시", "지시를 추가합니다"]];
+                  ["/프로필", "프로필을 보거나 바꿉니다"], ["/지시", "지시를 추가합니다"], ["/예약", "예약을 보거나 만듭니다"]];
 
   function loadPrefs() {
     try { var raw = localStorage.getItem("ohbuba.prefs"); if (raw) Object.assign(prefs, JSON.parse(raw)); } catch (e) { /* 저장이 막히면 기본값 */ }
@@ -208,9 +208,10 @@
   }
 
   function toggle(id) {
-    var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; p.hidden = !open;
+    var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; p.hidden = !open;
     if (id === "panel-settings") { refreshStatus(); loadSettings(); }
     if (id === "panel-memory") loadMemory();
+    if (id === "panel-schedule" && open) loadSchedules();
   }
 
   function memCall(body) {
@@ -251,6 +252,7 @@
     $("btn-send").onclick = send;
     $("agent-state").onclick = function () { var r = $("agent-state-reason"); r.hidden = !r.hidden; };
     $("btn-memory").onclick = function () { toggle("panel-memory"); };
+    $("btn-schedule").onclick = function () { toggle("panel-schedule"); };
     $("mem-q").addEventListener("input", function () { loadMemory(); });
     $("mem-kind").onchange = function () { loadMemory(); };
     $("mem-mode").onchange = function () { memCall({ op: "mode", mode: $("mem-mode").value }); };
@@ -510,9 +512,28 @@
     ["기억", ["memory."]],
     ["예산과 모델", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],
     ["화면", ["ui.", "attachments."]],
+    ["예약", ["schedule."]],
     ["고급", ["queue.", "pairing.", "config_version"]]
   ];
   var NAMES = {
+    "schedule.enabled": ["예약 작업 사용", "켜면 정한 시각마다 사용자가 없을 때 예약을 실행합니다. 웹 서버나 서비스가 켜져 있어야 하고, 바꾼 뒤 다시 켜야 적용됩니다."],
+    "schedule.default_timezone": ["기본 시간대", "새 예약에 쓰는 시간대입니다(IANA 이름, 예: Asia/Seoul)."],
+    "schedule.digest_time": ["하루 요약 보내는 시각", "알림을 '하루 요약'으로 정한 예약의 결과를 모아 보내는 시각입니다(HH:MM, 기본 시간대 기준)."],
+    "schedule.default_notify": ["알림 기본값", "새 예약의 알림 방식입니다.", { always: "매번 알림", on_issue: "문제가 있을 때만", digest: "하루 요약" }],
+    "schedule.default_memory": ["예약 실행의 기억 사용 기본값", "예약 실행은 기억을 저장하지 않습니다. 읽기만 하거나 쓰지 않습니다.", { read: "읽기만", off: "사용 안 함" }],
+    "schedule.default_on_approval_needed": ["범위 밖의 일이 필요할 때 기본 동작", "예약 실행 중 미리 허용하지 않은 일이 필요할 때입니다.", { stop: "멈추고 알림", skip: "그 일만 건너뛰고 계속", wait: "승인을 기다림" }],
+    "schedule.default_limits.max_minutes": ["1회 시간 상한 기본값", "새 예약의 한 번 실행 시간 상한입니다.", { 5: "5분", 15: "15분", 25: "25분" }],
+    "schedule.default_limits.max_cost_usd": ["1회 비용 상한 기본값", "새 예약의 한 번 실행 비용 상한입니다.", { 0.5: "$0.5", 1: "$1", 2: "$2" }],
+    "schedule.default_limits.max_steps": ["1회 단계 상한 기본값", "한 번 실행에서 도구를 부를 수 있는 횟수입니다."],
+    "schedule.per_schedule_daily_usd": ["예약 하나의 하루 비용 상한", "넘으면 그날 남은 실행을 건너뜁니다."],
+    "schedule.per_schedule_monthly_usd": ["예약 하나의 월 비용 상한", "넘으면 그달 남은 실행을 건너뜁니다."],
+    "schedule.total_daily_usd": ["모든 예약의 하루 비용 합계 상한", "넘으면 그날 모든 예약을 멈춥니다. 일일 예산에도 합산됩니다."],
+    "schedule.auto_disable_after_failures": ["연속 실패 시 자동으로 끄기", "연속으로 이만큼 실패하면 예약을 끕니다. 다시 켜는 것은 사용자가 합니다."],
+    "schedule.max_schedules": ["켜 둘 수 있는 예약 수", "넘으면 새로 켜거나 만들 때 거절합니다."],
+    "schedule.max_queue": ["실행을 기다릴 수 있는 예약 수", "넘으면 건너뛰고 기록합니다."],
+    "schedule.min_interval_min": ["간격 예약의 최소 간격", "30분보다 짧게는 할 수 없습니다."],
+    "schedule.catchup_grace_min": ["놓친 실행의 늦은 실행 유예", "컴퓨터가 꺼져 있다 켜졌을 때 이 시간 안이면 한 번 늦게 실행합니다."],
+    "schedule.tick_sec": ["예약 확인 주기", "실행 시각이 지난 예약을 찾는 주기입니다."],
     "approvals.default_level": ["승인 수준 기본값", "새 세션을 시작할 때 쓰는 승인 수준입니다.", { always: "매번 확인", few: "적게 확인", all: "모두 허용(경고만)" }],
     "memory.save_mode": ["기억 저장 방식", "대화에서 알게 된 것을 기억에 저장하는 방법입니다.", { auto: "저장한 뒤 알림", confirm: "저장하기 전에 확인", off: "저장하지 않음" }],
     "ui.details_always_open": ["자세히를 항상 펼침", "답변 아래 '자세히'를 처음부터 펼쳐 둡니다."],
@@ -530,7 +551,8 @@
     "channels.web.port": ["웹 화면 포트", "웹 화면이 쓰는 포트 번호입니다."],
     "provider.on_quota_exhausted": ["사용량 소진 시 동작", "사용량이 다 떨어졌을 때 멈출지 끝낼지 정합니다.", { pause: "일시 정지(/재개로 이어 감)", stop: "멈춤" }]
   };
-  var UNITS = { _min: "분", _sec: "초", _mb: "MB", _days: "일", _tokens: "토큰", _chars: "자" };
+  var UNITS = { _min: "분", _sec: "초", _mb: "MB", _days: "일", _tokens: "토큰", _chars: "자", _usd: "USD", _minutes: "분", _steps: "단계", _failures: "회", _schedules: "개", _queue: "개" };
+  var TEXT_KEYS = { "schedule.default_timezone": true, "schedule.digest_time": true };
   var FREQ = ["approvals.default_level", "memory.save_mode", "channels.telegram.enabled", "ui.details_always_open"];
   var LOCAL_PREFS = { "ui.theme": "theme", "ui.font_size": "font", "ui.enter_to_send": "enter" };
   var settingsData = null, currentGroup = "자주 쓰는 설정";
@@ -588,13 +610,18 @@
     } else if (meta[2]) {
       ctl = el("select");
       Object.keys(meta[2]).forEach(function (v) { var o = el("option", "", meta[2][v]); o.value = v; ctl.appendChild(o); });
-      ctl.value = value;
-      ctl.onchange = function () { saveChange(key, ctl.value); };
+      if (value !== null && value !== undefined && !(String(value) in meta[2])) { var cur = el("option", "", String(value)); cur.value = String(value); ctl.appendChild(cur); }
+      ctl.value = String(value);
+      ctl.onchange = function () { saveChange(key, typeof value === "number" ? Number(ctl.value) : ctl.value); };
       row.appendChild(ctl);
     } else if (typeof value === "number") {
       ctl = el("input"); ctl.type = "number"; ctl.value = value;
       var b = el("button", "", "저장"); b.onclick = function () { saveChange(key, Number(ctl.value)); };
       var wrap = el("div", "row"); wrap.appendChild(ctl); if (unitOf(key)) wrap.appendChild(el("span", "hint", unitOf(key))); wrap.appendChild(b); row.appendChild(wrap);
+    } else if (TEXT_KEYS[key]) {
+      ctl = el("input"); ctl.type = "text"; ctl.value = value === null || value === undefined ? "" : String(value);
+      var tb = el("button", "", "저장"); tb.onclick = function () { saveChange(key, ctl.value.trim()); };
+      var tw = el("div", "row"); tw.appendChild(ctl); tw.appendChild(tb); row.appendChild(tw);
     } else {
       row.appendChild(el("div", "", Array.isArray(value) ? value.join(", ") : String(value)));
     }
@@ -677,7 +704,181 @@
   $("tg-reconnect").onclick = function () { connectPost("/api/connect/telegram/reconnect", {}).then(function (r) { showConnectResult(r); loadSettings(); }); };
   $("tg-unlock").onclick = function () { connectPost("/api/connect/telegram/unlock", {}).then(function (r) { showConnectResult(r); loadSettings(); }); };
 
+
+  // ---------------------------------------------------------------- 예약 탭(2B-5)
+  var sch = { data: null, csrf: "", editing: null, preview: null };
+  var SCOPE_NAMES = { read: "읽기", reversible: "되돌릴 수 있는 수정", irreversible: "되돌릴 수 없는 작업", external: "외부 전송", system: "시스템 명령", config: "설정 변경" };
+  function schCall(body) {
+    body.csrf = sch.csrf;
+    return api("/api/schedules", body).then(function (r) {
+      $("sch-note").textContent = r.error || r.message || "";
+      return r;
+    });
+  }
+  function setScheduleBadge(n) {
+    var b = $("btn-schedule");
+    b.textContent = n ? "예약 (" + n + ")" : "예약";
+    b.title = n ? "읽지 않은 예약 결과 " + n + "건" : "예약";
+  }
+  function loadSchedules() {
+    return api("/api/schedules").then(function (r) {
+      if (r.error) { $("sch-note").textContent = r.error; return; }
+      sch.data = r; sch.csrf = r.csrf || sch.csrf;
+      setScheduleBadge(r.unread_total);
+      renderSchedules();
+    });
+  }
+  function renderSchedules() {
+    var r = sch.data; if (!r) return;
+    var st = $("sch-status"); st.textContent = "";
+    function warn(text) { st.appendChild(el("p", "hint warn", text)); }
+    if (!r.feature_enabled) warn("예약 기능이 꺼져 있어 실행되지 않습니다. 설정 > 예약 > 예약 작업 사용을 켜고 다시 켜세요.");
+    else if (!r.service) warn("예약 실행기가 이 서버에서 돌고 있지 않습니다(다시 켜면 시작). 지금 실행도 할 수 없습니다.");
+    if (r.paused) warn("모든 예약이 일시 정지되어 있습니다(사용량 소진 등). /재개로 다시 켭니다.");
+    if (r.host_note) st.appendChild(el("p", "hint", r.host_note));
+    if (r.remote) st.appendChild(el("p", "hint", "다른 기기에서는 목록, 기록(결과 한 줄), 지금 실행, 끄기만 됩니다. 만들기·수정·켜기·삭제는 이 컴퓨터에서 하세요."));
+    $("sch-new").hidden = !!r.remote;
+    var ul = $("sch-list"); ul.textContent = "";
+    if (!r.items.length) ul.appendChild(el("li", "hint", "예약이 없습니다. [새 예약]으로 만들거나 채팅에서 /예약 만들기 <말>."));
+    r.items.forEach(function (it) {
+      var li = el("li", "sch-item" + (it.enabled ? "" : " off")); li.dataset.id = it.id;
+      var head = el("div", "sch-head");
+      head.appendChild(el("strong", "", it.name));
+      head.appendChild(el("span", "sch-pill " + (it.error ? "bad" : it.enabled ? "on" : "off"), it.error ? "오류" : it.enabled ? "켜짐" : "꺼짐"));
+      if (it.unread) head.appendChild(el("span", "sch-badge", "읽지 않은 결과 " + it.unread));
+      li.appendChild(head);
+      if (it.error) {
+        li.appendChild(el("div", "hint warn", it.error));
+      } else {
+        li.appendChild(el("div", "meta", it.schedule_text + " · " + it.timezone));
+        li.appendChild(el("div", "meta", "다음: " + (it.next || "없음") + (it.active ? " · 지금 " + it.active : "")));
+        li.appendChild(el("div", "meta", "마지막: " + (it.last ? it.last.icon + " " + it.last.label + " · " + it.last.at + " · " + it.last.line : "아직 없음")));
+        var lim = it.limits || {};
+        li.appendChild(el("div", "meta", "상한: " + (lim.max_minutes || "-") + "분 · $" + (lim.max_cost_usd || "-") + " · " + (lim.max_steps || "-") + "단계 · 범위: " + it.approval_scope.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ")));
+        if (it.never && it.never.length) li.appendChild(el("div", "hint warn", it.never.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ") + ": " + r.never_note));
+        if (it.unverified) li.appendChild(el("div", "hint warn", it.unverified + ". 확인할 때까지 실행되지 않습니다."));
+        if (it.failures >= 2) li.appendChild(el("div", "hint warn", "연속 실패 " + it.failures + "회"));
+      }
+      var row = el("div", "row sch-actions");
+      function btn(text, fn, cls) { var b = el("button", cls || "", text); b.type = "button"; b.onclick = fn; row.appendChild(b); return b; }
+      if (!it.error) {
+        btn("지금 실행", function () { schCall({ op: "run", id: it.id }).then(loadSchedules); }).disabled = !r.service;
+        if (it.enabled) btn("끄기", function () { schCall({ op: "pause", id: it.id }).then(loadSchedules); });
+        else if (!r.remote) btn("켜기", function () { schCall({ op: "resume", id: it.id }).then(loadSchedules); });
+        if (!r.remote) btn("수정", function () { openForm(it); });
+        if (!r.remote && it.unverified) btn("파일 확인", function () { confirmFile(it); }, "primary");
+      }
+      btn("기록", function () { openHistory(it.id); });
+      if (!r.remote) btn("삭제", function () {
+        if (window.confirm("예약 '" + it.name + "'을(를) 지울까요? 실행 기록은 남습니다.")) schCall({ op: "delete", id: it.id }).then(loadSchedules);
+      });
+      li.appendChild(row);
+      ul.appendChild(li);
+    });
+  }
+  function fillChoices(select, values, current, fmt) {
+    select.textContent = "";
+    var list = values.slice();
+    if (current !== undefined && current !== null && list.indexOf(Number(current)) < 0) list.push(Number(current));
+    list.forEach(function (v) { var o = el("option", "", fmt(v)); o.value = String(v); select.appendChild(o); });
+    if (current !== undefined && current !== null) select.value = String(Number(current));
+  }
+  function openForm(it) {
+    var r = sch.data; if (!r) return;
+    sch.editing = it ? it.id : null; sch.preview = null;
+    $("sch-preview").hidden = true; $("sch-history").hidden = true; $("sch-form").hidden = false;
+    $("sch-form-title").textContent = it ? "예약 수정: " + it.id : "새 예약";
+    var d = r.defaults, lim = (it && it.limits) || {};
+    $("sf-name").value = it ? it.name : "";
+    $("sf-schedule").value = "";
+    $("sf-schedule").placeholder = it ? "지금: " + it.schedule_text + " (비워 두면 그대로)" : "예: 평일 09:00 · 매일 21:30 · 매주 월 10:00 · 2시간마다";
+    $("sf-prompt").value = it ? (it.prompt || "") : "";
+    fillChoices($("sf-minutes"), r.choices.max_minutes, it ? lim.max_minutes : d.max_minutes, function (v) { return v + "분"; });
+    fillChoices($("sf-cost"), r.choices.max_cost_usd, it ? lim.max_cost_usd : d.max_cost_usd, function (v) { return "$" + v; });
+    var scope = it ? it.scope_choice : "read";
+    Array.prototype.forEach.call(document.getElementsByName("sf-scope"), function (x) { x.checked = x.value === scope; });
+    var never = (it && it.never) || [];
+    $("sf-never").hidden = !never.length;
+    $("sf-never-text").textContent = never.length ? "지금 범위에 " + never.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ") + "이(가) 있습니다. " + r.never_note + ". 빼려면 아래를 켜세요." : "";
+    $("sf-drop-never").checked = false;
+    $("sf-steps").value = it ? (lim.max_steps || "") : ""; $("sf-steps").placeholder = String(d.max_steps);
+    $("sf-notify").value = it ? it.notify : ""; $("sf-memory").value = it ? it.memory : ""; $("sf-approval").value = it ? it.on_approval_needed : "";
+    $("sf-tz").value = it ? it.timezone : ""; $("sf-tz").placeholder = d.timezone;
+    $("sf-expires").value = it ? (it.expires || "") : "";
+    $("sf-name").focus();
+  }
+  function formFields() {
+    var scope = "read";
+    Array.prototype.forEach.call(document.getElementsByName("sf-scope"), function (x) { if (x.checked) scope = x.value; });
+    return { name: $("sf-name").value, schedule: $("sf-schedule").value, prompt: $("sf-prompt").value,
+             max_minutes: $("sf-minutes").value, max_cost_usd: $("sf-cost").value, max_steps: $("sf-steps").value,
+             scope: scope, drop_never: $("sf-drop-never").checked, notify: $("sf-notify").value, memory: $("sf-memory").value,
+             on_approval_needed: $("sf-approval").value, timezone: $("sf-tz").value, expires: $("sf-expires").value };
+  }
+  function showPreview(r, save) {
+    if (r.error) return;
+    sch.preview = { hash: r.hash, id: r.id, save: save };
+    $("sp-title").textContent = r.title;
+    $("sp-body").textContent = r.card;
+    $("sch-preview").hidden = false;
+    $("sp-save").disabled = false;
+    $("sch-preview").scrollIntoView({ block: "nearest" });
+  }
+  $("sf-preview").onclick = function () {
+    var body = { op: "preview", fields: formFields() };
+    if (sch.editing) body.id = sch.editing;
+    schCall(body).then(function (r) { showPreview(r, "save"); });
+  };
+  $("sch-form").addEventListener("input", function () { sch.preview = null; $("sp-save").disabled = true; });
+  $("sf-cancel").onclick = function () { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; };
+  $("sp-cancel").onclick = function () { $("sch-preview").hidden = true; sch.preview = null; };
+  $("sp-save").onclick = function () {
+    var p = sch.preview; if (!p) return;
+    var body = p.save === "confirm_save" ? { op: "confirm_save", id: p.id, hash: p.hash }
+      : { op: "save", fields: formFields(), hash: p.hash };
+    if (p.save === "save") { if (sch.editing) body.id = sch.editing; else body.new_id = p.id; }
+    $("sp-save").disabled = true;
+    schCall(body).then(function (r) {
+      if (r.ok) { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; sch.preview = null; }
+      else $("sp-save").disabled = false;
+      loadSchedules();
+    });
+  };
+  function confirmFile(it) {
+    $("sch-form").hidden = true;
+    schCall({ op: "confirm_preview", id: it.id }).then(function (r) { showPreview(r, "confirm_save"); });
+  }
+  function openHistory(sid) {
+    api("/api/schedules/history?id=" + encodeURIComponent(sid)).then(function (r) {
+      if (r.error) { $("sch-note").textContent = r.error; return; }
+      $("sch-history").hidden = false;
+      $("sh-title").textContent = r.name + " 실행 기록";
+      $("sh-note").textContent = r.note || (r.marked_read ? "읽지 않은 결과 " + r.marked_read + "건을 읽음으로 표시했습니다." : "");
+      var ul = $("sh-list"); ul.textContent = "";
+      if (!r.runs.length) ul.appendChild(el("li", "hint", "실행 기록이 아직 없습니다."));
+      r.runs.forEach(function (run) {
+        var li = el("li", "sch-run");
+        li.appendChild(el("div", "", run.icon + " " + (run.at || "?") + (run.manual ? " (직접 실행)" : "") + " · " + run.label + (run.cost_usd !== undefined ? " · $" + run.cost_usd : "")));
+        li.appendChild(el("div", "meta", run.line));
+        if (run.result) { var det = el("details"); det.appendChild(el("summary", "", "결과 전문")); det.appendChild(el("pre", "mono", run.result)); li.appendChild(det); }
+        ul.appendChild(li);
+      });
+      $("sch-history").scrollIntoView({ block: "nearest" });
+      if (r.marked_read) loadSchedules();
+    });
+  }
+  $("sch-new").onclick = function () { openForm(null); };
+  $("sch-refresh").onclick = function () { loadSchedules(); };
+  function openScheduleFromHash() {
+    var m = /^#schedule=([a-z0-9_-]+)$/.exec(location.hash || "");
+    if (!m) return;
+    if ($("panel-schedule").hidden) toggle("panel-schedule");
+    openHistory(m[1]);
+  }
+  window.addEventListener("hashchange", openScheduleFromHash);
   setInterval(function () { api("/api/state").then(function (s) { if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
   loadSettings();
   init();
+  loadSchedules().then(openScheduleFromHash);
+  setInterval(function () { if (!$("panel-schedule").hidden || document.visibilityState === "visible") loadSchedules(); }, 30000);
 })();

@@ -103,6 +103,7 @@ class Gateway:
         self.waited_sec = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다)
         self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
         self.stop_requested = False  # 사용자가 중지를 눌렀다(커널이 다음 호출 전에 작업을 멈춘다)
+        self.schedule_running: str | None = None  # 지금 실행 중인 예약 이름(2B-5 상단 상태 '예약 실행 중')
         self._max_wait_sec = (max_total_wait_min if max_total_wait_min is not None
                               else self.policy.max_total_wait_min) * 60
 
