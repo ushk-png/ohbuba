@@ -190,7 +190,7 @@ def main(
         if args.command == "web":
             from ohbuba.gateway.web.run import run_web
 
-            return run_web(args, config, gateway, kernel, observer, audit, session, out, err)
+            return run_web(args, config, gateway, kernel, observer, audit, session, out, err, model=model, clock=clock)
         if args.command == "run":
             try:
                 _dispatch(gateway, kernel, args.message)

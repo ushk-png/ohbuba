@@ -71,7 +71,8 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
 
 
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,
-            out: TextIO, err: TextIO, *, until: threading.Event | None = None) -> int:
+            out: TextIO, err: TextIO, *, until: threading.Event | None = None, model: Any = None,
+            clock: Any = None) -> int:
     cfg = config.raw["channels"]["web"]
     lan = bool(args.lan or cfg.get("lan"))
     port = args.port if args.port is not None else int(cfg["port"])
@@ -170,11 +171,24 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     old_term = None
     if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
         old_term = signal.signal(signal.SIGTERM, on_term)  # 재시작·서비스 중지(SIGTERM)도 같은 방식으로 정리한다
+    schedules = None
+    try:  # 예약(2B-2): 켜져 있으면 작업 스레드가 쉴 때 예약을 실행한다. 실패해도 웹 서버는 계속(fail-open)
+        from ohbuba.schedule.runner import build_schedule_loop
+
+        schedules = build_schedule_loop(config, model, observer, gateway, out, clock=clock)
+        if schedules is not None:
+            schedules.start()
+    except Exception as exc:
+        err.write(f"예약 실행을 켜지 못했습니다({type(exc).__name__}). 웹 화면은 계속 동작합니다.\n")
+        schedules = None
+
     try:
         while until is None or not until.is_set():
             if gateway.queue.running is not None:
                 gateway.run_pending(handler)
             else:
+                if schedules is not None:  # 사용자 작업이 없을 때만 시작한다(사용자 작업 우선)
+                    schedules.step(user_busy=gateway.queue.running is not None)
                 time.sleep(0.1)
     except KeyboardInterrupt:
         out.write("\n웹 화면을 끕니다.\n")
