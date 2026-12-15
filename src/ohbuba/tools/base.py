@@ -34,6 +34,8 @@ class ToolLimits:
     shell_timeout_sec: int = 120
     shell_timeout_max_sec: int = 600
     plan_calls_per_turn: int = 3
+    search_max_calls: int = 3  # session_search 호출 한도(요청당)
+    search_max_tokens: int = 1500  # session_search가 한 번에 돌려주는 토큰 상한
 
     @classmethod
     def from_config(cls, config: Config) -> ToolLimits:
@@ -45,6 +47,8 @@ class ToolLimits:
             shell_timeout_sec=config.limit("shell_timeout_sec"),
             shell_timeout_max_sec=config.limit("shell_timeout_max_sec"),
             plan_calls_per_turn=config.limit("plan_calls_per_turn"),
+            search_max_calls=max(1, int(config.raw["memory"]["search_max_calls_per_request"])),
+            search_max_tokens=max(100, int(config.raw["memory"]["search_max_tokens"])),
         )
 
 
@@ -75,6 +79,8 @@ class ToolEnv:
     grant: Grant | None = None  # 게이트가 이번 호출에 내준 승인 증표
     outside_ok: bool = False  # 사용자가 승인한 작업 공간 밖 읽기
     approved_risks: frozenset[str] = frozenset()  # 사용자가 카드에서 확인한 경고 종류(예: private_address)
+    session_log: Any = None  # 세션 기록 색인(sessionlog.SessionLog)
+    counters: dict[str, int] = field(default_factory=dict)  # 요청(턴)마다 0으로 돌아가는 도구별 호출 횟수
 
 
 class Tool(Protocol):

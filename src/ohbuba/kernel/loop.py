@@ -44,6 +44,7 @@ from ohbuba.safety.gate import SafetyGate, Verdict
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
+from ohbuba.sessionlog import SessionLog
 from ohbuba.tools.base import (
     Prepared,
     ToolEnv,
@@ -202,6 +203,8 @@ class Kernel:
             actions=_Actions(self),
             session_id=session.session_id,
         )
+        self._session_log = self._open_session_log(config)
+        self._env.session_log = self._session_log
         self._tool_defs = tools.definitions()
         session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
         self._context_cap = config.context_max_tokens  # 세션 중 사용자가 확인하면 올라간다
@@ -275,6 +278,35 @@ class Kernel:
         except (OSError, TypeError, ValueError):
             pass  # 저장하지 못해도 메모리의 대화로 이어 갈 수 있다
 
+    @staticmethod
+    def _open_session_log(config: Config) -> SessionLog | None:
+        """세션 기록 색인. 열지 못해도 본 작업은 계속한다(fail-open)."""
+        if not config.raw["memory"]["session_index"]:
+            return None
+        try:
+            log = SessionLog(ohbuba_home() / "state.db")
+            log.purge(int(config.raw["memory"]["session_retention_days"]))
+            return log
+        except Exception:  # noqa: BLE001 - 보조 장치는 어떤 이유로든 본 작업을 막지 않는다
+            return None
+
+    def _log_message(self, run: _RunState | None, role: str, text: str) -> None:
+        if self._session_log is None:
+            return
+        try:
+            self._session_log.record(self._session.session_id, self._session.workspace.original_root, role, text)
+        except Exception:  # noqa: BLE001
+            if run is not None:
+                run.warn("세션 기록을 건너뜀: 기록 중 오류(본 작업은 계속함)")
+
+    def _index_turn(self, run: _RunState) -> None:
+        if self._session_log is None:
+            return
+        try:
+            self._session_log.index_pending()
+        except Exception:  # noqa: BLE001
+            run.warn("세션 검색 색인을 건너뜀: 색인 중 오류(본 작업은 계속함)")
+
     def handle(self, user_message: str, images: tuple[str, ...] = (), *, resume: _Paused | None = None) -> None:
         """메시지 하나를 처리한다. 응답은 출구(finish)로만 나간다. images는 함께 보낼 첨부 이미지 파일 경로."""
         self._paused = None
@@ -290,7 +322,9 @@ class Kernel:
         ending = _Ending("error", "internal_error")
         try:
             if resume is None:
+                self._env.counters.clear()  # 요청마다 도구별 호출 횟수를 새로 센다
                 self._accept(user_message, run, images)
+                self._log_message(run, "user", self._session.user_texts[-1])
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._observer.end_run(run.run_id, "interrupted")
@@ -306,6 +340,9 @@ class Kernel:
                     "사용자에게 알리고 기록(state.db)을 확인하세요.",
                 ),
             )
+        if ending.outcome == "answer" and ending.text:
+            self._log_message(run, "assistant", ending.text)
+        self._index_turn(run)
         patch, patch_error = self._collect_patch()
         self._observer.end_run(run.run_id, ending.run_status)
         status = self.status_info(run)
