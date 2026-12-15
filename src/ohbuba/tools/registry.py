@@ -9,10 +9,13 @@ from ohbuba.tools.files_read import FilesRead
 from ohbuba.tools.files_search import FilesSearch
 from ohbuba.tools.git_push import GitPush
 from ohbuba.tools.ledger_record import LedgerRecord
+from ohbuba.tools.memory_tools import MemoryForget, MemorySave, MemorySearch, MemoryUpdate
 from ohbuba.tools.plan_set import PlanSet
+from ohbuba.tools.session_search import SessionSearch
 from ohbuba.tools.shell_run import ShellRun
 from ohbuba.tools.web_fetch import WebFetch
 
 
 def default_registry() -> ToolRegistry:
-    return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), ShellRun(), GitPush(), PlanSet(), LedgerRecord(), WebFetch()])
+    return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), ShellRun(), GitPush(), PlanSet(), LedgerRecord(), WebFetch(),
+                          SessionSearch(), MemorySave(), MemoryUpdate(), MemoryForget(), MemorySearch()])

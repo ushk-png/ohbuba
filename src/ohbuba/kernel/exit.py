@@ -119,6 +119,7 @@ def finish(
     tools_used: bool = False,
     failed_check: str | None = None,
     unchecked_answer: str | None = None,
+    memory_notes: tuple[str, ...] = (),
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
 
@@ -146,6 +147,8 @@ def finish(
             body += f"\n\n{FAILED_CHECK_LABEL}: {failed_check}\n{FAILED_CHECK_NOTE}"
             if unchecked_answer and unchecked_answer.strip():
                 body += f"\n--- 모델의 답(검증되지 않음) ---\n{unchecked_answer.strip()}\n--- 끝 ---"
+    if memory_notes:  # 기억의 저장·수정·삭제와 설정 변경은 모델이 숨길 수 없게 이 함수가 붙인다
+        body += "\n\n" + "\n".join(memory_notes)
     if patch is not None:
         body += _patch_section(patch)
     elif patch_error:
