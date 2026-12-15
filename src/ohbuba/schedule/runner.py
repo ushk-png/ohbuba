@@ -28,7 +28,7 @@ from ohbuba.schedule.unattended import UnattendedApprover, unattended_registry
 RESULT_MAX_CHARS = 8000  # 실행 기록에 남기는 결과 본문 길이(비밀 값은 가린 뒤)
 MAX_RUN_MINUTES = 25
 
-LIMIT_STATUSES = frozenset({"time_limit", "budget_limit", "context_limit"})
+LIMIT_STATUSES = frozenset({"time_limit", "budget_limit", "context_limit", "cost_limit", "step_limit"})
 
 
 class _Capture:
@@ -106,8 +106,21 @@ class UnattendedRunner:
         approver = UnattendedApprover(sched, ohbuba_home=home, gateway=self.gateway,
                                       policy=self.config.approval_policy(), clock=self.clock)
         self.last_approver = approver
+        from datetime import UTC, datetime
+
+        from ohbuba.clock import SystemClock
+        from ohbuba.schedule.limits import Budget
+
+        now = datetime.fromtimestamp((self.clock or SystemClock()).time(), UTC)
+        allowance, why = Budget(self.store, self.config.raw).allowance(sched, now)
+        approver.max_cost_usd, approver.cost_reason = allowance, why  # 세 겹 비용 상한 중 가장 작은 남은 금액
+        try:
+            approver.max_steps = max(1, int((sched.limits or {}).get("max_steps", 40)))
+        except (TypeError, ValueError):
+            approver.max_steps = 40
         base = {"unattended": True, "approval_scope": sorted(approver.allowed), "memory": approver.memory,
-                "on_approval_needed": approver.mode}
+                "on_approval_needed": approver.mode, "cost_allowance_usd": allowance, "cost_allowance_by": why,
+                "max_steps": approver.max_steps}
         try:
             root = Path(sched.workdir).expanduser().resolve()
             refuse_unsafe_root(root)
@@ -123,6 +136,7 @@ class UnattendedRunner:
         if self.gateway is not None and self.gateway.queue.running is None:
             self.gateway.stop_requested = False  # 지난 대화 작업의 중지 표시가 예약 실행을 멈추지 않게(쉴 때만)
         run_status: str | None = None
+        pause_kind: str | None = None
         try:
             kernel = Kernel(config=cfg, model=self.model, tools=unattended_registry(self.tools_factory(), approver.memory),
                             observer=self.observer, ledger=ledger, audit=audit, approver=approver, sink=sink,
@@ -131,6 +145,7 @@ class UnattendedRunner:
             kernel.completion_checks = BoundChecks(ledger, cfg.limit("check_timeout_sec"), None).as_list()
             kernel.handle(sched.prompt)  # 예약 파일의 지시문 그대로(이전 결과가 바꾸지 못함)
             run_status = kernel.last_run_status
+            pause_kind = kernel.paused_kind
         finally:
             audit.close()
             ledger.close()
@@ -141,6 +156,8 @@ class UnattendedRunner:
             sid, rid, **base, session_id=session.session_id, outcome=response.outcome if response else None,
             run_status=run_status, result=text, approvals=approver.approvals, prepared=approver.prepared,
             waited_sec=round(approver.waited_sec, 1), stop_reason=approver.stop_reason,
+            cost_usd=round(self.observer.spend_usd_for_session(session.session_id), 6),  # 실패한 호출 포함
+            cost_unenforced=cfg.price_table() is None, pause_kind=pause_kind,
         )
         return status
 
@@ -183,6 +200,10 @@ class ScheduleLoop:
             rec = self.scheduler.run_next(self.runner, user_busy=user_busy)
             if rec is not None:
                 self._log(f"{rec.get('schedule_id')}: {STATUS_LABELS.get(str(rec.get('status')), rec.get('status'))}")
+            events = getattr(self.scheduler, "events", None)
+            while events:  # 상한·자동 정지·전체 정지 알림 거리(알림 자체는 2B-4)
+                e = events.pop(0)
+                self._log(f"{e['schedule_id']}: {e['text']}")
             return rec
         except Exception as exc:
             self.errors += 1

@@ -133,6 +133,10 @@ class UnattendedApprover:
         self.approvals: list[dict[str, Any]] = []
         self.prepared: list[dict[str, Any]] = []  # 되돌릴 수 없어 준비만 하고 하지 않은 행동
         self.folder_guard = ScheduleFolderGuard(Path(ohbuba_home) / "schedules")
+        # 1회 실행 상한(2B-3). 실행기가 시작 때 정한다. None이면 적용하지 않음
+        self.max_cost_usd: float | None = None  # 세 겹 비용 상한 중 가장 작은 남은 금액
+        self.cost_reason = "1회 비용 상한"
+        self.max_steps: int | None = None  # 단계 수(도구 호출) 상한
         self.ohbuba_home = str(ohbuba_home)
         self._clock = clock
 

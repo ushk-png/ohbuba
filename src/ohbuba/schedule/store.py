@@ -262,6 +262,38 @@ class ScheduleStore:
     def write_state(self, sid: str, state: dict[str, Any]) -> None:
         write_private(self.state_path(sid), json.dumps(state, ensure_ascii=False))
 
+    # --- 전체 상태와 알림 대기(2B-3) -----------------------------------------------------
+    # 전체 상태는 state/_global.json(예약 ID는 밑줄로 시작할 수 없어 겹치지 않는다). 알림 대기는 notices.json:
+    # 알림 자체는 2B-4가 보낸다. 같은 열쇠(key)는 한 번만 쌓는다(402 전체 정지 알림은 한 번뿐)
+    GLOBAL_ID = "_global"
+
+    def read_global(self) -> dict[str, Any]:
+        return self.read_state(self.GLOBAL_ID)
+
+    def write_global(self, data: dict[str, Any]) -> None:
+        self.write_state(self.GLOBAL_ID, data)
+
+    def notices_path(self) -> Path:
+        return self.root / "notices.json"
+
+    def notices(self) -> list[dict[str, Any]]:
+        try:
+            data = json.loads(self.notices_path().read_text(encoding="utf-8"))
+            return [n for n in data if isinstance(n, dict)] if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def add_notice(self, key: str, kind: str, text: str, *, schedule_id: str | None = None,
+                   at: str | None = None) -> bool:
+        """알림 대기에 하나 쌓는다. 같은 열쇠가 이미 있으면 쌓지 않고 False."""
+        items = self.notices()
+        if any(n.get("key") == key for n in items):
+            return False
+        items.append({"key": key, "kind": kind, "text": text, "schedule_id": schedule_id, "at": at,
+                      "delivered": False})
+        write_private(self.notices_path(), json.dumps(items, ensure_ascii=False))
+        return True
+
     # --- 실행 기록 -------------------------------------------------------------------
     def claim_run(self, sid: str, run_id: str, record: dict[str, Any]) -> bool:
         """실행 칸 하나의 기록을 배타적으로 만든다. 이미 있으면(같은 칸을 이미 처리함) False."""
