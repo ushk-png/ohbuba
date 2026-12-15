@@ -322,9 +322,9 @@ class Kernel:
             return "기억 앞부분이 이미 최신입니다(바뀐 것이 없어 캐시도 그대로입니다)."
         return "기억 앞부분을 다시 만들었습니다. 프롬프트 캐시가 한 번 새로 쓰입니다(다음 호출이 평소보다 비쌀 수 있음)."
 
-    def memory_command(self, rest: str) -> str:
+    def memory_command(self, rest: str, *, remote: bool = False) -> str:
         return memory_commands.handle(rest, self._memory, self._session_log, workspace=self._session.workspace.original_root,
-                                      refresh=self.memory_refresh, session_id=self._session.session_id)
+                                      refresh=self.memory_refresh, session_id=self._session.session_id, remote=remote)
 
     def _confirm_memory(self, summary: str) -> bool:
         digest = action_hash("memory_save", {"summary": summary})

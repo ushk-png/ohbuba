@@ -16,27 +16,41 @@ USAGE = ("사용법: /기억 · /기억 검색 <낱말> · /기억 수정 <ID> <
          "/기억 모드 auto|confirm|off · /기억 새로고침 · /기억 프로젝트 연결 <옛 폴더 경로>")
 
 
-def _fmt(e: Entry) -> str:
-    return f"[{e.id}] {e.kind} · {e.ts} · {e.scope}: {e.text}"
+REMOTE_CHARS = 80
+REMOTE_RESULTS = 5
+
+
+def _fmt(e: Entry, remote: bool = False) -> str:
+    text = e.text if not remote or len(e.text) <= REMOTE_CHARS else e.text[:REMOTE_CHARS] + "…"
+    return f"[{e.id}] {e.kind} · {e.ts} · {e.scope}: {text}"
 
 
 def handle(rest: str, manager: MemoryManager, session_log: SessionLog | None, *, workspace: Path,
-           refresh: Callable[[], str], session_id: str) -> str:
+           refresh: Callable[[], str], session_id: str, remote: bool = False) -> str:
     sub, _, arg = rest.strip().partition(" ")
     arg = arg.strip()
     store = manager.store
+    if remote:  # 원격 채널(Telegram): 보기·검색·삭제·되돌리기만. 수정, 모드, 새로고침, 연결은 이 컴퓨터에서
+        if sub in ("수정", "모드", "새로고침", "프로젝트"):
+            return "이 명령은 이 컴퓨터(CLI나 웹 화면)에서만 쓸 수 있습니다."
+        if not manager.settings.remote_view and sub in ("", "검색"):
+            return "원격에서 기억을 보여 주지 않도록 설정되어 있습니다(memory.remote_view: false)."
     if not sub:
         entries = store.active()
         head = [f"기억 {len(entries)}개 (저장 모드: {manager.settings.save_mode})"]
-        lines = [_fmt(e) for e in entries] or ["(저장된 기억이 없습니다)"]
+        lines = [_fmt(e, remote) for e in entries] or ["(저장된 기억이 없습니다)"]
         return "\n".join(head + lines + [f"주의: {p}" for p in store.problems])
     if sub == "검색":
         if not arg:
             return "사용법: /기억 검색 <낱말>"
         out = []
         found = manager.search(arg)
-        out += [_fmt(e) for e in found] or ["저장된 기억: 일치 없음(no_matches)"]
-        if session_log is None:
+        if remote:
+            found = found[:REMOTE_RESULTS]
+        out += [_fmt(e, remote) for e in found] or ["저장된 기억: 일치 없음(no_matches)"]
+        if remote:
+            out.append("지난 대화 검색은 이 컴퓨터에서만 보여 줍니다.")
+        elif session_log is None:
             out.append("지난 대화: 세션 색인이 꺼져 있어 검색하지 못했습니다(search_failed)")
         else:
             out.append("지난 대화:\n" + render(session_log.search(arg, session_id=session_id), max_tokens=1500,

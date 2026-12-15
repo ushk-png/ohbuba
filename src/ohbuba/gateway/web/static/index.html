@@ -12,6 +12,7 @@
     <h1>OhBuba</h1>
     <div class="head-buttons">
       <button type="button" id="btn-status">상태</button>
+      <button type="button" id="btn-memory">기억</button>
       <button type="button" id="btn-settings">설정</button>
     </div>
   </header>
@@ -21,6 +22,16 @@
       <div class="panel-head"><h2>상태</h2><button type="button" class="close" data-close="panel-status">닫기</button></div>
       <div id="status-body">불러오는 중…</div>
       <button type="button" id="btn-stop" class="danger">작업 중지</button>
+    </aside>
+    <aside id="panel-memory" class="panel" hidden>
+      <div class="panel-head"><h2>기억</h2><button type="button" class="close" data-close="panel-memory">닫기</button></div>
+      <p class="hint">모델이 저장한 기억입니다. 참고 자료로만 쓰이며 언제든 지우거나 되돌릴 수 있습니다.</p>
+      <div class="row"><input id="mem-q" placeholder="검색" autocomplete="off">
+        <select id="mem-kind"><option value="">전체</option><option value="확인됨">확인됨</option><option value="관찰, 미확인">관찰, 미확인</option></select></div>
+      <div class="row"><label>저장 모드 <select id="mem-mode"><option value="auto">auto</option><option value="confirm">confirm</option><option value="off">off</option></select></label>
+        <button type="button" id="mem-undo">마지막 변경 되돌리기</button></div>
+      <ul id="mem-list"></ul>
+      <p id="mem-note" class="hint"></p>
     </aside>
     <aside id="panel-settings" class="panel" hidden>
       <div class="panel-head"><h2>설정</h2><button type="button" class="close" data-close="panel-settings">닫기</button></div>

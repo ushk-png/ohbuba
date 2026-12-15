@@ -44,6 +44,7 @@ class SetupContext:
     sleep: Callable[[float], None] = time.sleep
     poll_timeout: int = 10
     qr: Callable[[str, TextIO], bool] | None = None
+    rebuild_index: bool = False  # doctor --rebuild-index: 세션 색인을 기록에서 다시 만듦
     offline: bool = False  # doctor --offline: Telegram 서버에 묻는 점검을 건너뜀
 
     def secret_store(self) -> SecretStore:
@@ -427,6 +428,11 @@ def run_doctor(ctx: SetupContext) -> list[Check]:
     for setting in SETTINGS:
         if setting.check in CHECKS:
             checks += CHECKS[setting.check](ctx, config, setting, _get(config.raw, setting.path))
+    from ohbuba.config import ohbuba_home
+    from ohbuba.memory.doctor import memory_checks
+    level = {"ok": OK, "warn": WARN, "fail": FAIL}
+    for lv, name, msg, hint in memory_checks(ohbuba_home(), config.raw, rebuild=ctx.rebuild_index):
+        checks.append(Check(level[lv], name, msg, hint))
     for entry in CHANNEL_SETUPS.entries():
         checks += entry.obj.doctor(ctx, config)
     return checks
@@ -463,6 +469,7 @@ def _channels(ctx: SetupContext, args: argparse.Namespace) -> int:
 
 def _doctor(ctx: SetupContext, args: argparse.Namespace) -> int:
     ctx.offline = bool(getattr(args, "offline", False))
+    ctx.rebuild_index = bool(getattr(args, "rebuild_index", False))
     checks = run_doctor(ctx)
     for check in checks:
         line = f"[{check.level}] {check.name}: {check.message}"
@@ -488,6 +495,7 @@ def _disconnect_args(parser: argparse.ArgumentParser) -> None:
 
 
 def _doctor_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--rebuild-index", action="store_true", help="세션 색인이 어긋났으면 기록에서 다시 만듦")
     parser.add_argument("--offline", action="store_true", help="Telegram 서버에 묻는 점검(토큰 유효, 폴링)을 건너뜀")
 
 

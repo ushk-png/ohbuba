@@ -37,6 +37,7 @@ class WebAdapter(ChannelAdapter):
                  state_fn: Callable[[], dict[str, Any]] | None = None) -> None:
         self.policy = policy or ApprovalPolicy()
         self.state_fn = state_fn
+        self.memory_fn: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None  # 웹 '기억' 탭(run.py가 연결)
         self.attach_limits = Limits()
         self._staged: dict[str, Attachment] = {}
         self._stage_dir: Path | None = None

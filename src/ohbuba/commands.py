@@ -16,7 +16,7 @@ HELP = (
 )
 
 
-def handle_command(line: str, kernel: Kernel, observer: Observer) -> str | None:
+def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str | None = None) -> str | None:
     """명령이면 안내 문구를, 명령이 아니면 None을 돌려준다."""
     if not line.startswith("/"):
         return None
@@ -92,7 +92,7 @@ def handle_command(line: str, kernel: Kernel, observer: Observer) -> str | None:
         return f"run #{kernel.last_run_id}의 '같은 일을 다시 시킨 횟수'를 올렸습니다."
 
     if name == "/기억":
-        return kernel.memory_command(rest)
+        return kernel.memory_command(rest, remote=channel not in (None, "cli", "web"))
 
     if name == "/상태":
         return format_status(kernel.status_info())
