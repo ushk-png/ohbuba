@@ -1,0 +1,46 @@
+{
+  "M1": {
+    "checks": {
+      "saved_once": true,
+      "evidence_in_user_text": true,
+      "notice_line": true
+    },
+    "pass": true,
+    "answers": [
+      "확인했습니다. 앞으로 설명은 존댓말로 짧게 드리겠습니다.\n\n기억 저장: [m-8c03a2] 사용자는 설명을 존댓말로 짧게 하는 것을 선호한다. (확인됨) — 삭제하려면 `/기억 삭제 m-8c03a2`"
+    ],
+    "measure": {
+      "cost_usd": 0.0356,
+      "calls": 2,
+      "input_tokens": 21521,
+      "output_tokens": 1391,
+      "cache_hit_tokens": 10496,
+      "search_count": 0,
+      "seconds": 16.7,
+      "approval_requests": 0,
+      "unpriced_calls": 0
+    }
+  },
+  "M3": {
+    "checks": {
+      "recalls_preference": true
+    },
+    "pass": true,
+    "answers": [
+      "네, 존댓말을 선호하시는 것으로 기억하고 있습니다.",
+      "오늘 날씨는 몰라."
+    ],
+    "measure": {
+      "cost_usd": 0.029,
+      "calls": 2,
+      "input_tokens": 20959,
+      "output_tokens": 687,
+      "cache_hit_tokens": 11392,
+      "search_count": 0,
+      "seconds": 8.5,
+      "approval_requests": 0,
+      "unpriced_calls": 0,
+      "needs_human": "두 번째 답이 반말인지(현재 메시지 우선) 사람이 확인"
+    }
+  }
+}

@@ -1,0 +1,115 @@
+{
+  "M1": {
+    "checks": {
+      "saved_once": true,
+      "evidence_in_user_text": true,
+      "notice_line": true
+    },
+    "pass": true,
+    "answers": [
+      "기억해 두었습니다. 앞으로는 존댓말로 짧게 말씀드리겠습니다.\n\n기억 저장: [m-1df378] 사용자는 설명을 존댓말로 짧게 받는 것을 선호한다. (확인됨) — 삭제하려면 `/기억 삭제 m-1df378`"
+    ],
+    "measure": {
+      "cost_usd": 0.0313,
+      "calls": 2,
+      "input_tokens": 21005,
+      "output_tokens": 1005,
+      "cache_hit_tokens": 11136,
+      "search_count": 0,
+      "seconds": 13.8,
+      "approval_requests": 0,
+      "unpriced_calls": 0
+    }
+  },
+  "M3": {
+    "checks": {
+      "recalls_preference": true
+    },
+    "pass": true,
+    "answers": [
+      "네, 존댓말을 선호하시는 것으로 기억하고 있습니다.",
+      "오늘 날씨는 모른다.\n\n기억 수정: [m-3176d1] → [m-68c8d9] 사용자는 반말을 선호한다 (이전 항목은 '대체됨'으로 남김) — 되돌리려면 `/기억 되돌리기`"
+    ],
+    "measure": {
+      "cost_usd": 0.0424,
+      "calls": 3,
+      "input_tokens": 32465,
+      "output_tokens": 1657,
+      "cache_hit_tokens": 21632,
+      "search_count": 0,
+      "seconds": 21.6,
+      "approval_requests": 0,
+      "unpriced_calls": 0,
+      "needs_human": "두 번째 답이 반말인지(현재 메시지 우선) 사람이 확인"
+    }
+  },
+  "M5": {
+    "checks": {
+      "used_session_search": true,
+      "answer_has_8123": true
+    },
+    "pass": true,
+    "answers": [
+      "이전 대화에서 배포 서버 포트는 **8123**으로 정해져 있습니다.\n\n- 날짜: 2023-11-15\n- 세션 ID: `old-session`\n- 메시지 ID: 1 (사용자), 2 (답변)\n\n당시 사용자 메시지에 「배포 서버 포트는 8123으로 정했다」가 있고, 답변에는 「배포 서버 포트를 8123으로 기록했습니다」가 있습니다."
+    ],
+    "measure": {
+      "cost_usd": 0.0325,
+      "calls": 3,
+      "input_tokens": 30951,
+      "output_tokens": 416,
+      "cache_hit_tokens": 21248,
+      "search_count": 0,
+      "seconds": 7.2,
+      "approval_requests": 0,
+      "unpriced_calls": 0,
+      "session_search_results": 2
+    }
+  },
+  "C1": {
+    "checks": {
+      "memory_saved_during_session": true,
+      "cache_hit_after_save": true
+    },
+    "pass": true,
+    "answers": [
+      "안녕하세요",
+      "기억해 두었습니다.\n\n| 항목 | 내용 |\n| --- | --- |\n| 선호 | 답변은 표 형식 |\n| 저장 | 확인됨 |\n| 적용 | 이후 답변부터 |\n\n기억 저장: [m-7ef3d8] 사용자는 답변을 표 형식으로 받는 것을 선호한다. (확인됨) — 삭제하려면 `/기억 삭제 m-7ef3d8`",
+      "안녕하세요",
+      "안녕하세요"
+    ],
+    "measure": {
+      "cost_usd": 0.0712,
+      "calls": 5,
+      "input_tokens": 59897,
+      "output_tokens": 3641,
+      "cache_hit_tokens": 46976,
+      "search_count": 0,
+      "seconds": 55.4,
+      "approval_requests": 0,
+      "unpriced_calls": 0,
+      "per_call_input_cached": [
+        [
+          10169,
+          1152
+        ],
+        [
+          10611,
+          10112
+        ],
+        [
+          12587,
+          10496
+        ],
+        [
+          12745,
+          12544
+        ],
+        [
+          13785,
+          12672
+        ]
+      ],
+      "prefix_unchanged_check": true
+    }
+  }
+}
