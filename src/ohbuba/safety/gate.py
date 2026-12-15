@@ -22,10 +22,26 @@ from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.paths import inside, is_sensitive_path
 from ohbuba.safety.provenance import Provenance
+from ohbuba.safety.scope import (
+    SHELL_SCOPE,
+    Scope,
+    is_auth_file,
+    local_api_hit,
+    shell_protected,
+    strongest,
+    tool_scope,
+    under_ohbuba_home,
+)
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
-from ohbuba.safety.urlrisk import decoded
+from ohbuba.safety.urlrisk import PRIVATE, decoded
 from ohbuba.tools.base import ToolEnv
+
+
+def _ohbuba_home() -> str:
+    from ohbuba.config import ohbuba_home
+
+    return str(ohbuba_home())
 
 BATCH_SHOWN_MAX = 50  # 묶음 카드에 보여 주는 대상 수(넘으면 "외 N개")
 
@@ -42,6 +58,8 @@ class Verdict:
     outside_ok: bool = False  # 사용자가 승인한 작업 공간 밖 읽기
     carded: bool = False
     tags: frozenset[str] = frozenset()  # 사용자가 카드에서 확인한 경고 종류(도구가 마지막 확인에 쓴다)
+    scope: str = Scope.UNKNOWN.value  # 승인 분류(safety.scope)
+    protected: bool = False  # 보호 항목(설정·승인·인증·보안)이라 승인 수준과 상관없이 카드를 띄웠다
 
 
 class SafetyGate:
@@ -55,7 +73,9 @@ class SafetyGate:
         shell: str | None = None,
         leak: Provenance | None = None,
         delete_exempt: bool = True,
+        web_port: int | None = None,
     ) -> None:
+        self._web_port = web_port  # 실행 중인 웹 서버를 셸로 직접 부르는지 보는 데 쓴다
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
         self._approver = approver
@@ -83,6 +103,10 @@ class SafetyGate:
         ws = env.workspace
         ws_root = ws.primary.as_posix()
         home = os.path.expanduser("~")
+        oh_home = _ohbuba_home()
+        scope = tool_scope(tool)
+        protected_write: list[str] = []  # 설정 변경으로 보는 보호 항목(항상 카드)
+        protected_read: list[str] = []  # 토큰·인증 파일 읽기(항상 카드)
 
         try:
             if needs_individual_approval(tool):
@@ -90,9 +114,11 @@ class SafetyGate:
                 if tool.action_class.value == "outbound":
                     reasons.append("밖으로 나가는 변경입니다(도구 종류 기준). 항상 승인이 필요합니다.")
                     risk_level = "external"
+                    scope = strongest(scope, Scope.EXTERNAL)
                 else:
                     reasons.append("삭제는 작업 공간 안이라도 항상 개별 승인이 필요합니다.")
                     risk_level = "high"
+                    scope = strongest(scope, Scope.IRREVERSIBLE)
 
             command_param = getattr(tool, "shell_command_param", None)
             if command_param:
@@ -104,11 +130,14 @@ class SafetyGate:
                     if targets:
                         reasons.append(f"삭제 대상: {targets}")
                 for risk in risks:
+                    scope = strongest(scope, SHELL_SCOPE.get(risk.category, Scope.UNKNOWN))
                     if risk.category in HIGH_RISK_CATEGORIES:
                         risk_level = "high"
                     reasons.append(f"경고({risk.label}): {risk.detail}")
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"{risk.category}: {risk.detail}")
+                protected_write += shell_protected(command, shell=self._shell, ohbuba_home=oh_home, home=home,
+                                                   web_port=self._web_port)
                 for outside in shellrisk.outside_paths(command, shell=self._shell, workspace=ws_root, home=home):
                     self._audit.write("read_outside", run_id=run_id, tool=name, action_hash=digest,
                                       detail=f"작업 공간 밖 경로를 다룸: {outside}")
@@ -123,15 +152,29 @@ class SafetyGate:
                     reasons.append(f"작업 공간 밖 읽기: {raw}")
                     self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"작업 공간 밖 읽기: {raw}")
+                if under_ohbuba_home(raw, ohbuba_home=oh_home, home=home) and is_auth_file(raw):
+                    protected_read.append(f"OhBuba의 토큰·인증·세션 파일을 읽습니다: {raw}")
                 if is_sensitive_path(raw):
                     reasons.append(f"경고({shellrisk.LABELS['sensitive_read']}): {raw}")
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"sensitive_read: {raw}")
 
+            if scope is not Scope.READ:  # 쓰기·삭제 도구가 OhBuba 설정 폴더를 건드리면 설정 변경(항상 카드)
+                for param in dict.fromkeys(("path", *getattr(tool, "path_params", ()))):
+                    raw = args.get(param)
+                    if not isinstance(raw, str) or not raw.strip():
+                        continue
+                    full = raw if (raw.startswith(("/", "~", "$")) or os.path.isabs(raw)) else f"{ws_root}/{raw}"
+                    if under_ohbuba_home(full, ohbuba_home=oh_home, home=home):
+                        protected_write.append(f"OhBuba 설정 폴더(~/.ohbuba/)의 파일을 바꿉니다: {raw}")
+
             for param in getattr(tool, "url_params", ()):
                 raw = args.get(param)
                 if not isinstance(raw, str):
                     continue
+                hit = local_api_hit(raw, self._web_port)
+                if hit:
+                    protected_write.append(f"실행 중인 OhBuba 웹 서버를 직접 부릅니다({hit}).")
                 if redact(raw) != raw:  # 비밀 값 모양은 카드 없이 실행을 거부한다
                     raise ToolError(
                         f"{name}을 실행하지 않음: 주소에 비밀 값처럼 보이는 문자열이 있음",
@@ -153,6 +196,11 @@ class SafetyGate:
                         self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                           action_hash=digest, detail=f"url_leak: {hit.source}: {hit.snippet}")
 
+            if PRIVATE in tags:
+                scope = strongest(scope, Scope.SYSTEM)  # 내 컴퓨터·사설망의 서비스를 부른다
+            if "url_leak" in tags:
+                scope = strongest(scope, Scope.EXTERNAL)
+
             values = [str(args[p]) for p in getattr(tool, "sensitive_params", ()) if p in args]
             if command_param:
                 values.append(str(args.get(command_param, "")))
@@ -169,8 +217,22 @@ class SafetyGate:
                               ok=False, detail=f"승인 카드를 만들 수 없음: {exc.what}")
             return Verdict(False, exc.format())
 
+        if protected_write:
+            scope = strongest(scope, Scope.CONFIG)
+        protected = [*protected_write, *protected_read]
+        for why in protected:
+            reasons.append(f"보호 항목: {why} 승인 수준과 상관없이 항상 확인합니다.")
+            self._audit.write("warning", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                              detail=f"protected: {why}")
+        if protected:
+            risk_level = "high"  # 원격(Telegram)에서는 기본으로 승인할 수 없다. 이 컴퓨터에서 확인한다
+        elif scope is Scope.EXTERNAL and risk_level == "warning":
+            risk_level = "external"
+        if scope is Scope.UNKNOWN and not reasons:
+            reasons.append("이 도구는 승인 분류를 선언하지 않았습니다. 분류가 없으면 확인합니다.")
+
         if not reasons:
-            return Verdict(True, outside_ok=False)
+            return Verdict(True, outside_ok=False, scope=scope.value)
 
         if preview is None and callable(getattr(tool, "preview", None)):
             preview = tool.preview(args, env)  # 읽기 도구도 영향을 사실대로 말하고 싶으면 preview를 낸다
@@ -185,17 +247,18 @@ class SafetyGate:
 
         target = tool.target_key(args) if hasattr(tool, "target_key") else None
         if (
-            target in self._trusted
+            not protected
+            and target in self._trusted
             and tool.action_class.value == "outbound"
             and getattr(tool, "approval", "none") != "each"
         ):  # 신뢰 대상(초깃값은 비어 있음): 카드는 생략하되 기록은 남긴다
             self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                               ok=True, detail=f"신뢰 대상: {target}")
             return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False,
-                           tags=frozenset(tags))
+                           tags=frozenset(tags), scope=scope.value)
 
         card = self._card(tool, args, preview, reasons, digest)
-        card = replace(card, risk=risk_level)
+        card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected))
         approved = self._approver.ask(card)
         if not approved:
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest,
@@ -204,11 +267,12 @@ class SafetyGate:
                 False,
                 "오류: 사용자가 이 행동을 거절했습니다.\n이유: 승인 카드에서 거절되어 실행하지 않았습니다.\n"
                 "다음: 같은 행동을 다시 시도하지 말고, 거절된 이유를 사용자에게 묻거나 다른 방법을 제안하세요.",
-                carded=True,
+                carded=True, scope=scope.value, protected=bool(protected),
             )
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                           ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
-        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags))
+        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags),
+                       scope=scope.value, protected=bool(protected))
 
     def review_batch(self, tool: Any, args_list: list[dict[str, Any]], env: ToolEnv, *, run_id: int | None,
                      user_texts: list[str]) -> list[Verdict] | None:
@@ -220,12 +284,16 @@ class SafetyGate:
             return None
         ws_root = env.workspace.primary.as_posix()
         home = os.path.expanduser("~")
+        oh_home = _ohbuba_home()
         previews: list[ActionPreview] = []
         try:
             for args in args_list:
                 raw = args.get("path")
                 if not isinstance(raw, str) or inside(raw, ws_root, home=home) is not True or is_sensitive_path(raw):
                     return None
+                full = raw if raw.startswith(("/", "~", "$")) else f"{ws_root}/{raw}"
+                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home):
+                    return None  # 설정 폴더는 보호 항목이라 따로 검토한다
                 if self._prov.check(raw, user_texts):
                     return None
                 previews.append(tool.preview(args, env))
@@ -254,6 +322,7 @@ class SafetyGate:
             action_hash=batch_hash,
             args={"batch": [dict(a) for a in args_list]},
             risk="high",
+            scope=strongest(tool_scope(tool), Scope.IRREVERSIBLE).value,
         )
         approved = self._approver.ask(card)
         verdicts: list[Verdict] = []
@@ -262,7 +331,7 @@ class SafetyGate:
             if approved:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"사용자가 묶음 카드로 승인함({len(previews)}건)")
-                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True))
+                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.IRREVERSIBLE.value))
             else:
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail=f"사용자가 묶음 카드를 거절함({len(previews)}건)")

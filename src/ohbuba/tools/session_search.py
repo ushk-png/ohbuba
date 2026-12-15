@@ -6,6 +6,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
+from ohbuba.safety.scope import Scope
 from ohbuba.sessionlog import render, search_terms
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
@@ -16,6 +17,7 @@ MAX_TOKENS = 1500
 class SessionSearch:
     name = "session_search"
     action_class = ActionClass.READ
+    approval_scope = Scope.READ
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {

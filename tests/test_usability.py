@@ -14,35 +14,37 @@ from test_integration import USER, Stack, wait_for
 OUTSIDE = "find /usr/local/ohbuba-test-nonexistent -name x"
 
 
-def card(tool="shell_run", risk="warning", text="ls", reasons=()):
+def card(tool="shell_run", risk="warning", text="ls", reasons=(), scope="unknown", protected=False):
     return Card(title="확인", tool=tool, command_text=text, impact="", reversible="", reasons=list(reasons),
-                action_hash="h", args={}, risk=risk)
+                action_hash="h", args={}, risk=risk, scope=scope, protected=protected)
 
 
-def test_card_classification_uses_existing_risk_levels():
-    assert classify_card(card()) == "reversible"
-    assert classify_card(card(risk="external", tool="git_push")) == "outbound"
+def test_card_classification_uses_gate_scope_then_risk():
+    assert classify_card(card(scope="reversible")) == "reversible"
+    assert classify_card(card()) == "unknown"  # 분류가 없으면 '되돌릴 수 있음'으로 보지 않는다(Rev 2.2)
+    assert classify_card(card(risk="external", tool="git_push")) == "external"
     assert classify_card(card(risk="high")) == "irreversible"
     assert classify_card(card(tool="files_delete")) == "irreversible"
 
 
 def test_levels_skip_or_show_cards():
     gw = Gateway()
-    shown = []
-    gw.present = None
-    original = Gateway.ask.__wrapped__ if hasattr(Gateway.ask, "__wrapped__") else None
-    del original, shown
     gw.approval_level = "few"
-    assert gw._auto_allowed(card()) == "되돌릴 수 있는 작업"
+    assert gw._auto_allowed(card(scope="reversible")) == "되돌릴 수 있는 작업"
+    assert gw._auto_allowed(card(scope="read")) == "읽기 작업"
+    assert gw._auto_allowed(card()) is None  # 분류 없음
     assert gw._auto_allowed(card(risk="high")) is None
     assert gw._auto_allowed(card(risk="external")) is None
     gw.approval_level = "always"
-    assert gw._auto_allowed(card()) is None
+    assert gw._auto_allowed(card(scope="read")) is None
     gw.approval_level = "all"
     assert gw._auto_allowed(card(risk="high")) is not None
+    assert gw._auto_allowed(card(scope="config", protected=True)) is None  # 보호 항목은 모두 허용에서도 카드
     gw._same_kind.add("files_delete")
     gw.approval_level = "few"
     assert gw._auto_allowed(card(tool="files_delete", risk="high")) == "이 작업 동안 같은 종류 허용"
+    gw._same_kind.add("shell_run")
+    assert gw._auto_allowed(card(scope="config", protected=True)) is None  # 같은 종류 허용으로도 넘기지 않는다
 
 
 def test_remote_high_risk_is_not_auto_allowed_even_when_all():
@@ -128,12 +130,19 @@ def test_u1_web_pairing_starts_telegram_without_restart(tmp_path, ohbuba_home, m
         _, r = _json(s, "POST", "/api/connect/telegram/pairing", {})
         code = r["code"]
         s.fake.push_message(USER, f"/start {code}", date=time.time())
-        wait_for(lambda: _json(s, "GET", "/api/connect/pairing")[1].get("paired"), "페어링")
+        paired = wait_for(lambda: (lambda r: r if r.get("paired") else None)(_json(s, "GET", "/api/connect/pairing")[1]),
+                          "페어링")
+        assert paired["applied"] and "재시작 없이 적용" in paired["message"]  # 실행 중 어댑터에서 확인한 뒤에만(Rev 2.2)
         wait_for(lambda: s.gateway.status.get("telegram") == "connected", "다시 켜지 않고 Telegram 시작")
         _, c = _json(s, "GET", "/api/connections")
         assert c["telegram"]["label"] == "On"
-        _json(s, "POST", "/api/connect/disconnect", {"channel": "telegram", "confirm": True})
+        _, r = _json(s, "POST", "/api/connect/telegram/users/remove", {"user_id": str(USER)})
+        assert r["applied"] and "재시작 없이 적용" in r["message"] and "telegram" not in s.gateway.status
+        _, r = _json(s, "POST", "/api/connect/disconnect", {"channel": "telegram", "confirm": True})
+        assert r["applied"] and "재시작 없이 적용" in r["message"]
         wait_for(lambda: "telegram" not in s.gateway.status, "연결 끊기")
+        _, r = _json(s, "POST", "/api/connect/disconnect", {"channel": "web", "confirm": True})
+        assert r["restart"] and not r["applied"] and "재시작이 필요합니다" in r["message"]  # 실행 중에는 끄지 않는다
         assert TOKEN not in (ohbuba_home / "config.yaml").read_text() if (ohbuba_home / "config.yaml").exists() else True
         _, r = _json(s, "POST", "/api/connect/telegram/token", {"token": TOKEN})
         assert r["ok"]

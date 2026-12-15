@@ -6,6 +6,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
+from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 
@@ -31,6 +32,7 @@ def _line(e) -> str:
 class MemorySave:
     name = "memory_save"
     action_class = ActionClass.WORKSPACE_WRITE
+    approval_scope = Scope.REVERSIBLE
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -55,6 +57,7 @@ class MemorySave:
 class MemoryUpdate:
     name = "memory_update"
     action_class = ActionClass.WORKSPACE_WRITE
+    approval_scope = Scope.REVERSIBLE
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -79,6 +82,7 @@ class MemoryUpdate:
 class MemoryForget:
     name = "memory_forget"
     action_class = ActionClass.WORKSPACE_WRITE
+    approval_scope = Scope.REVERSIBLE
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {"id": {"type": "string"}},
@@ -97,6 +101,7 @@ class MemoryForget:
 class MemorySearch:
     name = "memory_search"
     action_class = ActionClass.READ
+    approval_scope = Scope.READ
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {"query": {"type": "string"}, "scope": {"type": "string", "enum": ["user", "project"]}},

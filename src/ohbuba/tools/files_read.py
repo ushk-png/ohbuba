@@ -9,6 +9,7 @@ from typing import Any
 from ohbuba.attachments.names import is_upload_path, label_of_stored
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
+from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.truncate import truncate_text
 
@@ -44,6 +45,7 @@ def shown_upload(path: Any) -> str:
 class FilesRead:
     name = "files_read"
     action_class = ActionClass.READ
+    approval_scope = Scope.READ
     path_params = ("path",)
     external_source = True
     parameters: dict[str, Any] = {

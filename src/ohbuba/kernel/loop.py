@@ -232,7 +232,9 @@ class Kernel:
             leak=self._leak,
             trusted=list(config.raw.get("policy", {}).get("trusted") or []),
             delete_exempt=bool(config.raw.get("tools", {}).get("shell", {}).get("delete_exempt_session_created", True)),
+            web_port=int((config.raw.get("channels", {}).get("web", {}) or {}).get("port") or 8765),
         )
+        self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
         self._sink = sink
         self._session = session
         self._clock = clock or SystemClock()
@@ -931,11 +933,22 @@ class Kernel:
         _progress(self._approver, "tool", _tool_step(name, args))
         self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
         self._env.approved_risks = verdict.tags
+        guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
             self._env.grant, self._env.outside_ok = None, False
             self._env.approved_risks = frozenset()
+            restored = self._config_guard_restore(guard)
+        if restored:
+            keys = ", ".join(restored)
+            self._audit.write("denial", run_id=run.run_id, tool=name, args=canonical, ok=False,
+                              detail=f"승인 없이 바뀐 보호 설정을 되돌림: {keys}")
+            _progress(self._approver, "tool", "⚠ 승인 없이 바뀐 보호 설정을 되돌렸습니다")
+            result = replace(result, ok=False, keep_full=True, text=(
+                f"{result.text}\n\n오류: 이 도구 호출이 보호 설정({keys})을 승인 없이 바꿔서 이전 값으로 되돌렸습니다.\n"
+                "이유: 승인 수준, 기억 저장 모드, 예산·실행 한도, 토큰·인증·보안 설정은 사용자가 화면이나 명령으로만 바꿉니다.\n"
+                "다음: 다시 시도하지 말고, 필요하면 사용자에게 직접 바꿔 달라고 요청하세요."))
         self._audit.write("result", run_id=run.run_id, tool=name, action_hash=action_hash(name, args),
                           ok=result.ok, detail=result.text)
         if intent is not None:
@@ -943,6 +956,25 @@ class Kernel:
         if getattr(tool, "writes_files", False):
             self._autocommit(run, f"ohbuba: {name} {self._source_label(args)}")
         return result
+
+    def _config_guard_snapshot(self) -> Any:
+        try:
+            from ohbuba import config_store
+            from ohbuba.safety.config_guard import ConfigGuard
+
+            return ConfigGuard(config_store.config_file(self.config_path)).snapshot()
+        except Exception:
+            return None
+
+    def _config_guard_restore(self, snap: Any) -> list[str]:
+        if snap is None:
+            return []
+        try:
+            from ohbuba.safety.config_guard import ConfigGuard
+
+            return ConfigGuard(snap.path).restore_if_changed(snap)
+        except Exception:
+            return []
 
     def _autocommit(self, run: _RunState, message: str) -> None:
         ws = self._session.workspace

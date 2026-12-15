@@ -44,6 +44,32 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     return {"items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}
 
 
+def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
+    """설정 화면에서 저장한 값 중 실행 중인 서버에 바로 넣을 수 있는 항목. 넣은 뒤 다시 읽어 맞을 때만 True.
+
+    여기 없는 항목은 시작할 때 한 번 읽으므로 "저장됨, 재시작 후 적용"으로 표시된다(config_apply)."""
+    from ohbuba.gateway.hub import LEVELS
+    from ohbuba.memory.manager import MODES
+
+    def default_level(key: str, value: Any) -> bool:
+        if value not in LEVELS:
+            return False
+        gateway.approval_default = value  # 지금 세션의 수준은 그대로(입력창 옆 선택이 정한다)
+        return gateway.approval_default == value
+
+    def save_mode(key: str, value: Any) -> bool:
+        settings = kernel._memory.settings
+        if value not in MODES:
+            return False
+        settings.save_mode = value
+        return kernel._memory.settings.save_mode == value
+
+    def browser(key: str, value: Any) -> bool:
+        return True  # 화면 설정은 브라우저가 저장 응답 직후 다시 읽어 적용한다
+
+    return {"approvals.default_level": default_level, "memory.save_mode": save_mode, "ui.": browser}
+
+
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,
             out: TextIO, err: TextIO, *, until: threading.Event | None = None) -> int:
     cfg = config.raw["channels"]["web"]
@@ -75,6 +101,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     runtime.attach_initial(telegram, SecretStore().load(TELEGRAM_TOKEN)[0] if telegram is not None else None)
     server.telegram_runtime = runtime
     server.config_path = config_path
+    kernel.config_path = config_path  # 설정 감시가 같은 파일을 본다(Rev 2.2)
+    server.live_appliers = live_appliers(gateway, kernel)
     gw_level = str(config.raw.get("approvals", {}).get("default_level") or "few")
     gateway.approval_default = gateway.approval_level = gw_level
 

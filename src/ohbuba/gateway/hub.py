@@ -37,6 +37,7 @@ from ohbuba.gateway.queue import QueuedTask, TaskQueue
 from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
 from ohbuba.kernel.exit import Response
 from ohbuba.safety.approval import Card, action_hash
+from ohbuba.safety.scope import FEW_AUTO, Scope
 from ohbuba.safety.secrets import redact
 
 BUSY_TEXT = "작업 중입니다. 대기열이 가득 차서 이 메시지는 받지 못했습니다. 잠시 뒤에 다시 보내세요."
@@ -50,14 +51,19 @@ _IRREVERSIBLE_WORDS = ("삭제", "덮어쓰", "재시작", "관리자", "프로�
 
 
 def classify_card(card: Card) -> str:
-    """승인 카드의 위험 분류: reversible(읽기·되돌릴 수 있음) / irreversible / outbound. 기존 risk 값을 쓴다."""
+    """승인 카드의 분류(safety.scope.Scope 값). 게이트가 정한 분류를 쓰고, 분류 없이 만든 카드는 risk로 추정한다.
+
+    추정할 수 없으면 unknown(카드가 뜨는 쪽)이다. 예전처럼 경고 수준을 '되돌릴 수 있음'으로 보지 않는다."""
+    scope = getattr(card, "scope", "") or Scope.UNKNOWN.value
+    if scope != Scope.UNKNOWN.value:
+        return scope
     risk = risk_of(getattr(card, "risk", None))
     text = " ".join([card.title, card.command_text, card.impact, *card.reasons])
     if risk is Risk.EXTERNAL:
-        return "outbound"
+        return Scope.EXTERNAL.value
     if risk is Risk.HIGH or card.tool in ("files_delete",) or any(w in text for w in _IRREVERSIBLE_WORDS):
-        return "irreversible"
-    return "reversible"
+        return Scope.IRREVERSIBLE.value
+    return Scope.UNKNOWN.value
 
 
 class Gateway:
@@ -261,15 +267,19 @@ class Gateway:
         self._same_kind.add(tool)
 
     def _auto_allowed(self, card: Card) -> str | None:
-        """카드 없이 진행해도 되면 이유 문구, 아니면 None."""
+        """카드 없이 진행해도 되면 이유 문구, 아니면 None.
+
+        보호 항목(설정·승인·인증·보안)은 어떤 수준에서도, "같은 종류 허용"으로도 넘기지 않는다(Rev 2.2)."""
         level = self.approval_level
-        if level == "always":
+        if level == "always" or getattr(card, "protected", False):
             return None
         kind = classify_card(card)
         if card.tool in self._same_kind and not self._remote_high(card):
             return "이 작업 동안 같은 종류 허용"
         if level == "few":
-            return "되돌릴 수 있는 작업" if kind == "reversible" else None
+            if kind not in FEW_AUTO:
+                return None
+            return "읽기 작업" if kind == Scope.READ.value else "되돌릴 수 있는 작업"
         if level == "all":
             if self._remote_high(card):
                 return None  # 원격에서 온 고위험은 기존 규칙대로 카드(원격 승인 불가)
@@ -303,7 +313,7 @@ class Gateway:
         why = self._auto_allowed(card)
         if why is not None:
             kind = classify_card(card)
-            mark = "⚠ 되돌릴 수 없는 작업 실행: " if kind == "irreversible" else "확인 없이 진행: "
+            mark = "⚠ 되돌릴 수 없는 작업 실행: " if kind == Scope.IRREVERSIBLE.value else "확인 없이 진행: "
             self.progress_event("auto", mark + card.title)
             return True
         self.progress_event("approval", "승인을 기다리는 중")

@@ -20,6 +20,17 @@ from ohbuba.errors import ConfigError
 
 HEADER = "# ohbuba가 고쳐 쓴 설정 파일입니다(주석은 남지 않음). 바꾸기 전 내용은 config.yaml.bak에 있습니다.\n"
 REMOTE_DENIED = "이 컴퓨터에서 변경하세요."
+_GENERATION = 0  # 이 프로세스가 설정 파일을 쓴 횟수(설정 감시가 사용자 경로의 저장을 알아본다)
+
+
+def generation() -> int:
+    return _GENERATION
+
+
+def note_write() -> None:
+    """이 프로세스의 사용자 경로가 설정 파일을 썼다(update 말고 직접 쓰는 곳이 부른다)."""
+    global _GENERATION
+    _GENERATION += 1
 
 
 def config_file(override: Path | None = None) -> Path:
@@ -75,4 +86,5 @@ def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = 
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(HEADER + yaml.safe_dump(new, allow_unicode=True, sort_keys=False), encoding="utf-8")
     os.replace(tmp, target)
+    note_write()
     return target

@@ -16,6 +16,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
+from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
@@ -71,6 +72,7 @@ def _decode(data: bytes) -> str:
 class ShellRun:
     name = "shell_run"
     action_class = ActionClass.WORKSPACE_WRITE
+    approval_scope = Scope.REVERSIBLE
     shell_command_param = "command"
     external_source = True
     writes_files = True

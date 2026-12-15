@@ -110,6 +110,7 @@ class WebServer:
         self.connect_flow = ConnectFlow(clock=self._clock)
         self.connect_flow.ctx.api_factory = self._connect_api
         self.telegram_runtime: Any = None
+        self.live_appliers: dict[str, Any] = {}  # 설정 저장 뒤 실행 중인 서버에 바로 넣는 함수(config_apply)
         self.config_path: Any = None
         self.model_problem: str | None = None
         self.connect_flow.on_change = self._telegram_changed
@@ -258,16 +259,19 @@ class WebServer:
             return {"label": "On", "reason": "작업 중"}
         return {"label": "Ready", "reason": "대기 중, 바로 쓸 수 있음"}
 
-    def _telegram_changed(self, what: str) -> None:
+    def _telegram_changed(self, what: str) -> dict[str, Any] | None:
+        """연결 흐름의 변경을 실행 중인 Telegram에 반영하고, 반영 뒤의 실제 상태를 돌려준다(확인용)."""
         rt = self.telegram_runtime
-        if rt is None:
-            return
+        if rt is None:  # 이 서버에는 Telegram 실행기가 없다: 돌고 있는 어댑터도 없다
+            return {"label": "Off", "running": False}
         if what == "pairing_start":
             rt.pause_for_pairing()
         elif what == "pairing_end":
             rt.resume_after_pairing()
         else:
             rt.sync()
+        running = rt.adapter is not None and getattr(rt.adapter, "status", "") == "connected"
+        return {**rt.state(), "running": running}
 
     def csrf_for(self, session: str) -> str:
         """세션에 묶인 CSRF. 응답 본문에만 주고 로그에는 남기지 않는다."""
@@ -539,7 +543,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             except ConfigError as exc:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": exc.format().splitlines()[0]})
                 return
-            self._json(HTTPStatus.OK, {"ok": True, "message": "저장했습니다. config.yaml에 남아 다시 켜도 유지됩니다."})
+            from ohbuba.config_apply import apply_live
+            changes = {str(k): v for k, v in changes.items()}
+            self._json(HTTPStatus.OK, apply_live(changes, server.live_appliers))
 
         def _state(self) -> dict[str, Any]:
             state = dict(adapter.state_fn() if adapter.state_fn else {})
