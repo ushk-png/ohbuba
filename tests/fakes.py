@@ -52,7 +52,7 @@ class Rig:
 
 
 def make_rig(tmp_path: Path, steps, *, clock=None, config: Config | None = None, checks=None,
-             approver=None, workspace_root: Path | None = None, tools=None) -> Rig:
+             approver=None, workspace_root: Path | None = None, tools=None, sleep=None) -> Rig:
     root = workspace_root or tmp_path / "ws"
     root.mkdir(exist_ok=True)
     model = FakeModel(steps)
@@ -73,6 +73,7 @@ def make_rig(tmp_path: Path, steps, *, clock=None, config: Config | None = None,
         session=session,
         clock=clock,
         checks=checks,
+        sleep=sleep or (lambda seconds: None),  # 시험이 실제로 기다리지 않게
     )
     return Rig(kernel, model, sink, observer, ledger, audit, session, root)
 
