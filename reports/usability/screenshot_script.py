@@ -1,4 +1,5 @@
-import sys, json, urllib.request, urllib.parse
+import sys
+
 from playwright.sync_api import sync_playwright
 
 url, out, tag, base = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
