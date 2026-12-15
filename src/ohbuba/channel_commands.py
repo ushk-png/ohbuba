@@ -62,6 +62,7 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
         ChannelCommand("검토", "마지막 결과를 검토", "", False, queued("검토")),
         ChannelCommand("프로필", "프로필 보기 또는 바꾸기", "[coder|general]", False, queued("프로필")),
         ChannelCommand("재개", "공급자 오류로 일시 정지한 작업 이어 가기", "", False, queued("재개")),
+        ChannelCommand("기억", "기억 목록·검색·삭제·되돌리기", "[검색 낱말|삭제 ID|되돌리기|모드 …|새로고침]", False, queued("기억")),
         ChannelCommand("상태", "상태 요약 보기", "", True, status),
         ChannelCommand("중지", "진행 중인 작업 멈추기", "", True, stop),
     ]

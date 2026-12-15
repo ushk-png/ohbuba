@@ -140,6 +140,16 @@ class MemoryStore:
                 return hit
         return None
 
+    def move_project(self, old_project: str) -> int | None:
+        """옛 프로젝트 ID의 기억을 현재 프로젝트로 옮긴다(합친다). 옮긴 개수, 없으면 None."""
+        old = MemoryStore(self.root.parent, old_project)
+        entries = old.load("project")
+        if not entries or old_project == self.project:
+            return None
+        self._write("project", self.load("project") + entries)
+        old.path("project").unlink(missing_ok=True)
+        return len(entries)
+
     # --- 변경 기록 -------------------------------------------------------------
     def journal(self, op: str, session: str, **data: object) -> None:
         self._ensure(self.journal_path())
