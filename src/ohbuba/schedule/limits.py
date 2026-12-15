@@ -96,19 +96,19 @@ class Budget:
         today = day_start(now, self.tz_name).date().isoformat()
         if total >= self.total_daily:
             return Block("total_daily",
-                         f"오늘 모든 예약의 비용 합계 $${total:.2f}가 전체 하루 상한 $${self.total_daily:.2f} 이상이라 오늘은 모든 예약을 멈춥니다",
-                         f"total_daily:${today}")
+                         f"오늘 모든 예약의 비용 합계 ${total:.2f}가 전체 하루 상한 ${self.total_daily:.2f} 이상이라 오늘은 모든 예약을 멈춥니다",
+                         f"total_daily:{today}")
         tz = sched.timezone
         day = self.spent(sched.id, day_start(now, tz))
         if day >= self.per_daily:
             return Block("schedule_daily",
-                         f"이 예약의 오늘 비용 $${day:.2f}가 예약별 하루 상한 $${self.per_daily:.2f} 이상이라 오늘 남은 실행을 건너뜁니다",
-                         f"schedule_daily:${sched.id}:${day_start(now, tz).date().isoformat()}")
+                         f"이 예약의 오늘 비용 ${day:.2f}가 예약별 하루 상한 ${self.per_daily:.2f} 이상이라 오늘 남은 실행을 건너뜁니다",
+                         f"schedule_daily:{sched.id}:{day_start(now, tz).date().isoformat()}")
         month = self.spent(sched.id, month_start(now, tz))
         if month >= self.per_monthly:
             return Block("schedule_monthly",
-                         f"이 예약의 이번 달 비용 $${month:.2f}가 예약별 월 상한 $${self.per_monthly:.2f} 이상이라 이번 달 남은 실행을 건너뜁니다",
-                         f"schedule_monthly:${sched.id}:${month_start(now, tz).date().isoformat()[:7]}")
+                         f"이 예약의 이번 달 비용 ${month:.2f}가 예약별 월 상한 ${self.per_monthly:.2f} 이상이라 이번 달 남은 실행을 건너뜁니다",
+                         f"schedule_monthly:{sched.id}:{month_start(now, tz).date().isoformat()[:7]}")
         return None
 
     def allowance(self, sched: Any, now: datetime) -> tuple[float, str]:

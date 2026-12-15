@@ -863,7 +863,7 @@ class Kernel:
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
         steps = getattr(self._unattended, "max_steps", None) if self._unattended is not None else None
         if not refused and isinstance(steps, int) and name not in NON_WORK_TOOLS and run.tool_uses >= steps:
-            refused = f"이번 예약 실행의 단계 수 상한(${steps})에 닿았습니다"  # 한 응답의 여러 호출도 상한을 넘지 못한다
+            refused = f"이번 예약 실행의 단계 수 상한({steps})에 닿았습니다"  # 한 응답의 여러 호출도 상한을 넘지 못한다
         if refused:  # 예약 실행: 예약 도구·기억 쓰기 도구는 목록에 없어도 불리면 코드가 거부한다
             result = ToolResult(ok=False, keep_full=True, text=(
                 f"오류: {name}을(를) 실행하지 않음\n이유: {refused}.\n"

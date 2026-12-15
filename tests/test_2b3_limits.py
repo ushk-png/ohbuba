@@ -181,6 +181,8 @@ def test_per_schedule_daily_cap_skips_later_runs_and_notifies_once(tmp_path, clo
     assert [(r["status"], r["limit"]) for r in results] == [("skipped", "schedule_daily")] * 2
     assert [n["kind"] for n in store.notices()] == ["limit"]  # 같은 날에는 한 번만
     assert len([e for e in sch.events if e["kind"] == "limit"]) == 1
+    [notice] = store.notices()
+    assert notice["key"] == "schedule_daily:s1:2026-12-16" and "$2.10" in notice["text"] and "$$" not in notice["text"]
 
 
 def test_per_schedule_monthly_cap(tmp_path, clock):
