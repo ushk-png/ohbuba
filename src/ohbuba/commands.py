@@ -91,6 +91,9 @@ def handle_command(line: str, kernel: Kernel, observer: Observer) -> str | None:
         observer.add_redo(kernel.last_run_id)
         return f"run #{kernel.last_run_id}의 '같은 일을 다시 시킨 횟수'를 올렸습니다."
 
+    if name == "/기억":
+        return kernel.memory_command(rest)
+
     if name == "/상태":
         return format_status(kernel.status_info())
 

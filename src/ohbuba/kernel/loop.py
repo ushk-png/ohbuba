@@ -27,7 +27,9 @@ from ohbuba.errors import ModelError, OhbubaError, ToolError
 from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
+from ohbuba.memory import commands as memory_commands
 from ohbuba.memory.manager import MemorySettings, manager_for
+from ohbuba.memory.prefix import build_block
 from ohbuba.models.base import Model, ModelRequest, SearchCall, Usage
 from ohbuba.models.recovery import (
     BILLED_KINDS,
@@ -214,6 +216,8 @@ class Kernel:
         if self._memory.settings.save_mode != "auto":
             self._memory.events.append(f"기억 설정: 저장 모드가 {self._memory.settings.save_mode}입니다.")
         self._env.memory = self._memory
+        self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
+        self._load_memory_prefix()
         self._env.user_texts = session.user_texts
         self._tool_defs = tools.definitions()
         session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
@@ -300,6 +304,28 @@ class Kernel:
         except Exception:  # noqa: BLE001 - 보조 장치는 어떤 이유로든 본 작업을 막지 않는다
             return None
 
+    def _load_memory_prefix(self) -> str:
+        """프로필과 현재 프로젝트의 기억을 고정 앞부분(시스템 지시 뒤)에 붙인다. 세션 시작 때와 /기억 새로고침 때만 부른다."""
+        budget = max(100, int(self._config.raw["memory"]["load_budget_tokens"]))
+        if not self._memory.settings.enabled:
+            block, notes = "", []
+        else:
+            block, notes = build_block(self._memory.store, budget)
+        self._session.system_prompt = self._base_prompt + ("\n\n" + block if block else "")
+        self._prefix_notes = notes
+        return block
+
+    def memory_refresh(self) -> str:
+        before = self._session.system_prompt
+        self._load_memory_prefix()
+        if self._session.system_prompt == before:
+            return "기억 앞부분이 이미 최신입니다(바뀐 것이 없어 캐시도 그대로입니다)."
+        return "기억 앞부분을 다시 만들었습니다. 프롬프트 캐시가 한 번 새로 쓰입니다(다음 호출이 평소보다 비쌀 수 있음)."
+
+    def memory_command(self, rest: str) -> str:
+        return memory_commands.handle(rest, self._memory, self._session_log, workspace=self._session.workspace.original_root,
+                                      refresh=self.memory_refresh, session_id=self._session.session_id)
+
     def _confirm_memory(self, summary: str) -> bool:
         digest = action_hash("memory_save", {"summary": summary})
         card = Card(
@@ -341,6 +367,9 @@ class Kernel:
         )
         self._run = run
         self.last_run_id = run.run_id
+        for note in getattr(self, "_prefix_notes", []):  # 세션 시작 때 기억을 불러오며 생긴 알림(한 번만)
+            run.warn(note)
+        self._prefix_notes = []
         self._session.read_texts.clear()  # 인용 검사는 이번 턴에 읽은 산출물만 본다
         self._session.web_pages.clear()
         ending = _Ending("error", "internal_error")
