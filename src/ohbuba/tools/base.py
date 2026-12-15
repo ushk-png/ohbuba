@@ -80,6 +80,8 @@ class ToolEnv:
     outside_ok: bool = False  # 사용자가 승인한 작업 공간 밖 읽기
     approved_risks: frozenset[str] = frozenset()  # 사용자가 카드에서 확인한 경고 종류(예: private_address)
     session_log: Any = None  # 세션 기록 색인(sessionlog.SessionLog)
+    memory: Any = None  # 기억 관리자(memory.manager.MemoryManager)
+    user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(기억 증거 인용의 기준)
     counters: dict[str, int] = field(default_factory=dict)  # 요청(턴)마다 0으로 돌아가는 도구별 호출 횟수
 
 

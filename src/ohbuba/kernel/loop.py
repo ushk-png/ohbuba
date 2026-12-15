@@ -27,6 +27,7 @@ from ohbuba.errors import ModelError, OhbubaError, ToolError
 from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
+from ohbuba.memory.manager import MemorySettings, manager_for
 from ohbuba.models.base import Model, ModelRequest, SearchCall, Usage
 from ohbuba.models.recovery import (
     BILLED_KINDS,
@@ -44,7 +45,7 @@ from ohbuba.safety.gate import SafetyGate, Verdict
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
-from ohbuba.sessionlog import SessionLog
+from ohbuba.sessionlog import SessionLog, project_id
 from ohbuba.tools.base import (
     Prepared,
     ToolEnv,
@@ -205,6 +206,15 @@ class Kernel:
         )
         self._session_log = self._open_session_log(config)
         self._env.session_log = self._session_log
+        self._memory = manager_for(ohbuba_home(), project_id(session.workspace.original_root),
+                                   MemorySettings.from_raw(config.raw), session.session_id)
+        self._memory.confirm = self._confirm_memory
+        if not self._memory.settings.require_evidence:
+            self._memory.events.append("기억 설정: 증거 인용 요구(memory.require_evidence)가 꺼져 있습니다.")
+        if self._memory.settings.save_mode != "auto":
+            self._memory.events.append(f"기억 설정: 저장 모드가 {self._memory.settings.save_mode}입니다.")
+        self._env.memory = self._memory
+        self._env.user_texts = session.user_texts
         self._tool_defs = tools.definitions()
         session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
         self._context_cap = config.context_max_tokens  # 세션 중 사용자가 확인하면 올라간다
@@ -290,6 +300,20 @@ class Kernel:
         except Exception:  # noqa: BLE001 - 보조 장치는 어떤 이유로든 본 작업을 막지 않는다
             return None
 
+    def _confirm_memory(self, summary: str) -> bool:
+        digest = action_hash("memory_save", {"summary": summary})
+        card = Card(
+            title="기억으로 저장할까요?",
+            tool="memory_save",
+            command_text=summary,
+            impact="다음 세션부터 이 내용이 모델에 참고 자료로 전달됩니다(xAI로 전송됨).",
+            reversible="예. `/기억 삭제 <ID>` 또는 `/기억 되돌리기`로 취소할 수 있습니다.",
+            reasons=["저장 모드가 confirm입니다."],
+            action_hash=digest,
+            args={"summary": summary},
+        )
+        return bool(self._approver.ask(card))
+
     def _log_message(self, run: _RunState | None, role: str, text: str) -> None:
         if self._session_log is None:
             return
@@ -325,6 +349,7 @@ class Kernel:
                 self._env.counters.clear()  # 요청마다 도구별 호출 횟수를 새로 센다
                 self._accept(user_message, run, images)
                 self._log_message(run, "user", self._session.user_texts[-1])
+                self._memory.note_user_message(self._session.user_texts[-1])
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._observer.end_run(run.run_id, "interrupted")
@@ -362,6 +387,7 @@ class Kernel:
             tools_used=ending.tools_used,
             failed_check=ending.failed_check,
             unchecked_answer=ending.unchecked_answer,
+            memory_notes=self._memory.drain_events(),
         )
 
     # ------------------------------------------------------------ 상태
