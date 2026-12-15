@@ -15,7 +15,7 @@
 | 시험 | `tests/test_usability.py`(새 파일, 9개), 기존 시험 3곳은 config_version 기대값만 2→3 |
 | 데모 | `scripts/usability_demo.py`(가짜 모델·가짜 Telegram 데모 서버) |
 
-PR: (아래 추가)
+PR: https://github.com/ushk-png/ohbuba/pull/25
 
 ## 2. U1 원인과 해결
 
