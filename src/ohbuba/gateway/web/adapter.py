@@ -83,6 +83,11 @@ class WebAdapter(ChannelAdapter):
             self._subs.append(sub)
             return sub, backlog
 
+    def has_viewer(self) -> bool:
+        """브라우저가 열려 있어 카드를 볼 사람이 있는가(이벤트 구독이 하나라도 있으면)."""
+        with self._lock:
+            return bool(self._subs)
+
     def unsubscribe(self, sub: queue.Queue) -> None:
         with self._lock:
             if sub in self._subs:

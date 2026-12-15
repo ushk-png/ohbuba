@@ -74,7 +74,13 @@ class SafetyGate:
         leak: Provenance | None = None,
         delete_exempt: bool = True,
         web_port: int | None = None,
+        allowed_scopes: frozenset[str] | None = None,
+        scope_exempt: frozenset[str] = frozenset(),
     ) -> None:
+        # 예약 실행(2B-2)의 권한 스냅샷. None이면 대화 실행(승인 수준이 정한다). 값이 있으면 이 분류 밖의 호출은 경고가
+        # 없어도 카드로 만들어 승인 대역(무인 승인)에 넘긴다. scope_exempt는 계획·장부처럼 컴퓨터를 건드리지 않는 도구
+        self._allowed_scopes = allowed_scopes
+        self._scope_exempt = scope_exempt
         self._web_port = web_port  # 실행 중인 웹 서버를 셸로 직접 부르는지 보는 데 쓴다
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
@@ -230,6 +236,11 @@ class SafetyGate:
             risk_level = "external"
         if scope is Scope.UNKNOWN and not reasons:
             reasons.append("이 도구는 승인 분류를 선언하지 않았습니다. 분류가 없으면 확인합니다.")
+        if (self._allowed_scopes is not None and name not in self._scope_exempt
+                and scope.value not in self._allowed_scopes):
+            from ohbuba.safety.scope import label
+
+            reasons.append(f"예약 실행의 승인 범위 밖입니다({label(scope.value)}). 예약을 만들 때 허용한 분류만 확인 없이 합니다.")
 
         if not reasons:
             return Verdict(True, outside_ok=False, scope=scope.value)
@@ -248,6 +259,7 @@ class SafetyGate:
         target = tool.target_key(args) if hasattr(tool, "target_key") else None
         if (
             not protected
+            and self._allowed_scopes is None  # 예약 실행에서는 신뢰 대상 생략도 쓰지 않는다(권한 스냅샷만 본다)
             and target in self._trusted
             and tool.action_class.value == "outbound"
             and getattr(tool, "approval", "none") != "each"
@@ -261,10 +273,13 @@ class SafetyGate:
         card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected))
         approved = self._approver.ask(card)
         if not approved:
-            self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest,
-                              ok=False, detail="사용자가 거절함: " + " | ".join(reasons))
+            custom = getattr(self._approver, "denial_message", None)  # 무인 승인은 거절 이유를 따로 알려 준다
+            self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                              detail=("예약 실행에서 하지 않음: " if isinstance(custom, str) and custom else "사용자가 거절함: ")
+                              + " | ".join(reasons))
             return Verdict(
                 False,
+                custom if isinstance(custom, str) and custom else
                 "오류: 사용자가 이 행동을 거절했습니다.\n이유: 승인 카드에서 거절되어 실행하지 않았습니다.\n"
                 "다음: 같은 행동을 다시 시도하지 말고, 거절된 이유를 사용자에게 묻거나 다른 방법을 제안하세요.",
                 carded=True, scope=scope.value, protected=bool(protected),

@@ -125,6 +125,7 @@ class _RunState:
     retry_next: bool = False
     soft_limit_warned: bool = False
     tools_used: bool = False
+    final_turn: bool = False  # 예약 실행이 멈추기 전에 정리 답을 한 번 받았다
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -211,8 +212,11 @@ class Kernel:
         clock: Clock | None = None,
         checks: list[CompletionCheck] | None = None,
         sleep: Callable[[float], None] | None = None,
+        unattended: Any = None,
     ) -> None:
         self._config = config
+        # 예약 실행(2B-2)의 무인 실행 정책(schedule.unattended.UnattendedApprover). None이면 사용자가 보는 대화 실행
+        self._unattended = unattended
         self._paused: _Paused | None = None  # 일시 정지한 작업(/재개로 이어 감)
         self._model = RecoveringModel(
             model, RetryPolicy.from_raw(config.raw), sleep=sleep or time.sleep,
@@ -233,6 +237,8 @@ class Kernel:
             trusted=list(config.raw.get("policy", {}).get("trusted") or []),
             delete_exempt=bool(config.raw.get("tools", {}).get("shell", {}).get("delete_exempt_session_created", True)),
             web_port=int((config.raw.get("channels", {}).get("web", {}) or {}).get("port") or 8765),
+            allowed_scopes=getattr(unattended, "allowed", None) if unattended is not None else None,
+            scope_exempt=NON_WORK_TOOLS,
         )
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
         self._sink = sink
@@ -241,6 +247,7 @@ class Kernel:
         self.completion_checks: list[CompletionCheck] = list(checks or [])
         self._run: _RunState | None = None
         self.last_run_id: int | None = None
+        self.last_run_status: str | None = None  # 마지막 실행의 종료 상태(예약 실행 기록이 읽는다)
         self._env = ToolEnv(
             workspace=session.workspace,
             limits=ToolLimits.from_config(config),
@@ -441,6 +448,7 @@ class Kernel:
         self._index_turn(run)
         patch, patch_error = self._collect_patch()
         self._observer.end_run(run.run_id, ending.run_status)
+        self.last_run_status = ending.run_status
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
         self._run = None
@@ -570,6 +578,12 @@ class Kernel:
         if getattr(self._approver, "stop_requested", False) is True:
             return self._stop(run, "user_stop", "사용자가 중지함", "중지 버튼이 눌렸습니다.",
                               "필요하면 요청을 다시 보내세요.")
+        ua = self._unattended
+        if ua is not None and getattr(ua, "stop_reason", None):
+            if run.final_turn:  # 정리 답을 한 번 받았는데도 도구를 부르면 여기서 멈춘다
+                return self._stop(run, "approval_needed", "승인이 필요해 멈춤", str(ua.stop_reason),
+                                  "사용자가 채팅에서 직접 지시하면 이어서 할 수 있습니다.")
+            run.final_turn = True  # 모델이 지금까지 한 일을 정리해 답할 기회를 한 번 준다(도구는 모두 거부)
         approval_limit = getattr(self._approver, "limit_reached", None)
         if isinstance(approval_limit, str) and approval_limit:
             return self._stop(
@@ -814,14 +828,22 @@ class Kernel:
         started = self._clock.monotonic()
         run.tools_used = True
         prepared: Prepared | None = None
-        try:
-            prepared = self._tools.prepare(name, raw_args)
-        except ToolError as exc:
-            result = ToolResult(ok=False, text=exc.format(), keep_full=True)
-            self._audit.write("call", run_id=run.run_id, tool=name, args=raw_args, ok=False,
-                              detail="인자 검사에서 거절: " + exc.what)
+        refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
+        if refused:  # 예약 실행: 예약 도구·기억 쓰기 도구는 목록에 없어도 불리면 코드가 거부한다
+            result = ToolResult(ok=False, keep_full=True, text=(
+                f"오류: {name}을(를) 실행하지 않음\n이유: {refused}.\n"
+                "다음: 같은 도구를 다시 부르지 말고, 할 수 있는 일만 하고 하지 못한 일은 답에 적으세요."))
+            self._audit.write("denial", run_id=run.run_id, tool=name, args=raw_args, ok=False,
+                              detail="예약 실행에서 거부: " + refused)
         else:
-            result = self._gated_run(run, prepared, verdict)
+            try:
+                prepared = self._tools.prepare(name, raw_args)
+            except ToolError as exc:
+                result = ToolResult(ok=False, text=exc.format(), keep_full=True)
+                self._audit.write("call", run_id=run.run_id, tool=name, args=raw_args, ok=False,
+                                  detail="인자 검사에서 거절: " + exc.what)
+            else:
+                result = self._gated_run(run, prepared, verdict)
         latency = self._clock.monotonic() - started
 
         if name not in NON_WORK_TOOLS:
@@ -934,12 +956,23 @@ class Kernel:
         self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
         self._env.approved_risks = verdict.tags
         guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot()
+        folder = self._unattended.folder_guard if self._unattended is not None else None
+        folder_snap = folder.snapshot() if folder is not None else None
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
             self._env.grant, self._env.outside_ok = None, False
             self._env.approved_risks = frozenset()
             restored = self._config_guard_restore(guard)
+            changed = folder.restore_if_changed(folder_snap) if folder is not None else []
+        if changed:  # 예약 실행은 승인과 상관없이 예약 정의를 바꿀 수 없다
+            names = ", ".join(changed)
+            self._audit.write("denial", run_id=run.run_id, tool=name, args=canonical, ok=False,
+                              detail=f"예약 실행이 바꾼 예약 정의를 되돌림: {names}")
+            result = replace(result, ok=False, keep_full=True, text=(
+                f"{result.text}\n\n오류: 이 도구 호출이 예약 정의({names})를 바꿔서 이전 상태로 되돌렸습니다.\n"
+                "이유: 예약 실행은 예약을 만들거나 바꾸거나 지울 수 없습니다. 예약은 사용자만 만듭니다.\n"
+                "다음: 다시 시도하지 마세요."))
         if restored:
             keys = ", ".join(restored)
             self._audit.write("denial", run_id=run.run_id, tool=name, args=canonical, ok=False,

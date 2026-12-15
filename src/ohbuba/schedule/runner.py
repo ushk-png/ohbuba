@@ -1,0 +1,209 @@
+"""예약 무인 실행(2B-2): 스케줄러가 고른 실행 하나를 사용자가 없는 세션으로 돌리고 결과를 실행 기록에 남긴다.
+
+실행마다 새 세션과 새 커널을 만든다. 커널에는 무인 실행 정책(UnattendedApprover)을 승인자로 넣어 권한 스냅샷,
+예약 도구 차단, 기억 읽기 전용, 부재 중 승인을 강제한다. 지시문은 예약 파일의 문장을 그대로 쓴다(실행마다 같음).
+이전 실행 결과나 대화 맥락은 넣지 않는다. 1회 실행 시간은 예약의 limits.max_minutes(최대 25분)를 쓴다.
+비용·단계 상한, 예약별·전체 비용 상한, 연속 실패 자동 정지, 402 전체 중단은 2B-3, 알림은 2B-4에서 붙인다.
+
+ScheduleLoop는 웹 서버(ohbuba web, ohbuba service, ohbuba dev)의 작업 스레드가 쉬는 동안 부른다. 사용자 작업이
+우선이고(대기열이 비었을 때만 시작), 한 번에 하나만 실행한다. 어떤 오류도 웹 서버를 멈추지 않는다(fail-open).
+"""
+
+from __future__ import annotations
+
+import copy
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TextIO
+
+from ohbuba.config import Config, ohbuba_home
+from ohbuba.errors import OhbubaError
+from ohbuba.kernel.exit import Response
+from ohbuba.safety.secrets import redact
+from ohbuba.schedule.scheduler import STATUS_LABELS, Scheduler, host_note
+from ohbuba.schedule.store import Schedule, ScheduleStore
+from ohbuba.schedule.unattended import UnattendedApprover, unattended_registry
+
+RESULT_MAX_CHARS = 8000  # 실행 기록에 남기는 결과 본문 길이(비밀 값은 가린 뒤)
+MAX_RUN_MINUTES = 25
+
+LIMIT_STATUSES = frozenset({"time_limit", "budget_limit", "context_limit"})
+
+
+class _Capture:
+    def __init__(self) -> None:
+        self.responses: list[Response] = []
+
+    def deliver(self, response: Response) -> None:
+        self.responses.append(response)
+
+
+def run_config(config: Config, sched: Schedule) -> Config:
+    """예약 실행용 설정 사본: 1회 실행 시간은 예약의 상한(최대 25분), 기억은 저장하지 않음(off면 사용 안 함)."""
+    raw = copy.deepcopy(config.raw)
+    try:
+        minutes = float(sched.limits.get("max_minutes", 15))
+    except (TypeError, ValueError):
+        minutes = 15.0
+    raw["run_time_limit_min"] = max(1.0, min(minutes, MAX_RUN_MINUTES))
+    memory = dict(raw.get("memory") or {})
+    memory["save_mode"] = "off"  # 예약 실행은 기억을 저장·수정·삭제하지 않는다
+    if sched.memory == "off":
+        memory["enabled"] = False  # 기억을 불러오지도 검색하지도 않는다
+    raw["memory"] = memory
+    return Config(raw=raw, warnings=())
+
+
+def final_status(response: Response | None, run_status: str | None, approver: UnattendedApprover) -> str:
+    """커널의 결과를 실행 결과 상태(설계 2-B)로 바꾼다."""
+    if approver.stop_reason:
+        return "approval_stopped"
+    if run_status in LIMIT_STATUSES:
+        return "limit_stopped"
+    if response is None:
+        return "error"
+    if response.outcome == "paused":
+        return "paused"
+    if response.outcome == "time_limit":
+        return "limit_stopped"
+    if response.outcome == "answer":
+        return "completed"
+    return "error"
+
+
+class UnattendedRunner:
+    """Scheduler.run_next()에 넘기는 runner. (예약, 실행 기록) → 최종 상태."""
+
+    def __init__(self, *, config: Config, model: Any, observer: Any, store: ScheduleStore, gateway: Any = None,
+                 clock: Any = None, tools_factory: Callable[[], Any] | None = None,
+                 sleep: Callable[[float], None] | None = None, profile: str = "coder") -> None:
+        self.config = config
+        self.model = model
+        self.observer = observer
+        self.store = store
+        self.gateway = gateway
+        self.clock = clock
+        self.sleep = sleep
+        self.profile = profile
+        if tools_factory is None:
+            from ohbuba.tools.registry import default_registry
+
+            tools_factory = default_registry
+        self.tools_factory = tools_factory
+        self.last_approver: UnattendedApprover | None = None
+
+    def __call__(self, sched: Schedule, record: dict[str, Any]) -> str:
+        from ohbuba.checks.runtime import BoundChecks
+        from ohbuba.kernel.loop import Kernel
+        from ohbuba.kernel.session import new_session
+        from ohbuba.ledger import Ledger
+        from ohbuba.safety.audit import AuditLog
+        from ohbuba.tools.workspace import Workspace, refuse_unsafe_root
+
+        sid, rid = str(record.get("schedule_id")), str(record.get("run_id"))
+        home = ohbuba_home()
+        approver = UnattendedApprover(sched, ohbuba_home=home, gateway=self.gateway,
+                                      policy=self.config.approval_policy(), clock=self.clock)
+        self.last_approver = approver
+        base = {"unattended": True, "approval_scope": sorted(approver.allowed), "memory": approver.memory,
+                "on_approval_needed": approver.mode}
+        try:
+            root = Path(sched.workdir).expanduser().resolve()
+            refuse_unsafe_root(root)
+        except OhbubaError as exc:
+            self.store.update_run(sid, rid, **base, note=f"작업 폴더를 쓸 수 없음: {exc.what}")
+            return "error"
+        cfg = run_config(self.config, sched)
+        session = new_session(Workspace([root]), self.profile)
+        session.bind_model(cfg.provider, cfg.model_name)
+        sink = _Capture()
+        ledger = Ledger(home / "state.db", session.session_id, self.clock)
+        audit = AuditLog(home / "state.db", session.session_id, self.clock)
+        if self.gateway is not None and self.gateway.queue.running is None:
+            self.gateway.stop_requested = False  # 지난 대화 작업의 중지 표시가 예약 실행을 멈추지 않게(쉴 때만)
+        run_status: str | None = None
+        try:
+            kernel = Kernel(config=cfg, model=self.model, tools=unattended_registry(self.tools_factory(), approver.memory),
+                            observer=self.observer, ledger=ledger, audit=audit, approver=approver, sink=sink,
+                            session=session, clock=self.clock, sleep=self.sleep, unattended=approver)
+            # 완료 검사의 테스트 명령 확인 카드는 물을 사람이 없으므로 거절(검사를 건너뜀)로 둔다
+            kernel.completion_checks = BoundChecks(ledger, cfg.limit("check_timeout_sec"), None).as_list()
+            kernel.handle(sched.prompt)  # 예약 파일의 지시문 그대로(이전 결과가 바꾸지 못함)
+            run_status = kernel.last_run_status
+        finally:
+            audit.close()
+            ledger.close()
+        response = sink.responses[-1] if sink.responses else None
+        status = final_status(response, run_status, approver)
+        text = redact(response.text)[:RESULT_MAX_CHARS] if response is not None else ""
+        self.store.update_run(
+            sid, rid, **base, session_id=session.session_id, outcome=response.outcome if response else None,
+            run_status=run_status, result=text, approvals=approver.approvals, prepared=approver.prepared,
+            waited_sec=round(approver.waited_sec, 1), stop_reason=approver.stop_reason,
+        )
+        return status
+
+
+class ScheduleLoop:
+    """웹 서버 작업 스레드가 쉬는 동안 부른다: tick_sec마다 지난 실행 시각을 찾고, 대기열 맨 앞 하나를 실행한다."""
+
+    def __init__(self, scheduler: Scheduler, runner: Callable[[Schedule, dict[str, Any]], str], *,
+                 out: TextIO | None = None, monotonic: Callable[[], float] = time.monotonic) -> None:
+        self.scheduler = scheduler
+        self.runner = runner
+        self.out = out
+        self._mono = monotonic
+        self._last: float | None = None
+        self.errors = 0
+
+    def _log(self, text: str) -> None:
+        if self.out is not None:
+            try:
+                self.out.write(f"[예약] {redact(text)}\n")
+                self.out.flush()
+            except Exception:
+                pass
+
+    def start(self) -> None:
+        try:
+            for e in self.scheduler.recover():
+                self._log(f"{e['schedule_id']}: {e['text']}")
+        except Exception as exc:  # 보조 장치 실패는 본 작업을 멈추지 않는다
+            self.errors += 1
+            self._log(f"시작 점검 실패({type(exc).__name__})")
+
+    def step(self, *, user_busy: bool = False) -> dict[str, Any] | None:
+        try:
+            now = self._mono()
+            if self._last is None or now - self._last >= self.scheduler.tick_sec:
+                self._last = now
+                for e in self.scheduler.tick():
+                    self._log(f"{e['schedule_id']}: {e['text']}")
+            rec = self.scheduler.run_next(self.runner, user_busy=user_busy)
+            if rec is not None:
+                self._log(f"{rec.get('schedule_id')}: {STATUS_LABELS.get(str(rec.get('status')), rec.get('status'))}")
+            return rec
+        except Exception as exc:
+            self.errors += 1
+            self._log(f"예약 처리 실패({type(exc).__name__})")
+            return None
+
+
+def build_schedule_loop(config: Config, model: Any, observer: Any, gateway: Any, out: TextIO | None = None,
+                        clock: Any = None) -> ScheduleLoop | None:
+    """예약이 켜져 있으면(schedule.enabled) 웹 서버에 붙일 루프를 만든다. 꺼져 있으면 None."""
+    sched_cfg = config.raw.get("schedule") if isinstance(config.raw.get("schedule"), dict) else {}
+    if not sched_cfg.get("enabled", False) or model is None:
+        return None
+    from ohbuba.clock import SystemClock
+
+    clock = clock or SystemClock()
+    store = ScheduleStore(ohbuba_home(), config.raw)
+    scheduler = Scheduler(store, clock, config.raw)
+    runner = UnattendedRunner(config=config, model=model, observer=observer, store=store, gateway=gateway, clock=clock)
+    loop = ScheduleLoop(scheduler, runner, out=out)
+    if out is not None:
+        note = host_note()
+        out.write("예약 실행이 켜져 있습니다(schedule.enabled)." + (f" {note}" if note else "") + "\n")
+    return loop
