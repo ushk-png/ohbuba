@@ -137,6 +137,7 @@ class UnattendedRunner:
             self.gateway.stop_requested = False  # 지난 대화 작업의 중지 표시가 예약 실행을 멈추지 않게(쉴 때만)
         run_status: str | None = None
         pause_kind: str | None = None
+        self._progress_begin(sched)
         try:
             kernel = Kernel(config=cfg, model=self.model, tools=unattended_registry(self.tools_factory(), approver.memory),
                             observer=self.observer, ledger=ledger, audit=audit, approver=approver, sink=sink,
@@ -149,6 +150,7 @@ class UnattendedRunner:
         finally:
             audit.close()
             ledger.close()
+            self._progress_end(sched)
         response = sink.responses[-1] if sink.responses else None
         status = final_status(response, run_status, approver)
         text = redact(response.text)[:RESULT_MAX_CHARS] if response is not None else ""
@@ -160,6 +162,29 @@ class UnattendedRunner:
             cost_unenforced=cfg.price_table() is None, pause_kind=pause_kind,
         )
         return status
+
+
+    def _progress_begin(self, sched: Schedule) -> None:
+        """상단 상태와 진행 줄(U6)을 예약 실행에 다시 쓴다. 사용자 작업이 없을 때만 실행되므로 겹치지 않는다."""
+        gw = self.gateway
+        if gw is None or gw.queue.running is not None:
+            return
+        try:
+            gw.schedule_running = sched.name
+            gw.progress_event("start", f"예약 실행 시작: {sched.name}")
+        except Exception:
+            pass
+
+    def _progress_end(self, sched: Schedule) -> None:
+        gw = self.gateway
+        if gw is None or getattr(gw, "schedule_running", None) != sched.name:
+            return
+        try:
+            gw.progress_event("done", f"예약 실행 끝: {sched.name}")
+        except Exception:
+            pass
+        finally:
+            gw.schedule_running = None
 
 
 class ScheduleLoop:
@@ -203,6 +228,7 @@ class ScheduleLoop:
             if self._last is None or now - self._last >= self.scheduler.tick_sec:
                 self._last = now
                 busy = True
+                self._alive()
                 for e in self.scheduler.tick():
                     self._log(f"{e['schedule_id']}: {e['text']}")
             rec = self.scheduler.run_next(self.runner, user_busy=user_busy)
@@ -219,6 +245,23 @@ class ScheduleLoop:
             self._log(f"예약 처리 실패({type(exc).__name__})")
         self.notify(force=busy)
         return rec
+
+    def _alive(self) -> None:
+        """doctor가 보는 '예약 실행기 동작 중' 표시(2B-5). 실패해도 예약은 계속."""
+        try:
+            from ohbuba.schedule.doctor import mark_alive
+
+            mark_alive(self.scheduler.store, self.scheduler.now(), self.scheduler.tick_sec)
+        except Exception:
+            pass
+
+    def stop(self) -> None:
+        try:
+            from ohbuba.schedule.doctor import mark_stopped
+
+            mark_stopped(self.scheduler.store, self.scheduler.now())
+        except Exception:
+            pass
 
     def notify(self, *, force: bool = False) -> None:
         """알림 대기를 채널로 보낸다(fail-open: 실패해도 예약과 웹 서버는 계속)."""

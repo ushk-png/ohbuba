@@ -146,6 +146,15 @@ class UnattendedApprover:
     def stop_requested(self) -> bool:
         return bool(getattr(self.gateway, "stop_requested", False) is True)
 
+    def progress_event(self, kind: str, text: str) -> None:
+        """커널의 진행 단계를 웹 화면의 진행 줄(U6)로 넘긴다. 예약 실행 중으로 표시된 동안만(사용자 작업과 섞지 않음)."""
+        gw = self.gateway
+        if gw is None or not getattr(gw, "schedule_running", None) or kind in ("start", "done", "stopped"):
+            return
+        fn = getattr(gw, "progress_event", None)
+        if callable(fn):
+            fn(kind, text)
+
     # ------------------------------------------------------------------ 도구
     def refuse_tool(self, name: str) -> str | None:
         if self.stop_reason:

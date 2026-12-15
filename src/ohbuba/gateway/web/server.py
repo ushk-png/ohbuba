@@ -257,6 +257,9 @@ class WebServer:
             if self.adapter.pending_cards():
                 return {"label": "On", "reason": "승인을 기다리는 중"}
             return {"label": "On", "reason": "작업 중"}
+        running = getattr(gw, "schedule_running", None)
+        if running:  # 2B-5: 사용자가 쉬는 동안 예약이 실행 중
+            return {"label": "On", "reason": f"예약 실행 중: {running}"}
         return {"label": "Ready", "reason": "대기 중, 바로 쓸 수 있음"}
 
     def _telegram_changed(self, what: str) -> dict[str, Any] | None:
@@ -461,6 +464,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     q = {k: v[0] for k, v in query.items()}
                     self._json(HTTPStatus.OK, fn({"op": "list", "q": q.get("q", ""), "kind": q.get("kind", "")},
                                                   not self._local()))
+            elif path in ("/api/schedules", "/api/schedules/history"):
+                q = {k: v[0] for k, v in query.items()}
+                self._schedules({"op": "history" if path.endswith("history") else "list", "id": q.get("id", "")},
+                                read=True)
             elif path == "/api/state":
                 self._json(HTTPStatus.OK, self._state())
             elif path == "/api/config":
@@ -546,6 +553,28 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             from ohbuba.config_apply import apply_live
             changes = {str(k): v for k, v in changes.items()}
             self._json(HTTPStatus.OK, apply_live(changes, server.live_appliers))
+
+        def _schedules(self, data: dict[str, Any], *, read: bool) -> None:
+            """예약 탭(2B-5). 바꾸는 요청은 CSRF 확인값이 있어야 하고, 원격은 지금 실행·끄기만 된다(ScheduleWeb이 판단)."""
+            fn = adapter.schedule_fn
+            if fn is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "예약 화면을 쓸 수 없습니다"})
+                return
+            if not read:
+                if str(data.get("op") or "") in ("list", "history", ""):
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "알 수 없는 요청입니다"})
+                    return
+                if not server.csrf_ok(self._cookie(), data.get("csrf")):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                    return
+            try:
+                status, body = fn({k: v for k, v in data.items() if k != "csrf"}, not self._local())
+            except Exception as exc:  # 예약 화면 오류가 웹 서버를 멈추지 않게
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"예약 화면 처리 실패({type(exc).__name__})"})
+                return
+            if read and status == 200 and data.get("op") == "list":
+                body["csrf"] = server.csrf_for(self._cookie() or "")
+            self._json(status, body)
 
         def _state(self) -> dict[str, Any]:
             state = dict(adapter.state_fn() if adapter.state_fn else {})
@@ -689,6 +718,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 if data.get("new"):
                     adapter.post_message("/정리", local=local, session_id=server.session_id)
                 self._json(HTTPStatus.OK, {"result": "ok"})
+            elif path == "/api/schedules":
+                self._schedules(data, read=False)
             elif path == "/api/approvals/level":
                 self._approval_level(data, local)
             elif path == "/api/config":

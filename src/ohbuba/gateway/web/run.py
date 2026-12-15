@@ -87,6 +87,10 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
 
     adapter = WebAdapter(config.approval_policy(), state_fn=state)
     adapter.memory_fn = lambda data, remote: memory_api(kernel, data, remote)
+    from ohbuba.schedule.web_api import ScheduleWeb
+
+    adapter.schedule_fn = ScheduleWeb(lambda: config.raw, workdir=lambda: str(session.workspace.original_root),
+                                      clock=clock)
     gateway.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
     persist = bool(os.environ.get("OHBUBA_PERSIST_SESSIONS"))  # 개발 실행·서비스: 재시작해도 로그인한 브라우저가 이어진다
     login_path = Path(os.environ["OHBUBA_LOGIN_FILE"]) if os.environ.get("OHBUBA_LOGIN_FILE") else None
@@ -112,6 +116,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                                         "steps": [{k: v for k, v in s.items() if k != "at"} for s in steps],
                                         "agent": server.agent_state()}, store=False)
         tg = runtime.adapter
+        if getattr(gateway, "schedule_running", None):
+            return  # 예약 실행의 단계는 이 컴퓨터 화면에만(Telegram에는 끝난 뒤 결과 한 줄만 간다)
         if tg is not None and hasattr(tg, "on_progress"):
             tg.on_progress(step)
 
@@ -198,6 +204,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             interrupt.record(cut["channel"], cut["running"], cut["waiting"], cut["cards"])
         if old_term is not None:
             signal.signal(signal.SIGTERM, old_term)
+        if schedules is not None:
+            schedules.stop()
         runtime.stop()
         server.stop()
         gateway.stop()
