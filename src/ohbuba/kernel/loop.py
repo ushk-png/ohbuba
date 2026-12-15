@@ -275,6 +275,11 @@ class Kernel:
         self._passed_checks: list[str] = []
 
     @property
+    def paused_kind(self) -> str | None:
+        """마지막 실행이 공급자 문제로 일시 정지했으면 그 원인(예약 실행이 전체 정지에 쓴다)."""
+        return self._paused.kind if self._paused is not None else None
+
+    @property
     def ledger(self) -> Ledger:
         return self._ledger
 
@@ -575,6 +580,9 @@ class Kernel:
         session, config = self._session, self._config
         if self._over_limit(run):
             return self._time_limit(run)
+        limit = self._unattended_limit(run)
+        if limit is not None:
+            return limit
         if getattr(self._approver, "stop_requested", False) is True:
             return self._stop(run, "user_stop", "사용자가 중지함", "중지 버튼이 눌렸습니다.",
                               "필요하면 요청을 다시 보내세요.")
@@ -623,6 +631,30 @@ class Kernel:
             )
         if size >= cap * config.context_warn_at:
             run.warn(f"맥락 {size / cap:.0%}({size:,}/{cap:,}토큰): 새 세션이나 /정리를 권함")
+        return None
+
+    def _unattended_limit(self, run: _RunState) -> _Ending | None:
+        """예약 실행(2B-3)의 1회 비용·단계 상한. 모델을 부르기 전(안전한 지점)에 본다. 실패한 호출 비용도 합산된다."""
+        ua = self._unattended
+        if ua is None:
+            return None
+        cap = getattr(ua, "max_cost_usd", None)
+        if isinstance(cap, (int, float)) and not isinstance(cap, bool):
+            spent = self._observer.spend_usd_for_run(run.run_id)
+            if spent >= cap:
+                why = str(getattr(ua, "cost_reason", "1회 비용 상한"))
+                return self._stop(
+                    run, "cost_limit", "비용 상한에 닿아 멈춤",
+                    f"이번 예약 실행의 환산 비용 $${spent:.4f}이(가) ${why} $${cap:.2f} 이상입니다(실패한 호출 포함, 공개 가격표 환산값).",
+                    "상한은 사용자가 예약의 limits나 설정 schedule.*에서 직접 바꿉니다.",
+                )
+        steps = getattr(ua, "max_steps", None)
+        if isinstance(steps, int) and not isinstance(steps, bool) and run.tool_uses >= steps:
+            return self._stop(
+                run, "step_limit", "단계 수 상한에 닿아 멈춤",
+                f"이번 예약 실행이 도구를 ${run.tool_uses}번 불러 단계 수 상한 ${steps}에 닿았습니다.",
+                "상한은 사용자가 예약의 limits.max_steps에서 직접 바꿉니다.",
+            )
         return None
 
     def _ask_to_raise_cap(self, run: _RunState, size: int, cap: int) -> bool:
@@ -829,6 +861,9 @@ class Kernel:
         run.tools_used = True
         prepared: Prepared | None = None
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
+        steps = getattr(self._unattended, "max_steps", None) if self._unattended is not None else None
+        if not refused and isinstance(steps, int) and name not in NON_WORK_TOOLS and run.tool_uses >= steps:
+            refused = f"이번 예약 실행의 단계 수 상한(${steps})에 닿았습니다"  # 한 응답의 여러 호출도 상한을 넘지 못한다
         if refused:  # 예약 실행: 예약 도구·기억 쓰기 도구는 목록에 없어도 불리면 코드가 거부한다
             result = ToolResult(ok=False, keep_full=True, text=(
                 f"오류: {name}을(를) 실행하지 않음\n이유: {refused}.\n"
