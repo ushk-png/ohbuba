@@ -87,10 +87,12 @@ class ScheduleFolderGuard:
         self.root = root
 
     def snapshot(self) -> dict[str, bytes]:
+        """예약 정의(*.yaml)와 그 해시 기록(sigs/*.json, 2B-4)."""
         out: dict[str, bytes] = {}
         try:
-            for p in sorted(self.root.glob("*.yaml")) if self.root.is_dir() else []:
-                out[p.name] = p.read_bytes()
+            if self.root.is_dir():
+                for p in [*sorted(self.root.glob("*.yaml")), *sorted(self.root.glob("sigs/*.json"))]:
+                    out[p.relative_to(self.root).as_posix()] = p.read_bytes()
         except OSError:
             pass
         return out

@@ -175,7 +175,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     try:  # 예약(2B-2): 켜져 있으면 작업 스레드가 쉴 때 예약을 실행한다. 실패해도 웹 서버는 계속(fail-open)
         from ohbuba.schedule.runner import build_schedule_loop
 
-        schedules = build_schedule_loop(config, model, observer, gateway, out, clock=clock)
+        schedules = build_schedule_loop(config, model, observer, gateway, out, clock=clock,
+                                        web_base=lambda: f"http://127.0.0.1:{server.port}")
         if schedules is not None:
             schedules.start()
     except Exception as exc:

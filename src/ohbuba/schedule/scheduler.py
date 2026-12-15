@@ -76,6 +76,7 @@ class Due:
     run_id: str
     slot: datetime
     late: bool
+    manual: bool = False  # 사용자가 `/예약 실행 <ID>`로 직접 시작한 실행(2B-4)
 
 
 class Scheduler:
@@ -122,6 +123,34 @@ class Scheduler:
             return False
         self.store.write_global({"paused": False, "resumed_at": _iso(self.now())})
         return True
+
+    # --- 지금 한 번 실행(2B-4, `/예약 실행 <ID>`) -------------------------------------------------
+    def run_now(self, sid: str) -> tuple[bool, str]:
+        """사용자가 직접 시작한 실행을 대기열에 넣는다. (넣었는가, 안내 문구)."""
+        sched = self.store.load(sid)
+        if not self.store.path(sid).exists():
+            return False, f"예약 {sid}을(를) 찾지 못했습니다"
+        if sched.error is not None or sched.spec is None:
+            return False, sched.error or "예약 파일을 읽지 못했습니다"
+        if self.paused():
+            return False, "모든 예약이 일시 정지되어 있습니다. /재개로 다시 켠 뒤 실행하세요"
+        bad = self.store.verify(sid)
+        if bad is not None:
+            return False, f"{bad}. /예약 수정 {sid}로 지금 내용을 확인한 뒤 실행하세요"
+        busy = (self.running is not None and self.running.schedule_id == sid) or any(
+            d.schedule_id == sid for d in self.queue)
+        if busy:
+            return False, "같은 예약이 이미 실행 중이거나 대기 중입니다"
+        if len(self.queue) >= self.max_queue:
+            return False, f"대기열이 가득 찼습니다(최대 {self.max_queue}개)"
+        now = self.now()
+        rid = run_id(now) + "M"
+        record = self._record(sched, now, "queued", trigger="manual", started_by="user_command")
+        record["run_id"] = rid
+        if not self.store.claim_run(sid, rid, record):
+            return False, "방금 같은 시각에 이미 실행을 넣었습니다. 잠시 뒤에 다시 하세요"
+        self.queue.append(Due(sid, rid, now, late=False, manual=True))
+        return True, "지금 실행할 대기열에 넣었습니다. 사용자 작업이 없을 때 바로 시작합니다"
 
     # --- 시작 때 정리 --------------------------------------------------------------------
     def recover(self) -> list[dict[str, Any]]:
@@ -238,12 +267,22 @@ class Scheduler:
             due = self.queue.popleft()
             sched = self.store.load(due.schedule_id)
             now = self.now()
-            if not sched.runnable or sched.expired(now):
+            usable = (sched.error is None and sched.spec is not None) if due.manual else (
+                sched.runnable and not sched.expired(now))
+            if not usable:
                 return self.store.update_run(due.schedule_id, due.run_id, status="skipped", ended_at=_iso(now),
                                              note="예약이 꺼졌거나 파일을 읽지 못함")
             if self.paused():
                 return self.store.update_run(due.schedule_id, due.run_id, status="paused", ended_at=_iso(now),
                                              note="모든 예약이 일시 정지되어 있어 실행하지 않음")
+            bad = self.store.verify(sched.id)
+            if bad is not None:  # 예약 파일 조작(위협 표): 실행하지 않고 알림(같은 파일 내용에는 한 번)
+                text = f"{bad}. 실행하지 않았습니다. 직접 고쳤다면 /예약 수정 {sched.id}로 지금 내용을 확인해 다시 저장하세요"
+                key = f"tampered:{sched.id}:{self.store.file_hash(sched.id)}"
+                if self.store.add_notice(key, "tampered", text, schedule_id=sched.id, at=_iso(now)):
+                    self.events.append(self._event("tampered", sched.id, due.run_id, text))
+                return self.store.update_run(due.schedule_id, due.run_id, status="skipped", ended_at=_iso(now),
+                                             note=text, tampered=True, notice_sent=True)
             block = self.budget.check(sched, now)
             if block is not None:  # 예약별·전체 비용 상한: 이후 실행을 건너뛰고 알림(기간마다 한 번)
                 if self.store.add_notice(block.key, "limit", block.text, schedule_id=sched.id, at=_iso(now)):
@@ -264,7 +303,7 @@ class Scheduler:
                 self.running = None
             if status not in FINAL:
                 status = "error"
-            if sched.spec is not None and sched.spec.kind == "once":
+            if sched.spec is not None and sched.spec.kind == "once" and not due.manual:
                 self.store.set_enabled(sched.id, False)  # 한 번 예약은 끝나면 꺼진다(삭제는 사용자가)
             final = self.store.update_run(due.schedule_id, due.run_id, status=status, ended_at=_iso(self.now()),
                                           **({"error": record["error"]} if "error" in record else {}))

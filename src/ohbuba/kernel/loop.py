@@ -280,6 +280,22 @@ class Kernel:
         return self._paused.kind if self._paused is not None else None
 
     @property
+    def config(self) -> Config:
+        return self._config
+
+    @property
+    def clock(self) -> Clock:
+        return self._clock
+
+    def tool(self, name: str) -> Any:
+        """등록된 도구(없으면 None). /예약 만들기가 schedule_create의 만든 경로를 정할 때 쓴다."""
+        return self._tools.get(name)
+
+    def ask_user(self, card: Card) -> bool:
+        """명령이 사용자 확인 카드를 띄울 때(예: /예약 수정의 지시문 변경). 승인자가 없으면 거절."""
+        return bool(self._approver.ask(card))
+
+    @property
     def ledger(self) -> Ledger:
         return self._ledger
 

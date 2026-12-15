@@ -119,6 +119,7 @@ SETTINGS: tuple[Setting, ...] = (
        choices=("read", "off")),
     _s("schedule.default_notify", str, "always", "알림 기본값: always | on_issue | digest",
        choices=("always", "on_issue", "digest")),
+    _s("schedule.digest_time", str, "21:00", "notify: digest 예약의 하루 요약을 보내는 시각(HH:MM, default_timezone 기준)"),
 )
 BY_PATH = {s.path: s for s in SETTINGS}
 ROOTS = frozenset(s.path.split(".")[0] for s in SETTINGS)

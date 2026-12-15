@@ -216,6 +216,18 @@ class Gateway:
             self.stop_requested = True
             self._cond.notify_all()
 
+    def reachable_channels(self) -> list[tuple[str, bool]]:
+        """지금 알림을 받을 수 있는 채널 (이름, 원격인가). 오류 상태, 잠긴 채널, 보는 사람이 없는 웹은 뺀다(2B-4 예약 알림)."""
+        out: list[tuple[str, bool]] = []
+        for name, adapter in list(self._adapters.items()):
+            if self.status.get(name) == "error" or getattr(adapter, "locked", False):
+                continue
+            viewer = getattr(adapter, "has_viewer", None)
+            if callable(viewer) and not self._safe(name, viewer):
+                continue
+            out.append((name, self._remote.get(name, False)))
+        return out
+
     def notify(self, text: str, channel: str | None = None) -> None:
         """명령 결과 같은 안내를 요청한 채널에 보낸다(답이 아니라 알림)."""
         self._send(channel or self.origin, PROGRESS, {"text": text, "persist": True})
