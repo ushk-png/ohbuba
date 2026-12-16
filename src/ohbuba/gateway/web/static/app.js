@@ -530,6 +530,7 @@
     "limits.grace.level_interactive": ["지켜보는 실행의 한도 유예 수준", GRACE_HELP + " 바로 적용됩니다(다음 한도 도달부터).", GRACE],
     "limits.grace.level_scheduled": ["예약 실행의 한도 유예 수준", GRACE_HELP + " 예약마다 따로 정하지 않으면 이 값을 씁니다.", GRACE],
     "limits.hard_max_minutes": ["실행 시간의 절대 상한", "연장해도 한 번 실행이 이 시간을 넘지 않습니다(분)."],
+    "limits.interactive_cost_usd": ["지켜보는 실행 1회 비용 상한", "채팅에서 시킨 작업 한 번이 환산 비용으로 이 금액(USD)에 닿으면 멈춥니다. 연장하지 않는 단단한 상한이라, 한 번의 폭주가 하루 예산을 다 쓰지 않게 합니다."],
     "limits.review_call_max_usd": ["한도 재검토 호출 1회 비용 상한", "재검토 질문 한 번에 쓸 수 있는 최대 비용입니다(USD). 넘을 것 같으면 묻지 않고 멈춥니다."],
     "limits.grace.loop_repeat_calls": ["루프로 보는 같은 호출 반복 횟수", "최근 20단계에서 같은 도구 호출이 이만큼 반복되면 모델에게 묻지 않고 멈춥니다."],
     "limits.grace.loop_repeat_errors": ["루프로 보는 같은 오류 반복 횟수", "같은 오류가 이만큼 반복되면 멈춥니다."],

@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 7
+CONFIG_VERSION = 8
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,7 @@ SETTINGS: tuple[Setting, ...] = (
     # 예약 작업(2-B). 기본은 꺼짐이고 사용자가 켜야 한다. 2B-1은 저장소와 스케줄러 중심만 쓴다(실행·상한·알림은 2B-2~2B-5)
     # 한도 재검토와 유예 수준(Rev 2.3, 파트 A). 위 limits.* 의 기존 키는 스키마 밖의 내부 한도다
     _s("limits.hard_max_minutes", (int, float), 25, "1회 실행 시간의 상위 한도(분). 연장해도 이 값을 넘지 않는다", min=1, max=240),
+    _s("limits.interactive_cost_usd", (int, float), 5, "지켜보는 실행 1회의 비용 상한(USD). 연장하지 않는 단단한 상한이다", min=0.01, max=100),
     _s("limits.review_call_max_usd", (int, float), 0.05, "한도 재검토 호출 1회의 비용 상한(USD)", min=0.001, max=1),
     _s("limits.grace.level_interactive", int, 1, "지켜보는 실행의 유예 수준: 0 끔 · 1 보수적 · 2 보통 · 3 여유", min=0, max=3),
     _s("limits.grace.level_scheduled", int, 1, "예약 실행의 유예 수준: 0 끔 · 1 보수적 · 2 보통 · 3 여유", min=0, max=3),

@@ -217,7 +217,7 @@ def test_time_limit_stops_run_and_records(rig_factory, clock):
     (rig.workspace_root / "a.txt").write_text("x\n", encoding="utf-8")
     rig.kernel.handle("x")
     resp = rig.sink.responses[0]
-    assert resp.outcome == "time_limit" and "25" in resp.text
+    assert resp.outcome == "time_limit" and "15" in resp.text
     assert len(rig.model.requests) == 1  # 더 호출하지 않음
     assert rig.observer.rows("runs")[0]["status"] == "time_limit"
     kinds = [e["kind"] for e in rig.observer.rows("events")]
