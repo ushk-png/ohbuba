@@ -143,6 +143,7 @@ class SessionLog:
         if self.fts:
             self._db.executescript(FTS_SCHEMA)
         self.title_chars = TITLE_CHARS
+        self.path = db_path
         self._reindex = {"running": False, "done": 0, "total": 0}
         self._reindex_thread: threading.Thread | None = None
         self.migrate_legacy()
@@ -208,7 +209,11 @@ class SessionLog:
                 " VALUES (?,?,?,?,?,?,?,?)",
                 (now, session_id, project_id(project_path), str(project_path), role, text, cid, channel),
             )
-        return int(cur.lastrowid or 0)
+            rowid = int(cur.lastrowid or 0)
+            if self.fts:  # 메시지가 저장될 때 색인도 함께 갱신한다(다시 만드는 중이어도 이 행은 바로 들어간다)
+                self._db.execute("INSERT INTO messages_fts(rowid, text) VALUES (?, ?)", (rowid, text))
+                self._db.execute("UPDATE messages SET indexed = 1 WHERE id = ?", (rowid,))
+        return rowid
 
     def index_pending(self, limit: int | None = None) -> int:
         """아직 색인하지 않은 기록을 색인에 넣는다(limit이 있으면 그만큼만). 넣은 개수를 돌려준다."""
@@ -366,7 +371,11 @@ class SessionLog:
 
     def stats(self) -> dict[str, Any]:
         row = self._db.execute("SELECT COUNT(*), COALESCE(SUM(deleted_ts IS NOT NULL), 0) FROM conversations").fetchone()
-        return {"conversations": row[0], "in_trash": int(row[1]),
+        try:
+            size = self.path.stat().st_size
+        except OSError:
+            size = 0
+        return {"conversations": row[0], "in_trash": int(row[1]), "size_bytes": size,
                 "messages": self._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], "fts": self.fts}
 
     # --- 화면 검색 ---------------------------------------------------------------

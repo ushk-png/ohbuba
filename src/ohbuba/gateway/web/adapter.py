@@ -39,6 +39,7 @@ class WebAdapter(ChannelAdapter):
         self.state_fn = state_fn
         self.approvals_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 승인 규칙·기록 화면(run.py)
         self.memory_fn: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None  # 웹 '기억' 탭(run.py가 연결)
+        self.history_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 대화 기록 사이드바(Rev 2.12)
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
         self.attach_limits = Limits()
         self._staged: dict[str, Attachment] = {}
@@ -52,6 +53,15 @@ class WebAdapter(ChannelAdapter):
         self._subs: list[queue.Queue[tuple[int, str, dict[str, Any]]]] = []
 
     # ------------------------------------------------------------ 기록
+    def reset_view(self, note: str = "") -> None:
+        """대화를 바꿀 때 화면의 대화를 비운다(저장된 기록은 그대로). 승인을 기다리는 카드가 있으면 이미 막혀 있다."""
+        with self._lock:
+            self._items.clear()
+            self._log.clear()
+        self._emit("reset", {}, store=False)
+        if note:
+            self._emit("item", {"type": "notice", "level": "info", "text": note})
+
     def _emit(self, name: str, data: dict[str, Any], *, store: bool = True) -> int:
         with self._lock:
             self._seq += 1

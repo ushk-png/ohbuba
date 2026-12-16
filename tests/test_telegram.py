@@ -454,3 +454,15 @@ def test_polling_thread_receives_and_stops(rig, server):
     assert wait_for(lambda: gw.queue.running is not None)
     tg.stop()
     assert tg.status == "stopped" and gw.queue.running.text == "스레드로"
+
+
+def test_history_command_is_refused_on_telegram_with_a_pointer_to_the_web_screen(rig, server):
+    """대화 기록은 채팅 앱에 남지 않게 한다(Rev 2.12): 처리기가 없어도, 기록 내용 없이 웹 화면 안내만 돌려준다."""
+    from ohbuba.history import REMOTE_REFUSAL
+
+    gw, tg, clock = rig()
+    server.push_message(USER, "/기록", date=clock.time())
+    server.push_message(USER, "/기록 검색 비밀번호", date=clock.time())
+    tg.poll_once()
+    assert server.texts(USER)[-2:] == [REMOTE_REFUSAL, REMOTE_REFUSAL] and "웹 화면" in REMOTE_REFUSAL
+    assert gw.queue.running is None  # 큐에 들어가지도 않는다
