@@ -427,9 +427,9 @@ def test_run_web_records_interrupted_task_and_announces_it_next_time(tmp_path, o
     t = threading.Thread(target=lambda: run_web(ns, s.config, s.gateway, s.kernel, s.observer, s.audit, s.session,
                                                 s.out, s.err, until=s.stop), daemon=True)
     t.start()
-    url = wait_for(lambda: re.search(r"http://127\.0\.0\.1:(\d+)/\?token=(\S+)", s.out.getvalue()), "주소")
+    url = wait_for(lambda: re.search(r"웹 화면이 켜졌습니다: http://127\.0\.0\.1:(\d+)/", s.out.getvalue()), "주소")
     s.port = int(url.group(1))
-    resp, _ = s.req("GET", f"/?token={url.group(2)}")
+    resp, _ = s.req("GET", "/")
     s.cookie = resp.getheader("Set-Cookie").split(";")[0]
     s.web_say("오래 걸리는 작업")
     t.join(10)

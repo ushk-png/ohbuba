@@ -47,19 +47,8 @@
         line.appendChild(d);
         node.appendChild(line);
       });
-      if (item.status || (item.steps && item.steps.length)) {
-        var det = el("details", "more");
-        det.open = !!detailsOpen;
-        det.appendChild(el("summary", "", "자세히"));
-        if (item.status) det.appendChild(el("div", "status", item.status));
-        if (item.steps && item.steps.length) {
-          var ol = el("ol", "step-list");
-          item.steps.forEach(function (t) { ol.appendChild(el("li", "", t)); });
-          det.appendChild(el("div", "hint", item.steps.length + "단계"));
-          det.appendChild(ol);
-        }
-        node.appendChild(det);
-      }
+    } else if (item.type === "work") {  // 주요 진행 한 줄(파일 수정, 명령 실행 등). 호출 수·시간·금액은 보여 주지 않는다
+      node = el("div", "work", "▸ " + item.text);
     } else if (item.type === "notice") {
       node = el("div", "notice " + (item.level || "info"), item.text);
       if (item.undo) {  // 말로 바꾼 설정: 이전 값으로 되돌리는 한 번 클릭 버튼
@@ -525,16 +514,14 @@
     box.hidden = false;
     var running = ["done", "stopped", "paused_end"].indexOf(kind) < 0;
     $("btn-stop-now").hidden = !running;
-    if (kind === "done") btn.textContent = (d.steps || []).length + "단계 완료";
+    if (kind === "done") btn.textContent = "작업을 마쳤습니다";
     else if (kind === "stopped") btn.textContent = "중단됨";
     else {
       var label = step.text;
       if (kind === "paused" || kind === "paused_end") label = step.text.split("|")[0];
-      btn.textContent = (step.n || 1) + "번째 단계 · " + label + " · " + fmtElapsed(step.elapsed || 0);
+      btn.textContent = label;
     }
     btn.className = "progress-toggle" + (kind === "approval" ? " waiting" : "") + (String(step.text).indexOf("⚠") === 0 ? " danger-step" : "");
-    var list = $("progress-steps"); list.textContent = "";
-    (d.steps || []).forEach(function (t) { list.appendChild(el("div", "", t.n + ". " + t.text)); });
     if (progressTimer) clearInterval(progressTimer);
     if (running) progressTimer = setInterval(tickProgress, 1000);
     if (kind === "done" || kind === "stopped") setTimeout(function () { if (progressData === d) box.hidden = true; }, 8000);
@@ -544,12 +531,10 @@
     if (!progressData) return;
     var step = progressData.step || {};
     var extra = (Date.now() - progressShownAt) / 1000;
-    var elapsed = (step.elapsed || 0) + extra;
     var label = String(step.text || "").split("|")[0];
     if (extra >= 30 && step.kind !== "approval") label = "아직 작업 중입니다";
-    $("progress-toggle").textContent = (step.n || 1) + "번째 단계 · " + label + " · " + fmtElapsed(elapsed);
+    $("progress-toggle").textContent = label;
   }
-  $("progress-toggle").onclick = function () { var l = $("progress-steps"); l.hidden = !l.hidden; };
 
   var MODE_HINT = { high_only: "되돌릴 수 없는 일만 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다.", medium_up: "파일 수정과 명령 실행처럼 되돌릴 수 있는 일도 에이전트가 만든 것이면 승인을 받습니다." };
   function setLevel(mode, save) {

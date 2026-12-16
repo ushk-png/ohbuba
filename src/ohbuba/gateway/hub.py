@@ -103,6 +103,7 @@ class Gateway:
         self.last_choice = self.last_reason = self.last_outcome = self.last_card_id = self.last_channel = ""
         self.progress_listeners: list[Any] = []
         self.progress_steps: list[dict[str, Any]] = []
+        self._last_work = ""
         self.progress_started: float | None = None
         self.waited_sec = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다)
         self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
@@ -211,6 +212,7 @@ class Gateway:
     def begin_task(self) -> None:
         self._task_wait = TaskWait()
         self._choices.clear()
+        self._last_work = ""
         self.progress_event("start", "받았습니다. 작업을 시작합니다")
         self.limit_reached = None
         self.stop_requested = False
@@ -368,6 +370,19 @@ class Gateway:
         origin = self.origin
         remote = self._remote.get(origin, False)
         return remote and risk_of(getattr(card, "risk", None)) is Risk.HIGH and not self.policy.approve_high_risk_remote
+
+    # ---------------------------------------------------------------- 대화창에 보이는 진행 안내(Rev 2.13)
+    def ack_event(self, text: str) -> None:
+        """작업을 시작하기 전에 모델이 한 문장으로 말한 이해한 내용. 요청이 온 채널의 대화창에 보인다."""
+        self._send(self.origin, PROGRESS, {"text": redact(text).strip()[:300], "persist": True, "ack": True})
+
+    def work_event(self, text: str) -> None:
+        """주요 진행 한 줄(파일 수정, 명령 실행 등). 웹 대화창에만 보이고 같은 줄을 연달아 보내지 않는다."""
+        text = redact(text).strip()[:120]
+        if not text or text == self._last_work:
+            return
+        self._last_work = text
+        self._send("web", PROGRESS, {"text": text, "persist": True, "work": True})
 
     # ---------------------------------------------------------------- 진행 상황 (U6)
     def progress_event(self, kind: str, text: str) -> None:

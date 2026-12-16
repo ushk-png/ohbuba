@@ -80,9 +80,9 @@ def _start_no_tg(s, monkeypatch):
     s.thread = threading.Thread(target=lambda: run_web(ns, s.config, s.gateway, s.kernel, s.observer, s.audit,
                                                       s.session, s.out, s.err, until=s.stop), daemon=True)
     s.thread.start()
-    url = wait_for(lambda: re.search(r"http://127\.0\.0\.1:(\d+)/\?token=(\S+)", s.out.getvalue()), "웹")
-    s.port, token = int(url.group(1)), url.group(2)
-    resp, _ = s.req("GET", f"/?token={token}")
+    url = wait_for(lambda: re.search(r"웹 화면이 켜졌습니다: http://127\.0\.0\.1:(\d+)/", s.out.getvalue()), "웹")
+    s.port = int(url.group(1))
+    resp, _ = s.req("GET", "/")  # 이 컴퓨터에서는 토큰 없이 열린다
     s.cookie = resp.getheader("Set-Cookie").split(";")[0]
 
 

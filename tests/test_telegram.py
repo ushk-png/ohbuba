@@ -466,3 +466,12 @@ def test_history_command_is_refused_on_telegram_with_a_pointer_to_the_web_screen
     tg.poll_once()
     assert server.texts(USER)[-2:] == [REMOTE_REFUSAL, REMOTE_REFUSAL] and "웹 화면" in REMOTE_REFUSAL
     assert gw.queue.running is None  # 큐에 들어가지도 않는다
+
+
+def test_status_line_with_calls_time_and_cost_is_not_sent_to_telegram(rig, server):
+    """Rev 2.13: 대화창에 호출 수·시간·금액 줄을 붙이지 않는다(상세는 /상태)."""
+    gw, tg, clock = rig()
+    server.push_message(USER, "안녕", date=clock.time())
+    tg.poll_once()
+    gw.run_pending(lambda t: gw.deliver(Response("answer", "반가워요", "── 호출 2회 · 3.1초 · 오늘 환산 $0.12 / 상한 $30.00")))
+    assert server.texts(USER) == ["반가워요"]
