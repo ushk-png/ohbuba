@@ -178,6 +178,14 @@ class ToolStore(SkillStore):
             except Exception:  # noqa: BLE001 - 규칙 정리 실패가 승인을 되돌리지 않는다(규칙은 해시를 함께 본다)
                 pass
 
+    # ------------------------------------------------------------ 초안
+    def write_draft(self, files: dict[str, str], *, mode: str, requested: bool, source: str = "",
+                    source_hash: str = "") -> Draft:
+        """도구 초안을 쓴다. 만들기(초안 쓰기·가져오기·다시 검토)는 이름과 해시만 기록에 남긴다(코드 본문은 남기지 않는다)."""
+        draft = super().write_draft(files, mode=mode, requested=requested, source=source, source_hash=source_hash)
+        self._log("draft", str(draft.meta.get("name") or "?"), "-", tree_hash(draft.files()), "초안")
+        return draft
+
     # ------------------------------------------------------------ 승인·켜기
     def approve(self, draft_id: str, *, channel: str = "local", read_confirmed: bool = False) -> dict[str, Any]:
         """`read_confirmed`: 사용자가 검토 카드에서 읽기 확인 상자를 직접 체크했는가(아니면 read 선언은 중위험)."""

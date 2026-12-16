@@ -599,7 +599,7 @@ class Kernel:
         for name in names:
             item = ctx.store.entry(name)
             meta = ctx.store.read_meta(name) if item is not None else None
-            if f"user_{name}" in ctx.listed and item is not None:
+            if name in ctx.listed and item is not None:
                 used.append(f"{name} v{item.get('version')}")
             elif not ctx.enabled():
                 skipped.append(f"{name}(도구 꺼짐)")
@@ -918,7 +918,10 @@ class Kernel:
         return "\n\n".join([PICKED_SKILL_LEAD, *texts])
 
     def drain_skill_notices(self) -> list[str]:
+        """스킬과 사용자 도구 저장소가 모아 둔 알림(승인 뒤 바뀌어 꺼짐 등). 이 턴의 응답에 한 번 붙는다."""
         notes, self._skills.store.notices = list(self._skills.store.notices), []
+        notes += self._user_tools.store.notices
+        self._user_tools.store.notices = []
         return notes
 
     def memory_refresh(self) -> str:

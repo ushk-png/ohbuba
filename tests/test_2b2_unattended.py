@@ -131,7 +131,7 @@ def save_schedule(tmp_path: Path, **kw) -> tuple[ScheduleStore, Schedule]:
     return store, sched
 
 
-def run_once(tmp_path, steps, *, gateway=None, extra_tools=(), clock=None, **kw):
+def run_once(tmp_path, steps, *, gateway=None, extra_tools=(), clock=None, config=None, **kw):
     """예약 하나를 무인 실행으로 한 번 돌린다. (상태, 실행 기록, 가짜 모델, 무인 승인)."""
     store, sched = save_schedule(tmp_path, **kw)
     rid = "20261216T000000Z"
@@ -143,7 +143,7 @@ def run_once(tmp_path, steps, *, gateway=None, extra_tools=(), clock=None, **kw)
         base = default_registry()
         return ToolRegistry([base.get(n) for n in base.names] + list(extra_tools))
 
-    runner = UnattendedRunner(config=Config(), model=model, observer=observer, store=store, gateway=gateway,
+    runner = UnattendedRunner(config=config or Config(), model=model, observer=observer, store=store, gateway=gateway,
                               clock=clock, tools_factory=tools, sleep=lambda s: None)
     try:
         status = runner(store.load("s1"), {"schedule_id": "s1", "run_id": rid})
