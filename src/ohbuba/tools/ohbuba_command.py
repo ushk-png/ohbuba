@@ -339,7 +339,7 @@ class OhbubaCommand:
         if plan.command.special == "improve":
             return ActionPreview(
                 command_text=f"{plan.understood}\n진행할까요?\n{quote}", impact="어부바 자신의 변경 절차를 시작합니다(`/개선`과 같은 흐름).",
-                reversible="`/개선`의 되돌리기 절차를 따릅니다.", reason="사용자가 어부바 자신의 변경을 요청했습니다.")
+                reversible="`/개선`의 되돌리기 절차를 따릅니다.", reason="코드가 본 사실: 어부바 자신의 변경 절차를 시작합니다.")
         return ActionPreview(
             command_text=f"이렇게 이해했습니다: {plan.understood}\n{quote}",
             impact=reg.RISK_TEXT[plan.command.risk] + (" · 이 턴 응답 뒤에 실행됩니다" if plan.command.defer else ""),

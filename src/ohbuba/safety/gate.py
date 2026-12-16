@@ -546,7 +546,7 @@ class SafetyGate:
         target = None
         if tool.name == "files_edit" and isinstance(args.get("path"), str):
             raw = args["path"]
-            target = raw if os.path.isabs(raw) else f"{env.workspace.primary.as_posix()}/{raw}"
+            target = raw if os.path.isabs(raw) else f"{env.workspace.original_root.as_posix()}/{raw}"
         return command, target
 
     def _rule_verdict(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, tier: modes.Tier, origin: origin_mod.Origin,
@@ -567,7 +567,7 @@ class SafetyGate:
             return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
         if self._rules is None:
             return None
-        rule = self._rules.match(tool.name, args, tier=tier.value, workspace=env.workspace.primary.as_posix(),
+        rule = self._rules.match(tool.name, args, tier=tier.value, workspace=env.workspace.original_root.as_posix(),
                                  command=command, target=target)
         if rule is None:
             return None
@@ -590,7 +590,7 @@ class SafetyGate:
             return None
         label = self.PRESET_LABELS[preset]
         if preset in ("edit", "edit_test") and tool.name == "files_edit" and target is not None \
-                and env.workspace.in_git() and is_within(real_path(target), real_path(env.workspace.primary.as_posix())):
+                and env.workspace.in_git() and is_within(real_path(target), real_path(env.workspace.original_root.as_posix())):
             return label
         if preset == "edit_test" and command is not None and not rules_mod.opaque_command(command):
             allowed = getattr(self._approver, "scope_test_command", "") or ""
@@ -612,7 +612,7 @@ class SafetyGate:
 
     def _kind_id(self, tool: Any, args: dict[str, Any], env: ToolEnv) -> tuple[str, str, str, str]:
         command, _ = self._call_key(tool, args, env)
-        return tool.name, command if command is not None else "", "", env.workspace.primary.as_posix()
+        return tool.name, command if command is not None else "", "", env.workspace.original_root.as_posix()
 
     def _after_approval(self, card: Card, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier) -> None:
         """승인된 카드: 같은 종류의 허용 횟수를 올리고, 사용자가 규칙 버튼을 눌렀다면 규칙을 만든다(이 컴퓨터의 사용자만)."""
@@ -629,7 +629,7 @@ class SafetyGate:
         key = self._rules.key_for(tool.name, args, command)
         if key is None:
             return
-        made = self._rules.add(scope, tool.name, key[0], key[1], tier.value, env.workspace.primary.as_posix())
+        made = self._rules.add(scope, tool.name, key[0], key[1], tier.value, env.workspace.original_root.as_posix())
         notify = getattr(self._approver, "notify", None)
         if callable(notify):
             notify(f"허용 규칙 #{made.id}을(를) 만들었습니다: {made.describe(self._rules.now())}"
@@ -728,7 +728,10 @@ class SafetyGate:
         diff, more = ([], 0)
         if self._card_cfg.show_diff:
             diff, more = cardfacts.diff_preview(name, args, max_lines=self._card_cfg.diff_max_lines)
-        command_text, hid_cmd = cardfacts.shown_text(card.command_text)
+        card_command = card.command_text
+        if name == "files_edit" and isinstance(args.get("path"), str):  # 바뀌는 내용 전체는 변경 미리보기(40줄)가 보여 준다
+            card_command = f"파일 수정: {args['path']} ({args.get('start_line', '?')}~{args.get('end_line', '?')}줄)"
+        command_text, hid_cmd = cardfacts.shown_text(card_command)
         shown_reasons: list[str] = []
         hid = hid_cmd
         for reason in reasons:
