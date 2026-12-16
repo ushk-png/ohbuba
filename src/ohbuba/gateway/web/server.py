@@ -115,6 +115,14 @@ class WebServer:
         self.model_problem: str | None = None
         self.connect_flow.on_change = self._telegram_changed
 
+    def allow_remote_rules(self) -> bool:
+        """설정 approvals.remote.allow_rule_creation(기본 꺼짐): 원격에서 누른 규칙 버튼을 받는가."""
+        try:
+            from ohbuba.config import load_config
+            return bool(((load_config(self.config_path).raw.get("approvals") or {}).get("remote") or {}).get("allow_rule_creation"))
+        except Exception:
+            return False
+
     # ------------------------------------------------------------ 시작과 종료
     def start(self) -> None:
         handler = _make_handler(self)
@@ -456,6 +464,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._events(query)
             elif path == "/api/history":
                 self._json(HTTPStatus.OK, {**adapter.history(local=self._local()), "local": self._local()})
+            elif path in ("/api/approvals/rules", "/api/approvals/log"):
+                fn = adapter.approvals_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "승인 화면을 쓸 수 없습니다"})
+                else:
+                    q = {k: v[0] for k, v in query.items()}
+                    status, body = fn("log" if path.endswith("/log") else "rules", q, self._local())
+                    self._json(status, body)
             elif path == "/api/memory":
                 fn = adapter.memory_fn
                 if fn is None:
@@ -511,20 +527,50 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
 
         def _approval_level(self, data: dict[str, Any], local: bool) -> None:
+            """세션 승인 모드를 바꾼다(2-C). 자동 모드는 이 길로 켤 수 없다(경고 화면을 거치는 로컬 전용 경로, 2C-3)."""
             gw = adapter.gateway
-            level = str(data.get("level", ""))
-            if gw is None or level not in ("always", "few", "all"):
-                self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 수준은 매번 확인, 적게 확인, 모두 허용 중 하나입니다"})
+            mode = str(data.get("mode", ""))
+            if gw is None or mode not in ("high_only", "medium_up", "off_auto"):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 모드는 고위험만 확인, 중위험까지 확인 중 하나입니다"})
+                return
+            if not self._local():  # 원격 웹에서는 세션의 승인 모드를 바꿀 수 없다(승인을 낮추는 길을 막는다)
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            if mode == "off_auto":  # 자동 모드 끄기(표시를 한 번 눌러 끈다)
+                gw.disable_auto_mode()
+                self._json(HTTPStatus.OK, {"mode": gw.approval_mode, "saved": False})
                 return
             save = bool(data.get("save_default"))
             if save:
-                if not self._local():
-                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
-                    return
                 from ohbuba import config_store
-                config_store.update({"approvals.default_level": level}, path=server.config_path)
-            gw.set_approval_level(level, save_default=save)
-            self._json(HTTPStatus.OK, {"level": level, "saved": save})
+                config_store.update({"approvals.mode": mode}, path=server.config_path)
+            gw.set_approval_mode(mode, save_default=save)
+            self._json(HTTPStatus.OK, {"mode": mode, "saved": save})
+
+        def _scope_preset(self, data: dict[str, Any]) -> None:
+            """작업 범위 프리셋(2-C): 이 컴퓨터에서 사용자가 고른 값만 받는다. 세션 메모리에만 둔다."""
+            gw = adapter.gateway
+            if gw is None or not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            problem = gw.set_scope_preset(str(data.get("preset", "")), str(data.get("test_command", "")))
+            if problem:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": problem})
+                return
+            self._json(HTTPStatus.OK, {"preset": gw.scope_preset, "test_command": gw.scope_test_command})
+
+        def _auto_mode(self, data: dict[str, Any]) -> None:
+            """자동 모드 켜기(2-C): 이 컴퓨터에서만, 경고 화면에서 확인(`confirm: true`)한 뒤에만."""
+            gw = adapter.gateway
+            if gw is None:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "게이트웨이가 없습니다"})
+                return
+            refused = gw.enable_auto_mode(local=self._local(), confirmed=data.get("confirm") is True)
+            if refused is not None:
+                self._json(HTTPStatus.FORBIDDEN if not self._local() else HTTPStatus.BAD_REQUEST,
+                           {"error": refused, "warning": gw.AUTO_WARNING})
+                return
+            self._json(HTTPStatus.OK, {"mode": gw.approval_mode})
 
         def _config_get(self) -> None:
             from ohbuba.config import load_config
@@ -538,8 +584,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 values[setting.path] = node
             gw = adapter.gateway
             self._json(HTTPStatus.OK, {"values": values, "local": self._local(),
-                                       "level": getattr(gw, "approval_level", "few"),
-                                       "default_level": values.get("approvals.default_level")})
+                                       "mode": getattr(gw, "approval_mode", "high_only"),
+                                       "preset": getattr(gw, "scope_preset", ""), "test_command": getattr(gw, "scope_test_command", ""),
+                                       "default_mode": getattr(gw, "approval_default", "high_only")})
 
         def _config_post(self, data: dict[str, Any]) -> None:
             if not self._local():
@@ -689,12 +736,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": result})
             elif path == "/approve":
                 card_id = str(data.get("card_id", ""))
+                if data.get("approved") and adapter.gateway is not None:  # 규칙 버튼·묶음 제외는 승인 답보다 먼저 적어 둔다
+                    excluded = data.get("excluded")
+                    adapter.gateway.note_choice(card_id, remember=str(data.get("remember", "")),
+                                                excluded=excluded if isinstance(excluded, list) else None, local=local,
+                                                allow_remote_rules=server.allow_remote_rules())
                 result = adapter.respond(card_id, bool(data.get("approved")), str(data.get("confirm", "")),
-                                         local=local, choice=str(data.get("choice", "")))
-                if data.get("same_kind") and data.get("approved") and adapter.gateway is not None:
-                    tool = next((i.get("tool") for i in list(adapter._items.values()) if i.get("card_id") == card_id), None)
-                    if tool:
-                        adapter.gateway.allow_kind_for_task(str(tool))
+                                         local=local, choice=str(data.get("choice", "")),
+                                         reason=str(data.get("reason", ""))[:300])
                 self._json(HTTPStatus.OK, result)
             elif path == "/unstage":
                 adapter.unstage(str(data.get("id", "")))
@@ -726,6 +775,17 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/api/schedules":
                 self._schedules(data, read=False)
+            elif path == "/api/approvals/rules":  # 규칙 지우기·모두 지우기(이 컴퓨터에서만)
+                fn = adapter.approvals_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                else:
+                    status, body = fn(str(data.get("op", "")), data, True)
+                    self._json(status, body)
+            elif path == "/api/approvals/preset":
+                self._scope_preset(data)
+            elif path == "/api/approvals/auto":
+                self._auto_mode(data)
             elif path == "/api/approvals/level":
                 self._approval_level(data, local)
             elif path == "/api/config":

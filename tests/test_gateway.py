@@ -198,7 +198,7 @@ def test_high_risk_cannot_be_approved_remotely_by_default_but_can_locally():
     b.replies = [lambda v: gw.respond("b", ApprovalReply(v.card_id, True, "u1")) and None]
     a.replies = [lambda v: ApprovalReply(v.card_id, True, "local")]
     assert gw.ask(card) is True  # b의 승인은 거부되고 a(로컬)의 승인으로 진행
-    assert b.views[0].can_approve is False and "컴퓨터에서 승인" in b.views[0].blocked_reason
+    assert b.views[0].can_approve is False and "컴퓨터에서 확인해 주세요" in b.views[0].blocked_reason
     assert a.views[0].can_approve is True
     rec = gw.broker.create("shell_run", "h", Risk.HIGH, ("b",))
     assert gw.respond("b", ApprovalReply(rec.card_id, True, "u1")).result == "high_risk_remote"
@@ -426,7 +426,7 @@ def test_unknown_config_keys_warn_and_are_kept(tmp_path):
 
 def test_newer_config_version_warns_and_bad_values_fail(tmp_path):
     path = tmp_path / "c.yaml"
-    path.write_text("config_version: 9\n", encoding="utf-8")
+    path.write_text("config_version: 10\n", encoding="utf-8")
     assert any("새롭" in w for w in load_config(path).warnings)
     for bad in ("channels:\n  web:\n    port: 99999\n", "approvals:\n  card_ttl_min: yes\n",
                 "ui:\n  theme: neon\n", "queue:\n  max_waiting: -1\n"):
@@ -439,8 +439,8 @@ def test_config_defaults_feed_the_gateway_policy():
     cfg = Config()
     p = cfg.approval_policy()
     assert (p.card_ttl_min, p.confirm_hash_chars, p.approve_high_risk_remote) == (10, 0, False)
-    assert (p.max_total_wait_min, p.max_approvals_per_task, cfg.queue_max_waiting) == (30, 5, 3)
-    assert cfg.raw["config_version"] == 8
+    assert (p.max_total_wait_min, p.max_approvals_per_task, cfg.queue_max_waiting) == (30, 30, 3)  # 규칙 변경(2-C): 한 작업의 승인 요청 상한 기본값 5 → 30
+    assert cfg.raw["config_version"] == 9
 
 
 # ------------------------------------------------------------------ 커널과의 연결
@@ -466,6 +466,7 @@ def test_kernel_stops_the_task_when_approval_limit_is_reached(tmp_path):
     gw = Gateway(clock=FakeClock(), policy=ApprovalPolicy(max_approvals_per_task=1))
     ch = FakeChannel(replies=[lambda v: ApprovalReply(v.card_id, True, "u")] * 3)
     gw.connect("cli", ch, security=HIGH)
+    gw.approval_mode = "medium_up"  # 규칙 변경(2-C): 기본 모드(고위험만 확인)에서는 이 경고 카드가 뜨지 않는다
     clock = gw._clock
     steps = [tool_response(("shell_run", {"command": SCAN})),
              tool_response(("shell_run", {"command": SCAN + " -type f"})),

@@ -60,7 +60,7 @@ def _p(name: str, desc: str = "", *, required: bool = False, type: str = "string
 
 ID = _p("id", "대상 ID. 모르면 비워 두면 후보를 번호로 보여 줍니다")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-SETTING_NAMES = ("승인수준", "자세히", "유예수준_지켜보는", "유예수준_예약", "말명령", "확인방식")
+SETTING_NAMES = ("승인수준", "자세히", "유예수준_지켜보는", "유예수준_예약", "실행시간한도", "말명령", "확인방식")
 
 COMMANDS: tuple[Command, ...] = (
     # ---- R0 읽기 -------------------------------------------------------------------------------
@@ -70,6 +70,9 @@ COMMANDS: tuple[Command, ...] = (
     Command("기억 보기", "/기억", "저장된 기억 목록 보기", R0, "/기억", aliases=("메모리",)),
     Command("기억 검색", "/기억 검색 <낱말>", "기억과 지난 대화에서 낱말 찾기", R0, "/기억 검색 {query}",
             params=(_p("query", "찾을 낱말", required=True),)),
+    Command("승인 기록", "/승인 기록 [개수]", "최근 승인 기록(무엇을 허용·거절했는지) 보기", R0, "/승인 기록 {count}",
+            params=(_p("count", "보여 줄 개수(기본 20)", type="integer", minimum=1, maximum=200),)),
+    Command("승인 규칙 보기", "/승인 규칙", "허용 규칙 목록 보기(번호, 범위, 남은 기간)", R0, "/승인 규칙"),
     Command("백업 목록", "/백업 목록", "비git 폴더 편집 백업 목록 보기", R0, "/백업 목록"),
     Command("예약 목록", "/예약 목록", "예약 목록과 다음 실행 보기", R0, "/예약 목록", aliases=("스케줄 보기", "알람 보기")),
     Command("예약 기록", "/예약 기록 <ID>", "예약의 실행 기록 보기", R0, "/예약 기록 {id}", params=(ID,), candidates="schedule"),
@@ -79,6 +82,9 @@ COMMANDS: tuple[Command, ...] = (
     Command("프로필 바꾸기", "/프로필 coder|general", "프로필 바꾸기", R1, "/프로필 {profile}",
             params=(_p("profile", "프로필", required=True, type="enum", choices=("coder", "general")),),
             undo="/프로필 {previous}"),
+    Command("승인 규칙 삭제", "/승인 규칙 삭제 <번호>", "허용 규칙 하나 지우기", R1, "/승인 규칙 삭제 {number}",
+            params=(_p("number", "규칙 번호", type="integer", required=True, minimum=1),)),
+    Command("승인 규칙 초기화", "/승인 규칙 초기화", "허용 규칙을 모두 지우기(개수를 보여 주는 확인 카드가 먼저 뜬다)", R1, "/승인 규칙 초기화"),
     Command("재개", "/재개", "일시 정지한 작업 이어 가기", R1, "/재개", defer=True, aliases=("이어서",)),
     Command("계속", "/계속", "한도로 멈춘 작업 한 번 더 이어 가기", R1, "/계속", defer=True, aliases=("계속해",)),
     Command("결과 평가", "/평가 성공|실패", "마지막 결과를 성공 또는 실패로 기록", R1, "/평가 {result}",

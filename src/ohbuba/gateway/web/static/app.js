@@ -69,11 +69,20 @@
 
   function renderCard(c) {
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
+    if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
     node.appendChild(el("h3", "", "승인 요청 · " + c.title));
+    if (c.risk_text) node.appendChild(el("div", "meta risk", "위험 표시: " + c.risk_text));
     node.appendChild(el("pre", "", c.command_text));
+    if (c.redacted) node.appendChild(el("div", "meta", "비밀 값처럼 보이는 부분은 가렸습니다."));
     node.appendChild(el("div", "meta", "예상 영향: " + c.impact + " · 되돌릴 수 있나: " + c.reversible));
+    if (c.origin_text) node.appendChild(el("div", "meta", "요청 출처: " + c.origin_text));
+    if ((c.diff || []).length) {
+      node.appendChild(el("div", "meta", "변경 미리보기"));
+      node.appendChild(el("pre", "diff", c.diff.join("\n") + (c.diff_more ? "\n… 외 " + c.diff_more + "줄(자세히)" : "")));
+    }
     (c.reasons || []).forEach(function (r) { node.appendChild(el("div", "meta", "이유: " + r)); });
     if (c.dry_run) node.appendChild(el("pre", "", c.dry_run));
+    if (c.model_note) node.appendChild(el("div", "meta note", "모델의 설명(참고): " + c.model_note));
     node.appendChild(el("div", "meta", "확인 코드(해시) " + c.hash_prefix));
     var slot = el("div", "slot"); node.appendChild(slot); fillCard(node, c); return node;
   }
@@ -95,19 +104,43 @@
       var lab = el("label", "meta", "해시 앞 " + c.confirm_chars + "자 입력"); confirmInput = el("input"); confirmInput.maxLength = 16;
       confirmInput.autocomplete = "off"; lab.appendChild(confirmInput); slot.appendChild(lab);
     }
-    var sameLab = el("label", "row small same-kind"); var same = el("input"); same.type = "checkbox";
-    sameLab.appendChild(same); sameLab.appendChild(el("span", "", "이 작업 동안 같은 종류 허용")); slot.appendChild(sameLab);
+    var checks = [];  // 묶음 카드: 항목마다 체크(풀면 그 항목은 하지 않는다)
+    if ((c.items || []).length) {
+      var list = el("div", "batch-items");
+      c.items.forEach(function (it) {
+        var row = el("label", "row small"); var cb = el("input"); cb.type = "checkbox"; cb.checked = true; checks.push(cb);
+        row.appendChild(cb); row.appendChild(el("span", "", it.label)); list.appendChild(row);
+        if (it.preview) list.appendChild(el("pre", "diff", it.preview));
+      });
+      slot.appendChild(list);
+    }
+    var reasonLab = el("label", "meta", "거절하는 이유(선택, 모델에게 참고로만 전달됩니다) "); var reasonIn = el("input");
+    reasonIn.maxLength = 300; reasonIn.autocomplete = "off"; reasonLab.appendChild(reasonIn); slot.appendChild(reasonLab);
     var actions = el("div", "actions");
     var no = el("button", "", "거절"), yes = el("button", "ok", "승인");
-    no.onclick = function () { decide(c, false, ""); };
-    yes.onclick = function () { decide(c, true, confirmInput ? confirmInput.value : "", same.checked); };
+    no.onclick = function () { decide(c, false, "", false, "", reasonIn.value); };
+    yes.onclick = function () { decide(c, true, confirmInput ? confirmInput.value : "", "", "", "", excludedOf(checks)); };
     actions.appendChild(no);
     if (c.alt) { var alt = el("button", "alt", c.alt); alt.onclick = function () { decide(c, false, "", false, "alt"); }; actions.appendChild(alt); }
     actions.appendChild(yes); slot.appendChild(actions);
+    var NAMES = { session: "이번 세션 허용", folder: "이 폴더 허용(30일)", global: "모든 폴더 허용(90일)" };
+    if ((c.remember_scopes || []).length) {  // 같은 종류를 여러 번 허용했을 때만 보이는 규칙 버튼
+      var rules = el("div", "actions"); rules.appendChild(el("span", "meta", "자주 허용하셨어요. 같은 요청을 다시 묻지 않게 할까요? "));
+      c.remember_scopes.forEach(function (sc) {
+        var b = el("button", "small", NAMES[sc] || sc);
+        b.onclick = function () {
+          if (sc === "global" && !window.confirm("모든 폴더에서 같은 요청을 묻지 않게 됩니다. 계속할까요?")) return;
+          decide(c, true, confirmInput ? confirmInput.value : "", sc, "", "", excludedOf(checks));
+        };
+        rules.appendChild(b);
+      });
+      slot.appendChild(rules);
+    }
   }
 
-  function decide(c, approved, confirm, sameKind, choice) {
-    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, same_kind: !!sameKind, choice: choice || "" }).then(function (r) {
+  function excludedOf(checks) { var out = []; checks.forEach(function (cb, i) { if (!cb.checked) out.push(i); }); return out; }
+  function decide(c, approved, confirm, remember, choice, reason, excluded) {
+    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, remember: remember || "", excluded: excluded || [], choice: choice || "", reason: reason || "" }).then(function (r) {
       if (r.result === "approved" || r.result === "denied" || r.result === "expired" || r.result === "used") return;
       var entry = items[c.seq]; if (entry) { var s = entry.node.querySelector(".slot"); s.appendChild(el("div", "blocked", r.message || r.error || r.result)); }
     });
@@ -497,16 +530,28 @@
   }
   $("progress-toggle").onclick = function () { var l = $("progress-steps"); l.hidden = !l.hidden; };
 
-  var LEVEL_TEXT = { always: "매번 확인", few: "적게 확인", all: "모두 허용(경고만)" };
-  function setLevel(level, save) {
-    if (level === "all" && !window.confirm("되돌릴 수 없는 작업도 확인 없이 실행됩니다. 이 세션에서만 적용됩니다" + (save ? "(기본값으로 저장하면 계속 적용됩니다)" : "") + ". 계속할까요?")) {
-      loadSettings(); return;
-    }
-    connectPost("/api/approvals/level", { level: level, save_default: !!save }).then(function (r) {
+  var MODE_HINT = { high_only: "되돌릴 수 없는 일만 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다.", medium_up: "파일 수정과 명령 실행처럼 되돌릴 수 있는 일도 에이전트가 만든 것이면 승인을 받습니다." };
+  function setLevel(mode, save) {
+    connectPost("/api/approvals/level", { mode: mode, save_default: !!save }).then(function (r) {
       if (r.error) setProgress(r.error);
       loadSettings();
     });
   }
+  function sendPreset() {
+    var p = $("scope-preset").value; $("scope-test").hidden = p !== "edit_test";
+    if (p === "edit_test" && !$("scope-test").value.trim()) return;  // 명령을 적은 뒤에 보낸다
+    connectPost("/api/approvals/preset", { preset: p, test_command: $("scope-test").value }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
+  }
+  $("scope-preset").onchange = sendPreset; $("scope-test").onchange = sendPreset;
+  var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
+  function showAuto(on) { $("btn-auto-on").hidden = !!on; $("btn-auto-off").hidden = !on; $("approval-level").disabled = !!on; }
+  $("btn-auto-on").onclick = function () {
+    if (!window.confirm(AUTO_WARNING)) return;
+    connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
+  };
+  $("btn-auto-off").onclick = function () {
+    connectPost("/api/approvals/level", { mode: "off_auto" }).then(function () { loadSettings(); });
+  };
   $("approval-level").onchange = function () { setLevel($("approval-level").value, $("approval-save").checked); };
 
   var GROUPS = [
@@ -553,13 +598,42 @@
     "schedule.min_interval_min": ["간격 예약의 최소 간격", "30분보다 짧게는 할 수 없습니다."],
     "schedule.catchup_grace_min": ["놓친 실행의 늦은 실행 유예", "컴퓨터가 꺼져 있다 켜졌을 때 이 시간 안이면 한 번 늦게 실행합니다."],
     "schedule.tick_sec": ["예약 확인 주기", "실행 시각이 지난 예약을 찾는 주기입니다."],
-    "approvals.default_level": ["승인 수준 기본값", "새 세션을 시작할 때 쓰는 승인 수준입니다.", { always: "매번 확인", few: "적게 확인", all: "모두 허용(경고만)" }],
+    "approvals.mode": ["승인 모드 기본값", "새 세션을 시작할 때 쓰는 승인 모드입니다. 자동 모드는 저장하지 않고 켤 때마다 경고가 나옵니다.", { "": "정하지 않음(옛 설정 또는 고위험만 확인)", high_only: "고위험만 확인", medium_up: "중위험까지 확인" }],
+    "approvals.default_level": ["옛 승인 수준(읽기만 함)", "예전 설정 값입니다. 승인 모드가 정해져 있지 않을 때만 새 모드로 옮겨 읽습니다.", { always: "매번 확인", few: "적게 확인", all: "모두 허용" }],
+    "approvals.user_request.skip_approval": ["직접 요청한 작업은 다시 묻지 않기", "대상을 메시지에 적은 작업은 승인 카드 없이 알림만 하고 진행합니다."],
+    "approvals.user_request.notice_delay_sec": ["알림 뒤 취소 대기(초)", "0이면 바로 진행합니다. 1~10초를 두면 그동안 [중지]로 취소할 수 있습니다."],
+    "approvals.user_request.exclude_code_blocks": ["코드 블록·인용 속 글자는 요청으로 보지 않기", "붙여 넣은 외부 글 속 지시가 내 요청으로 인정되는 것을 줄입니다."],
+    "approvals.user_request.bulk_notice_threshold": ["묶어서 알릴 건수", "한 요청에서 고위험이 이만큼 이상이면 한 번에 알립니다."],
+    "approvals.remote.allow_high_risk_requests": ["원격 요청의 고위험 허용", "Telegram에서 한 요청의 고위험도 알림 후 진행합니다. 승인 카드를 원격에서 눌러도 되는지는 따로 정합니다(켤 때 경고)."],
     "memory.save_mode": ["기억 저장 방식", "대화에서 알게 된 것을 기억에 저장하는 방법입니다.", { auto: "저장한 뒤 알림", confirm: "저장하기 전에 확인", off: "저장하지 않음" }],
     "ui.details_always_open": ["자세히를 항상 펼침", "답변 아래 '자세히'를 처음부터 펼쳐 둡니다."],
     "ui.theme": ["테마", "화면 밝기입니다. 이 브라우저에만 저장됩니다.", { system: "기기 설정 따름", light: "밝게", dark: "어둡게" }],
     "ui.font_size": ["글자 크기", "화면 글자 크기입니다. 이 브라우저에만 저장됩니다.", { small: "작게", normal: "보통", large: "크게" }],
     "ui.enter_to_send": ["Enter로 보내기", "PC에서 Enter 키로 메시지를 보냅니다. 이 브라우저에만 저장됩니다."],
-    "approvals.approve_high_risk_remote": ["고위험 작업의 원격 승인 허용", "켜면 삭제 같은 고위험 작업을 폰에서도 승인할 수 있습니다. 주의하세요."],
+    "approvals.approve_high_risk_remote": ["고위험 카드를 폰에서 눌러 승인하기", "켜면 폰(Telegram)에 뜬 고위험 승인 카드를 폰에서 눌러 승인할 수 있습니다. 폰에서 시킨 고위험 작업을 알림 후 진행할지는 '원격 요청의 고위험 허용'이 따로 정합니다."],
+    "approvals.confirm_hash_chars": ["원격 확인 코드 자리수", "Telegram의 외부 행동 카드에서 해시 앞자리를 입력받을 길이입니다(0이면 버튼만). 이 컴퓨터에서만 바꿉니다."],
+    "approvals.confirm_timeout_sec": ["확인 코드 입력 대기(초)", "해시 입력을 기다리는 시간입니다."],
+    "approvals.wait_counts_toward_run_limit": ["승인 대기를 실행 시간에 넣기", "켜면 승인을 기다린 시간도 한 번 실행의 25분 상한에 들어갑니다."],
+    "approvals.card.show_diff": ["카드에 변경 미리보기 보이기", "파일 수정 카드에 바뀌는 줄을 미리 보여 줍니다(비밀은 가림)."],
+    "approvals.card.diff_max_lines": ["변경 미리보기 최대 줄 수", "이보다 길면 앞부분만 보이고 나머지는 '외 N줄'로 줄입니다."],
+    "approvals.log.enabled": ["승인 기록 남기기", "무엇을 허용·거절했는지 ~/.ohbuba/approvals/log.jsonl에 남깁니다(비밀·개인정보는 남기지 않음)."],
+    "approvals.log.retention_days": ["승인 기록 보관 기간(일)", "이 기간이 지난 기록은 정리합니다."],
+    "approvals.rules.enabled": ["허용 규칙 사용", "카드의 [이번 세션 허용]·[이 폴더 허용]으로 만든 규칙이 같은 종류의 중위험 요청을 다시 묻지 않습니다. 고위험에는 규칙이 없습니다."],
+    "approvals.rules.session_rules": ["이번 세션 규칙", "세션이 끝나면 사라지는 규칙을 허용합니다."],
+    "approvals.rules.folder_rules": ["이 폴더 규칙", "그 폴더에서만 쓰이는 규칙을 허용합니다(기본 30일 뒤 만료)."],
+    "approvals.rules.global_rules": ["모든 폴더 규칙", "켜면 모든 폴더에서 같은 요청을 묻지 않게 됩니다(기본 90일 뒤 만료). 기본은 꺼짐입니다."],
+    "approvals.rules.folder_ttl_days": ["이 폴더 규칙 유효 기간(일)", "지나면 규칙이 사라집니다."],
+    "approvals.rules.global_ttl_days": ["모든 폴더 규칙 유효 기간(일)", "지나면 규칙이 사라집니다."],
+    "approvals.rules.max_rules": ["규칙 최대 개수", "넘으면 가장 오래 안 쓴 규칙을 지울지 묻습니다."],
+    "approvals.rules.suggest_after": ["규칙 버튼이 보이기 시작하는 허용 횟수", "같은 종류를 이만큼 허용한 뒤 카드에 규칙 버튼이 나옵니다."],
+    "approvals.rules.scheduled_use_rules": ["예약 실행에서도 규칙 쓰기", "기본은 꺼짐: 예약 실행은 만들 때 허용한 범위만 봅니다."],
+    "approvals.batch.enabled": ["수정 묶음 승인", "같은 응답의 되돌릴 수 있는 파일 수정을 카드 한 장으로 묶고 항목별로 뺄 수 있게 합니다."],
+    "approvals.batch.max_items": ["한 묶음 최대 항목 수", "넘으면 나눠서 묻습니다."],
+    "approvals.scope_presets": ["작업 범위 선택 보이기", "입력창 옆에 읽기만 / 이 폴더 수정까지 / 수정과 테스트까지 선택을 보입니다."],
+    "approvals.remote.allow_rule_creation": ["원격에서 규칙 만들기", "기본은 꺼짐: 규칙은 이 컴퓨터의 카드 버튼으로만 만듭니다."],
+    "approvals.auto.keep_across_restart": ["자동 모드를 다시 시작 뒤에도 유지", "항상 꺼짐입니다. 자동 모드는 켤 때마다 경고가 나옵니다."],
+    "approvals.auto.pause_after_high_risk": ["자동 모드의 일시 멈춤 기준", "에이전트가 만든 고위험 작업이 이 수를 넘으면 멈추고 계속할지 묻습니다(0이면 끔)."],
+    "approvals.auto.confirm_by_speech": ["말로 자동 모드를 켜 달라고 할 때", "경고 화면을 엽니다. 말만으로는 켜지지 않습니다.", { warn_screen: "경고 화면 열기" }],
     "safety.remote_restore": ["Telegram에서 백업 복원 허용", "켜면 Telegram이나 다른 기기에서도 /백업 복원을 할 수 있습니다(확인 카드는 그대로). 끄면 이 컴퓨터(웹·CLI)에서만 됩니다."],
     "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업에서 승인 카드를 띄우는 최대 횟수입니다."],
     "approvals.max_total_wait_min": ["승인 대기 시간 합계 한도", "한 작업에서 승인을 기다리는 시간의 합계 상한입니다."],
@@ -573,7 +647,7 @@
   };
   var UNITS = { _min: "분", _sec: "초", _mb: "MB", _days: "일", _tokens: "토큰", _chars: "자", _usd: "USD", _minutes: "분", _steps: "단계", _failures: "회", _schedules: "개", _queue: "개" };
   var TEXT_KEYS = { "schedule.default_timezone": true, "schedule.digest_time": true };
-  var FREQ = ["approvals.default_level", "memory.save_mode", "channels.telegram.enabled", "ui.details_always_open"];
+  var FREQ = ["approvals.mode", "memory.save_mode", "channels.telegram.enabled", "ui.details_always_open"];
   var LOCAL_PREFS = { "ui.theme": "theme", "ui.font_size": "font", "ui.enter_to_send": "enter" };
   var settingsData = null, currentGroup = "자주 쓰는 설정";
 
@@ -624,6 +698,40 @@
     });
   }
   var restartPending = {};  // 저장했지만 실행 중인 서버에 아직 반영되지 않은 항목(서버가 확인해 알려 줌)
+  function appendApprovalTools(body) {
+    var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));
+    var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    function load() {
+      api("/api/approvals/rules").then(function (r) {
+        list.textContent = "";
+        (r.warnings || []).forEach(function (w) { list.appendChild(el("div", "blocked", w)); });
+        var rules = r.rules || [];
+        if (!rules.length) { list.appendChild(el("div", "", "허용 규칙이 없습니다. 카드의 규칙 버튼으로 만듭니다.")); return; }
+        rules.forEach(function (ru) {
+          var line = el("div", "row"); line.appendChild(el("span", "", ru.text));
+          var del = el("button", "small", "삭제"); del.onclick = function () { connectPost("/api/approvals/rules", { op: "delete", id: ru.id }).then(load); };
+          line.appendChild(del); list.appendChild(line);
+        });
+        var clear = el("button", "small", "규칙 " + rules.length + "개 모두 지우기");
+        clear.onclick = function () {
+          if (window.confirm("허용 규칙 " + rules.length + "개를 모두 지웁니다. 지운 뒤에는 같은 요청에 다시 카드가 뜹니다. 계속할까요?"))
+            connectPost("/api/approvals/rules", { op: "clear", count: rules.length }).then(function (x) { if (x.error) setProgress(x.error); load(); });
+        };
+        list.appendChild(clear);
+      });
+    }
+    load();
+    var logBox = el("details", "set-row"); logBox.appendChild(el("summary", "set-name", "승인 기록(최근 20건)"));
+    var logList = el("div", "hint", "불러오는 중…"); logBox.appendChild(logList); body.appendChild(logBox);
+    api("/api/approvals/log").then(function (r) {
+      logList.textContent = "";
+      var rows = r.rows || [];
+      if (!rows.length) { logList.textContent = "기록이 없습니다."; return; }
+      rows.forEach(function (x) {
+        logList.appendChild(el("div", "", (x.ts ? new Date(x.ts * 1000).toLocaleString() : "") + " · " + x.tool + " · " + x.target + " · " + x.tier + " · " + x.source + " · " + x.result + (x.rule ? " · 규칙 #" + x.rule : "")));
+      });
+    });
+  }
   function settingRow(key, value) {
     var meta = NAMES[key] || levelName(key) || [fallbackName(key), ""];
     var row = el("div", "set-row");
@@ -633,7 +741,11 @@
     var ctl;
     if (typeof value === "boolean") {
       ctl = el("input"); ctl.type = "checkbox"; ctl.checked = value;
-      ctl.onchange = function () { saveChange(key, ctl.checked); };
+      ctl.onchange = function () {
+        if (key === "approvals.rules.global_rules" && ctl.checked &&
+            !window.confirm("모든 폴더에서 같은 요청을 묻지 않게 됩니다. 켤까요?")) { ctl.checked = false; return; }  // 경고만 하고 막지는 않는다
+        saveChange(key, ctl.checked);
+      };
       var lab = el("label", "row"); lab.appendChild(ctl); lab.appendChild(el("span", "", value ? "켜짐" : "꺼짐")); row.appendChild(lab);
     } else if (meta[2]) {
       ctl = el("select");
@@ -692,6 +804,7 @@
       body.appendChild(settingRow(k, v));
     });
     if (currentGroup === "예산과 한도") { appendLimitLog(body); }
+    if (currentGroup === "승인과 안전") { appendApprovalTools(body); }
     if (currentGroup === "화면") {
       ["ui.theme", "ui.font_size", "ui.enter_to_send"].forEach(function (k) { if (shown.indexOf(k) < 0) body.appendChild(settingRow(k, prefs[LOCAL_PREFS[k]])); });
     }
@@ -725,7 +838,10 @@
       if (r.error) return;
       settingsData = r;
       detailsOpen = !!(r.values && r.values["ui.details_always_open"]);
-      if (r.level) $("approval-level").value = r.level;
+      showAuto(r.mode === "auto");
+      $("scope-preset").parentNode.hidden = (r.values || {})["approvals.scope_presets"] === false;
+      $("scope-preset").value = r.preset || ""; $("scope-test").hidden = r.preset !== "edit_test"; if (r.test_command) $("scope-test").value = r.test_command;
+      if (r.mode && r.mode !== "auto") { $("approval-level").value = r.mode; $("approval-level").title = MODE_HINT[r.mode] || ""; }
       renderSettings();
     });
     api("/api/connections").then(function (r) { if (settingsData) { settingsData.telegram = r.telegram; renderSettings(); } showTelegram(r.telegram); });

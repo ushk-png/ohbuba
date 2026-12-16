@@ -239,7 +239,7 @@ def test_high_risk_card_has_no_buttons_and_forged_approval_is_rejected(rig, serv
     gw, tg, clock = rig()
     th, out = ask_in_thread(gw, card_for(risk="high"))
     msg = card_message(server)
-    assert "reply_markup" not in msg and "컴퓨터에서 승인" in msg["text"]
+    assert "reply_markup" not in msg and "컴퓨터에서 확인해 주세요" in msg["text"]
     card_id = next(iter(gw.broker._cards))
     server.push_callback(USER, f"a:{card_id}")  # 버튼이 없어도 직접 만든 콜백
     tg.poll_once()

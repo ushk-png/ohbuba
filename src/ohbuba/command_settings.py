@@ -21,6 +21,8 @@ SETTINGS: dict[str, tuple[str, str, Any]] = {
     "유예수준_지켜보는": ("limits.grace.level_interactive", "0(끔) · 1 · 2 · 3",
                    lambda v: int(v) if v in ("0", "1", "2", "3") else None),
     "유예수준_예약": ("limits.grace.level_scheduled", "0(끔) · 1 · 2 · 3", lambda v: int(v) if v in ("0", "1", "2", "3") else None),
+    "실행시간한도": ("limits.hard_max_minutes", "1~25(분). 하루 예산과 25분 상한을 넘길 수는 없습니다",
+               lambda v: int(v) if v.isdigit() and 1 <= int(v) <= 25 else None),
     "말명령": ("commands.natural_language", "켜기 · 끄기", lambda v: BOOL_WORDS.get(v.lower())),
     "확인방식": ("commands.confirm_mode", "smart(기본) · always(되돌릴 수 있는 변경도 카드)",
              lambda v: v if v in ("smart", "always") else None),

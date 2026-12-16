@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 8
+CONFIG_VERSION = 9
 
 
 @dataclass(frozen=True)
@@ -53,9 +53,35 @@ SETTINGS: tuple[Setting, ...] = (
     _s("attachments.extract_max_chars", int, 100_000, "추출 글자 수 상한", min=1000, max=10_000_000),
     _s("attachments.allowed", list, ["png", "jpg", "jpeg", "webp", "gif", "txt", "md", "pdf", "docx", "xlsx"],
        "허용 확장자"),
+    _s("approvals.mode", str, "",
+       "승인 모드: high_only(고위험만 확인) | medium_up(중위험까지 확인). 비어 있으면 옛 approvals.default_level을 옮겨 읽고, 그것도 없으면 "
+       "high_only. 자동 모드는 저장하지 않는다(세션에서 켤 때마다 경고)",
+       choices=("", "high_only", "medium_up")),
     _s("approvals.default_level", str, "few",
-       "승인 수준 기본값: always(매번 확인) | few(적게 확인) | all(모두 허용, 경고만)",
+       "옛 승인 수준(읽기만 하고 지우지 않음. approvals.mode가 없을 때만 모드로 옮겨 읽는다): always | few | all",
        choices=("always", "few", "all")),
+    _s("approvals.user_request.skip_approval", bool, True, "사용자가 요청한 작업은 다시 승인받지 않는다(고위험은 알림 후 진행)"),
+    _s("approvals.user_request.notice_delay_sec", (int, float), 0, "알림 후 진행의 취소 대기 시간(초, 0이면 바로 진행)", min=0, max=10),
+    _s("approvals.user_request.exclude_code_blocks", bool, True, "코드 블록·인용 안의 글자를 요청 비교에서 뺀다"),
+    _s("approvals.user_request.bulk_notice_threshold", int, 6, "한 요청에서 고위험이 이만큼 이상이면 묶어서 한 번에 알린다", min=2, max=100),
+    _s("approvals.auto.keep_across_restart", bool, False, "자동 모드를 다시 시작한 뒤에도 유지(항상 꺼짐: 켤 때마다 경고가 나온다)"),
+    _s("approvals.auto.pause_after_high_risk", int, 10, "자동 모드에서 에이전트가 만든 고위험 작업이 이만큼 넘으면 멈추고 계속할지 묻는다(0이면 끔)", min=0, max=1000),
+    _s("approvals.auto.confirm_by_speech", str, "warn_screen", "말로 자동 모드를 켜 달라고 할 때: 경고 화면을 연다(warn_screen)", choices=("warn_screen",)),
+    _s("approvals.rules.enabled", bool, True, "허용 규칙 사용(카드 버튼으로 만든 규칙이 같은 종류의 읽기·중위험 호출을 다시 묻지 않는다)"),
+    _s("approvals.rules.session_rules", bool, True, "이번 세션 규칙 허용(메모리에만 둠)"),
+    _s("approvals.rules.folder_rules", bool, True, "이 폴더 규칙 허용(기본 30일)"),
+    _s("approvals.rules.global_rules", bool, False, "모든 폴더 규칙 허용(기본 90일). 켜면 모든 폴더에서 같은 요청을 묻지 않게 된다"),
+    _s("approvals.rules.folder_ttl_days", int, 30, "이 폴더 규칙의 유효 기간(일)", min=1, max=365),
+    _s("approvals.rules.global_ttl_days", int, 90, "모든 폴더 규칙의 유효 기간(일)", min=1, max=365),
+    _s("approvals.rules.max_rules", int, 50, "규칙 최대 개수(넘으면 가장 오래 안 쓴 규칙을 지울지 묻는다)", min=1, max=500),
+    _s("approvals.rules.suggest_after", int, 3, "같은 종류를 이만큼 허용한 뒤부터 카드에 규칙 버튼을 보인다", min=1, max=100),
+    _s("approvals.rules.scheduled_use_rules", bool, False, "예약 실행에서도 허용 규칙을 쓴다(기본은 쓰지 않음: 예약은 만들 때 허용한 범위만 본다)"),
+    _s("approvals.batch.enabled", bool, True, "같은 응답의 되돌릴 수 있는 파일 수정을 카드 한 장으로 묶는다(중위험까지 확인 모드)"),
+    _s("approvals.batch.max_items", int, 20, "한 묶음의 최대 항목 수(넘으면 각각 확인)", min=2, max=100),
+    _s("approvals.scope_presets", bool, True, "작업 범위 선택(읽기만 / 이 폴더 수정까지 / 수정과 테스트까지)을 보인다"),
+    _s("approvals.remote.allow_rule_creation", bool, False, "원격(Telegram) 답으로 허용 규칙을 만든다(기본은 이 컴퓨터에서만)"),
+    _s("approvals.remote.allow_high_risk_requests", bool, False,
+       "원격(Telegram) 요청의 고위험 작업도 알림 후 진행한다(켤 때 경고). 승인 카드를 원격에서 눌러도 되는지는 approve_high_risk_remote"),
     _s("ui.details_always_open", bool, False, "웹 답변의 '자세히'를 항상 펼침"),
     _s("approvals.card_ttl_min", (int, float), 10, "승인 카드 만료(분)", min=0.5, max=1440),
     _s("approvals.confirm_hash_chars", int, 0, "원격 외부 행동 카드의 해시 앞자리 입력 길이(0이면 버튼만). 로컬 전용",
@@ -65,7 +91,11 @@ SETTINGS: tuple[Setting, ...] = (
     _s("approvals.wait_counts_toward_run_limit", bool, False, "승인 대기 시간을 실행 시간 상한에 넣는가"),
     _s("approvals.max_total_wait_min", (int, float), 30, "한 작업에서 승인을 기다린 시간 합계 상한(분)", min=1,
        max=1440),
-    _s("approvals.max_approvals_per_task", int, 5, "한 작업의 승인 요청 건수 상한", min=1, max=100),
+    _s("approvals.max_approvals_per_task", int, 30, "한 작업의 승인 요청 건수 상한", min=1, max=100),
+    _s("approvals.card.show_diff", bool, True, "승인 카드에 변경 미리보기(변경 전후 차이)를 보인다(2-C)"),
+    _s("approvals.card.diff_max_lines", int, 40, "변경 미리보기 최대 줄 수(넘으면 '자세히')", min=5, max=200),
+    _s("approvals.log.enabled", bool, True, "승인 기록(~/.ohbuba/approvals/log.jsonl)을 남긴다(2-C)"),
+    _s("approvals.log.retention_days", int, 90, "승인 기록 보관 일수(지나면 오래된 줄부터 정리)", min=1, max=3650),
     _s("tools.shell.delete_exempt_session_created", bool, True,
        "셸 삭제 명령(rm 등)의 확인 카드를, 이번 세션에서 에이전트가 만든 파일만 지울 때는 생략"),
     _s("provider.retry.max_attempts_429", int, 4, "429(요청 과다)일 때 다시 시도 횟수", min=1, max=20),

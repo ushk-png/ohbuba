@@ -165,8 +165,13 @@ def main(
     session.bind_model(config.provider, config.model_name)
     gateway = Gateway(clock=clock, policy=config.approval_policy(), max_waiting=config.queue_max_waiting,
                       session_id=session.session_id)
+    from ohbuba.safety.modes import resolve_mode
+    start_mode, moved = resolve_mode(config.raw)  # 옛 승인 수준은 읽기만 하고 지우지 않는다
+    gateway.approval_default = gateway.approval_mode = start_mode
     if args.command != "web":
         gateway.connect("cli", CliAdapter(inp, out), security=CLI_SECURITY, capabilities=CLI_CAPABILITIES)
+        if moved:
+            err.write(moved + "\n")
     for warning in (*config.warnings, *gateway.channels.warnings):
         err.write(f"설정 경고: {warning}\n")
     ledger = Ledger(ohbuba_home() / "state.db", session.session_id, clock)

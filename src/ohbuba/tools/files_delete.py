@@ -46,14 +46,14 @@ class FilesDelete:
                 command_text=f"파일 삭제: {ws.display(path)}",
                 impact=f"파일 1개({size}바이트)를 이 폴더에서 바로 지웁니다.",
                 reversible="아니요. git 저장소가 아니라서 되돌릴 방법이 없습니다.",
-                reason="사용자가 파일 삭제를 요청했습니다. 삭제는 항상 개별 승인입니다.",
+                reason="코드가 본 사실: 파일 삭제. 삭제는 항상 개별 승인 대상입니다.",
                 warning=NON_GIT_WARNING,
             )
         return ActionPreview(
             command_text=f"파일 삭제: {ws.display(path)}",
             impact=f"파일 1개({size}바이트)를 작업 복사본에서 지웁니다. 원본 저장소는 바뀌지 않습니다.",
             reversible="작업 복사본이 git이므로 커밋된 파일이면 되돌릴 수 있습니다. 커밋 전에 만든 파일은 못 되돌립니다.",
-            reason="사용자가 파일 삭제를 요청했습니다. 삭제는 항상 개별 승인입니다.",
+            reason="코드가 본 사실: 파일 삭제. 삭제는 항상 개별 승인 대상입니다.",
         )
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:

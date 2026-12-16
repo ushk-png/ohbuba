@@ -131,8 +131,12 @@
   <footer>
     <div id="progress-line" hidden><button type="button" id="progress-toggle" class="progress-toggle"></button><div id="progress-steps" hidden></div></div>
     <div id="approval-bar" class="approval-bar">
-      <label>승인 <select id="approval-level"><option value="always">매번 확인</option><option value="few">적게 확인</option><option value="all">모두 허용(경고만)</option></select></label>
+      <label>승인 <select id="approval-level"><option value="high_only">고위험만 확인</option><option value="medium_up">중위험까지 확인</option></select></label>
       <label class="row small"><input type="checkbox" id="approval-save"> 기본값으로 저장</label>
+      <label>범위 <select id="scope-preset"><option value="">정하지 않음</option><option value="read">읽기만</option><option value="edit">이 폴더 수정까지</option><option value="edit_test">수정과 테스트까지</option></select></label>
+      <input id="scope-test" placeholder="허용할 테스트·빌드 명령 하나" size="26" hidden>
+      <button type="button" id="btn-auto-on" class="small">자동 모드 켜기…</button>
+      <button type="button" id="btn-auto-off" class="auto-indicator" hidden title="누르면 자동 모드를 끕니다">⚠ 자동 모드 켜짐 — 끄기</button>
       <button type="button" id="btn-stop-now" hidden>멈추기</button>
     </div>
     <div id="chips"></div>

@@ -19,7 +19,7 @@ PRICES = {"default": {"input": 1000.0, "cached_input": 100.0, "output": 2000.0},
 def test_defaults_are_15_minutes_soft_25_hard_and_5_dollars():
     c = Config()
     assert c.run_time_limit_min == 15 and c.raw["limits"]["hard_max_minutes"] == 25 and c.raw["limits"]["interactive_cost_usd"] == 5
-    assert config_schema.CONFIG_VERSION == 8
+    assert config_schema.CONFIG_VERSION == 9
     assert c.raw["limits"]["grace"]["levels"]["1"]["time_x"] == 1.5  # 15 × 1.5 = 22.5분 ≤ 25분
 
 

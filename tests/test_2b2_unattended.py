@@ -107,7 +107,7 @@ def gateway_with(channel: Channel, *, clock=None, remote: bool = False, level: s
     gw = Gateway(clock=clock)
     gw.connect("remote" if remote else "local", channel, security=REMOTE if remote else LOCAL,
                capabilities=Capabilities(blocking_approval=True), remote=remote)
-    gw.approval_level = gw.approval_default = level  # 사용자의 승인 수준(예약에는 영향이 없어야 한다)
+    gw.approval_mode = gw.approval_default = {"always":"medium_up","few":"high_only","all":"auto"}.get(level, level)  # 사용자의 승인 수준(예약에는 영향이 없어야 한다)
     return gw
 
 
@@ -198,7 +198,8 @@ def test_schedule_folder_write_shows_card_in_chat(tmp_path):
     rig = make_rig(tmp_path, [tool_response(_schedule_file_edit()), text_response("끝")], approver=gw,
                    workspace_root=tmp_path / "ws")
     rig.kernel.handle("예약 범위를 넓혀 줘")
-    assert [(v.card.scope, v.card.protected) for v in ch.views] == [("config", True)]  # 모두 허용에서도 카드
+    assert ch.views == []  # 규칙 변경(2-C): 에이전트가 만든 보호 항목 변경은 모든 모드에서 카드 없이 거부된다
+    assert any("설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
 
 
 def test_schedule_folder_write_is_refused_in_unattended_run_even_with_wait(tmp_path):

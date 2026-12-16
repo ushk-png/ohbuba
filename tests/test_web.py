@@ -341,7 +341,7 @@ def test_remote_client_sees_high_risk_card_disabled_and_cannot_approve(authed, m
     items = json.loads(authed.req("GET", "/api/history")[1])["items"]
     assert items[-1]["can_approve"] is True  # 로컬(127.0.0.1)은 승인 가능
     remote = authed.adapter.view_item(authed.adapter._items[items[-1]["seq"]], False)
-    assert remote["can_approve"] is False and "컴퓨터에서 승인" in remote["blocked_reason"]
+    assert remote["can_approve"] is False and "컴퓨터에서 확인해 주세요" in remote["blocked_reason"]
     out_remote = authed.adapter.respond(cid, True, "", local=False)  # 원격 승인은 서버가 거부
     assert out_remote["result"] == "high_risk_remote"
     authed.gw.request_stop()

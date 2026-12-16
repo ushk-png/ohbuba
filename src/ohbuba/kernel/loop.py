@@ -45,10 +45,14 @@ from ohbuba.models.recovery import (
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
+from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
-from ohbuba.safety.gate import SafetyGate, Verdict
+from ohbuba.safety.cardfacts import CardConfig
+from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
+from ohbuba.safety.modes import resolve_mode
 from ohbuba.safety.provenance import Provenance
+from ohbuba.safety.rules import RulesConfig, RuleStore
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.sessionlog import SessionLog, project_id
@@ -73,6 +77,26 @@ NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "�
 LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작되는 크기(경고 문구용)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
+
+
+def _batch_from(raw: dict[str, Any]) -> tuple[bool, int]:
+    """설정 approvals.batch.*: (묶음 승인 사용, 한 묶음 최대 항목 수)."""
+    a = raw.get("approvals") if isinstance(raw.get("approvals"), dict) else {}
+    b = a.get("batch") if isinstance(a.get("batch"), dict) else {}
+    enabled = b.get("enabled", True)
+    n = b.get("max_items", 20)
+    return (enabled if isinstance(enabled, bool) else True,
+            n if isinstance(n, int) and not isinstance(n, bool) and 2 <= n <= 100 else 20)
+
+
+def _approval_log_from(config: Any) -> ApprovalLog:
+    """승인 기록(2-C): 설정 approvals.log.*를 읽는다. 켜져 있지 않으면 쓰지 않는 기록기를 돌려준다."""
+    raw = (config.raw.get("approvals") or {}) if isinstance(config.raw.get("approvals"), dict) else {}
+    log = raw.get("log") if isinstance(raw.get("log"), dict) else {}
+    days = log.get("retention_days", 90)
+    days = days if isinstance(days, int) and not isinstance(days, bool) and days > 0 else 90
+    enabled = log.get("enabled", True)
+    return ApprovalLog(ohbuba_home(), retention_days=days, enabled=enabled if isinstance(enabled, bool) else True)
 
 
 def _progress(approver: Any, kind: str, text: str) -> None:
@@ -245,6 +269,7 @@ class Kernel:
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
         self._provenance = Provenance()
         self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
+        self._rules = RuleStore(ohbuba_home(), RulesConfig(config.raw))  # 허용 규칙(2C-4): 파일이 깨졌으면 규칙을 모두 쓰지 않는다
         self._gate = SafetyGate(
             approver=self._approver,
             audit=audit,
@@ -256,7 +281,16 @@ class Kernel:
             allowed_scopes=getattr(unattended, "allowed", None) if unattended is not None else None,
             scope_exempt=NON_WORK_TOOLS,
             nongit=BackupConfig.from_raw(config.raw),
+            approval_log=_approval_log_from(config),
+            card_cfg=CardConfig.from_raw(config.raw),
+            policy=RequestPolicy.from_raw(config.raw),
+            default_mode=resolve_mode(config.raw)[0],
+            message_fn=lambda: session.turn_message,
+            remote_fn=lambda: self._turn_remote(),
+            rules=self._rules,
+            batch=_batch_from(config.raw),
         )
+        self._model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(카드의 "모델의 설명(참고)")
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
         self._sink = sink
         self._session = session
@@ -315,6 +349,11 @@ class Kernel:
     @property
     def clock(self) -> Clock:
         return self._clock
+
+    def _turn_remote(self) -> bool:
+        """이번 요청이 원격 채널(Telegram, 원격 웹)에서 왔는가."""
+        channel, user = self.turn_origin
+        return channel not in (None, "cli", "web") or user == "web-remote"
 
     def tool(self, name: str) -> Any:
         """등록된 도구(없으면 None). /예약 만들기가 schedule_create의 만든 경로를 정할 때 쓴다."""
@@ -630,6 +669,7 @@ class Kernel:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         session.user_texts.append(user_message)
+        session.turn_message = user_message  # 요청 출처 판정 전용 필드(첨부 안내 블록과 코드 블록은 판정이 뺀다)
         content = user_message
         snippets = prefetch.collect(
             user_message, session.workspace, max_chars=self._env.limits.output_max_chars
@@ -914,6 +954,7 @@ class Kernel:
                     for c in response.tool_calls
                 ]
             session.conversation.append(assistant)
+            self._model_note = response.text or None  # 승인 카드에는 참고로만 붙는다
 
             if response.tool_calls:
                 batched = self._batch_verdicts(run, response.tool_calls)
@@ -965,6 +1006,9 @@ class Kernel:
             except ToolError:
                 continue
             raw = prepared.args.get("path")
+            if call.name == "files_edit" and isinstance(raw, str):  # 되돌릴 수 있는 수정 묶음(2-C): 폴더와 상관없이 한 묶음
+                groups.setdefault((call.name, "*"), []).append((call.id, prepared))
+                continue
             if getattr(prepared.tool, "approval", "none") != "each" or not isinstance(raw, str):
                 continue
             try:
@@ -976,10 +1020,16 @@ class Kernel:
         for items in groups.values():
             if len(items) < 2 or self._over_limit(run, in_turn=True):
                 continue
-            verdicts = self._gate.review_batch(items[0][1].tool, [p.args for _, p in items], self._env,
-                                               run_id=run.run_id, user_texts=self._session.user_texts)
-            if verdicts is not None:
-                out.update({cid: v for (cid, _), v in zip(items, verdicts, strict=True)})
+            size = _batch_from(self._config.raw)[1] if items[0][1].tool.name == "files_edit" else len(items)  # 수정 묶음은 최대 항목 수로 나눠 묻는다
+            for start in range(0, len(items), size):
+                chunk = items[start:start + size]
+                if len(chunk) < 2:
+                    continue
+                verdicts = self._gate.review_batch(chunk[0][1].tool, [p.args for _, p in chunk], self._env,
+                                                   run_id=run.run_id, user_texts=self._session.user_texts,
+                                                   model_note=self._model_note)
+                if verdicts is not None:
+                    out.update({cid: v for (cid, _), v in zip(chunk, verdicts, strict=True)})
         return out
 
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str,
@@ -1092,7 +1142,7 @@ class Kernel:
         name, args, tool = prepared.name, prepared.args, prepared.tool
         if verdict is None:
             verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
-                                        user_texts=self._session.user_texts)
+                                        user_texts=self._session.user_texts, model_note=self._model_note)
         if not verdict.proceed:
             return ToolResult(False, verdict.message, keep_full=True)
         if getattr(tool, "writes_files", False):

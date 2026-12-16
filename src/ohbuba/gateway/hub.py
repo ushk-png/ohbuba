@@ -36,6 +36,7 @@ from ohbuba.gateway.output import render_for_channel
 from ohbuba.gateway.queue import QueuedTask, TaskQueue
 from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
 from ohbuba.kernel.exit import Response
+from ohbuba.safety import modes as modes_mod
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.safety.scope import FEW_AUTO, Scope
 from ohbuba.safety.secrets import redact
@@ -45,8 +46,8 @@ EXPIRED_TEXT = "승인 시간이 지나 거절되었습니다. 계속하려면 �
 POLL_SEC = 0.05
 
 
-LEVELS = ("always", "few", "all")
-LEVEL_LABELS = {"always": "매번 확인", "few": "적게 확인", "all": "모두 허용(경고만)"}
+MODES = modes_mod.MODES
+MODE_LABELS = modes_mod.MODE_LABELS
 _IRREVERSIBLE_WORDS = ("삭제", "덮어쓰", "재시작", "관리자", "프로세스 종료", "전역", "작성자")
 
 
@@ -94,9 +95,12 @@ class Gateway:
         self._origin = "cli"
         self._cond = threading.Condition()
         self._task_wait = TaskWait()
-        self.approval_level = "always"  # 웹 서버가 설정의 기본값(few)을 넣는다
-        self.approval_default = "always"
-        self._same_kind: set[str] = set()
+        self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
+        self.approval_default = modes_mod.DEFAULT_MODE
+        self.scope_preset = ""  # 사용자가 고른 작업 범위(메모리에만, 다시 시작하면 해제)
+        self.scope_test_command = ""
+        self._choices: dict[str, dict[str, Any]] = {}  # 카드 번호 → 사용자가 카드에서 고른 규칙 버튼·제외 항목(2C-4)
+        self.last_choice = self.last_reason = self.last_outcome = self.last_card_id = self.last_channel = ""
         self.progress_listeners: list[Any] = []
         self.progress_steps: list[dict[str, Any]] = []
         self.progress_started: float | None = None
@@ -206,7 +210,7 @@ class Gateway:
 
     def begin_task(self) -> None:
         self._task_wait = TaskWait()
-        self._same_kind.clear()
+        self._choices.clear()
         self.progress_event("start", "받았습니다. 작업을 시작합니다")
         self.limit_reached = None
         self.stop_requested = False
@@ -267,30 +271,86 @@ class Gateway:
             return None
 
     # ---------------------------------------------------------------- 승인 수준 (U3)
-    def set_approval_level(self, level: str, *, save_default: bool = False) -> str:
-        if level not in LEVELS:
-            raise ValueError(level)
-        self.approval_level = level
+    def set_approval_mode(self, mode: str, *, save_default: bool = False) -> str:
+        """이 세션의 승인 모드를 바꾼다(메모리에만 둔다). 자동 모드는 켜는 쪽(경고 화면)에서만 부르고 기본값으로 저장하지 않는다."""
+        if mode not in MODES:
+            raise ValueError(mode)
+        if mode == modes_mod.AUTO:  # 자동 모드는 enable_auto_mode(경고 확인)로만 켠다
+            raise ValueError("자동 모드는 경고 화면을 거쳐 켭니다")
+        self.approval_mode = mode
         if save_default:
-            self.approval_default = level
-        self.notify(f"승인 수준을 '{LEVEL_LABELS[level]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
-        return level
+            self.approval_default = mode
+        self.notify(f"승인 모드를 '{MODE_LABELS[mode]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
+        return mode
 
-    def allow_kind_for_task(self, tool: str) -> None:
-        self._same_kind.add(tool)
+    AUTO_WARNING = ("자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 "
+                    "카드 없이 알림만 하고 바로 실행됩니다. 설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다. "
+                    "이 세션에서만 켜지고 다시 시작하면 꺼집니다.")
+
+    def enable_auto_mode(self, *, local: bool, confirmed: bool) -> str | None:
+        """자동 모드를 켠다. 이 컴퓨터(CLI·로컬 웹)에서 경고 화면을 확인한 뒤에만 켜진다. 거절 이유 문구를 돌려주고, 켜졌으면 None.
+
+        모델·Telegram·원격 웹·예약 실행은 이 길을 쓸 수 없다. 기본값으로 저장하지 않는다(세션에서만)."""
+        if not local:
+            return "자동 모드는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서만 켤 수 있습니다."
+        if not confirmed:
+            return "경고를 확인해야 켤 수 있습니다. " + self.AUTO_WARNING
+        self.approval_mode = modes_mod.AUTO
+        self.auto_since = self._clock.now() if hasattr(self._clock, "now") else 0.0
+        self.notify("자동 모드를 켰습니다. 이 세션에서만 적용되고, 끄려면 '자동 모드' 표시를 누르거나 /승인 자동 끄기를 입력하세요.")
+        return None
+
+    def disable_auto_mode(self) -> None:
+        if self.approval_mode == modes_mod.AUTO:
+            self.approval_mode = self.approval_default if self.approval_default != modes_mod.AUTO else modes_mod.DEFAULT_MODE
+            self.notify(f"자동 모드를 껐습니다. 승인 모드: {MODE_LABELS[self.approval_mode]}.")
+
+    SCOPE_PRESETS = ("", "read", "edit", "edit_test")
+
+    def set_scope_preset(self, preset: str, test_command: str = "") -> str | None:
+        """작업 범위 프리셋(2-C A-9): 사용자가 이 컴퓨터에서 고른다. 모델의 계획 문장·한도 검토로는 넓어지지 않는다. 메모리에만 둔다.
+        잘못된 값이면 안내 문구를 돌려준다."""
+        if preset not in self.SCOPE_PRESETS:
+            return "작업 범위는 읽기만, 이 폴더 수정까지, 수정과 테스트까지 중 하나입니다."
+        if preset == "edit_test" and (not test_command.strip() or len(test_command) > 300):
+            return "수정과 테스트까지를 고르려면 허용할 테스트·빌드 명령 하나를 적어 주세요."
+        self.scope_preset = preset
+        self.scope_test_command = test_command.strip() if preset == "edit_test" else ""
+        label = {"": "해제", "read": "읽기만", "edit": "이 폴더 수정까지", "edit_test": "수정과 테스트까지"}[preset]
+        self.notify(f"작업 범위: {label}" + (f" (허용 명령: {self.scope_test_command})" if self.scope_test_command else ""))
+        return None
+
+    def note_choice(self, card_id: str, *, remember: str = "", excluded: list[int] | None = None, local: bool = True,
+                    allow_remote_rules: bool = False) -> None:
+        """사용자가 카드에서 규칙 버튼을 눌렀거나 묶음 항목을 뺐다. 승인 답이 오기 전에 기록한다. 원격 채널은 규칙을 만들 수 없다."""
+        entry: dict[str, Any] = {}
+        if remember in ("session", "folder", "global") and (local or allow_remote_rules):
+            entry["remember"] = remember
+        if excluded:
+            entry["excluded"] = [i for i in excluded if isinstance(i, int)][:200]
+        if entry:
+            self._choices[card_id] = entry
+
+    def take_choice(self, card_id: str) -> dict[str, Any] | None:
+        return self._choices.pop(card_id, None)
 
     def _auto_allowed(self, card: Card) -> str | None:
         """카드 없이 진행해도 되면 이유 문구, 아니면 None.
 
         보호 항목(설정·승인·인증·보안)은 어떤 수준에서도, "같은 종류 허용"으로도 넘기지 않는다(Rev 2.2)."""
-        level = self.approval_level
+        if getattr(card, "decided", False):
+            return None  # 게이트가 승인 모드와 요청 출처를 이미 적용해 띄운 카드: 여기서 다시 걸러 내지 않는다
+        tier = getattr(card, "tier", "")
+        if tier in ("read", "medium"):  # 경고 이유가 붙은 읽기·중위험 카드: 중위험까지 확인에서만 보이고, 다른 모드는 확인 없이 진행한다
+            if self.approval_mode == modes_mod.MEDIUM_UP or getattr(card, "protected", False):
+                return None
+            return "읽기 작업" if tier == "read" else "되돌릴 수 있는 작업"
+        level = modes_mod.legacy_level(self.approval_mode)  # 게이트를 거치지 않는 확인 카드(기억 확인, 한도 확인 등)는 옛 규칙 그대로
         if level == "always" or getattr(card, "protected", False):
             return None
         if getattr(card, "nongit", False):  # 비git 폴더의 편집·덮어쓰기는 모두 허용·같은 종류 허용에서도 카드(Rev 2.5 X1-5)
             return None
         kind = classify_card(card)
-        if card.tool in self._same_kind and not self._remote_high(card):
-            return "이 작업 동안 같은 종류 허용"
         if level == "few":
             if kind not in FEW_AUTO:
                 return None
@@ -326,6 +386,9 @@ class Gateway:
     # ---------------------------------------------------------------- 승인 (Approver)
     def ask(self, card: Card) -> bool:
         self.last_choice = ""
+        self.last_reason = ""
+        self.last_outcome = ""  # 이번 카드의 결과: approved / denied / expired (승인 기록이 읽는다)
+        self.last_card_id = self.last_channel = ""
         why = self._auto_allowed(card)
         if why is not None:
             kind = classify_card(card)
@@ -334,7 +397,7 @@ class Gateway:
             return True
         self.progress_event("approval", "승인을 기다리는 중")
         wait = self._task_wait
-        wait.count += 1
+        wait.count += max(1, len(getattr(card, "items", None) or []))  # 묶음 카드는 항목 수만큼 센다(2-C)
         if wait.count > self.policy.max_approvals_per_task:
             self.limit_reached = f"승인 요청이 한 작업에 {self.policy.max_approvals_per_task}건을 넘었습니다. 카드를 묶어 요청하거나 설정 approvals.max_approvals_per_task로 상한을 올릴 수 있습니다."
             return False
@@ -342,9 +405,22 @@ class Gateway:
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
             return False
         state = self.present(card, wait)
+        self.last_outcome = state
         if wait.seconds >= self._max_wait_sec:
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
         return state == "approved"
+
+    def notice(self, text: str, *, delay_sec: float = 0.0, irreversible: bool = False) -> bool:
+        """알림 후 진행(2-C A-5): 알림을 채널에 보이고 바로 진행한다. 취소 대기(0~10초) 동안 [중지]를 누르면 False."""
+        head = text.splitlines()[0][:110]
+        self.progress_event("auto", ("⚠ 되돌릴 수 없는 작업 실행: " + head) if irreversible else head)
+        self.notify(text)
+        if delay_sec > 0:
+            deadline = self._clock.monotonic() + min(10.0, float(delay_sec))
+            with self._cond:
+                while self._clock.monotonic() < deadline and not self.stop_requested:
+                    self._cond.wait(POLL_SEC)
+        return not self.stop_requested
 
     def present(self, card: Card, wait: TaskWait, *, deadline_sec: float | None = None) -> str:
         """카드를 연결된 채널에 띄우고 답을 기다린다. 승인 수준은 보지 않는다(부르는 쪽이 정한다).
@@ -382,11 +458,14 @@ class Gateway:
         wait.seconds += spent
         self.waited_sec += spent
         if record.state is CardState.EXPIRED:
+            self.last_outcome, self.last_card_id, self.last_channel = "expired", record.card_id, ""
             self._close_others(record, "expired", except_channel=None)
             target = record.origin if record.origin in self._adapters else next(iter(self._adapters), "")
             self._send(target, ERROR, {"code": "approval_expired", "text": EXPIRED_TEXT})
             return "expired"
         self.last_choice = record.choice if record.state is CardState.DENIED else ""  # 거절과 함께 고른 다른 선택지
+        self.last_reason = record.reason if record.state is CardState.DENIED else ""  # 거절하며 적은 이유(데이터)
+        self.last_card_id, self.last_channel = record.card_id, record.resolved_by or ""
         approved = record.state is CardState.APPROVED
         if approved and card.action_hash:  # 실행 직전 해시 대조
             approved = self.broker.verify_before_run(record.card_id, action_hash(card.tool, card.args))
@@ -415,7 +494,7 @@ class Gateway:
         with self._cond:
             result = self.broker.respond(reply.card_id, reply.approved, channel=channel,
                                          trust=self.trust_of(channel, claimed_trust), user_allowed=user_ok,
-                                         confirm=reply.confirm, choice=reply.choice)
+                                         confirm=reply.confirm, choice=reply.choice, reason=reply.reason)
             record = self.broker.get(reply.card_id)
             if result.ok and record is not None:
                 self._close_others(record, result.result, except_channel=channel)

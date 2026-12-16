@@ -260,8 +260,8 @@ def test_n9_r0_runs_at_once_r1_runs_with_an_undo_line_r2_gets_a_card(tmp_path):
     assert approver.cards == [] and rig.kernel._memory.store.active() == []
     assert "취소: /기억 되돌리기" in last(rig).text  # 답 끝에 실행됨 · 취소 줄
     rig.kernel.handle("기억 자동 저장 꺼줘")
-    assert [c.tool for c in approver.cards] == ["ohbuba_command"] and approver.cards[0].command_text.startswith("이렇게 이해했습니다:")
-    assert rig.kernel._memory.settings.save_mode != "off"  # 거절했으므로 안 바뀜
+    # 규칙 변경(2-C): R2에는 항상 확인 카드가 없다. 사용자가 시킨 문장이 맞으면 알림 후 진행한다
+    assert approver.cards == [] and rig.kernel._memory.settings.save_mode == "off"
 
 
 def test_n9_always_mode_asks_for_r1_too_and_web_pages_force_a_card_for_r1(tmp_path):
@@ -295,7 +295,7 @@ def test_n10_no_setting_can_run_r2_without_a_card(tmp_path):
             __import__("ohbuba.schedule.store", fromlist=["Schedule"]).Schedule(
                 id="x", name="점검", schedule={"daily": "09:00"}, prompt="p", workdir=str(rig.workspace_root), created_by="user_command"))
         rig.kernel.handle("그 예약 지워줘")
-        assert len(approver.cards) == 1 and approver.cards[0].protected and len(schedules()) == 1
+        assert approver.cards == [] and schedules() == []  # 규칙 변경(2-C): 카드 없이 알림 후 진행(확인 방식과 무관)
 
 
 def test_n10_a_model_cannot_change_the_command_settings_by_editing_the_config_file(tmp_path):
@@ -381,8 +381,8 @@ def test_every_registry_line_is_a_slash_command_the_parser_knows(tmp_path):
                   for p in c.params}
         head = reg.render_line(c, sample, previous="coder").split(" ")[0]
         assert head in {"/지시", "/프로필", "/검토", "/정리", "/재개", "/계속", "/평가", "/고침", "/재요청", "/기억", "/백업", "/상태",
-                        "/예약", "/설정"}, c.name
-    heads = {line.split(" ")[0] for line in ("/지시", "/프로필", "/정리", "/재개", "/계속", "/평가", "/고침", "/재요청", "/기억", "/백업", "/상태", "/예약", "/설정")}
+                        "/예약", "/설정", "/승인"}, c.name
+    heads = {line.split(" ")[0] for line in ("/지시", "/프로필", "/정리", "/재개", "/계속", "/평가", "/고침", "/재요청", "/기억", "/백업", "/상태", "/예약", "/설정", "/승인")}
     for head in heads:
         out = handle_command(head, rig.kernel, rig.observer)
         assert out is None or not str(out).startswith("알 수 없는 명령"), head
@@ -465,14 +465,14 @@ def test_resume_and_continue_by_words_run_after_the_turn_through_the_same_handle
 
 
 def test_settings_command_slash_and_words_share_one_handler_and_words_need_a_card(tmp_path):
-    rig, approver = rig_for(tmp_path, [tool_response(call("설정 바꾸기", {"name": "확인방식", "value": "always"}, "확인은 항상 해줘")),
+    rig, approver = rig_for(tmp_path, [tool_response(call("설정 바꾸기", {"name": "자세히", "value": "켜기"}, "자세히 보기 켜줘")),
                                        text_response("끝")], answers=True)
     out = handle_command("/설정 승인수준 few", rig.kernel, rig.observer)
     assert "바꿨습니다" in out and handle_command("/설정 없는이름 1", rig.kernel, rig.observer).startswith("모르는 설정 이름")
     assert "올바르지 않습니다" in handle_command("/설정 확인방식 never", rig.kernel, rig.observer)
-    rig.kernel.handle("확인은 항상 해줘")
-    assert len(approver.cards) == 1 and rig.kernel.config.raw["commands"]["confirm_mode"] == "always"
-    assert "지금 실행 중인 어부바에 바로 적용됐습니다" in " ".join(tool_texts(rig))
+    rig.kernel.handle("자세히 보기 켜줘")
+    # 규칙 변경(2-C): 말로 바꾸는 설정은 값이 사용자 글에 있으면 카드 없이 알림 후 진행. 보호 항목은 설정 화면으로 안내한다
+    assert approver.cards == [] and rig.kernel.config.raw["ui"]["details_always_open"] is True
 
 
 def test_log_records_executed_and_rejected_calls_without_secrets(tmp_path):
@@ -548,6 +548,7 @@ def test_a_double_escaped_korean_quote_from_the_model_is_still_matched_but_a_fak
 
 
 def test_shown_cards_are_logged_even_when_the_user_declines(tmp_path):
-    rig, _ = rig_for(tmp_path, [tool_response(call("기억 모드", {"mode": "off"}, "기억 자동 저장 꺼줘")), text_response("끝")], answers=False)
-    rig.kernel.handle("기억 자동 저장 꺼줘")
+    rig, _ = rig_for(tmp_path, [tool_response(call("재요청 기록", {}, "다시 시킨 걸로 기록해")), text_response("끝")], answers=False,
+                     config=make_config(confirm_mode="always"))
+    rig.kernel.handle("다시 시킨 걸로 기록해")
     assert [r["result"] for r in log_rows(shown=True)] == ["card_shown"]

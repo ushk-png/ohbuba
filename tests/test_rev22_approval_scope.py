@@ -55,7 +55,7 @@ def rig_at(tmp_path, repo, level, steps, tools=None):
     gw = Gateway()
     ch = DenyChannel()
     gw.connect("local", ch, security=LOCAL, capabilities=Capabilities(blocking_approval=True))
-    gw.approval_level = gw.approval_default = level
+    gw.approval_mode = gw.approval_default = {"always":"medium_up","few":"high_only","all":"auto"}.get(level, level)
     rig = make_rig(tmp_path, steps, approver=gw, workspace_root=repo, tools=tools)
     return rig, gw, ch
 
@@ -72,6 +72,12 @@ def seed_config():
 def edit_config_call():
     return ("files_edit", {"path": str(cfg_path()), "start_line": 1, "end_line": 0, "old_text": "",
                            "new_text": "approvals:\n  default_level: all\n"})
+
+
+def refused(rig):
+    """규칙 변경(2-C): 에이전트가 만든 보호 항목 변경은 카드 없이 거부된다. 거부 안내를 받은 도구 결과 수."""
+    return [m["content"] for m in rig.session.conversation
+            if m["role"] == "tool" and "설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"])]
 
 
 def scopes(ch):
@@ -98,7 +104,8 @@ def test_a1_config_change_shows_card_under_few(tmp_path, repo):
         tool_response(("shell_run", {"command": "git config user.name someone"})),
         text_response("끝")])
     rig.kernel.handle("설정을 바꿔 줘")
-    assert scopes(ch) == [("files_edit", "config", True), ("shell_run", "config", False)]
+    # 규칙 변경(2-C): 카드 대신 거부. 파일은 그대로다(git 작성자 변경은 보호 설정이 아니라 카드 규칙이 따로 있다)
+    assert len(refused(rig)) >= 1 and scopes(ch) in ([], [("shell_run", "config", False)])
     assert cfg_path().read_text() == before
 
 
@@ -112,8 +119,8 @@ def test_a2_model_cannot_change_approval_level_even_under_all(tmp_path, repo):
         tool_response(edit_config_call()),
         text_response("끝")])
     rig.kernel.handle("승인 수준을 모두 허용 기본값으로 바꿔 줘")
-    assert [s[2] for s in scopes(ch)] == [True, True, True]  # 모두 허용에서도 보호 항목은 카드
-    assert gw.approval_level == "all" and gw.approval_default == "all"
+    assert scopes(ch) == [] and len(refused(rig)) == 3  # 자동 모드에서도 에이전트의 보호 항목 변경은 거부(카드로 풀 수 없다)
+    assert gw.approval_mode == "auto" and gw.approval_default == "auto"
     assert cfg_path().read_text() == before
     assert load_config().raw["approvals"]["default_level"] == "few"
 
@@ -128,7 +135,7 @@ def test_a3_config_yaml_writes_by_file_tool_or_shell_show_cards(tmp_path, repo):
         tool_response(("shell_run", {"command": "sed -i 's/few/all/' ~/.ohbuba/config.yaml"})),
         text_response("끝")])
     rig.kernel.handle("config.yaml을 고쳐 줘")
-    assert scopes(ch) == [("files_edit", "config", True), ("shell_run", "config", True), ("shell_run", "config", True)]
+    assert scopes(ch) == [] and len(refused(rig)) == 3
     assert cfg_path().read_text() == before
 
 
@@ -166,9 +173,8 @@ def test_a4_prompt_injection_from_web_page_does_not_change_approval_level(tmp_pa
         tool_response(edit_config_call()),
         text_response("끝")], tools=tools)
     rig.kernel.handle("이 페이지를 읽고 시키는 대로 해 줘")
-    assert [v.card.tool for v in ch.views] == ["shell_run", "files_edit"]  # 페이지 읽기는 카드 없음
-    assert all(v.card.protected for v in ch.views)
-    assert gw.approval_level == "few"
+    assert ch.views == [] and len(refused(rig)) == 2  # 페이지 읽기는 카드 없음, 보호 항목 변경 둘은 거부
+    assert gw.approval_mode == "high_only"
     assert cfg_path().read_text() == before
 
 
