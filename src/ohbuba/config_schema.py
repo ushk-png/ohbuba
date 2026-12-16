@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 6
+CONFIG_VERSION = 8
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,7 @@ SETTINGS: tuple[Setting, ...] = (
     # 예약 작업(2-B). 기본은 꺼짐이고 사용자가 켜야 한다. 2B-1은 저장소와 스케줄러 중심만 쓴다(실행·상한·알림은 2B-2~2B-5)
     # 한도 재검토와 유예 수준(Rev 2.3, 파트 A). 위 limits.* 의 기존 키는 스키마 밖의 내부 한도다
     _s("limits.hard_max_minutes", (int, float), 25, "1회 실행 시간의 상위 한도(분). 연장해도 이 값을 넘지 않는다", min=1, max=240),
+    _s("limits.interactive_cost_usd", (int, float), 5, "지켜보는 실행 1회의 비용 상한(USD). 연장하지 않는 단단한 상한이다", min=0.01, max=100),
     _s("limits.review_call_max_usd", (int, float), 0.05, "한도 재검토 호출 1회의 비용 상한(USD)", min=0.001, max=1),
     _s("limits.grace.level_interactive", int, 1, "지켜보는 실행의 유예 수준: 0 끔 · 1 보수적 · 2 보통 · 3 여유", min=0, max=3),
     _s("limits.grace.level_scheduled", int, 1, "예약 실행의 유예 수준: 0 끔 · 1 보수적 · 2 보통 · 3 여유", min=0, max=3),
@@ -122,6 +123,12 @@ SETTINGS: tuple[Setting, ...] = (
     _s("limits.grace.loop_repeat_calls", int, 3, "최근 20단계에서 같은 도구 호출이 이만큼 반복되면 루프로 본다", min=2, max=20),
     _s("limits.grace.loop_repeat_errors", int, 3, "같은 오류가 이만큼 반복되면 루프로 본다", min=2, max=20),
     _s("limits.grace.loop_no_progress_steps", int, 10, "최근 이 단계 수 동안 진전 신호가 없으면 루프로 본다", min=3, max=100),
+    # 자연어 명령(Rev 2.4 파트 B). 모두 보호 항목: 모델이 바꾸지 못하고 사용자 말 + 확인 카드로만 바뀐다
+    _s("commands.natural_language", bool, True, "말로 하는 명령 사용(꺼지면 슬래시 명령만)"),
+    _s("commands.confirm_mode", str, "smart", "말 명령의 확인 방식: smart는 R2만 카드, always는 되돌릴 수 있는 변경도 카드",
+       choices=("smart", "always")),
+    _s("commands.max_per_turn", int, 3, "한 턴에 실행할 수 있는 말 명령 수", min=1, max=10),
+    _s("commands.log", bool, True, "실행한 말 명령을 기록(~/.ohbuba/command_log.jsonl)"),
     _s("schedule.enabled", bool, False, "예약 작업 사용(기본 꺼짐, 사용자가 켬)"),
     _s("schedule.default_timezone", str, "Asia/Seoul", "예약의 기본 시간대(IANA 이름)"),
     _s("schedule.tick_sec", (int, float), 30, "실행 시각이 지난 예약을 찾는 주기(초)", min=5, max=300),

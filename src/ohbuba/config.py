@@ -42,7 +42,7 @@ DEFAULTS: dict[str, Any] = {
         "tool_output_max_chars": 8000,
         "tool_output_max_lines": 200,
     },
-    "run_time_limit_min": 25,
+    "run_time_limit_min": 15,
     "slow_call_sec": 60,
     "profiles": ["coder", "general"],
     "tools": {

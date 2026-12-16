@@ -83,6 +83,10 @@ class LimitControl:
         ua = self.k._unattended
         if kind == "time":
             return self.k._config.run_time_limit_min * 60
+        if kind == "cost" and ua is None:  # 지켜보는 실행의 1회 비용 상한(Rev 2.4 결정): 폭주 한 번이 하루 예산을 다 쓰지 않게. 연장 없음
+            limits = self.k._config.raw.get("limits")
+            value = limits.get("interactive_cost_usd", 5) if isinstance(limits, dict) else 5
+            return None if isinstance(value, bool) or not isinstance(value, (int, float)) else float(value)
         value = getattr(ua, "max_cost_usd" if kind == "cost" else "max_steps", None) if ua is not None else None
         return None if isinstance(value, bool) or not isinstance(value, (int, float)) else float(value)
 

@@ -25,6 +25,7 @@ class ActionPreview:
     reason: str  # 이 행동이 왜 필요한가(모델이 준 이유가 아니라 도구가 아는 사실)
     dry_run: str | None = None  # 미리 돌려 보기 결과
     warning: str | None = None  # 카드 맨 위에 크게 보일 경고(예: 되돌릴 수 없음)
+    alt: str | None = None  # 승인·거절 말고 하나 더 고를 수 있는 동작의 버튼 이름(예: "지금 바로 한 번 실행")
 
 
 def needs_individual_approval(tool: Any) -> bool:
