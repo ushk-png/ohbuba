@@ -179,3 +179,19 @@ header{gap:.5rem}header h1{flex:1;margin-left:.4rem}
 .model-bar .hint{margin-right:auto}
 @media (max-width:700px){#sidebar:not([hidden]) ~ .panel.main-panel{left:0}.model-bar{justify-content:flex-start}.model-bar .hint{flex-basis:100%}.approval-bar{gap:.4rem}.approval-bar select{max-width:100%}}
 .work{align-self:flex-start;color:var(--muted);font-size:.9em;padding-left:.4rem}
+.skill-card .hint-band{display:flex;gap:.5rem;align-items:center;padding:.5rem .6rem;border-radius:.4rem;font-weight:600;border:2px solid currentColor}
+.skill-card .hint-band.sticky{position:sticky;top:0;z-index:2;background:var(--card)}
+.skill-card .hint-band.again{margin:.5rem 0}
+.skill-card .lvl-warn{color:var(--danger)}
+.skill-card .lvl-caution{color:var(--warn)}
+.skill-card .lvl-none{color:var(--muted);border-style:dashed;font-weight:400}
+.skill-card .hb-icon{font-size:1.2em}
+.skill-card .warn.strong{color:var(--danger);font-weight:600;margin:.3rem 0}
+.skill-card .skill-meta{display:grid;grid-template-columns:max-content 1fr;gap:.2rem .6rem;margin:.4rem 0;font-size:.9em}
+.skill-card .skill-meta dt{color:var(--muted)}
+.skill-card .skill-meta dd{margin:0;overflow-wrap:anywhere}
+.skill-card .hint-list{margin:.3rem 0;padding-left:1rem}
+.skill-card pre.numbered .ln{display:block}
+.skill-card pre.numbered .no{display:inline-block;min-width:2.5em;color:var(--muted);user-select:none}
+.skill-card pre.numbered .ln.flash{background:rgba(255,200,0,.35)}
+.skill-row{border-top:1px solid rgba(127,127,127,.25);padding:.4rem 0}

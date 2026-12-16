@@ -41,6 +41,7 @@ class WebAdapter(ChannelAdapter):
         self.approvals_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 승인 규칙·기록 화면(run.py)
         self.memory_fn: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None  # 웹 '기억' 탭(run.py가 연결)
         self.history_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 대화 기록 사이드바(Rev 2.12)
+        self.skills_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 '스킬' 묶음(2-E)
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
         self.attach_limits = Limits()
         self._staged: dict[str, Attachment] = {}
@@ -178,6 +179,7 @@ class WebAdapter(ChannelAdapter):
             "items": [{"label": redact(str(i.get("label", ""))), "preview": redact(str(i.get("preview", "")))[:2000]}
                       for i in (card.items or [])][:100],
             "remember_scopes": list(card.remember_scopes or ()),
+            "skill_review": _skill_review_payload(card.skill_review) if getattr(card, "skill_review", None) else None,
         })
         return None  # 응답은 화면에서 POST /approve로 오고 서버가 게이트웨이로 전달한다
 
@@ -285,3 +287,20 @@ def split_memory_notes(text: str) -> tuple[str, list[dict[str, str]]]:
     if not notes:
         return text, []
     return "\n".join(lines).rstrip(), notes
+
+
+def _skill_review_payload(review: dict[str, Any]) -> dict[str, Any]:
+    """스킬 검토 카드(2-E): 화면이 그리는 요약·힌트 띠·전문. 글은 모두 비밀 가리기를 거친다."""
+    out: dict[str, Any] = {}
+    for key, value in review.items():
+        if isinstance(value, str):
+            out[key] = redact(value)
+        elif key == "files" and isinstance(value, dict):
+            out[key] = {redact(str(k)): redact(str(v)) for k, v in value.items()}
+        elif key == "hints" and isinstance(value, list):
+            out[key] = [{k: redact(v) if isinstance(v, str) else v for k, v in h.items()} for h in value if isinstance(h, dict)]
+        elif isinstance(value, list):
+            out[key] = [redact(v) if isinstance(v, str) else v for v in value]
+        else:
+            out[key] = value
+    return out
