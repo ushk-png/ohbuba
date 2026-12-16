@@ -41,6 +41,7 @@ from ohbuba.gateway.telegram.api import (
 from ohbuba.gateway.telegram.pairing import Pairing
 from ohbuba.safety.secrets import redact
 
+TELEGRAM_DIFF_LINES = 8  # 텔레그램 카드의 변경 미리보기 줄 수(웹보다 짧게)
 TELEGRAM_SECURITY = SecurityDecl(trust="low", risk="high", remote_changeable=False)
 TELEGRAM_CAPABILITIES = Capabilities(
     approval_buttons=True, blocking_approval=False, file_receive=True, max_message_chars=MESSAGE_MAX_CHARS,
@@ -573,11 +574,25 @@ class TelegramAdapter(ChannelAdapter):
     def _card_text(self, view: ApprovalView) -> str:
         card = view.card
         left = max(0, round((view.expires_at - self._clock.time()) / 60))
-        lines = [f"승인 요청: {card.title}", f"명령: {card.command_text}", f"예상 영향: {card.impact}",
-                 f"되돌릴 수 있나: {card.reversible}"]
+        lines = []
+        if card.mismatch:
+            lines.append(f"⚠ {card.mismatch}")
+        lines += [f"승인 요청: {card.title}"]
+        if card.risk_text:
+            lines.append(f"위험 표시: {card.risk_text}")
+        lines += [f"명령: {card.command_text}", f"예상 영향: {card.impact}", f"되돌릴 수 있나: {card.reversible}"]
+        if card.origin_text:
+            lines.append(f"요청 출처: {card.origin_text}")
+        if card.redacted:
+            lines.append("(비밀 값처럼 보이는 부분은 가렸습니다)")
+        if card.diff:  # 텔레그램에는 미리보기를 짧게 줄여 보낸다
+            lines.append("변경 미리보기:\n" + "\n".join(card.diff[:TELEGRAM_DIFF_LINES])
+                         + (f"\n… 외 {len(card.diff) - TELEGRAM_DIFF_LINES + card.diff_more}줄" if len(card.diff) > TELEGRAM_DIFF_LINES or card.diff_more else ""))
         lines += [f"이유: {reason}" for reason in card.reasons]
         if card.dry_run:
             lines.append(f"미리 돌려 본 결과: {card.dry_run.strip()[:1000]}")
+        if card.model_note:
+            lines.append(f"모델의 설명(참고): {card.model_note}")
         lines.append(f"해시 앞 8자: {view.hash_prefix}")
         lines.append(f"만료: {left}분 뒤")
         if not view.can_approve:

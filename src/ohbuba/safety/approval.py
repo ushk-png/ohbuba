@@ -41,23 +41,47 @@ class Card:
     protected: bool = False  # 승인 수준과 상관없이 항상 카드(설정·승인·인증·보안)
     nongit: bool = False  # 비git 폴더의 편집·기존 파일 덮어쓰기(Rev 1.6/2.5): 모두 허용에서도 카드와 백업
     alt: str | None = None  # 세 번째 선택지의 버튼 이름. 누르면 거절로 처리되고 `choice`가 "alt"로 남는다(웹 화면)
+    # --- 2-C 카드 개선(코드가 만든 사실). 모델이 쓴 말은 model_note에만 담긴다 ---
+    risk_text: str = ""  # 읽기 / 되돌릴 수 있음 / 되돌릴 수 없음(글자로도 표시)
+    model_note: str | None = None  # "모델의 설명(참고)". 어떤 판단에도 쓰지 않는다
+    mismatch: str | None = None  # 모델 설명과 실제 동작이 다를 때의 경고(차단하지 않는다)
+    diff: list[str] = field(default_factory=list)  # 변경 미리보기(최대 diff_max_lines줄)
+    diff_more: int = 0  # 미리보기에서 못 보인 줄 수("자세히")
+    redacted: bool = False  # 화면에 나오는 명령·경로에서 비밀을 가렸는가
+    origin_text: str = ""  # 요청 출처 판정 결과(코드가 정한 문구)
+    items: list[dict[str, Any]] = field(default_factory=list)  # 묶음 카드의 항목(제목, 미리보기)
+    can_remember: bool = False  # 규칙 버튼(이번 세션/이 폴더 허용)을 보일 수 있는 등급인가(2C-4)
 
     def render(self) -> str:
         lines = ["┌─ 승인이 필요합니다 ─────────────────────────"]
         if self.warning:
             lines.append(f"│ ⚠ {self.warning}")
+        if self.mismatch:
+            lines.append(f"│ ⚠ {self.mismatch}")
         lines += [
             f"│ {self.title}",
+            f"│ 위험 표시: {self.risk_text}" if self.risk_text else "│ 위험 표시: (분류 없음)",
             "│ 명령: " + redact(self.command_text).replace("\n", "\n│       "),
             f"│ 예상 영향: {self.impact}",
             f"│ 되돌릴 수 있나: {self.reversible}",
         ]
+        if self.origin_text:
+            lines.append(f"│ 요청 출처: {self.origin_text}")
+        if self.redacted:
+            lines.append("│ (비밀 값처럼 보이는 부분은 가렸습니다)")
+        if self.diff:
+            lines.append("│ 변경 미리보기:")
+            lines += [f"│   {d}" for d in self.diff]
+            if self.diff_more:
+                lines.append(f"│   … 외 {self.diff_more}줄(자세히)")
         from ohbuba.safety.scope import label
 
         lines.append(f"│ 분류: {label(self.scope)}" + (" · 보호 항목(승인 수준과 상관없이 확인)" if self.protected else ""))
         lines += [f"│ 이유: {reason}" for reason in self.reasons if reason != self.warning]
         if self.dry_run:
             lines.append("│ 미리 돌려 본 결과:\n│   " + redact(self.dry_run).strip().replace("\n", "\n│   "))
+        if self.model_note:
+            lines.append(f"│ 모델의 설명(참고): {self.model_note}")
         lines.append(f"│ 확인 코드(해시): {self.action_hash[:12]}")
         lines.append("└─────────────────────────────────────────────")
         return "\n".join(lines)
@@ -80,12 +104,16 @@ class CliApprover:
     def __init__(self, inp: TextIO, out: TextIO, readline: Callable[[], str] | None = None) -> None:
         self._inp, self._out = inp, out
         self._readline = readline or inp.readline
+        self.last_reason = ""
 
     def ask(self, card: Card) -> bool:
         self._out.write(card.render() + "\n승인할까요? [y/N] ")
         self._out.flush()
-        answer = self._readline()
-        approved = answer.strip().lower() in ("y", "yes", "예", "네", "ㅇ")
+        answer = self._readline().strip()
+        approved = answer.lower() in ("y", "yes", "예", "네", "ㅇ")
+        head, _, rest = answer.partition(" ")
+        # 거절 이유: "n 이유 한 줄"처럼 거절 낱말 뒤에 적는다. 이유는 모델에게 데이터로만 전달된다
+        self.last_reason = "" if approved or head.lower() not in ("n", "no", "아니", "아니오", "거절", "ㄴ") else rest.strip()
         self._out.write("승인했습니다.\n" if approved else "거절했습니다.\n")
         return approved
 

@@ -70,6 +70,8 @@ COMMANDS: tuple[Command, ...] = (
     Command("기억 보기", "/기억", "저장된 기억 목록 보기", R0, "/기억", aliases=("메모리",)),
     Command("기억 검색", "/기억 검색 <낱말>", "기억과 지난 대화에서 낱말 찾기", R0, "/기억 검색 {query}",
             params=(_p("query", "찾을 낱말", required=True),)),
+    Command("승인 기록", "/승인 기록 [개수]", "최근 승인 기록(무엇을 허용·거절했는지) 보기", R0, "/승인 기록 {count}",
+            params=(_p("count", "보여 줄 개수(기본 20)", type="integer", minimum=1, maximum=200),)),
     Command("백업 목록", "/백업 목록", "비git 폴더 편집 백업 목록 보기", R0, "/백업 목록"),
     Command("예약 목록", "/예약 목록", "예약 목록과 다음 실행 보기", R0, "/예약 목록", aliases=("스케줄 보기", "알람 보기")),
     Command("예약 기록", "/예약 기록 <ID>", "예약의 실행 기록 보기", R0, "/예약 기록 {id}", params=(ID,), candidates="schedule"),

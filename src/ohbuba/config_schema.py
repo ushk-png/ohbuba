@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 8
+CONFIG_VERSION = 9
 
 
 @dataclass(frozen=True)
@@ -66,6 +66,10 @@ SETTINGS: tuple[Setting, ...] = (
     _s("approvals.max_total_wait_min", (int, float), 30, "한 작업에서 승인을 기다린 시간 합계 상한(분)", min=1,
        max=1440),
     _s("approvals.max_approvals_per_task", int, 5, "한 작업의 승인 요청 건수 상한", min=1, max=100),
+    _s("approvals.card.show_diff", bool, True, "승인 카드에 변경 미리보기(변경 전후 차이)를 보인다(2-C)"),
+    _s("approvals.card.diff_max_lines", int, 40, "변경 미리보기 최대 줄 수(넘으면 '자세히')", min=5, max=200),
+    _s("approvals.log.enabled", bool, True, "승인 기록(~/.ohbuba/approvals/log.jsonl)을 남긴다(2-C)"),
+    _s("approvals.log.retention_days", int, 90, "승인 기록 보관 일수(지나면 오래된 줄부터 정리)", min=1, max=3650),
     _s("tools.shell.delete_exempt_session_created", bool, True,
        "셸 삭제 명령(rm 등)의 확인 카드를, 이번 세션에서 에이전트가 만든 파일만 지울 때는 생략"),
     _s("provider.retry.max_attempts_429", int, 4, "429(요청 과다)일 때 다시 시도 횟수", min=1, max=20),

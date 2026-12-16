@@ -690,7 +690,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             elif path == "/approve":
                 card_id = str(data.get("card_id", ""))
                 result = adapter.respond(card_id, bool(data.get("approved")), str(data.get("confirm", "")),
-                                         local=local, choice=str(data.get("choice", "")))
+                                         local=local, choice=str(data.get("choice", "")),
+                                         reason=str(data.get("reason", ""))[:300])
                 if data.get("same_kind") and data.get("approved") and adapter.gateway is not None:
                     tool = next((i.get("tool") for i in list(adapter._items.values()) if i.get("card_id") == card_id), None)
                     if tool:

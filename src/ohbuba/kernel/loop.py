@@ -45,8 +45,10 @@ from ohbuba.models.recovery import (
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
+from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
+from ohbuba.safety.cardfacts import CardConfig
 from ohbuba.safety.gate import SafetyGate, Verdict
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
@@ -73,6 +75,16 @@ NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "�
 LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작되는 크기(경고 문구용)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
+
+
+def _approval_log_from(config: Any) -> ApprovalLog:
+    """승인 기록(2-C): 설정 approvals.log.*를 읽는다. 켜져 있지 않으면 쓰지 않는 기록기를 돌려준다."""
+    raw = (config.raw.get("approvals") or {}) if isinstance(config.raw.get("approvals"), dict) else {}
+    log = raw.get("log") if isinstance(raw.get("log"), dict) else {}
+    days = log.get("retention_days", 90)
+    days = days if isinstance(days, int) and not isinstance(days, bool) and days > 0 else 90
+    enabled = log.get("enabled", True)
+    return ApprovalLog(ohbuba_home(), retention_days=days, enabled=enabled if isinstance(enabled, bool) else True)
 
 
 def _progress(approver: Any, kind: str, text: str) -> None:
@@ -256,7 +268,10 @@ class Kernel:
             allowed_scopes=getattr(unattended, "allowed", None) if unattended is not None else None,
             scope_exempt=NON_WORK_TOOLS,
             nongit=BackupConfig.from_raw(config.raw),
+            approval_log=_approval_log_from(config),
+            card_cfg=CardConfig.from_raw(config.raw),
         )
+        self._model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(카드의 "모델의 설명(참고)")
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
         self._sink = sink
         self._session = session
@@ -914,6 +929,7 @@ class Kernel:
                     for c in response.tool_calls
                 ]
             session.conversation.append(assistant)
+            self._model_note = response.text or None  # 승인 카드에는 참고로만 붙는다
 
             if response.tool_calls:
                 batched = self._batch_verdicts(run, response.tool_calls)
@@ -977,7 +993,8 @@ class Kernel:
             if len(items) < 2 or self._over_limit(run, in_turn=True):
                 continue
             verdicts = self._gate.review_batch(items[0][1].tool, [p.args for _, p in items], self._env,
-                                               run_id=run.run_id, user_texts=self._session.user_texts)
+                                               run_id=run.run_id, user_texts=self._session.user_texts,
+                                               model_note=self._model_note)
             if verdicts is not None:
                 out.update({cid: v for (cid, _), v in zip(items, verdicts, strict=True)})
         return out
@@ -1092,7 +1109,7 @@ class Kernel:
         name, args, tool = prepared.name, prepared.args, prepared.tool
         if verdict is None:
             verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
-                                        user_texts=self._session.user_texts)
+                                        user_texts=self._session.user_texts, model_note=self._model_note)
         if not verdict.proceed:
             return ToolResult(False, verdict.message, keep_full=True)
         if getattr(tool, "writes_files", False):

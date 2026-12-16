@@ -70,6 +70,7 @@ class CardRecord:
     used: bool = False
     resolved_by: str | None = None
     choice: str = ""  # 거절과 함께 고른 다른 선택지("alt")
+    reason: str = ""  # 거절하면서 적은 이유(데이터)
 
 
 @dataclass(frozen=True)
@@ -109,7 +110,7 @@ class CardBroker:
         return expired
 
     def respond(self, card_id: str, approved: bool, *, channel: str, trust: str, user_allowed: bool = True,
-                confirm: str = "", choice: str = "") -> Reply:
+                confirm: str = "", choice: str = "", reason: str = "") -> Reply:
         """응답 하나를 검사한다. 승인은 카드 하나, 호출 한 건에만 붙는다."""
         record = self._cards.get(card_id)
         if record is None:
@@ -134,6 +135,7 @@ class CardBroker:
         record.state = CardState.APPROVED if approved else CardState.DENIED
         record.resolved_by = channel
         record.choice = "" if approved else (choice if choice == "alt" else "")
+        record.reason = "" if approved else " ".join(str(reason).split())[:300]
         return Reply("approved" if approved else "denied")
 
     def verify_before_run(self, card_id: str, current_hash: str) -> bool:

@@ -31,6 +31,7 @@ class ApprovalReply:
     user_id: str | None = None
     confirm: str = ""  # 사용자가 입력한 해시 앞자리
     choice: str = ""  # 거절 대신 고른 다른 선택지("alt": 카드의 세 번째 버튼). 승인과 함께 오면 무시한다
+    reason: str = ""  # 거절하면서 적은 이유(모델에게 데이터로만 전달한다. 승인과 함께 오면 무시한다)
 
 
 class Inbox(Protocol):

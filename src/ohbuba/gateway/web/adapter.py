@@ -150,6 +150,10 @@ class WebAdapter(ChannelAdapter):
             "dry_run": redact(card.dry_run) if card.dry_run else None, "hash_prefix": view.hash_prefix,
             "risk": view.risk, "expires_at": view.expires_at, "state": "pending",
             "alt": redact(card.alt) if getattr(card, "alt", None) else None,
+            "risk_text": redact(card.risk_text), "model_note": redact(card.model_note) if card.model_note else None,
+            "mismatch": redact(card.mismatch) if card.mismatch else None, "diff": [redact(d) for d in card.diff],
+            "diff_more": card.diff_more, "redacted": bool(card.redacted),
+            "origin_text": redact(card.origin_text) if card.origin_text else "",
         })
         return None  # 응답은 화면에서 POST /approve로 오고 서버가 게이트웨이로 전달한다
 
@@ -219,9 +223,10 @@ class WebAdapter(ChannelAdapter):
                     Path(a.path).unlink(missing_ok=True)
         return result
 
-    def respond(self, card_id: str, approved: bool, confirm: str, *, local: bool, choice: str = "") -> dict[str, str]:
+    def respond(self, card_id: str, approved: bool, confirm: str, *, local: bool, choice: str = "",
+                reason: str = "") -> dict[str, str]:
         who = "web-local" if local else "web-remote"
-        reply = self.gateway.respond("web", ApprovalReply(card_id, approved, who, confirm, choice),
+        reply = self.gateway.respond("web", ApprovalReply(card_id, approved, who, confirm, choice, reason),
                                      claimed_trust="high" if local else "medium")
         if reply.ok:
             self.mark_card(card_id, reply.result)

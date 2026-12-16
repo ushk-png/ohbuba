@@ -97,6 +97,7 @@ class Gateway:
         self.approval_level = "always"  # 웹 서버가 설정의 기본값(few)을 넣는다
         self.approval_default = "always"
         self._same_kind: set[str] = set()
+        self.last_choice = self.last_reason = self.last_outcome = self.last_card_id = self.last_channel = ""
         self.progress_listeners: list[Any] = []
         self.progress_steps: list[dict[str, Any]] = []
         self.progress_started: float | None = None
@@ -326,6 +327,9 @@ class Gateway:
     # ---------------------------------------------------------------- 승인 (Approver)
     def ask(self, card: Card) -> bool:
         self.last_choice = ""
+        self.last_reason = ""
+        self.last_outcome = ""  # 이번 카드의 결과: approved / denied / expired (승인 기록이 읽는다)
+        self.last_card_id = self.last_channel = ""
         why = self._auto_allowed(card)
         if why is not None:
             kind = classify_card(card)
@@ -342,6 +346,7 @@ class Gateway:
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
             return False
         state = self.present(card, wait)
+        self.last_outcome = state
         if wait.seconds >= self._max_wait_sec:
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
         return state == "approved"
@@ -382,11 +387,14 @@ class Gateway:
         wait.seconds += spent
         self.waited_sec += spent
         if record.state is CardState.EXPIRED:
+            self.last_outcome, self.last_card_id, self.last_channel = "expired", record.card_id, ""
             self._close_others(record, "expired", except_channel=None)
             target = record.origin if record.origin in self._adapters else next(iter(self._adapters), "")
             self._send(target, ERROR, {"code": "approval_expired", "text": EXPIRED_TEXT})
             return "expired"
         self.last_choice = record.choice if record.state is CardState.DENIED else ""  # 거절과 함께 고른 다른 선택지
+        self.last_reason = record.reason if record.state is CardState.DENIED else ""  # 거절하며 적은 이유(데이터)
+        self.last_card_id, self.last_channel = record.card_id, record.resolved_by or ""
         approved = record.state is CardState.APPROVED
         if approved and card.action_hash:  # 실행 직전 해시 대조
             approved = self.broker.verify_before_run(record.card_id, action_hash(card.tool, card.args))
@@ -415,7 +423,7 @@ class Gateway:
         with self._cond:
             result = self.broker.respond(reply.card_id, reply.approved, channel=channel,
                                          trust=self.trust_of(channel, claimed_trust), user_allowed=user_ok,
-                                         confirm=reply.confirm, choice=reply.choice)
+                                         confirm=reply.confirm, choice=reply.choice, reason=reply.reason)
             record = self.broker.get(reply.card_id)
             if result.ok and record is not None:
                 self._close_others(record, result.result, except_channel=channel)

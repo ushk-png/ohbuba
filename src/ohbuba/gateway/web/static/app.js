@@ -69,11 +69,20 @@
 
   function renderCard(c) {
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
+    if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
     node.appendChild(el("h3", "", "승인 요청 · " + c.title));
+    if (c.risk_text) node.appendChild(el("div", "meta risk", "위험 표시: " + c.risk_text));
     node.appendChild(el("pre", "", c.command_text));
+    if (c.redacted) node.appendChild(el("div", "meta", "비밀 값처럼 보이는 부분은 가렸습니다."));
     node.appendChild(el("div", "meta", "예상 영향: " + c.impact + " · 되돌릴 수 있나: " + c.reversible));
+    if (c.origin_text) node.appendChild(el("div", "meta", "요청 출처: " + c.origin_text));
+    if ((c.diff || []).length) {
+      node.appendChild(el("div", "meta", "변경 미리보기"));
+      node.appendChild(el("pre", "diff", c.diff.join("\n") + (c.diff_more ? "\n… 외 " + c.diff_more + "줄(자세히)" : "")));
+    }
     (c.reasons || []).forEach(function (r) { node.appendChild(el("div", "meta", "이유: " + r)); });
     if (c.dry_run) node.appendChild(el("pre", "", c.dry_run));
+    if (c.model_note) node.appendChild(el("div", "meta note", "모델의 설명(참고): " + c.model_note));
     node.appendChild(el("div", "meta", "확인 코드(해시) " + c.hash_prefix));
     var slot = el("div", "slot"); node.appendChild(slot); fillCard(node, c); return node;
   }
@@ -97,17 +106,19 @@
     }
     var sameLab = el("label", "row small same-kind"); var same = el("input"); same.type = "checkbox";
     sameLab.appendChild(same); sameLab.appendChild(el("span", "", "이 작업 동안 같은 종류 허용")); slot.appendChild(sameLab);
+    var reasonLab = el("label", "meta", "거절하는 이유(선택, 모델에게 참고로만 전달됩니다) "); var reasonIn = el("input");
+    reasonIn.maxLength = 300; reasonIn.autocomplete = "off"; reasonLab.appendChild(reasonIn); slot.appendChild(reasonLab);
     var actions = el("div", "actions");
     var no = el("button", "", "거절"), yes = el("button", "ok", "승인");
-    no.onclick = function () { decide(c, false, ""); };
+    no.onclick = function () { decide(c, false, "", false, "", reasonIn.value); };
     yes.onclick = function () { decide(c, true, confirmInput ? confirmInput.value : "", same.checked); };
     actions.appendChild(no);
     if (c.alt) { var alt = el("button", "alt", c.alt); alt.onclick = function () { decide(c, false, "", false, "alt"); }; actions.appendChild(alt); }
     actions.appendChild(yes); slot.appendChild(actions);
   }
 
-  function decide(c, approved, confirm, sameKind, choice) {
-    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, same_kind: !!sameKind, choice: choice || "" }).then(function (r) {
+  function decide(c, approved, confirm, sameKind, choice, reason) {
+    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, same_kind: !!sameKind, choice: choice || "", reason: reason || "" }).then(function (r) {
       if (r.result === "approved" || r.result === "denied" || r.result === "expired" || r.result === "used") return;
       var entry = items[c.seq]; if (entry) { var s = entry.node.querySelector(".slot"); s.appendChild(el("div", "blocked", r.message || r.error || r.result)); }
     });

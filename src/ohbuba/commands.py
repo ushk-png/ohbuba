@@ -13,7 +13,7 @@ from ohbuba.observe import Observer
 HELP = (
     "명령: /지시 [내용|금지 경로|허용 경로|테스트 경로|화면|확정 번호|취소 번호] · "
     "/프로필 [coder|general] · /검토 · /정리 · /평가 성공|실패 · "
-    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /계속 · /상태 · /예약 [만들기|실행|일시정지|재개|수정|삭제|기록] · /백업 목록|복원 <세션ID> · /설정 <이름> <값> · /종료\n"
+    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /계속 · /상태 · /예약 [만들기|실행|일시정지|재개|수정|삭제|기록] · /백업 목록|복원 <세션ID> · /승인 기록 [개수] · /설정 <이름> <값> · /종료\n"
     "말로도 됩니다. 예: 내일 오전 9시에 저장소 상태 점검해줘 · 내 예약 보여줘 · 기억 자동 저장 꺼줘"
 )
 
@@ -34,6 +34,21 @@ def _resume_schedules() -> str:
         return "멈춰 있던 예약 실행도 다시 켰습니다. 다음 실행 시각부터 예약이 동작합니다."
     except Exception:
         return ""
+
+
+def _approval_command(rest: str, kernel: Kernel) -> str:
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety.approvallog import ApprovalLog, format_rows
+
+    sub, _, arg = rest.partition(" ")
+    if sub == "기록":
+        count = 20
+        if arg.strip():
+            if not arg.strip().isdigit() or not 1 <= int(arg.strip()) <= 200:
+                return "사용법: /승인 기록 [개수(1~200)]"
+            count = int(arg.strip())
+        return format_rows(ApprovalLog(ohbuba_home(), enabled=False).recent(count))
+    return "사용법: /승인 기록 [개수]"
 
 
 def _remote_restore_check(kernel: Kernel, session_id: str) -> str | None:
@@ -171,6 +186,9 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
                     return refused
             return backup.restore(ohbuba_home(), arg.strip())
         return "사용법: /백업 목록 · /백업 복원 <세션ID>"
+
+    if name == "/승인":  # 2-C: 승인 기록 보기(읽기). 규칙을 만드는 일은 명령이 아니라 카드 버튼과 설정 화면에서만 한다
+        return _approval_command(rest, kernel)
 
     if name == "/상태":
         return format_status(kernel.status_info())

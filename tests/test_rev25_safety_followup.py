@@ -218,7 +218,7 @@ def test_t6_model_changing_remote_restore_always_gets_a_card(tmp_path):
     assert [s[2] for s in scopes(ch)] == [True, True]
     assert cfg_path().read_text() == before
     assert is_protected_key("safety.remote_restore")
-    assert defaults()["safety"]["remote_restore"] is False and CONFIG_VERSION == 8
+    assert defaults()["safety"]["remote_restore"] is False and CONFIG_VERSION == 9
 
 
 # ---------------------------------------------------------------- T7·T9 (예약 실행, git 폴더)
