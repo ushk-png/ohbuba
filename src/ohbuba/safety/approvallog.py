@@ -21,7 +21,9 @@ from ohbuba.safety.secrets import redact
 
 LOG_NAME = "log.jsonl"
 TARGET_MAX = 60  # 대상 요약 길이(명령은 앞부분만)
-RESULTS = ("허용", "거절", "시간 초과", "규칙으로 자동 허용", "알림 후 진행", "자동 모드", "묶음 항목 제외", "거부")
+ARGS_MAX = 500  # 사용자 도구 실행 기록의 인자(줄이기 규칙: 500자, 비밀 가림)
+RESULTS = ("허용", "거절", "시간 초과", "규칙으로 자동 허용", "알림 후 진행", "자동 모드", "묶음 항목 제외", "거부",
+           "성공", "실패")
 SOURCES = ("사용자 요청", "에이전트", "판정 안 함")
 _EMAIL = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 
@@ -70,8 +72,11 @@ class ApprovalLog:
 
     # ------------------------------------------------------------ 쓰기
     def write(self, *, tool: str, target: str, tier: str, source: str, result: str, channel: str,
-              card: str = "", rule: int | None = None, basis: str = "") -> dict[str, Any] | None:
-        """한 줄을 덧붙인다. 기록하지 못해도 작업을 막지 않는다(None)."""
+              card: str = "", rule: int | None = None, basis: str = "", args: str = "",
+              extra: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """한 줄을 덧붙인다. 기록하지 못해도 작업을 막지 않는다(None).
+
+        `args`는 사용자 도구 실행의 인자(500자, 비밀·개인정보 가림), `extra`는 버전·해시·종료 코드 같은 짧은 값(코드 본문은 넣지 않는다)."""
         if not self.enabled:
             return None
         row: dict[str, Any] = {
@@ -81,6 +86,12 @@ class ApprovalLog:
         }
         if basis:  # 사용자 요청의 근거 글자(요청 출처 판정). 이것도 앞부분만, 비밀은 가린다
             row["basis"] = summarize_target(basis, home_dir=self._home_dir)
+        if args:
+            one = _scrub_personal(redact(" ".join(str(args).split())), self._home_dir)
+            row["args"] = one if len(one) <= ARGS_MAX else one[: ARGS_MAX - 1] + "…"
+        for key, value in (extra or {}).items():
+            if key not in row and (value is None or isinstance(value, (str, int, float, bool))):
+                row[key] = value[:80] if isinstance(value, str) else value
         line = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
         with self._lock:
             try:

@@ -20,6 +20,7 @@ class CliAdapter(ChannelAdapter):
     def __init__(self, inp: TextIO, out: TextIO) -> None:
         self._out = out
         self._approver = CliApprover(inp, out)
+        self.gateway = None  # 게이트웨이가 연결할 때 넣는다(도구 검토 카드의 확인 상자를 전한다)
 
     def send(self, event: Event) -> None:
         if event.kind == AGENT_RESPONSE:
@@ -33,4 +34,9 @@ class CliAdapter(ChannelAdapter):
         self._out.flush()
 
     def present_approval(self, view: ApprovalView) -> ApprovalReply | None:
-        return ApprovalReply(view.card_id, self._approver.ask(view.card), user_id="local")
+        approved = self._approver.ask(view.card)
+        checks = list(getattr(self._approver, "last_checks", ()) or ())
+        gateway = getattr(self, "gateway", None)
+        if approved and checks and gateway is not None and callable(getattr(gateway, "note_choice", None)):
+            gateway.note_choice(view.card_id, checks=checks, local=True)  # 도구 검토 카드의 확인 상자(이 컴퓨터)
+        return ApprovalReply(view.card_id, approved, user_id="local")

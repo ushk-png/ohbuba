@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 11
+CONFIG_VERSION = 12
 
 
 @dataclass(frozen=True)
@@ -127,13 +127,16 @@ SETTINGS: tuple[Setting, ...] = (
     _s("history.scheduled_group_collapsed", bool, True, "예약 실행 대화 묶음을 처음에 접어 둠"),
     # 스킬(2-E). 모두 보호 항목: 모델이 바꾸지 못하고 사용자가 설정 화면이나 config.yaml에서만 바꾼다
     _s("skills.enabled", bool, True, "승인한 스킬을 모델에게 목록으로 알리고 불러오게 함"),
-    _s("skills.tools_enabled", bool, False, "사용자 도구(실행 코드) 사용. 이번 단계에서는 꺼 둔 채 고정"),
+    _s("skills.tools_enabled", bool, False,
+       "사용자 도구(실행 코드) 사용. 켤 때 이 컴퓨터에서 경고 화면을 거친다(샌드박스 없음)"),
+    _s("skills.max_tools", int, 20, "한 번에 켜 둘 수 있는 사용자 도구 개수", min=1, max=100),
+    _s("skills.tool_output_max_kb", int, 64, "사용자 도구 출력 한도(KB). 넘으면 자르고 표시한다", min=1, max=1024),
     _s("skills.max_skills", int, 50, "승인해 둘 수 있는 스킬 개수", min=1, max=500),
     _s("skills.max_loaded_per_conversation", int, 5, "한 대화에서 불러올 수 있는 스킬 개수", min=1, max=50),
     _s("skills.propose_after_task", bool, True, "작업이 끝나면 모델이 '스킬로 저장할까요?'를 한 번 제안함"),
     _s("skills.folder_skills", bool, False, "폴더 범위 스킬(자리만 있고 아직 동작하지 않음)"),
     _s("skills.versions_kept", int, 5, "스킬마다 보관하는 이전 버전 수", min=1, max=50),
-    _s("skills.trash_days", int, 7, "삭제한 스킬을 휴지통에 두는 일수", min=1, max=365),
+    _s("skills.trash_days", int, 7, "삭제한 스킬·도구를 휴지통에 두는 일수", min=1, max=365),
     _s("memory.search_max_calls_per_request", int, 3, "한 요청당 session_search 호출 한도", min=1, max=20),
     _s("memory.search_max_tokens", int, 1500, "session_search가 한 번에 돌려주는 토큰 상한", min=100, max=20000),
     _s("safety.non_git_edit", str, "warn_once",

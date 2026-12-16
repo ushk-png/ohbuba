@@ -39,7 +39,7 @@ def test_unknown_approvals_keys_warn_and_are_ignored(tmp_path, ohbuba_home):
 
 
 def test_config_version_was_bumped_once_in_this_work():
-    assert config_schema.CONFIG_VERSION == 11
+    assert config_schema.CONFIG_VERSION == 12
 
 
 def test_two_remote_keys_are_told_apart_in_the_screen_text():

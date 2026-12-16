@@ -86,6 +86,7 @@ class ToolEnv:
     counters: dict[str, int] = field(default_factory=dict)  # 요청(턴)마다 0으로 돌아가는 도구별 호출 횟수
     backup: Any = None  # 비git 폴더 편집 백업 보관소(safety.backup.BackupStore)
     skills: Any = None  # 스킬 실행 상태(skills.runtime.SkillContext). 없으면 스킬 도구가 쓸 수 없다고 답한다
+    user_tools: Any = None  # 사용자 도구 실행 상태(tools.user_tool.ToolContext). 도구 초안·목록 명령이 쓴다
 
 
 class Tool(Protocol):
@@ -137,6 +138,8 @@ def _type_ok(spec: dict[str, Any], value: Any) -> bool:
         return isinstance(value, int) and not isinstance(value, bool)
     if kind == "boolean":
         return isinstance(value, bool)
+    if kind == "number":  # 사용자 도구의 실수 인자(정수도 받는다)
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
     if kind == "object":  # 말 명령 도구의 args(레지스트리 스키마로 따로 검사한다)
         return isinstance(value, dict)
     if kind == "array":  # 1단계 도구는 문자열 배열만 쓴다
@@ -228,6 +231,10 @@ class ToolRegistry:
 
     def definitions(self) -> list[dict[str, Any]]:
         return [definition(t) for t in self._tools.values()]
+
+    def with_extra(self, extra: list[Tool]) -> ToolRegistry:
+        """기본 도구에 사용자 도구를 더한 새 목록(대화마다 만든다). 이름이 겹치면 기본 도구가 남는다."""
+        return ToolRegistry([*self._tools.values(), *[t for t in extra if t.name not in self._tools]])
 
     def prepare(self, name: str, raw_arguments: str) -> Prepared:
         """도구를 찾고 인자를 파싱·검사한다. 실행은 하지 않는다. 문제가 있으면 ToolError."""
