@@ -55,6 +55,8 @@ def is_within(path: str | Path, root: str | Path, *, case_sensitive: bool | None
     """path가 root 자신이거나 그 안쪽인가. 둘 다 링크를 푼 실제 경로로 비교한다."""
     sensitive = default_case_sensitive() if case_sensitive is None else case_sensitive
     a, b = real_path(path), real_path(root)
+    if case_sensitive is None and (_DRIVE.match(a) or _DRIVE.match(b)):
+        sensitive = False  # 드라이브 글자가 있는 Windows 경로는 어느 OS에서 비교해도 대소문자를 가리지 않는다
     if a.startswith("/") != b.startswith("/") or _DRIVE.match(a) is None and _DRIVE.match(b) is not None:
         return False  # 한쪽만 절대 경로면 안쪽이라고 볼 수 없다
     pa, pb = _parts(a, sensitive), _parts(b, sensitive)

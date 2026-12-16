@@ -67,7 +67,8 @@ def test_p3_links_are_followed_components_are_compared_and_case_follows_the_os(t
         pytest.skip("이 환경은 심볼릭 링크를 만들 수 없음")
     assert inside("link/secret.txt", str(ws), home=home) is False
     assert inside("link/not-yet.txt", str(ws), home=home) is False
-    assert inside("link/../ws/a.txt", str(ws), home=home) is True and inside("link/../outside/x", str(ws), home=home) is False  # `링크/..`는 링크를 따라간 뒤 접힌다(글자만 접으면 반대로 판정)
+    if os.name != "nt":  # `링크/..`: POSIX는 링크를 따라간 뒤 접는다. Windows는 운영체제가 글자로 먼저 접어서 이 구별이 없다
+        assert inside("link/../ws/a.txt", str(ws), home=home) is True and inside("link/../outside/x", str(ws), home=home) is False
     (ws / "real").mkdir()
     assert inside("real/a.txt", str(ws), home=home) is True and inside(str(ws), str(ws), home=home) is True
     # 대소문자: Linux는 구분, macOS·Windows는 구분하지 않는다(OS별 분기를 양쪽 모두 직접 확인)
