@@ -35,7 +35,8 @@ from ohbuba.safety.scope import (
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
 from ohbuba.safety.urlrisk import PRIVATE, decoded
-from ohbuba.tools.base import ToolEnv
+from ohbuba.tools.base import ToolEnv, tool_error_text
+from ohbuba.tools.files_delete import NON_GIT_WARNING
 
 
 def _ohbuba_home() -> str:
@@ -106,6 +107,7 @@ class SafetyGate:
         risk_level = "warning"
         preview: ActionPreview | None = None
         outside_read = False
+        warning: str | None = None
         ws = env.workspace
         ws_root = ws.primary.as_posix()
         home = os.path.expanduser("~")
@@ -136,6 +138,8 @@ class SafetyGate:
                 command = str(args.get(command_param, ""))
                 created = env.artifacts.created() if self._delete_exempt else frozenset()
                 risks = shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home, created=created)
+                if any(r.category in ("delete", "delete_outside") for r in risks) and not env.workspace.in_git():
+                    warning = NON_GIT_WARNING  # git이 아니면 되돌릴 방법이 없다: 카드 맨 위에 크게 표시
                 if any(r.category == "delete" for r in risks):  # 카드에 실행할 명령과 함께 대상 범위를 보인다
                     targets = shellrisk.describe_delete_targets(command, shell=self._shell, workspace=ws_root, home=home)
                     if targets:
@@ -226,10 +230,10 @@ class SafetyGate:
                     )
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"external_text: {hit.source}: {hit.snippet}")
-        except ToolError as exc:
-            self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest,
-                              ok=False, detail=f"승인 카드를 만들 수 없음: {exc.what}")
-            return Verdict(False, exc.format())
+        except ToolError as exc:  # 사용자가 거절한 것이 아니라 도구가 전제 조건에서 멈춘 것이다
+            self._audit.write("tool_error", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                              ok=False, detail=f"승인 카드를 만들기 전에 도구 오류: {exc.what}")
+            return Verdict(False, tool_error_text(exc))
 
         if protected_write:
             scope = strongest(scope, Scope.CONFIG)
@@ -255,6 +259,10 @@ class SafetyGate:
 
         if preview is None and callable(getattr(tool, "preview", None)):
             preview = tool.preview(args, env)  # 읽기 도구도 영향을 사실대로 말하고 싶으면 preview를 낸다
+        if preview is not None and preview.warning:
+            warning = preview.warning
+        if warning:
+            reasons.insert(0, warning)
 
         if preview is None and command_param:  # 경고 이유가 위험이든 외부 문장이든 셸 카드는 같은 사실을 말한다
             preview = ActionPreview(
@@ -278,7 +286,9 @@ class SafetyGate:
                            tags=frozenset(tags), scope=scope.value)
 
         card = self._card(tool, args, preview, reasons, digest)
-        card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected))
+        card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning)
+        if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
+            card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
         approved = self._approver.ask(card)
         if not approved:
             custom = getattr(self._approver, "denial_message", None)  # 무인 승인은 거절 이유를 따로 알려 준다
@@ -335,13 +345,16 @@ class SafetyGate:
         import hashlib
 
         batch_hash = hashlib.sha256("\n".join(digests).encode()).hexdigest()
+        warning = next((p.warning for p in previews if p.warning), None)
         card = Card(
             title=f"도구 `{name}` 묶음 실행 확인 ({len(previews)}건)",
             tool=name,
             command_text=command_text,
             impact=f"{len(previews)}건을 한 번에 승인합니다. 아래 목록의 호출만 실행됩니다. " + previews[0].impact,
             reversible=previews[0].reversible,
-            reasons=[previews[0].reason, "같은 폴더의 같은 도구 호출이라 카드를 한 장으로 묶었습니다(승인 상한에서 1건)."],
+            reasons=[*([warning] if warning else []), previews[0].reason,
+                     "같은 폴더의 같은 도구 호출이라 카드를 한 장으로 묶었습니다(승인 상한에서 1건)."],
+            warning=warning,
             action_hash=batch_hash,
             args={"batch": [dict(a) for a in args_list]},
             risk="high",
