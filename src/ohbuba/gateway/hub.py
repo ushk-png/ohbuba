@@ -233,9 +233,12 @@ class Gateway:
             out.append((name, self._remote.get(name, False)))
         return out
 
-    def notify(self, text: str, channel: str | None = None) -> None:
-        """명령 결과 같은 안내를 요청한 채널에 보낸다(답이 아니라 알림)."""
-        self._send(channel or self.origin, PROGRESS, {"text": text, "persist": True})
+    def notify(self, text: str, channel: str | None = None, *, undo: str | None = None) -> None:
+        """명령 결과 같은 안내를 요청한 채널에 보낸다(답이 아니라 알림). `undo`는 되돌리는 슬래시 한 줄(웹은 [되돌리기] 버튼)."""
+        payload: dict[str, Any] = {"text": text, "persist": True}
+        if undo:
+            payload["undo"] = undo
+        self._send(channel or self.origin, PROGRESS, payload)
 
     # ---------------------------------------------------------------- 출력 (Sink)
     def deliver(self, response: Response) -> None:

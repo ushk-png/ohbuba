@@ -138,7 +138,11 @@ class WebAdapter(ChannelAdapter):
         elif event.kind == PROGRESS:
             text = str(payload.get("text", ""))
             if payload.get("persist"):
-                self._emit("item", {"type": "notice", "level": "info", "text": text})
+                item = {"type": "notice", "level": "info", "text": text}
+                undo = payload.get("undo")
+                if isinstance(undo, str) and undo.startswith("/"):
+                    item["undo"] = undo[:300]  # 되돌리는 슬래시 한 줄(화면의 [되돌리기] 버튼이 그대로 보낸다)
+                self._emit("item", item)
             else:
                 self._emit("progress", {"text": text}, store=False)
 

@@ -67,3 +67,77 @@ def test_limit_settings_can_be_changed_by_words_when_the_value_is_in_the_users_m
     _, text = ask("30", "실행 시간 한도를 30분으로 바꿔줘")  # 25분 상한을 넘기는 값은 받지 않는다
     assert "올바르지 않" in text or "오류" in text
     assert load_config().raw["limits"]["hard_max_minutes"] == 20
+
+
+def test_word_setting_change_notice_carries_the_undo_line_for_the_button(tmp_path, monkeypatch):
+    from ohbuba.models.fake import tool_response as tr
+
+    seen: list[tuple[str, str | None]] = []
+    message = "자세히를 켜기로 바꿔줘"
+    call = ("ohbuba_command", {"command": "설정 바꾸기", "args": {"name": "자세히", "value": "켜기"}, "user_quote": message})
+    rig, approver = _rig(tmp_path, monkeypatch, [tr(call), text_response("끝")], {"a.txt": "x\n"}, mode="high_only")
+    approver.notify = lambda text, channel=None, *, undo=None: seen.append((text, undo))
+    rig.kernel.handle(message)
+    assert seen and seen[0][1] is not None and seen[0][1].startswith("/설정 자세히 ")
+
+
+def test_web_notice_with_an_undo_line_becomes_an_item_with_the_button_data():
+    from ohbuba.gateway.cards import ApprovalPolicy
+    from ohbuba.gateway.events import PROGRESS, Event
+    from ohbuba.gateway.web.adapter import WebAdapter
+
+    adapter = WebAdapter(ApprovalPolicy())
+    seen: list[tuple] = []
+    adapter._emit = lambda kind, data, **kw: seen.append((kind, data))
+    adapter.send(Event(PROGRESS, "s", "web", payload={"text": "바꿨습니다", "persist": True, "undo": "/설정 자세히 끄기"}))
+    adapter.send(Event(PROGRESS, "s", "web", payload={"text": "바꿨습니다", "persist": True, "undo": "아무 글"}))  # 슬래시가 아니면 버튼 데이터를 싣지 않는다
+    assert seen[0][1]["undo"] == "/설정 자세히 끄기" and "undo" not in seen[1][1]
+
+
+def test_scope_badge_in_the_page_releases_with_one_click_and_no_confirm():
+    from pathlib import Path
+
+    js = Path("src/ohbuba/gateway/web/static/app.js").read_text(encoding="utf-8")
+    html = Path("src/ohbuba/gateway/web/static/index.html").read_text(encoding="utf-8")
+    assert 'id="scope-badge"' in html and "해제" in js
+    body = js[js.index('$("scope-badge").onclick'):][:260]
+    assert "confirm(" not in body and 'preset: ""' in body
+
+
+def test_shell_reading_the_settings_file_is_refused_for_the_agent_in_every_mode(tmp_path, monkeypatch):
+    from ohbuba.config import ohbuba_home
+    from ohbuba.models.fake import tool_response as tr
+
+    (ohbuba_home()).mkdir(parents=True, exist_ok=True)
+    (ohbuba_home() / "config.yaml").write_text("approvals:\n  mode: high_only\n", encoding="utf-8")
+    for mode in ("high_only", "medium_up", "auto"):
+        call = ("shell_run", {"command": f"cat {ohbuba_home() / 'config.yaml'}"})
+        rig, approver = _rig(tmp_path / mode, monkeypatch, [tr(call), text_response("끝")], {"a.txt": "x\n"}, mode=mode)
+        rig.kernel.handle("정리해줘")
+        text = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
+        assert "mode: high_only" not in text, mode
+
+
+def _delete_calls(n):
+    return [("files_delete", {"path": f"logs/f{i}.tmp"}) for i in range(n)]
+
+
+def test_delete_batch_card_lets_the_user_leave_items_out_and_the_model_hears_a_refusal(tmp_path, monkeypatch):
+    files = {f"logs/f{i}.tmp": "x\n" for i in range(3)} | {"a.txt": "x\n"}
+    rig, approver = _rig(tmp_path, monkeypatch, [tool_response(*_delete_calls(3)), text_response("끝")], files, mode="high_only")
+    approver.take_choice = lambda cid: {"excluded": [1]}
+    rig.kernel.handle("임시 파일을 정리해줘")
+    assert len(approver.cards) == 1 and len(approver.cards[0].items) == 3
+    work = rig.session.workspace.primary
+    assert not (work / "logs" / "f0.tmp").exists() and (work / "logs" / "f1.tmp").exists() and not (work / "logs" / "f2.tmp").exists()
+    text = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
+    assert "묶음 카드에서 뺐습니다" in text
+
+
+def test_auto_mode_does_not_batch_agent_made_deletes_into_a_card(tmp_path, monkeypatch):
+    files = {f"logs/f{i}.tmp": "x\n" for i in range(3)} | {"a.txt": "x\n"}
+    rig, approver = _rig(tmp_path, monkeypatch, [tool_response(*_delete_calls(3)), text_response("끝")], files, mode="auto")
+    notes: list[str] = []
+    approver.notice = lambda text, **kw: notes.append(text) or True
+    rig.kernel.handle("임시 파일을 정리해줘")
+    assert approver.cards == [] and len(notes) == 3

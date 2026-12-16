@@ -47,11 +47,9 @@ class Action(StrEnum):
 
 def tier_for(scope: str, *, protected_change: bool = False, protected_read: bool = False,
              nongit_new_file: bool = False) -> Tier:
-    """분류 → 위험 단계. 보호 항목 변경은 PROTECTED, 인증 파일 읽기는 고위험, 비git 새 파일은 중위험."""
-    if protected_change or scope == Scope.CONFIG.value:
-        return Tier.PROTECTED
-    if protected_read:
-        return Tier.HIGH
+    """분류 → 위험 단계. 보호 항목 변경과 설정·규칙·인증 파일 읽기는 PROTECTED, 비git 새 파일은 중위험."""
+    if protected_change or protected_read or scope == Scope.CONFIG.value:
+        return Tier.PROTECTED  # 설정·규칙·인증 파일을 읽는 것도 보호 항목: 에이전트가 만들었으면 모든 모드에서 거부
     if nongit_new_file:
         return Tier.MEDIUM
     if scope == Scope.READ.value:

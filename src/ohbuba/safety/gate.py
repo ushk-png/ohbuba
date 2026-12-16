@@ -55,7 +55,7 @@ NON_GIT_EDIT_WARNING = ("이 폴더는 git 저장소가 아니라 자동 되돌�
 NON_GIT_OVERWRITE_WARNING = "이 폴더는 git 저장소가 아니라서 덮어쓰면 되돌릴 수 없습니다(원본은 백업해 둡니다)."
 REFUSE_PROTECTED_TEXT = (
     "오류: 이 행동을 하지 않았습니다.\n이유: 설정·승인 수준·예산·보안을 바꾸거나 오부바 자신을 고치는 일은 사용자가 직접 요청한 "
-    "경우에만 할 수 있습니다. 이번 사용자 메시지에는 이 대상이 적혀 있지 않습니다(승인으로 풀 수 없는 항목입니다).\n"
+    "경우에만 할 수 있습니다(설정·규칙·인증 파일을 읽는 것도 포함). 이번 사용자 메시지에는 이 대상이 적혀 있지 않습니다(승인으로 풀 수 없는 항목입니다).\n"
     "다음: 다시 시도하지 말고, 필요하면 사용자에게 설정 화면에서 직접 바꾸라고 안내하세요.")
 NON_GIT_SHELL_NOTE = "이 폴더는 git이 아니라서, 셸 명령으로 바뀌는 파일은 백업되지 않을 수 있습니다."  # X1: 세션당 한 번
 BATCH_SHOWN_MAX = 50  # 묶음 카드에 보여 주는 대상 수(넘으면 "외 N개")
@@ -782,6 +782,8 @@ class SafetyGate:
             return self._review_edit_batch(tool, args_list, env, run_id=run_id, user_texts=user_texts, model_note=model_note)
         if len(args_list) < 2 or not needs_individual_approval(tool) or tool.action_class.value == "outbound":
             return None
+        if self._mode() == modes.AUTO and self._allowed_scopes is None:
+            return None  # 자동 모드: 에이전트가 만든 고위험은 카드 없이 하나씩 알린다(사용자가 적은 대상은 묶음 알림이 따로 있다)
         ws_root = env.workspace.primary.as_posix()
         home = os.path.expanduser("~")
         oh_home = _ohbuba_home()
@@ -830,14 +832,25 @@ class SafetyGate:
             args=batch_args,
             risk="high",
             scope=strongest(tool_scope(tool), Scope.IRREVERSIBLE).value,
+            items=[{"label": p.command_text, "preview": p.impact} for p in previews],  # 항목별로 뺄 수 있다(고위험 묶음은 이것만 유지)
         )
         card = self._with_facts(card, tool, batch_args, Scope.IRREVERSIBLE.value, model_note, batch=len(previews))
         approved = self._approver.ask(card)
-        self._log_decision(card, tool, batch_args, approved, count=len(previews))
+        take = getattr(self._approver, "take_choice", None)
+        choice = take(getattr(self._approver, "last_card_id", "")) if callable(take) and approved else None
+        count = len(previews)
+        excluded = {int(i) for i in (choice or {}).get("excluded", []) if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < count}
+        self._log_decision(card, tool, batch_args, approved, count=count - len(excluded) if approved else count)
         verdicts: list[Verdict] = []
-        for args, digest in zip(args_list, digests, strict=True):
+        for index, (args, digest) in enumerate(zip(args_list, digests, strict=True)):
             canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
-            if approved:
+            if approved and index in excluded:  # 사용자가 이 항목을 뺐다: 거절로 모델에 알린다
+                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                                  detail="사용자가 묶음 카드에서 이 항목을 뺌")
+                self._log_row(tool, args, modes.Tier.HIGH, origin_mod.AGENT_MADE, "묶음 항목 제외")
+                verdicts.append(Verdict(False, "오류: 사용자가 이 삭제를 묶음 카드에서 뺐습니다.\n"
+                                               "다음: 같은 삭제를 다시 시도하지 말고, 필요하면 사용자에게 이유를 물으세요.", carded=True))
+            elif approved:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"사용자가 묶음 카드로 승인함({len(previews)}건)")
                 verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.IRREVERSIBLE.value))
