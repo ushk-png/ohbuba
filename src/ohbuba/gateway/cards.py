@@ -43,7 +43,7 @@ class ApprovalPolicy:
         if trust == "high":
             return True, 0, ""
         if risk is Risk.HIGH and not self.approve_high_risk_remote:
-            return False, 0, "고위험 작업은 이 채널에서 승인할 수 없습니다. 컴퓨터에서 승인하세요."
+            return False, 0, "고위험 작업은 이 채널에서 승인할 수 없습니다. 이 컴퓨터에서 확인해 주세요."
         if risk is Risk.EXTERNAL:
             return True, max(0, self.confirm_hash_chars), ""
         return True, 0, ""

@@ -44,6 +44,34 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     return {"items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}
 
 
+def approvals_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
+    """설정 화면의 승인 규칙 목록·삭제·초기화와 승인 기록 보기(2-C)."""
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety.approvallog import ApprovalLog
+
+    rules = getattr(kernel, "_rules", None)
+    if op == "log":
+        count = data.get("count")
+        n = int(count) if isinstance(count, str) and count.isdigit() and 1 <= int(count) <= 200 else 20
+        return 200, {"rows": ApprovalLog(ohbuba_home(), enabled=False).recent(n)}
+    if rules is None:
+        return 404, {"error": "허용 규칙을 쓸 수 없습니다"}
+    if op == "rules":
+        now = rules.now()
+        return 200, {"rules": [{**r.to_dict(), "text": r.describe(now)} for r in rules.all()], "warnings": list(rules.warnings),
+                     "max": rules.cfg.max_rules}
+    if not local:
+        return 403, {"error": "이 컴퓨터에서 변경하세요"}
+    if op == "delete":
+        rid = data.get("id")
+        return (200, {"deleted": rules.delete(rid)}) if isinstance(rid, int) and not isinstance(rid, bool) else (400, {"error": "번호가 필요합니다"})
+    if op == "clear":
+        if data.get("count") != rules.count():  # 화면에 보여 준 개수와 같을 때만 지운다(그사이 바뀌었으면 다시 확인)
+            return 409, {"error": "규칙 개수가 바뀌었습니다. 목록을 다시 보고 지우세요.", "count": rules.count()}
+        return 200, {"cleared": rules.clear()}
+    return 400, {"error": "알 수 없는 요청입니다"}
+
+
 def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
     """설정 화면에서 저장한 값 중 실행 중인 서버에 바로 넣을 수 있는 항목. 넣은 뒤 다시 읽어 맞을 때만 True.
 
@@ -106,6 +134,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
 
     adapter = WebAdapter(config.approval_policy(), state_fn=state)
     adapter.memory_fn = lambda data, remote: memory_api(kernel, data, remote)
+    adapter.approvals_fn = lambda op, data, local: approvals_api(kernel, op, data, local)
     from ohbuba.schedule.web_api import ScheduleWeb
 
     adapter.schedule_fn = ScheduleWeb(lambda: config.raw, workdir=lambda: str(session.workspace.original_root),

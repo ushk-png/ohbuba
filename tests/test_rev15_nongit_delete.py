@@ -125,4 +125,4 @@ def test_8_the_nongit_delete_card_is_high_risk_and_not_approvable_remotely(tmp_p
     card = approver.cards[0]
     assert card.risk == "high"
     can, _, why = ApprovalPolicy().decide(risk_of(card.risk), "low")
-    assert can is False and "컴퓨터에서 승인" in why
+    assert can is False and "컴퓨터에서 확인해 주세요" in why

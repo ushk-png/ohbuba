@@ -76,7 +76,7 @@ RESULT_TEXT = {
     "used": "이미 처리된 카드입니다.",
     "unknown": "알 수 없는 카드입니다.",
     "not_allowed": "허용되지 않은 사용자의 응답입니다.",
-    "high_risk_remote": "고위험 작업은 이 채널에서 승인할 수 없습니다. 컴퓨터에서 승인하세요.",
+    "high_risk_remote": "고위험 작업은 이 채널에서 승인할 수 없습니다. 이 컴퓨터에서 확인해 주세요.",
     "confirm_wrong": "입력한 해시 앞자리가 맞지 않습니다. 다시 하려면 [승인]을 누르세요.",
 }
 OUTCOME_TEXT = {"approved": "승인됨", "denied": "거절됨", "expired": "만료됨(승인되지 않음)", "used": "이미 처리됨"}
@@ -596,7 +596,7 @@ class TelegramAdapter(ChannelAdapter):
         lines.append(f"해시 앞 8자: {view.hash_prefix}")
         lines.append(f"만료: {left}분 뒤")
         if not view.can_approve:
-            lines.append(view.blocked_reason or "이 채널에서는 승인할 수 없습니다. 컴퓨터에서 승인하세요.")
+            lines.append(view.blocked_reason or "이 채널에서는 승인할 수 없습니다. 이 컴퓨터에서 확인해 주세요.")
         elif view.confirm_chars:
             lines.append(f"[승인]을 누른 뒤 해시 앞 {view.confirm_chars}자를 입력해야 승인됩니다.")
         return "\n".join(lines)

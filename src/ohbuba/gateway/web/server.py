@@ -464,6 +464,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._events(query)
             elif path == "/api/history":
                 self._json(HTTPStatus.OK, {**adapter.history(local=self._local()), "local": self._local()})
+            elif path in ("/api/approvals/rules", "/api/approvals/log"):
+                fn = adapter.approvals_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "승인 화면을 쓸 수 없습니다"})
+                else:
+                    q = {k: v[0] for k, v in query.items()}
+                    status, body = fn("log" if path.endswith("/log") else "rules", q, self._local())
+                    self._json(status, body)
             elif path == "/api/memory":
                 fn = adapter.memory_fn
                 if fn is None:
@@ -767,6 +775,13 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/api/schedules":
                 self._schedules(data, read=False)
+            elif path == "/api/approvals/rules":  # 규칙 지우기·모두 지우기(이 컴퓨터에서만)
+                fn = adapter.approvals_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                else:
+                    status, body = fn(str(data.get("op", "")), data, True)
+                    self._json(status, body)
             elif path == "/api/approvals/preset":
                 self._scope_preset(data)
             elif path == "/api/approvals/auto":

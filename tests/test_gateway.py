@@ -198,7 +198,7 @@ def test_high_risk_cannot_be_approved_remotely_by_default_but_can_locally():
     b.replies = [lambda v: gw.respond("b", ApprovalReply(v.card_id, True, "u1")) and None]
     a.replies = [lambda v: ApprovalReply(v.card_id, True, "local")]
     assert gw.ask(card) is True  # b의 승인은 거부되고 a(로컬)의 승인으로 진행
-    assert b.views[0].can_approve is False and "컴퓨터에서 승인" in b.views[0].blocked_reason
+    assert b.views[0].can_approve is False and "컴퓨터에서 확인해 주세요" in b.views[0].blocked_reason
     assert a.views[0].can_approve is True
     rec = gw.broker.create("shell_run", "h", Risk.HIGH, ("b",))
     assert gw.respond("b", ApprovalReply(rec.card_id, True, "u1")).result == "high_risk_remote"
