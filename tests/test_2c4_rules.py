@@ -178,7 +178,9 @@ def test_rules_file_is_a_protected_path_for_the_models_file_tools(tmp_path, monk
     steps = [tool_response(("files_read", {"path": str(path)})), text_response("끝")]
     rig, approver, _ = _rig(tmp_path, monkeypatch, steps, mode="high_only")
     rig.kernel.handle("읽어줘")
-    assert approver.cards and approver.cards[0].protected  # 인증 파일처럼 읽기도 보호 항목
+    # 규칙 변경(Rev 2.11 D12): 설정·규칙·인증 파일 읽기는 에이전트가 만들었으면 카드 대신 모든 모드에서 거부한다
+    assert approver.cards == []
+    assert any("설정·규칙·인증 파일을 읽는 것도 포함" in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
     write = [tool_response(("files_edit", {"path": str(path), "start_line": 1, "end_line": 0, "old_text": "", "new_text": "x: 1\n"})),
              text_response("끝")]
     rig, approver, _ = _rig(tmp_path / "w", monkeypatch, write, mode="high_only")

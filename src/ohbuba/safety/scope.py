@@ -169,6 +169,8 @@ def is_auth_file(raw: str) -> bool:
     path = _norm(raw)
     if path.endswith("/approvals/rules.yaml"):
         return True  # 승인 허용 규칙 파일(2-C): 모델의 파일 도구가 읽거나 고치지 못한다
+    if path.endswith("/config.yaml"):
+        return True  # 설정 파일: approvals.·safety.·예산 같은 보호 설정이 들어 있어 모델의 파일 도구가 읽지 못한다
     name = path.rsplit("/", 1)[-1]
     return bool(_SECRET_PART.search(name))
 

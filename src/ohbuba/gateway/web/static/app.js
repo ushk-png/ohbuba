@@ -60,7 +60,14 @@
         }
         node.appendChild(det);
       }
-    } else if (item.type === "notice") { node = el("div", "notice " + (item.level || "info"), item.text); }
+    } else if (item.type === "notice") {
+      node = el("div", "notice " + (item.level || "info"), item.text);
+      if (item.undo) {  // 말로 바꾼 설정: 이전 값으로 되돌리는 한 번 클릭 버튼
+        var undo = el("button", "small", "되돌리기"); undo.type = "button";
+        undo.onclick = function () { undo.disabled = true; api("/command", { text: item.undo }); };
+        node.appendChild(undo);
+      }
+    }
     else if (item.type === "card") { node = renderCard(item); }
     else return;
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
@@ -543,6 +550,14 @@
     connectPost("/api/approvals/preset", { preset: p, test_command: $("scope-test").value }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
   }
   $("scope-preset").onchange = sendPreset; $("scope-test").onchange = sendPreset;
+  var PRESET_NAMES = { read: "읽기만", edit: "이 폴더 수정까지", edit_test: "수정과 테스트까지" };
+  function showScopeBadge(preset) {  // 진행 줄 쪽에 "범위: …"를 계속 보이고, 한 번 클릭으로 확인 없이 해제한다
+    var b = $("scope-badge"); b.hidden = !PRESET_NAMES[preset];
+    b.textContent = PRESET_NAMES[preset] ? "범위: " + PRESET_NAMES[preset] + " ✕ 해제" : "";
+  }
+  $("scope-badge").onclick = function () {
+    connectPost("/api/approvals/preset", { preset: "" }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
+  };
   var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
   function showAuto(on) { $("btn-auto-on").hidden = !!on; $("btn-auto-off").hidden = !on; $("approval-level").disabled = !!on; }
   $("btn-auto-on").onclick = function () {
@@ -840,6 +855,7 @@
       detailsOpen = !!(r.values && r.values["ui.details_always_open"]);
       showAuto(r.mode === "auto");
       $("scope-preset").parentNode.hidden = (r.values || {})["approvals.scope_presets"] === false;
+      showScopeBadge(r.preset || "");
       $("scope-preset").value = r.preset || ""; $("scope-test").hidden = r.preset !== "edit_test"; if (r.test_command) $("scope-test").value = r.test_command;
       if (r.mode && r.mode !== "auto") { $("approval-level").value = r.mode; $("approval-level").title = MODE_HINT[r.mode] || ""; }
       renderSettings();
