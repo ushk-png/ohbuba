@@ -117,7 +117,8 @@ class WebAdapter(ChannelAdapter):
         """연결한 쪽(로컬/원격)에 맞는 승인 가능 여부를 붙인다."""
         if item.get("type") != "card":
             return item
-        can, chars, why = self.policy.decide(risk_of(item.get("risk")), "high" if local else "medium")
+        can, chars, why = self.policy.decide(risk_of(item.get("risk")), "high" if local else "medium",
+                                             user_tool=bool(item.get("user_tool")))
         return {**item, "can_approve": can, "confirm_chars": chars, "blocked_reason": why}
 
     def pending_cards(self) -> list[dict[str, Any]]:
@@ -172,6 +173,7 @@ class WebAdapter(ChannelAdapter):
             "reversible": redact(card.reversible), "reasons": [redact(r) for r in card.reasons],
             "dry_run": redact(card.dry_run) if card.dry_run else None, "hash_prefix": view.hash_prefix,
             "risk": view.risk, "expires_at": view.expires_at, "state": "pending",
+            "user_tool": bool(getattr(card, "user_tool", False)),
             "alt": redact(card.alt) if getattr(card, "alt", None) else None,
             "risk_text": redact(card.risk_text), "model_note": redact(card.model_note) if card.model_note else None,
             "mismatch": redact(card.mismatch) if card.mismatch else None, "diff": [redact(d) for d in card.diff],

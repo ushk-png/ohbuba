@@ -117,7 +117,19 @@ def code_check_text(hints: list[Any]) -> str:
     return "코드를 확인했습니다" + (f" ({', '.join(parts)}를 확인했습니다)" if parts else "")
 
 
-def build_tool_card(draft: Draft, checked: dict[str, Any], *, requested: bool) -> Card:
+def schedule_remote_text(meta: Any, settings: Any = None) -> str:
+    """검토 카드·`/도구 보기`의 '예약·원격' 줄. 사용자 결정(2-E)으로 기본은 선언과 상관없이 둘 다 쓴다."""
+    any_schedule = getattr(settings, "tools_schedule_any", True)
+    any_remote = getattr(settings, "tools_remote_any", True)
+    sched = ("가능(예약에 이 도구를 지정하면, 예약의 승인 범위 안에서)" if any_schedule or meta.schedule_ok else "불가")
+    if any_remote:
+        remote = "가능(모든 위험 단계, 고위험 카드도 Telegram에서 승인)"
+    else:
+        remote = "가능(중위험 이하일 때)" if meta.remote_ok else "불가"
+    return f"예약 실행 {sched} · Telegram {remote}"
+
+
+def build_tool_card(draft: Draft, checked: dict[str, Any], *, requested: bool, settings: Any = None) -> Card:
     from ohbuba.skills import toolrisk
     from ohbuba.skills.toolmeta import ACCESS_LABELS, RISK_LABELS
     from ohbuba.skills.toolstore import (
@@ -154,7 +166,7 @@ def build_tool_card(draft: Draft, checked: dict[str, Any], *, requested: bool) -
         "command": " ".join(meta.command),
         "env": ", ".join(meta.env) + (f" ⚠ 토큰·키 이름: {', '.join(env_warn)}" if env_warn else ""),
         "network": {"yes": "쓴다고 선언(막지 못함)", "no": "안 쓴다고 선언(확인하지 못함)"}.get(meta.network, "알 수 없음"),
-        "schedule_remote": f"예약 실행 {'가능' if meta.schedule_ok else '불가'} · Telegram {'가능(중위험 이하일 때)' if meta.remote_ok else '불가'}",
+        "schedule_remote": schedule_remote_text(meta, settings),
         "timeout": f"{meta.timeout_sec}초",
         "similar": similar,
         "similar_text": (", ".join(f"{s['name']}({int(s['score'] * 100)}%)" for s in similar) or "없음")

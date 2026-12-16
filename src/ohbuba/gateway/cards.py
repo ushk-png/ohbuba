@@ -34,18 +34,22 @@ class ApprovalPolicy:
     confirm_hash_chars: int = 0  # 0이면 버튼만. 원격의 외부 행동 카드에서 해시 앞자리를 입력받을 길이(로컬 전용 설정)
     confirm_timeout_sec: float = 120
     approve_high_risk_remote: bool = False
+    approve_user_tools_remote: bool = False  # skills.tools_remote_any: 사용자 도구 호출의 고위험 카드는 원격에서도 승인(사용자 결정)
     max_total_wait_min: float = 30
     max_approvals_per_task: int = 30
 
-    def decide(self, risk: Risk, trust: str) -> tuple[bool, int, str]:
-        """(승인 가능, 확인 입력 자리수, 불가 안내). 신뢰 등급이 높으면(CLI, 로컬 웹) 모두 승인할 수 있다."""
+    def decide(self, risk: Risk, trust: str, *, user_tool: bool = False) -> tuple[bool, int, str]:
+        """(승인 가능, 확인 입력 자리수, 불가 안내). 신뢰 등급이 높으면(CLI, 로컬 웹) 모두 승인할 수 있다.
+
+        user_tool: 사용자 도구 호출 카드(보호 항목이 아닌 것). approve_user_tools_remote가 켜져 있으면 고위험이어도
+        원격에서 승인할 수 있다. 로컬 전용(LOCAL: 스킬·도구 검토 카드)은 어떤 설정으로도 열리지 않는다."""
         if trust not in TRUST_LEVELS:
             trust = "low"
         if trust == "high":
             return True, 0, ""
         if risk is Risk.LOCAL:
             return False, 0, "이 카드는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서만 승인할 수 있습니다."
-        if risk is Risk.HIGH and not self.approve_high_risk_remote:
+        if risk is Risk.HIGH and not self.approve_high_risk_remote and not (user_tool and self.approve_user_tools_remote):
             return False, 0, "고위험 작업은 이 채널에서 승인할 수 없습니다. 이 컴퓨터에서 확인해 주세요."
         if risk is Risk.EXTERNAL:
             return True, max(0, self.confirm_hash_chars), ""
@@ -69,6 +73,7 @@ class CardRecord:
     expires: float
     channels: tuple[str, ...]  # 카드를 띄운 채널
     origin: str | None = None  # 요청이 온 채널(만료 안내를 보낼 곳)
+    user_tool: bool = False  # 사용자 도구 호출 카드(원격 승인 정책이 읽는다)
     state: CardState = CardState.PENDING
     used: bool = False
     resolved_by: str | None = None
@@ -94,10 +99,10 @@ class CardBroker:
         self._cards: dict[str, CardRecord] = {}
 
     def create(self, tool: str, action_hash: str, risk: Risk, channels: tuple[str, ...],
-               origin: str | None = None) -> CardRecord:
+               origin: str | None = None, *, user_tool: bool = False) -> CardRecord:
         now = self._clock.time()
         record = CardRecord(secrets.token_urlsafe(8), tool, action_hash, risk, now,
-                            now + self.policy.card_ttl_min * 60, channels, origin)
+                            now + self.policy.card_ttl_min * 60, channels, origin, user_tool=user_tool)
         self._cards[record.card_id] = record
         return record
 
@@ -126,7 +131,7 @@ class CardBroker:
         if record.state is CardState.EXPIRED:
             return Reply("expired", "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요.")
         if approved:
-            can, chars, why = self.policy.decide(record.risk, trust)
+            can, chars, why = self.policy.decide(record.risk, trust, user_tool=record.user_tool)
             if not can:
                 return Reply("high_risk_remote", why)
             if chars:

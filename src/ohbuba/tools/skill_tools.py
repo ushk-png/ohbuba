@@ -161,7 +161,7 @@ class ToolDraftWrite:
             store.remove_draft(draft.id)
             raise ToolError("초안이 코드 검사를 통과하지 못함", "; ".join(checked["problems"]),
                             "문제를 고쳐 다시 쓰세요(한 작업에 초안 3개까지). " + WRITING_GUIDE)
-        card = build_tool_card(draft, checked, requested=True)
+        card = build_tool_card(draft, checked, requested=True, settings=store.settings)
         outcome, reason = ctx.review(card, draft)
         name = checked["meta"].name
         if outcome == "approved":

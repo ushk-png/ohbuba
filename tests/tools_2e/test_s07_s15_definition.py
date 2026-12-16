@@ -55,8 +55,9 @@ def test_s7_builtin_and_existing_names_collide():
 
 
 def test_s7_tools_disabled_sends_no_tool_list(tmp_path, monkeypatch):
-    install(spec("echo-words"), read_confirmed=True)
-    r = Rig2C(tmp_path, monkeypatch, [text_response("끝")])  # 기본 설정: tools_enabled false
+    cfg = tools_config(tools_enabled=False)  # 사용자가 끈 경우(기본은 켜짐: 사용자 결정)
+    install(spec("echo-words"), read_confirmed=True, config=cfg)
+    r = Rig2C(tmp_path, monkeypatch, [text_response("끝")], config=cfg)
     names = model_tool_names(r)
     assert not any(n.startswith("user_") for n in names) and "tool_draft_write" not in names
 

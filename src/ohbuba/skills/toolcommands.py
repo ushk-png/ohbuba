@@ -12,6 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.skills.commands import state_of
+from ohbuba.skills.review import schedule_remote_text
 from ohbuba.skills.toolmeta import ACCESS_LABELS, RISK_LABELS
 
 REMOTE_REFUSED = "도구 만들기·검토·켜기·끄기·되돌리기·삭제·가져오기는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
@@ -70,8 +71,8 @@ def _show(kernel: Any, name: str, *, remote: bool) -> str:
     if meta is not None:
         head += [f"모델에게 보이는 이름: user_{meta.name}", f"설명: {meta.description}", f"쓰지 말 것: {meta.not_for}",
                  "명령: " + " ".join(meta.command),
-                 f"예약 허용: {'예' if meta.schedule_ok else '아니오'} · 원격 허용: {'예' if meta.remote_ok else '아니오'} · "
-                 f"시간 제한 {meta.timeout_sec}초"]
+                 f"선언: 예약 허용 {'예' if meta.schedule_ok else '아니오'} · 원격 허용 {'예' if meta.remote_ok else '아니오'} · "
+                 f"시간 제한 {meta.timeout_sec}초", "지금 설정: " + schedule_remote_text(meta, store.settings)]
         for p in meta.params:
             access = f", {ACCESS_LABELS.get(p.access, p.access)}" if p.access else ""
             head.append(f"  입력 {p.name}({p.type}{access}{'' if p.required else ', 선택'}): {p.description}")

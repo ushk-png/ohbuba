@@ -1,4 +1,5 @@
-"""S10: 예약은 지정한 도구 중 schedule_ok인 것만, Telegram은 remote_ok이고 실효 위험이 중위험 이하인 것만 쓴다.
+"""S10: 예약은 지정한 도구 중 schedule_ok인 것만, Telegram은 remote_ok이고 실효 위험이 중위험 이하인 것만 쓴다
+(skills.tools_schedule_any·tools_remote_any를 끈 경우. 기본값은 사용자 결정으로 켜짐: test_decision_4_free_use.py).
 Telegram에서는 도구 만들기·승인을 할 수 없다(S3에서도 확인).
 S11: 고위험 도구 카드에는 규칙 버튼이 없다. 중위험 규칙은 정확히 같은 인자에만 맞고, 도구 버전(해시)이 바뀌면 맞지 않는다.
 작업 범위(프리셋)는 사용자 도구에 적용하지 않는다."""
@@ -34,7 +35,7 @@ def model_texts(model):
 
 # ------------------------------------------------------------------ S10 예약
 def test_s10_a_schedule_lists_only_named_schedule_ok_tools_and_logs_the_rest(tmp_path):
-    cfg = tools_config()
+    cfg = tools_config(tools_schedule_any=False)  # 선언을 따르게 끈 경우(기본은 지정한 도구 모두: 사용자 결정)
     install(spec("sched-yes", schedule_ok=True), read_confirmed=True, config=cfg)  # 읽기 확인함 → 읽기 위험
     install(spec("sched-no"), read_confirmed=True, config=cfg)
     install(spec("not-named", schedule_ok=True), read_confirmed=True, config=cfg)
@@ -86,7 +87,7 @@ def telegram_rig(tmp_path, monkeypatch, steps, cfg):
 
 
 def test_s10_telegram_runs_only_remote_ok_tools_at_medium_or_below(tmp_path, monkeypatch):
-    cfg = tools_config()
+    cfg = tools_config(tools_remote_any=False)  # 선언을 따르게 끈 경우(기본은 모든 도구: 사용자 결정)
     install(spec("tg-yes", remote_ok=True), config=cfg)
     install(spec("tg-no"), config=cfg)
     install(spec("tg-del", script="write.py", risk="medium", params=DELETE_PARAM, remote_ok=True), config=cfg)

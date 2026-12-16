@@ -100,13 +100,14 @@ class UserTool:
         ctx = self.ctx
         executor.check_values(self.meta, args)
         tier = self._tier(args, env)[0]
-        if remote or ctx.remote():
+        settings = ctx.store.settings
+        if (remote or ctx.remote()) and not settings.tools_remote_any:  # 사용자 결정: 기본은 원격에서도 모든 도구
             if not self.meta.remote_ok or tier == "high":
                 raise ToolError(f"{self.name}은(는) 원격에서 쓸 수 없음",
                                 "Telegram에서는 remote_ok: true이고 실효 위험이 중위험 이하인 도구만 씁니다.",
                                 "이 컴퓨터에서 확인해 주세요. 재시도하지 마세요.")
         if ctx.unattended or allowed_scopes is not None:
-            if not self.meta.schedule_ok:
+            if not self.meta.schedule_ok and not settings.tools_schedule_any:
                 raise ToolError(f"{self.name}은(는) 예약 실행에서 쓸 수 없음", "schedule_ok: true인 도구만 예약 실행에서 씁니다.",
                                 "도구 없이 진행하세요.")
             if allowed_scopes is not None and TIER_SCOPE[tier].value not in allowed_scopes:
@@ -191,7 +192,7 @@ def build_user_tools(ctx: ToolContext) -> list[UserTool]:
     for item, meta in ctx.store.listed():
         if ctx.allowed is not None and item["name"] not in ctx.allowed:
             continue
-        if ctx.unattended and not meta.schedule_ok:
+        if ctx.unattended and not meta.schedule_ok and not ctx.store.settings.tools_schedule_any:
             continue
         out.append(UserTool(meta, item, ctx))
     ctx.listed = tuple(t.tool_name for t in out)

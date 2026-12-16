@@ -609,7 +609,7 @@ class Kernel:
                 skipped.append(f"{name}(승인 내용과 다름)")
             elif not item.get("enabled"):
                 skipped.append(f"{name}(꺼짐)")
-            elif meta is not None and not meta.schedule_ok:
+            elif meta is not None and not meta.schedule_ok and not ctx.store.settings.tools_schedule_any:
                 skipped.append(f"{name}(예약 허용 아님)")
             else:
                 skipped.append(f"{name}(목록에 넣지 못함)")
@@ -646,7 +646,7 @@ class Kernel:
         if checked["problems"]:
             store.remove_draft(draft.id)
             return "초안이 코드 검사를 통과하지 못해 지웠습니다: " + "; ".join(checked["problems"])
-        card = build_tool_card(draft, checked, requested=bool(draft.meta.get("requested")))
+        card = build_tool_card(draft, checked, requested=bool(draft.meta.get("requested")), settings=store.settings)
         outcome, reason = self._review_tool(card, draft)
         name = checked["meta"].name
         return {

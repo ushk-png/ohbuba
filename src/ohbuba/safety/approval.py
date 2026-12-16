@@ -39,6 +39,7 @@ class Card:
     risk: str = "warning"  # warning(경고) / external(외부 행동) / high(고위험): 채널별 승인 정책이 읽는다
     scope: str = "unknown"  # 승인 분류(safety.scope.Scope 값). 분류가 없으면 unknown(카드가 뜨는 쪽)
     protected: bool = False  # 승인 수준과 상관없이 항상 카드(설정·승인·인증·보안)
+    user_tool: bool = False  # 사용자 도구(2-E) 호출 카드. skills.tools_remote_any면 고위험이어도 원격에서 승인할 수 있다
     nongit: bool = False  # 비git 폴더의 편집·기존 파일 덮어쓰기(Rev 1.6/2.5): 모두 허용에서도 카드와 백업
     alt: str | None = None  # 세 번째 선택지의 버튼 이름. 누르면 거절로 처리되고 `choice`가 "alt"로 남는다(웹 화면)
     # --- 2-C 카드 개선(코드가 만든 사실). 모델이 쓴 말은 model_note에만 담긴다 ---

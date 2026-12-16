@@ -209,7 +209,7 @@ class ToolStore(SkillStore):
 
     def set_enabled(self, name: str, enabled: bool, *, by: str = "user", channel: str = "local") -> dict[str, Any]:
         item = self.entry(name)
-        if enabled and item is not None and not item.get("enabled") and self._item_count() >= self._max_items():
+        if enabled and item is not None and not item.get("enabled") and self._max_items() and self._item_count() >= self._max_items():  # 0이면 제한 없음
             raise ToolError("켜 둘 수 있는 도구 수를 넘음", f"도구는 한 번에 {self._max_items()}개까지 켤 수 있습니다.",
                             "쓰지 않는 도구를 먼저 끄세요.")
         return super().set_enabled(name, enabled, by=by, channel=channel)

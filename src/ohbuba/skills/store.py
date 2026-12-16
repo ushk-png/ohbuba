@@ -37,15 +37,17 @@ SIMILAR_MIN = 0.35
 @dataclass(frozen=True)
 class SkillSettings:
     enabled: bool = True
-    tools_enabled: bool = False
+    tools_enabled: bool = True  # 사용자 결정(2-E): 처음부터 켜짐
     max_skills: int = 50
     max_loaded_per_conversation: int = 5
     propose_after_task: bool = True
     folder_skills: bool = False
     versions_kept: int = 5
     trash_days: int = 7
-    max_tools: int = 20  # 한 번에 켜 둘 수 있는 사용자 도구
+    max_tools: int = 0  # 한 번에 켜 둘 수 있는 사용자 도구(0=제한 없음, 사용자 결정)
     tool_output_max_kb: int = 64  # 사용자 도구 출력 한도
+    tools_schedule_any: bool = True  # 예약에 지정한 사용자 도구는 schedule_ok가 없어도 쓴다(사용자 결정)
+    tools_remote_any: bool = True  # 원격(Telegram·LAN 웹)에서 모든 사용자 도구를 쓰고 그 카드를 원격에서 승인한다(사용자 결정)
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> SkillSettings:
@@ -59,10 +61,11 @@ class SkillSettings:
             v = block.get(key, default)
             return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else default
 
-        return cls(flag("enabled", True), flag("tools_enabled", False), num("max_skills", 50, 1, 500),
+        return cls(flag("enabled", True), flag("tools_enabled", True), num("max_skills", 50, 1, 500),
                    num("max_loaded_per_conversation", 5, 1, 50), flag("propose_after_task", True),
                    flag("folder_skills", False), num("versions_kept", 5, 1, 50), num("trash_days", 7, 1, 365),
-                   num("max_tools", 20, 1, 100), num("tool_output_max_kb", 64, 1, 1024))
+                   num("max_tools", 0, 0, 1000), num("tool_output_max_kb", 64, 1, 1024),
+                   flag("tools_schedule_any", True), flag("tools_remote_any", True))
 
 
 @dataclass
@@ -401,7 +404,7 @@ class SkillStore:
             problems.append(f"`{name}`은(는) 이미 있습니다. 같은 이름은 새로 만들 수 없고 수정으로만 고칩니다")
         if mode == "edit" and existing is None:
             problems.append(f"`{name}`이라는 {self.LABEL}{'이' if self.LABEL == '스킬' else '가'} 없어 수정할 수 없습니다")
-        if mode == "new" and self._item_count() >= self._max_items():
+        if mode == "new" and self._max_items() and self._item_count() >= self._max_items():  # 0이면 제한 없음
             problems.append(f"{self.LABEL}은(는) {self._max_items()}개까지입니다" if self.LABEL != "스킬"
                             else f"스킬은 {self._max_items()}개까지입니다")
         similar = []

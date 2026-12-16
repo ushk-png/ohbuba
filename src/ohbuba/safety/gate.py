@@ -443,7 +443,7 @@ class SafetyGate:
 
         card = self._card(tool, args, preview, reasons, digest)
         card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning,
-                       nongit=nongit_card)
+                       nongit=nongit_card, user_tool=bool(getattr(tool, "user_tool", False)) and not protected)
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
             card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
         card = self._with_facts(card, tool, args, scope.value, model_note)
@@ -852,6 +852,7 @@ class SafetyGate:
             action_hash=batch_hash,
             args=batch_args,
             risk="high",
+            user_tool=bool(getattr(tool, "user_tool", False)),
             scope=strongest(tool_scope(tool), Scope.IRREVERSIBLE).value,
             items=[{"label": p.command_text, "preview": p.impact} for p in previews],  # 항목별로 뺄 수 있다(고위험 묶음은 이것만 유지)
         )

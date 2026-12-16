@@ -373,7 +373,12 @@ class Gateway:
     def _remote_high(self, card: Card) -> bool:
         origin = self.origin
         remote = self._remote.get(origin, False)
-        return remote and risk_of(getattr(card, "risk", None)) in (Risk.HIGH, Risk.LOCAL) and not self.policy.approve_high_risk_remote
+        if not remote:
+            return False
+        risk = risk_of(getattr(card, "risk", None))
+        if risk is Risk.LOCAL:
+            return True
+        return risk is Risk.HIGH and not self.policy.decide(risk, "low", user_tool=bool(getattr(card, "user_tool", False)))[0]
 
     # ---------------------------------------------------------------- 대화창에 보이는 진행 안내(Rev 2.13)
     def ack_event(self, text: str) -> None:
@@ -451,13 +456,14 @@ class Gateway:
         총 대기 상한). 기다린 시간은 wait와 waited_sec에 더한다."""
         risk = risk_of(getattr(card, "risk", None))
         names = tuple(self._adapters)
-        record = self.broker.create(card.tool, card.action_hash, risk, names, origin=self.origin)
+        user_tool = bool(getattr(card, "user_tool", False))
+        record = self.broker.create(card.tool, card.action_hash, risk, names, origin=self.origin, user_tool=user_tool)
         started = self._clock.monotonic()
         # 비동기 채널에 먼저 띄우고, 그 자리에서 답을 읽는 채널(CLI)은 마지막에 띄운다.
         ordered = sorted(names, key=lambda n: self.channels.get(n).capabilities.blocking_approval)
         for name in ordered:
             adapter = self._adapters[name]
-            can, chars, why = self.policy.decide(risk, self.trust_of(name))
+            can, chars, why = self.policy.decide(risk, self.trust_of(name), user_tool=user_tool)
             view = ApprovalView(record.card_id, card, risk.value, can, why, chars, card.action_hash[:8],
                                 record.expires)
             reply = self._safe(name, lambda a=adapter, v=view: a.present_approval(v))
