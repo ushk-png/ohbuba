@@ -72,6 +72,22 @@ def final_status(response: Response | None, run_status: str | None, approver: Un
     return "error"
 
 
+def limit_reason(sched: Schedule, response: Response | None, run_status: str | None) -> str:
+    """한도 중지의 이유 한 줄(예: 시간 25분 초과). 한도 값은 예약에 저장된 것을 그대로 보여 준다."""
+    kind = run_status if run_status in LIMIT_STATUSES else "time_limit"
+    limits = sched.limits or {}
+    if kind == "time_limit":
+        try:
+            minutes = max(1.0, min(float(limits.get("max_minutes", 15)), MAX_RUN_MINUTES))
+        except (TypeError, ValueError):
+            minutes = 15.0
+        return f"시간 {minutes:g}분 초과"
+    if kind == "step_limit":
+        return f"단계 {limits.get('max_steps', 40)}회 초과"
+    return {"cost_limit": "1회 비용 상한 초과", "budget_limit": "예산 한도 초과",
+            "context_limit": "대화 길이 한도 초과"}.get(kind, "한도 초과")
+
+
 class UnattendedRunner:
     """Scheduler.run_next()에 넘기는 runner. (예약, 실행 기록) → 최종 상태."""
 
@@ -166,6 +182,7 @@ class UnattendedRunner:
             self._progress_end(sched)
         response = sink.responses[-1] if sink.responses else None
         status = final_status(response, run_status, approver)
+        limit_note = limit_reason(sched, response, run_status) if status == "limit_stopped" else None
         text = redact(response.text)[:RESULT_MAX_CHARS] if response is not None else ""
         self.store.update_run(
             sid, rid, **base, session_id=session.session_id, outcome=response.outcome if response else None,
@@ -173,6 +190,7 @@ class UnattendedRunner:
             waited_sec=round(approver.waited_sec, 1), stop_reason=approver.stop_reason,
             cost_usd=round(self.observer.spend_usd_for_session(session.session_id), 6),  # 실패한 호출 포함
             cost_unenforced=cfg.price_table() is None, pause_kind=pause_kind,
+            **({"limit_note": limit_note} if limit_note else {}),
         )
         return status
 

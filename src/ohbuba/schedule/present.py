@@ -170,7 +170,10 @@ def one_line(name: str, record: dict[str, Any], labels: dict[str, str]) -> str:
     if status == "missed" and isinstance(record.get("missed_count"), int):
         head += f" {record['missed_count']}회"
     detail = ""
-    if status == "completed":
+    if status == "limit_stopped":
+        head = head.replace(labels.get(status, status), "한도로 중지됨", 1)
+        detail = str(record.get("limit_note") or "")
+    elif status == "completed":
         detail = _first_line(record.get("result"))
     elif record.get("stop_reason"):
         detail = _first_line(record.get("stop_reason"))

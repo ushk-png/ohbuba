@@ -18,7 +18,7 @@ from typing import Any
 
 from ohbuba.schedule.spec import zone
 
-FAILURE_STATUSES = frozenset({"error", "limit_stopped", "approval_stopped"})  # 연속 실패로 센다(승인 미처리 포함)
+FAILURE_STATUSES = frozenset({"error", "approval_stopped"})  # 연속 실패로 센다(승인 미처리 포함). 한도 중지는 세지 않는다
 SUCCESS_STATUSES = frozenset({"completed"})
 MONTH_DAYS = 30
 _MAX_RUNS = 5000
@@ -137,7 +137,8 @@ class Budget:
 def consecutive_failures(records: list[dict[str, Any]]) -> int:
     """가장 최근부터 센 연속 실패 수. 완료가 나오거나 자동으로 꺼졌던 실행(사용자가 다시 켬)에 닿으면 멈춘다.
 
-    놓침·건너뜀·일시 정지·중단됨은 실행하지 않았거나 공급자 사정이라 세지도 끊지도 않는다."""
+    놓침·건너뜀·일시 정지·중단됨은 실행하지 않았거나 공급자 사정이라 세지도 끊지도 않는다.
+    한도 중지(시간·비용·단계 한도)도 세지도 끊지도 않는다(사용자 결정, Rev 2.13)."""
     n = 0
     for rec in sorted(records, key=lambda r: str(r.get("run_id", "")), reverse=True):
         if rec.get("auto_disabled"):
@@ -146,6 +147,20 @@ def consecutive_failures(records: list[dict[str, Any]]) -> int:
         if status in FAILURE_STATUSES:
             n += 1
         elif status in SUCCESS_STATUSES:
+            break
+    return n
+
+
+def consecutive_limit_stops(records: list[dict[str, Any]]) -> int:
+    """가장 최근부터 센 연속 한도 중지 수(표시용, 자동 동작 없음). 완료·오류·승인 필요 중지가 나오면 멈춘다."""
+    n = 0
+    for rec in sorted(records, key=lambda r: str(r.get("run_id", "")), reverse=True):
+        if rec.get("auto_disabled"):
+            break
+        status = rec.get("status")
+        if status == "limit_stopped":
+            n += 1
+        elif status in FAILURE_STATUSES or status in SUCCESS_STATUSES:
             break
     return n
 

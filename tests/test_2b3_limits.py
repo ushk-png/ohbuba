@@ -28,7 +28,12 @@ from ohbuba.models.xai import XaiModel
 from ohbuba.observe import Observer
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
-from ohbuba.schedule.limits import Budget, consecutive_failures, worst_month_usd
+from ohbuba.schedule.limits import (
+    Budget,
+    consecutive_failures,
+    consecutive_limit_stops,
+    worst_month_usd,
+)
 from ohbuba.schedule.runner import UnattendedRunner
 from ohbuba.schedule.scheduler import Scheduler, run_id
 from ohbuba.schedule.store import Schedule, ScheduleStore
@@ -264,7 +269,7 @@ def test_three_consecutive_failures_disable_the_schedule(tmp_path, clock):
     make(store, tmp_path, schedule={"every": "30m"})
     sch = Scheduler(store, clock, scfg())
     sch.tick()
-    statuses = ["error", "limit_stopped", "approval_stopped"]
+    statuses = ["error", "error", "approval_stopped"]
     recs = [_cycle(sch, clock, s) for s in statuses]
     assert store.load("s1").enabled is False and recs[-1].get("auto_disabled") is True
     assert [n["kind"] for n in store.notices()] == ["auto_disabled"]
@@ -274,6 +279,25 @@ def test_three_consecutive_failures_disable_the_schedule(tmp_path, clock):
     store.save(sched)
     _cycle(sch, clock, "error")
     assert store.load("s1").enabled is True
+
+
+def test_limit_stops_never_disable_and_keep_the_failure_count(tmp_path, clock):
+    """Rev 2.13 S2: 한도 중지는 연속 실패에 세지 않고, 횟수를 0으로 되돌리지도 늘리지도 않는다."""
+    clock.t = kst(2026, 12, 16, 8, 59).timestamp()
+    store = ScheduleStore(ohbuba_home(), scfg())
+    make(store, tmp_path, schedule={"every": "30m"})
+    sch = Scheduler(store, clock, scfg())
+    sch.tick()
+    for _ in range(3):
+        _cycle(sch, clock, "limit_stopped")
+    assert store.load("s1").enabled is True and store.notices() == []
+    assert consecutive_failures(store.runs("s1")) == 0 and consecutive_limit_stops(store.runs("s1")) == 3
+    _cycle(sch, clock, "error")
+    _cycle(sch, clock, "error")
+    _cycle(sch, clock, "limit_stopped")  # 실패 2회 뒤 한도 중지: 실패 횟수는 그대로 2
+    assert consecutive_failures(store.runs("s1")) == 2 and store.load("s1").enabled is True
+    _cycle(sch, clock, "error")  # 일반 실패 3회째에서 꺼진다
+    assert store.load("s1").enabled is False
 
 
 def test_success_or_neutral_statuses_reset_or_do_not_count():
@@ -380,3 +404,18 @@ def test_global_state_file_does_not_look_like_a_schedule(tmp_path, clock):
     assert sch.pause_all("s1", "r", "quota") is True and sch.pause_all("s1", "r", "quota") is False
     assert [s.id for s in store.load_all()] == ["s1"]
     assert sch.resume_all() is True and sch.resume_all() is False
+
+
+def test_limit_stop_line_names_the_reason_and_listing_shows_the_count():
+    from ohbuba.schedule.present import one_line
+    from ohbuba.schedule.runner import limit_reason
+    from ohbuba.schedule.scheduler import STATUS_LABELS
+
+    class S:
+        limits = {"max_minutes": 25, "max_steps": 40}
+
+    assert limit_reason(S(), None, "time_limit") == "시간 25분 초과"
+    assert limit_reason(S(), None, "step_limit") == "단계 40회 초과"
+    assert limit_reason(S(), None, "cost_limit") == "1회 비용 상한 초과"
+    line = one_line("아침", {"status": "limit_stopped", "limit_note": "시간 25분 초과"}, STATUS_LABELS)
+    assert "한도로 중지됨 · 시간 25분 초과" in line and STATUS_LABELS["limit_stopped"] == "한도 중지"

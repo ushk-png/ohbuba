@@ -126,7 +126,7 @@ class ScheduleWeb:
     # ------------------------------------------------------------ 목록
     def listing(self, remote: bool) -> dict[str, Any]:
         from ohbuba.schedule.commands import _SERVICE
-        from ohbuba.schedule.limits import consecutive_failures
+        from ohbuba.schedule.limits import consecutive_failures, consecutive_limit_stops
 
         store = self.store()
         cfg = self.cfg()
@@ -163,7 +163,7 @@ class ScheduleWeb:
                 never=[x for x in s.approval_scope or [] if x in NEVER_UNATTENDED],
                 scope_choice="write" if "reversible" in (s.approval_scope or []) else "read",
                 notify=s.notify, memory=s.memory, on_approval_needed=s.on_approval_needed, expires=s.expires,
-                failures=consecutive_failures(runs), unverified=store.verify(s.id), warnings=list(s.warnings),
+                failures=consecutive_failures(runs), limit_stops=consecutive_limit_stops(runs), unverified=store.verify(s.id), warnings=list(s.warnings),
                 nongit_edits=edits_unrecoverable(s), nongit_edit_confirmed=s.nongit_edit_confirmed,
             )
             if not remote:  # 지시문 전문은 이 컴퓨터에서만(원격에는 한 줄 결과만 보인다)

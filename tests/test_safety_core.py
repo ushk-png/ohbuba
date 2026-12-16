@@ -249,13 +249,33 @@ def audit(tmp_path, clock):
     log.close()
 
 
-def test_audit_keeps_arguments_whole_and_masks_only_secrets(audit):
+def test_audit_masks_secrets_clips_long_values_and_keeps_the_original_hash(audit):
     key = "xai-" + "K" * 40
-    big = json.dumps({"command": "echo " + "가나다" * 40_000, "note": f"token {key} 끝"}, ensure_ascii=False)
+    command = "echo " + "가나다" * 200
+    big = json.dumps({"command": command, "note": f"token {key} 끝"}, ensure_ascii=False)
     audit.write("call", tool="shell_run", args=big)
-    stored = audit.rows("call")[0]["args"]
-    assert key not in stored and "[비밀" in stored
-    assert stored.endswith("끝\"}") and len(stored) > 120_000 and "가나다" * 40_000 in stored
+    audit.write("call", tool="shell_run", args=json.dumps({"command": "x" * 600}))
+    first, second = audit.rows("call")
+    stored = json.loads(first["args"])
+    assert key not in first["args"] and "[비밀" in stored["note"] and stored["note"].endswith("끝")
+    assert stored["command"].startswith("echo 가나다") and "자 생략)" in stored["command"]
+    s2 = json.loads(second["args"])["command"]
+    assert s2 == "x" * 500 + "…(100자 생략)"
+    import hashlib
+    assert second["action_hash"] == hashlib.sha256(json.dumps({"command": "x" * 600}).encode()).hexdigest()
+    audit.write("call", tool="shell_run", args=big, action_hash="given")
+    assert audit.rows("call")[-1]["action_hash"] == "given"  # 호출자가 준 해시(도구+인자)는 그대로
+
+
+def test_audit_never_stores_file_write_bodies(audit):
+    body = "비밀이 아닌 아주 긴 본문 " * 100
+    args = json.dumps({"path": "a.txt", "start_line": 1, "end_line": 0, "old_text": "", "new_text": body}, ensure_ascii=False)
+    audit.write("call", tool="files_edit", args=args)
+    row = audit.rows("call")[0]
+    stored = json.loads(row["args"])
+    assert "아주 긴 본문" not in row["args"] and stored["path"] == "a.txt"
+    assert f"{len(body)}자" in stored["new_text"] and "sha256:" in stored["new_text"] and len(row["action_hash"]) == 64
+
 
 
 def test_audit_masks_detail_too(audit):

@@ -22,6 +22,7 @@ from typing import Any
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.safety.scope import Scope
 from ohbuba.safety.secrets import redact
+from ohbuba.schedule.limits import consecutive_limit_stops
 from ohbuba.schedule.nongit import NONGIT_WARNING, settle
 from ohbuba.schedule.present import (
     NEVER_UNATTENDED,
@@ -164,6 +165,9 @@ def _list(kernel: Any) -> str:
                  "마지막: " + (f"{STATUS_ICON.get(str(last.get('status')), '•')} "
                                f"{STATUS_LABELS.get(str(last.get('status')), last.get('status'))}" if last else "아직 없음"),
                  "켜짐" if s.enabled else "꺼짐"]
+        stops = consecutive_limit_stops(runs)
+        if stops:
+            parts.append(f"연속 한도 중지 {stops}회")
         if store.verify(s.id) is not None:
             parts.append(f"⚠ 파일 확인 필요(/예약 수정 {s.id})")
         if unread:

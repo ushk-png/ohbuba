@@ -423,7 +423,7 @@ def test_notify_modes_always_on_issue_and_digest(tmp_path, clock):
     n.step()
     texts = [t for _, t in gw.sent if "[예약" in t]
     assert sum("잘 끝남" in t for t in texts) == 1 and any("매번: 완료" in t for t in texts)
-    assert sum("한도 중단" in t for t in texts) == 3  # 문제는 어떤 방식이든 바로
+    assert sum("한도로 중지됨" in t for t in texts) == 3  # 문제는 어떤 방식이든 바로
     assert gw.sent[-1][1].startswith("읽지 않은 예약 결과 5건")  # 웹이 처음 보일 때 한 번
     n.step()
     assert len(gw.sent) == 5  # 같은 실행은 한 번만

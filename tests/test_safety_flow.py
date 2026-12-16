@@ -482,8 +482,10 @@ def test_audit_does_not_truncate_large_arguments(repo, rigs):
                                                "old_text": "", "new_text": body})), text_response("끝")],
                approver=ScriptedApprover(True), workspace_root=repo)
     rig.kernel.handle("큰 파일을 만들어 줘")
-    stored = json.loads(rig.audit.rows("call")[0]["args"])
-    assert stored["new_text"] == body
+    row = rig.audit.rows("call")[0]
+    stored = json.loads(row["args"])
+    assert "끝" not in stored["new_text"] and "150001자" in stored["new_text"]  # 본문은 저장하지 않고 길이와 해시만
+    assert stored["path"] == "big.txt" and len(row["args"]) < 400 and len(row["action_hash"]) == 64
 
 
 def test_audit_records_call_result_and_the_full_story_in_order(repo, rigs):
