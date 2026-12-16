@@ -182,7 +182,7 @@ SETTINGS: tuple[Setting, ...] = (
        min=0.01, max=10000),
     _s("schedule.total_daily_usd", (int, float), 5.0, "모든 예약의 하루 비용 합계 상한(USD, 일일 예산에도 합산). 넘으면 그날 모든 예약 중단",
        min=0.01, max=1000),
-    _s("schedule.auto_disable_after_failures", int, 3, "연속 실패(오류·한도 중단·승인 필요로 멈춤) 몇 번이면 예약을 자동으로 끌지",
+    _s("schedule.auto_disable_after_failures", int, 3, "연속 실패(오류·승인 필요로 멈춤. 한도 중지는 세지 않음) 몇 번이면 예약을 자동으로 끌지",
        min=1, max=20),
     _s("schedule.default_on_approval_needed", str, "stop", "승인이 필요할 때 기본 동작: stop | skip | wait",
        choices=("stop", "skip", "wait")),

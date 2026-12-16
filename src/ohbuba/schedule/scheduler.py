@@ -34,7 +34,7 @@ STATUS_LABELS = {
     "queued": "대기 중",
     "running": "실행 중",
     "completed": "완료",
-    "limit_stopped": "한도 중단",
+    "limit_stopped": "한도 중지",
     "approval_stopped": "승인 필요로 멈춤",
     "error": "오류",
     "paused": "일시 정지",
@@ -323,7 +323,7 @@ class Scheduler:
         if failures >= self.fail_cap and self.store.load(sched.id).enabled:
             self.store.set_enabled(sched.id, False)
             final.update(self.store.update_run(due.schedule_id, due.run_id, auto_disabled=True))
-            text = f"연속 {failures}회 실패(오류·한도 중단·승인 필요로 멈춤)해 예약을 자동으로 껐습니다. 다시 켜는 것은 사용자가 합니다"
+            text = f"연속 {failures}회 실패(오류·승인 필요로 멈춤. 한도 중지는 세지 않음)해 예약을 자동으로 껐습니다. 다시 켜는 것은 사용자가 합니다"
             if self.store.add_notice(f"auto_disabled:{sched.id}:{due.run_id}", "auto_disabled", text,
                                      schedule_id=sched.id, at=_iso(self.now())):
                 self.events.append(self._event("auto_disabled", sched.id, due.run_id, text))

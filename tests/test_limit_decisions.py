@@ -69,11 +69,11 @@ def test_interactive_cost_setting_is_validated_and_protected():
     assert is_protected_key("limits.interactive_cost_usd")
 
 
-def test_only_a_final_limit_stop_counts_toward_auto_disable_not_an_extended_run_that_finished():
-    """결정 4: 한도로 멈춘 예약은 연속 실패로 센다. 유예로 연장해 끝낸 실행은 completed라 세지 않는다
-    (연장 후 완료: tests/test_limit_review_scheduled.py 첫 시험, 세 번 연속 정지 → 자동 끔: tests/test_2b3_limits.py)."""
-    from ohbuba.schedule.limits import consecutive_failures
+def test_limit_stops_are_not_counted_as_failures_since_rev_2_13():
+    """Rev 2.13 S2(결정 4를 바꿈): 한도로 멈춘 예약은 연속 실패로 세지 않고, 끊지도 않는다. 횟수는 따로 보여 준다."""
+    from ohbuba.schedule.limits import consecutive_failures, consecutive_limit_stops
 
     recs = [{"run_id": f"2026121{i}T000000Z", "status": s} for i, s in enumerate(["limit_stopped", "limit_stopped", "completed", "limit_stopped"])]
-    assert consecutive_failures(recs) == 1
-    assert consecutive_failures(recs[:2] + [{"run_id": "20261219T000000Z", "status": "limit_stopped"}]) == 3
+    assert consecutive_failures(recs) == 0 and consecutive_limit_stops(recs) == 1
+    mixed = [{"run_id": f"2026121{i}T000000Z", "status": s} for i, s in enumerate(["error", "error", "limit_stopped"])]
+    assert consecutive_failures(mixed) == 2 and consecutive_limit_stops(mixed) == 1

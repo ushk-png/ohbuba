@@ -950,6 +950,7 @@
         if (it.nongit_edits) li.appendChild(el("div", "hint warn", "git이 아닌 폴더라 고친 파일을 git으로 되돌릴 수 없습니다(예약 실행 중 파일 수정은 승인이 필요해 멈춤. 파일 편집과 셸 덮어쓰기만 백업, /백업 복원)" + (it.nongit_edit_confirmed ? "(저장할 때 확인함)" : ". 확인 기록이 없어 실행 때 읽기만 합니다. [수정]에서 확인하세요")));
         if (it.unverified) li.appendChild(el("div", "hint warn", it.unverified + ". 확인할 때까지 실행되지 않습니다."));
         if (it.failures >= 2) li.appendChild(el("div", "hint warn", "연속 실패 " + it.failures + "회"));
+        if (it.limit_stops >= 1) li.appendChild(el("div", "hint warn", "연속 한도 중지 " + it.limit_stops + "회(자동으로 끄지 않음)"));
       }
       var row = el("div", "row sch-actions");
       function btn(text, fn, cls) { var b = el("button", cls || "", text); b.type = "button"; b.onclick = fn; row.appendChild(b); return b; }
