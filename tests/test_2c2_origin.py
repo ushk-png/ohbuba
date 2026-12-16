@@ -206,3 +206,28 @@ def test_skip_approval_off_makes_every_call_agent_made(tmp_path, monkeypatch):
     from ohbuba.safety.gate import RequestPolicy
     assert RequestPolicy.from_raw({"approvals": {"user_request": {"skip_approval": False}}}).skip_approval is False
     assert sys.version_info >= (3, 11)
+
+
+def test_six_user_named_deletes_are_one_grouped_notice_and_a_mixed_batch_is_not(tmp_path, monkeypatch):
+    use_fixture_identity(monkeypatch)
+    files = {f"build/f{i}.txt": "x\n" for i in range(6)} | {"keep/k.txt": "k\n"}
+    ws = make_repo(tmp_path / "ws", files)
+    approver = ScriptedApprover(False)
+    approver.approval_mode = "high_only"
+    notes: list[str] = []
+    approver.notice = lambda text, **kw: notes.append(text) or True
+    calls = [("files_delete", {"path": f"build/f{i}.txt"}) for i in range(6)]
+    rig = make_rig(tmp_path, [tool_response(*calls), text_response("끝")], workspace_root=ws, approver=approver)
+    rig.kernel.handle("build 폴더의 파일을 지워줘")
+    work = rig.session.workspace.primary
+    assert approver.cards == [] and len(notes) == 1 and "6건" in notes[0] and "묶음 알림" in notes[0]
+    assert not any((work / "build" / f"f{i}.txt").exists() for i in range(6)) and (work / "keep" / "k.txt").exists()
+    # 하나가 섞이면 묶음 알림이 아니라 카드로 묻는다(사용자가 적지 않은 삭제가 끼어 있다)
+    ws2 = make_repo(tmp_path / "ws2", files)
+    approver2 = ScriptedApprover(False)
+    approver2.approval_mode = "high_only"
+    approver2.notice = lambda text, **kw: True
+    calls2 = calls[:5] + [("files_delete", {"path": "keep/k.txt"})]
+    rig2 = make_rig(tmp_path / "b", [tool_response(*calls2), text_response("끝")], workspace_root=ws2, approver=approver2)
+    rig2.kernel.handle("build 폴더의 파일을 지워줘")
+    assert approver2.cards and (rig2.session.workspace.primary / "keep" / "k.txt").exists()

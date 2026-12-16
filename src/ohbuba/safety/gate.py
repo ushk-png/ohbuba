@@ -801,6 +801,9 @@ class SafetyGate:
         for args, digest in zip(args_list, digests, strict=True):
             self._audit.write("call", run_id=run_id, tool=name, args=json.dumps(args, ensure_ascii=False, sort_keys=True),
                               action_hash=digest)
+        grouped = self._grouped_notice(tool, args_list, previews, env, run_id=run_id, digests=digests)
+        if grouped is not None:
+            return grouped
         shown = [p.command_text for p in previews[:BATCH_SHOWN_MAX]]
         more = len(previews) - len(shown)
         command_text = f"{name} {len(previews)}건 묶음:\n" + "\n".join(f"- {t}" for t in shown)
@@ -839,6 +842,39 @@ class SafetyGate:
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail=f"사용자가 묶음 카드를 거절함({len(previews)}건)")
                 verdicts.append(Verdict(False, self._denial_text(), carded=True))
+        return verdicts
+
+    def _grouped_notice(self, tool: Any, args_list: list[dict[str, Any]], previews: list[ActionPreview], env: ToolEnv, *,
+                        run_id: int | None, digests: list[str]) -> list[Verdict] | None:
+        """사용자가 적은 대상을 지우는 고위험 호출이 `bulk_notice_threshold`개 이상이면 알림 한 장으로 묶어 알리고 진행한다(2-C A-5).
+
+        하나라도 사용자 요청으로 인정되지 않으면 None(묶음 카드나 개별 검토로 간다). 모드와 상관없다."""
+        n = len(args_list)
+        if self._allowed_scopes is not None or n < self._policy.bulk_notice_threshold:
+            return None
+        origins = [self._origin_of(tool, a, env, modes.Tier.HIGH) for a in args_list]
+        if not all(o.user for o in origins):
+            return None
+        notice = getattr(self._approver, "notice", None)
+        shown = "\n".join(f"  - {p.command_text}" for p in previews[:BATCH_SHOWN_MAX])
+        more = f"\n  - 외 {n - BATCH_SHOWN_MAX}개" if n > BATCH_SHOWN_MAX else ""
+        text = (f"요청하신 대로 {tool.name} {n}건을 한꺼번에 진행합니다(묶음 알림){chr(10)}{shown}{more}{chr(10)}"
+                f"  위험: 고위험 · 되돌리기: {redact(previews[0].reversible)[:120]}{chr(10)}  요청 출처: {origins[0].text}")
+        go = True
+        if callable(notice):
+            go = bool(notice(text, delay_sec=self._policy.notice_delay_sec, irreversible=True))
+        verdicts: list[Verdict] = []
+        for args, digest, origin in zip(args_list, digests, origins, strict=True):
+            canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
+            self._log_row(tool, args, modes.Tier.HIGH, origin, "알림 후 진행" if go else "거절")
+            if go:
+                self._audit.write("approval", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=True,
+                                  detail=f"알림 후 진행(묶음 {n}건): {origin.text}")
+                verdicts.append(Verdict(True, grant=Grant(tool.name, digest), carded=True, scope=Scope.IRREVERSIBLE.value))
+            else:
+                self._audit.write("denial", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=False,
+                                  detail="사용자가 알림 카드의 [중지]를 눌러 실행하지 않음")
+                verdicts.append(Verdict(False, "오류: 사용자가 알림 카드의 [중지]를 눌러 실행하지 않았습니다.", carded=True))
         return verdicts
 
     def _review_edit_batch(self, tool: Any, args_list: list[dict[str, Any]], env: ToolEnv, *, run_id: int | None,
