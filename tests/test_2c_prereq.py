@@ -72,9 +72,9 @@ def test_p3_links_are_followed_components_are_compared_and_case_follows_the_os(t
     (ws / "real").mkdir()
     assert inside("real/a.txt", str(ws), home=home) is True and inside(str(ws), str(ws), home=home) is True
     # 대소문자: Linux는 구분, macOS·Windows는 구분하지 않는다(OS별 분기를 양쪽 모두 직접 확인)
-    upper = str(tmp_path / "BUILD" / "a")
-    assert is_within(upper, tmp_path / "build", case_sensitive=True) is False
-    assert is_within(upper, tmp_path / "build", case_sensitive=False) is True
+    # (디스크에 없는 경로로 확인한다: 대소문자 비구분 파일 시스템에서는 실제 경로를 풀 때 이미 같은 글자로 돌아온다)
+    assert is_within("/Zz/build/a", "/zz/build", case_sensitive=True) is False
+    assert is_within("/Zz/build/a", "/zz/build", case_sensitive=False) is True
     expected_here = not sys.platform.startswith("linux")
     assert is_within("/Zz/Qq/a", "/zz/qq") is expected_here  # 디스크에 없는 경로: 이 OS의 기본 규칙
 
