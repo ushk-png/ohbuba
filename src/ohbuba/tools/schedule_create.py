@@ -58,6 +58,14 @@ class ScheduleCreate:
     def description(self) -> str:
         return load_description(self.name)
 
+    def request_origin(self, args: dict[str, Any], env: ToolEnv) -> str | None:
+        """요청 출처(2-C): 사용자가 입력한 `/예약 만들기`이거나, 말로 시킨 것을 모델이 부르고 사용자가 확인 카드로 직접 확인하는 경우.
+        어느 쪽이든 `force_card`가 내용을 카드로 확인하게 하므로 카드 없이 저장되는 길은 없다."""
+        return "/예약 만들기(사용자가 입력한 명령)" if self.origin == "user_command" else "예약 확인 카드(사용자가 카드에서 직접 확인)"
+
+    def force_card(self, args: dict[str, Any], env: ToolEnv) -> bool:
+        return True  # 사람이 없을 때 도는 일을 만드는 것이라 내용을 항상 카드로 확인한다
+
     def cfg(self) -> dict[str, Any]:
         if self._cfg is not None:
             return self._cfg

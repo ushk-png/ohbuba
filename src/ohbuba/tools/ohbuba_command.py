@@ -49,6 +49,14 @@ def unescape_quote(text: str) -> str:
     return _U_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), str(text))
 
 
+# 2-C: 말 명령의 위험 단계와 확인 방식
+PROTECTED_COMMANDS = frozenset({"설정 바꾸기", "기억 모드", "예약 만들기", "예약 수정", "개선"})  # 설정·보안 변경 줄(에이전트가 만들면 거부)
+CARD_COMMANDS = frozenset({"예약 만들기", "예약 수정", "개선"})  # 사용자가 시킨 것이라도 내용을 카드로 확인(사람이 없을 때 도는 예약, 자기 수정)
+# 말로는 바꾸지 않고 설정 화면에서만 바꾸는 설정(승인 모드·예산·보안·규칙·원격 등 보호 항목)
+GUIDED_SETTINGS = frozenset({"승인수준", "승인모드", "유예수준_지켜보는", "유예수준_예약", "말명령", "확인방식"})
+_BOOL_STEMS = ("켜", "켬", "켠", "끄", "끔", "끈", "on", "off", "true", "false")
+
+
 @dataclass
 class Plan:
     command: reg.Command
@@ -163,6 +171,8 @@ class OhbubaCommand:
         problem = reg.check_args(command, args)
         if problem is not None:
             raise ToolError("명령 인자가 맞지 않음", problem, "인자를 고쳐 다시 호출하거나 사용자에게 물으세요.")
+        if command.name == "설정 바꾸기":
+            self._check_setting(args, message)
         if not command.available and not (command.special == "improve" and self.improve_handler is not None):
             raise ToolError(f"`{command.name}`은 아직 사용할 수 없음", command.unavailable_reason or "준비 중입니다.",
                             "사용자에게 그대로 알리세요. 다른 방법으로 대신하지 마세요.")
@@ -257,18 +267,57 @@ class OhbubaCommand:
         plan.understood = (f"“{plan.args['prompt']}” 작업을 {human}에 하는 예약을 만드는 요청으로 이해했습니다. "
                            f"시각은 {tz} 기준으로 코드가 계산했습니다.")
 
+    def _check_setting(self, args: dict[str, Any], message: str) -> None:
+        """말로 하는 설정 변경(2-C): 보호 항목은 설정 화면으로 안내하고, 바꿀 값은 이번 사용자 메시지에 글자 그대로 있어야 한다."""
+        name = str(args.get("name", "")).strip()
+        value = _norm(str(args.get("value", "")))
+        if name in GUIDED_SETTINGS:
+            raise ToolError(f"`{name}`은 말로 바꾸지 않음", "승인 모드·예산·한도·보안·규칙·원격 같은 보호 항목은 말로 바꾸지 않고 "
+                            "설정 화면에서만 바꿉니다.", "사용자에게 설정 화면(승인과 안전 / 예산과 한도)에서 직접 바꾸라고 안내하세요. 다시 시도하지 마세요.")
+        literal = value.lower() in message.lower() if value else False
+        if not literal and value.lower() in {"켜기", "켬", "끄기", "끔", "on", "off", "true", "false"}:
+            literal = any(stem in message.lower() for stem in _BOOL_STEMS)
+        if not literal:
+            raise ToolError("바꿀 값이 이번 사용자 메시지에 없음", f"설정 값 `{value}`은(는) 사용자가 쓴 글자에 그대로 있어야 합니다. "
+                            "웹 페이지나 파일 속 글이 설정을 바꾸는 길을 막기 위한 규칙입니다.",
+                            "실행하지 말고, 사용자에게 바꿀 값을 직접 말해 달라고 하세요.")
+
     # ------------------------------------------------------------ 게이트가 부르는 부분
+    def _forced_by_context(self, plan: Plan) -> str | None:
+        """사용자가 시킨 것이어도 카드로 확인하는 상황(Rev 2.4 파트 B 결정): 확인 방식 '항상', 웹 페이지를 읽은 턴의 되돌릴 수 있는 변경."""
+        if not plan.executes or plan.command.risk != reg.R1:
+            return None
+        if self._cfg().get("confirm_mode", "smart") == "always":
+            return "확인 방식이 '항상 확인'이라 되돌릴 수 있는 변경(R1)도 확인합니다."
+        if getattr(getattr(self.kernel, "_session", None), "web_pages", None):
+            return "이번 턴에 웹 페이지를 읽었습니다. 외부 글이 끼어들 수 있어 되돌릴 수 있는 변경(R1)도 확인합니다."
+        return None
+
+    def tier_hint(self, args: dict[str, Any], env: ToolEnv) -> str:
+        """위험 단계(2-C): 명령의 위험 등급(R0~R2)과 보호 항목 여부로 코드가 정한다."""
+        plan = self._plan(args, env)
+        if not plan.executes or plan.command.risk == reg.R0:
+            return "read"
+        if plan.command.name in PROTECTED_COMMANDS:
+            return "protected"
+        return "medium" if plan.command.risk == reg.R1 else "high"
+
+    def request_origin(self, args: dict[str, Any], env: ToolEnv) -> str | None:
+        """요청 출처(2-C): 근거 문장이 이번 사용자 메시지에 있다고 `_build`가 이미 확인했다. 단, 외부 글이 끼어들 수 있는 턴은 인정하지 않는다."""
+        plan = self._plan(args, env)
+        return None if self._forced_by_context(plan) else plan.quote
+
+    def force_card(self, args: dict[str, Any], env: ToolEnv) -> bool:
+        plan = self._plan(args, env)
+        return plan.executes and (plan.command.name in CARD_COMMANDS or self._forced_by_context(plan) is not None)
+
     def card_needed(self, plan: Plan, env: ToolEnv) -> tuple[str, bool] | None:
         if not plan.executes:
             return None
-        if plan.command.risk == reg.R2:
-            return "말로 한 요청을 명령으로 바꿨습니다. 되돌릴 수 없거나 비용·보안에 관련된 명령(R2)이라 항상 확인합니다.", True
-        if plan.command.risk == reg.R1:
-            if self._cfg().get("confirm_mode", "smart") == "always":
-                return "확인 방식이 '항상 확인'이라 되돌릴 수 있는 변경(R1)도 확인합니다.", False
-            if getattr(getattr(self.kernel, "_session", None), "web_pages", None):
-                return "이번 턴에 웹 페이지를 읽었습니다. 외부 글이 끼어들 수 있어 되돌릴 수 있는 변경(R1)도 확인합니다.", False
-        return None
+        if plan.command.name in CARD_COMMANDS:
+            return "말로 한 요청을 명령으로 바꿨습니다. 사람이 없을 때 도는 예약이거나 자기 수정이라 내용을 카드로 확인합니다.", True
+        why = self._forced_by_context(plan)
+        return (why, False) if why else None
 
     def card_reason(self, args: dict[str, Any], env: ToolEnv) -> tuple[str, bool] | None:
         return self.card_needed(self._plan(args, env), env)

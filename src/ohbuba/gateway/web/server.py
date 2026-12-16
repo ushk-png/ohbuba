@@ -511,20 +511,21 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
 
         def _approval_level(self, data: dict[str, Any], local: bool) -> None:
+            """세션 승인 모드를 바꾼다(2-C). 자동 모드는 이 길로 켤 수 없다(경고 화면을 거치는 로컬 전용 경로, 2C-3)."""
             gw = adapter.gateway
-            level = str(data.get("level", ""))
-            if gw is None or level not in ("always", "few", "all"):
-                self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 수준은 매번 확인, 적게 확인, 모두 허용 중 하나입니다"})
+            mode = str(data.get("mode", ""))
+            if gw is None or mode not in ("high_only", "medium_up"):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 모드는 고위험만 확인, 중위험까지 확인 중 하나입니다"})
+                return
+            if not self._local():  # 원격 웹에서는 세션의 승인 모드를 바꿀 수 없다(승인을 낮추는 길을 막는다)
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
                 return
             save = bool(data.get("save_default"))
             if save:
-                if not self._local():
-                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
-                    return
                 from ohbuba import config_store
-                config_store.update({"approvals.default_level": level}, path=server.config_path)
-            gw.set_approval_level(level, save_default=save)
-            self._json(HTTPStatus.OK, {"level": level, "saved": save})
+                config_store.update({"approvals.mode": mode}, path=server.config_path)
+            gw.set_approval_mode(mode, save_default=save)
+            self._json(HTTPStatus.OK, {"mode": mode, "saved": save})
 
         def _config_get(self) -> None:
             from ohbuba.config import load_config
@@ -538,8 +539,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 values[setting.path] = node
             gw = adapter.gateway
             self._json(HTTPStatus.OK, {"values": values, "local": self._local(),
-                                       "level": getattr(gw, "approval_level", "few"),
-                                       "default_level": values.get("approvals.default_level")})
+                                       "mode": getattr(gw, "approval_mode", "high_only"),
+                                       "default_mode": getattr(gw, "approval_default", "high_only")})
 
         def _config_post(self, data: dict[str, Any]) -> None:
             if not self._local():

@@ -29,19 +29,19 @@ def test_card_classification_uses_gate_scope_then_risk():
 
 def test_levels_skip_or_show_cards():
     gw = Gateway()
-    gw.approval_level = "few"
+    gw.approval_mode = "high_only"
     assert gw._auto_allowed(card(scope="reversible")) == "되돌릴 수 있는 작업"
     assert gw._auto_allowed(card(scope="read")) == "읽기 작업"
     assert gw._auto_allowed(card()) is None  # 분류 없음
     assert gw._auto_allowed(card(risk="high")) is None
     assert gw._auto_allowed(card(risk="external")) is None
-    gw.approval_level = "always"
+    gw.approval_mode = "medium_up"
     assert gw._auto_allowed(card(scope="read")) is None
-    gw.approval_level = "all"
+    gw.approval_mode = "auto"
     assert gw._auto_allowed(card(risk="high")) is not None
     assert gw._auto_allowed(card(scope="config", protected=True)) is None  # 보호 항목은 모두 허용에서도 카드
     gw._same_kind.add("files_delete")
-    gw.approval_level = "few"
+    gw.approval_mode = "high_only"
     assert gw._auto_allowed(card(tool="files_delete", risk="high")) == "이 작업 동안 같은 종류 허용"
     gw._same_kind.add("shell_run")
     assert gw._auto_allowed(card(scope="config", protected=True)) is None  # 같은 종류 허용으로도 넘기지 않는다
@@ -51,7 +51,7 @@ def test_remote_high_risk_is_not_auto_allowed_even_when_all():
     gw = Gateway()
     gw._remote["telegram"] = True
     gw._origin = "telegram"
-    gw.approval_level = "all"
+    gw.approval_mode = "auto"
     assert gw._auto_allowed(card(risk="high")) is None
     assert gw._auto_allowed(card(risk="warning")) is not None
 
@@ -153,17 +153,19 @@ def test_u1_web_pairing_starts_telegram_without_restart(tmp_path, ohbuba_home, m
 def test_u3_session_level_and_saved_default(tmp_path, ohbuba_home, monkeypatch):
     s = _stack(tmp_path, ohbuba_home, [], monkeypatch, telegram=False)
     try:
-        assert s.gateway.approval_level == "few"
-        st, r = _json(s, "POST", "/api/approvals/level", {"level": "always"})
-        assert st == 200 and s.gateway.approval_level == "always"
+        assert s.gateway.approval_mode == "high_only"
+        st, r = _json(s, "POST", "/api/approvals/level", {"mode": "medium_up"})
+        assert st == 200 and s.gateway.approval_mode == "medium_up"
         _, cfg = _json(s, "GET", "/api/config")
-        assert cfg["values"]["approvals.default_level"] == "few"  # 세션만 바뀜
-        _json(s, "POST", "/api/approvals/level", {"level": "all", "save_default": True})
+        assert cfg["values"]["approvals.mode"] == ""  # 세션만 바뀜
+        st, _r = _json(s, "POST", "/api/approvals/level", {"mode": "auto"})
+        assert st == 400 and s.gateway.approval_mode == "medium_up"  # 자동 모드는 이 길로 켤 수 없다
+        _json(s, "POST", "/api/approvals/level", {"mode": "medium_up", "save_default": True})
         _, cfg = _json(s, "GET", "/api/config")
-        assert cfg["values"]["approvals.default_level"] == "all"
+        assert cfg["values"]["approvals.mode"] == "medium_up"
         st, r = _json(s, "POST", "/api/config", {"changes": {"ui.details_always_open": True}})
         assert st == 200
-        st, r = _json(s, "POST", "/api/config", {"changes": {"approvals.default_level": "bogus"}})
+        st, r = _json(s, "POST", "/api/config", {"changes": {"approvals.mode": "bogus"}})
         assert st == 400
     finally:
         _close(s)

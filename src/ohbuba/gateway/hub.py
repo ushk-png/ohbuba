@@ -36,6 +36,7 @@ from ohbuba.gateway.output import render_for_channel
 from ohbuba.gateway.queue import QueuedTask, TaskQueue
 from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
 from ohbuba.kernel.exit import Response
+from ohbuba.safety import modes as modes_mod
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.safety.scope import FEW_AUTO, Scope
 from ohbuba.safety.secrets import redact
@@ -45,8 +46,8 @@ EXPIRED_TEXT = "승인 시간이 지나 거절되었습니다. 계속하려면 �
 POLL_SEC = 0.05
 
 
-LEVELS = ("always", "few", "all")
-LEVEL_LABELS = {"always": "매번 확인", "few": "적게 확인", "all": "모두 허용(경고만)"}
+MODES = modes_mod.MODES
+MODE_LABELS = modes_mod.MODE_LABELS
 _IRREVERSIBLE_WORDS = ("삭제", "덮어쓰", "재시작", "관리자", "프로세스 종료", "전역", "작성자")
 
 
@@ -94,8 +95,8 @@ class Gateway:
         self._origin = "cli"
         self._cond = threading.Condition()
         self._task_wait = TaskWait()
-        self.approval_level = "always"  # 웹 서버가 설정의 기본값(few)을 넣는다
-        self.approval_default = "always"
+        self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
+        self.approval_default = modes_mod.DEFAULT_MODE
         self._same_kind: set[str] = set()
         self.last_choice = self.last_reason = self.last_outcome = self.last_card_id = self.last_channel = ""
         self.progress_listeners: list[Any] = []
@@ -268,14 +269,17 @@ class Gateway:
             return None
 
     # ---------------------------------------------------------------- 승인 수준 (U3)
-    def set_approval_level(self, level: str, *, save_default: bool = False) -> str:
-        if level not in LEVELS:
-            raise ValueError(level)
-        self.approval_level = level
+    def set_approval_mode(self, mode: str, *, save_default: bool = False) -> str:
+        """이 세션의 승인 모드를 바꾼다(메모리에만 둔다). 자동 모드는 켜는 쪽(경고 화면)에서만 부르고 기본값으로 저장하지 않는다."""
+        if mode not in MODES:
+            raise ValueError(mode)
+        if mode == modes_mod.AUTO:
+            save_default = False
+        self.approval_mode = mode
         if save_default:
-            self.approval_default = level
-        self.notify(f"승인 수준을 '{LEVEL_LABELS[level]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
-        return level
+            self.approval_default = mode
+        self.notify(f"승인 모드를 '{MODE_LABELS[mode]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
+        return mode
 
     def allow_kind_for_task(self, tool: str) -> None:
         self._same_kind.add(tool)
@@ -284,7 +288,14 @@ class Gateway:
         """카드 없이 진행해도 되면 이유 문구, 아니면 None.
 
         보호 항목(설정·승인·인증·보안)은 어떤 수준에서도, "같은 종류 허용"으로도 넘기지 않는다(Rev 2.2)."""
-        level = self.approval_level
+        if getattr(card, "decided", False):
+            return None  # 게이트가 승인 모드와 요청 출처를 이미 적용해 띄운 카드: 여기서 다시 걸러 내지 않는다
+        tier = getattr(card, "tier", "")
+        if tier in ("read", "medium"):  # 경고 이유가 붙은 읽기·중위험 카드: 중위험까지 확인에서만 보이고, 다른 모드는 확인 없이 진행한다
+            if self.approval_mode == modes_mod.MEDIUM_UP or getattr(card, "protected", False):
+                return None
+            return "읽기 작업" if tier == "read" else "되돌릴 수 있는 작업"
+        level = modes_mod.legacy_level(self.approval_mode)  # 게이트를 거치지 않는 확인 카드(기억 확인, 한도 확인 등)는 옛 규칙 그대로
         if level == "always" or getattr(card, "protected", False):
             return None
         if getattr(card, "nongit", False):  # 비git 폴더의 편집·덮어쓰기는 모두 허용·같은 종류 허용에서도 카드(Rev 2.5 X1-5)
@@ -350,6 +361,18 @@ class Gateway:
         if wait.seconds >= self._max_wait_sec:
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
         return state == "approved"
+
+    def notice(self, text: str, *, delay_sec: float = 0.0, irreversible: bool = False) -> bool:
+        """알림 후 진행(2-C A-5): 알림을 채널에 보이고 바로 진행한다. 취소 대기(0~10초) 동안 [중지]를 누르면 False."""
+        head = text.splitlines()[0][:110]
+        self.progress_event("auto", ("⚠ 되돌릴 수 없는 작업 실행: " + head) if irreversible else head)
+        self.notify(text)
+        if delay_sec > 0:
+            deadline = self._clock.monotonic() + min(10.0, float(delay_sec))
+            with self._cond:
+                while self._clock.monotonic() < deadline and not self.stop_requested:
+                    self._cond.wait(POLL_SEC)
+        return not self.stop_requested
 
     def present(self, card: Card, wait: TaskWait, *, deadline_sec: float | None = None) -> str:
         """카드를 연결된 채널에 띄우고 답을 기다린다. 승인 수준은 보지 않는다(부르는 쪽이 정한다).

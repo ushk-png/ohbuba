@@ -466,6 +466,7 @@ def test_kernel_stops_the_task_when_approval_limit_is_reached(tmp_path):
     gw = Gateway(clock=FakeClock(), policy=ApprovalPolicy(max_approvals_per_task=1))
     ch = FakeChannel(replies=[lambda v: ApprovalReply(v.card_id, True, "u")] * 3)
     gw.connect("cli", ch, security=HIGH)
+    gw.approval_mode = "medium_up"  # 규칙 변경(2-C): 기본 모드(고위험만 확인)에서는 이 경고 카드가 뜨지 않는다
     clock = gw._clock
     steps = [tool_response(("shell_run", {"command": SCAN})),
              tool_response(("shell_run", {"command": SCAN + " -type f"})),

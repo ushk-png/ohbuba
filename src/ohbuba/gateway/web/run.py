@@ -48,18 +48,18 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
     """설정 화면에서 저장한 값 중 실행 중인 서버에 바로 넣을 수 있는 항목. 넣은 뒤 다시 읽어 맞을 때만 True.
 
     여기 없는 항목은 시작할 때 한 번 읽으므로 "저장됨, 재시작 후 적용"으로 표시된다(config_apply)."""
-    from ohbuba.gateway.hub import LEVELS
-    from ohbuba.memory.manager import MODES
+    from ohbuba.gateway.hub import MODES
+    from ohbuba.memory.manager import MODES as MEMORY_MODES
 
-    def default_level(key: str, value: Any) -> bool:
-        if value not in LEVELS:
+    def default_mode(key: str, value: Any) -> bool:
+        if value not in MODES or value == "auto":
             return False
-        gateway.approval_default = value  # 지금 세션의 수준은 그대로(입력창 옆 선택이 정한다)
+        gateway.approval_default = value  # 지금 세션의 모드는 그대로(입력창 옆 선택이 정한다)
         return gateway.approval_default == value
 
     def save_mode(key: str, value: Any) -> bool:
         settings = kernel._memory.settings
-        if value not in MODES:
+        if value not in MEMORY_MODES:
             return False
         settings.save_mode = value
         return kernel._memory.settings.save_mode == value
@@ -85,7 +85,7 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
         done = limits(key, value)
         return done and not (key == "commands.natural_language" and value is True)
 
-    return {"approvals.default_level": default_level, "memory.save_mode": save_mode, "ui.": browser,
+    return {"approvals.mode": default_mode, "memory.save_mode": save_mode, "ui.": browser,
             "limits.": limits, "commands.": commands}
 
 
@@ -127,8 +127,11 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     server.config_path = config_path
     kernel.config_path = config_path  # 설정 감시가 같은 파일을 본다(Rev 2.2)
     server.live_appliers = live_appliers(gateway, kernel)
-    gw_level = str(config.raw.get("approvals", {}).get("default_level") or "few")
-    gateway.approval_default = gateway.approval_level = gw_level
+    from ohbuba.safety.modes import resolve_mode
+    start_mode, moved = resolve_mode(config.raw)  # 옛 승인 수준은 읽기만 하고 지우지 않는다. 옮겼으면 처음에 한 줄로 알린다
+    gateway.approval_default = gateway.approval_mode = start_mode
+    if moved:
+        gateway.notify(moved)
 
     def on_progress(step: dict[str, Any], steps: list[dict[str, Any]]) -> None:
         adapter._emit("progress_state", {"step": {k: v for k, v in step.items() if k != "at"},

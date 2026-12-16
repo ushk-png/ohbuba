@@ -36,6 +36,8 @@ class Session:
     conversation: list[dict[str, Any]] = field(default_factory=list)
     plan: Plan | None = None
     user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(인용 검증의 기준)
+    # 요청 출처 판정 전용(2-C): 이번 작업의 사용자 메시지. 새 메시지에서만 기록하고 `/재개`에서는 바꾸지 않으며 다음 새 메시지로는 넘어가지 않는다
+    turn_message: str = ""
     last_input_tokens: int | None = None  # 제공자가 보고한 직전 호출의 입력 토큰
     tools_hash: str | None = None
     notices: set[str] = field(default_factory=set)  # 세션에서 한 번만 알릴 경고

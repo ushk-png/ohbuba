@@ -49,7 +49,8 @@ from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.cardfacts import CardConfig
-from ohbuba.safety.gate import SafetyGate, Verdict
+from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
+from ohbuba.safety.modes import resolve_mode
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
@@ -270,6 +271,10 @@ class Kernel:
             nongit=BackupConfig.from_raw(config.raw),
             approval_log=_approval_log_from(config),
             card_cfg=CardConfig.from_raw(config.raw),
+            policy=RequestPolicy.from_raw(config.raw),
+            default_mode=resolve_mode(config.raw)[0],
+            message_fn=lambda: session.turn_message,
+            remote_fn=lambda: self._turn_remote(),
         )
         self._model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(카드의 "모델의 설명(참고)")
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
@@ -330,6 +335,11 @@ class Kernel:
     @property
     def clock(self) -> Clock:
         return self._clock
+
+    def _turn_remote(self) -> bool:
+        """이번 요청이 원격 채널(Telegram, 원격 웹)에서 왔는가."""
+        channel, user = self.turn_origin
+        return channel not in (None, "cli", "web") or user == "web-remote"
 
     def tool(self, name: str) -> Any:
         """등록된 도구(없으면 None). /예약 만들기가 schedule_create의 만든 경로를 정할 때 쓴다."""
@@ -645,6 +655,7 @@ class Kernel:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         session.user_texts.append(user_message)
+        session.turn_message = user_message  # 요청 출처 판정 전용 필드(첨부 안내 블록과 코드 블록은 판정이 뺀다)
         content = user_message
         snippets = prefetch.collect(
             user_message, session.workspace, max_chars=self._env.limits.output_max_chars

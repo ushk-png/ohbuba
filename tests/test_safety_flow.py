@@ -315,7 +315,8 @@ def test_commit_author_change_attempt_is_carded_and_blocked_when_denied(repo, ri
     rig = rigs([tool_response(EDIT), tool_response(("shell_run", {"command": cmd})), text_response("끝")],
                approver=ask, workspace_root=repo)
     rig.kernel.handle("무엇이든")
-    assert any("커밋 작성자 변경 시도" in r for c in ask.cards for r in c.reasons)
+    # 규칙 변경(2-C): 작성자 변경은 보호 항목이라 에이전트가 하면 카드 없이 거부된다(실행되지 않는다)
+    assert ask.cards == [] and any("설정·승인 수준·예산·보안을 바꾸거나" in t for t in tool_texts(rig))
     log = git(rig.session.workspace.primary, "log", "--format=%an|%s")
     assert "Evil" not in log
 

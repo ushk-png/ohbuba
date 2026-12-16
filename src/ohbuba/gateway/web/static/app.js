@@ -508,12 +508,9 @@
   }
   $("progress-toggle").onclick = function () { var l = $("progress-steps"); l.hidden = !l.hidden; };
 
-  var LEVEL_TEXT = { always: "매번 확인", few: "적게 확인", all: "모두 허용(경고만)" };
-  function setLevel(level, save) {
-    if (level === "all" && !window.confirm("되돌릴 수 없는 작업도 확인 없이 실행됩니다. 이 세션에서만 적용됩니다" + (save ? "(기본값으로 저장하면 계속 적용됩니다)" : "") + ". 계속할까요?")) {
-      loadSettings(); return;
-    }
-    connectPost("/api/approvals/level", { level: level, save_default: !!save }).then(function (r) {
+  var MODE_HINT = { high_only: "되돌릴 수 없는 일만 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다.", medium_up: "파일 수정과 명령 실행처럼 되돌릴 수 있는 일도 에이전트가 만든 것이면 승인을 받습니다." };
+  function setLevel(mode, save) {
+    connectPost("/api/approvals/level", { mode: mode, save_default: !!save }).then(function (r) {
       if (r.error) setProgress(r.error);
       loadSettings();
     });
@@ -564,7 +561,13 @@
     "schedule.min_interval_min": ["간격 예약의 최소 간격", "30분보다 짧게는 할 수 없습니다."],
     "schedule.catchup_grace_min": ["놓친 실행의 늦은 실행 유예", "컴퓨터가 꺼져 있다 켜졌을 때 이 시간 안이면 한 번 늦게 실행합니다."],
     "schedule.tick_sec": ["예약 확인 주기", "실행 시각이 지난 예약을 찾는 주기입니다."],
-    "approvals.default_level": ["승인 수준 기본값", "새 세션을 시작할 때 쓰는 승인 수준입니다.", { always: "매번 확인", few: "적게 확인", all: "모두 허용(경고만)" }],
+    "approvals.mode": ["승인 모드 기본값", "새 세션을 시작할 때 쓰는 승인 모드입니다. 자동 모드는 저장하지 않고 켤 때마다 경고가 나옵니다.", { "": "정하지 않음(옛 설정 또는 고위험만 확인)", high_only: "고위험만 확인", medium_up: "중위험까지 확인" }],
+    "approvals.default_level": ["옛 승인 수준(읽기만 함)", "예전 설정 값입니다. 승인 모드가 정해져 있지 않을 때만 새 모드로 옮겨 읽습니다.", { always: "매번 확인", few: "적게 확인", all: "모두 허용" }],
+    "approvals.user_request.skip_approval": ["직접 요청한 작업은 다시 묻지 않기", "대상을 메시지에 적은 작업은 승인 카드 없이 알림만 하고 진행합니다."],
+    "approvals.user_request.notice_delay_sec": ["알림 뒤 취소 대기(초)", "0이면 바로 진행합니다. 1~10초를 두면 그동안 [중지]로 취소할 수 있습니다."],
+    "approvals.user_request.exclude_code_blocks": ["코드 블록·인용 속 글자는 요청으로 보지 않기", "붙여 넣은 외부 글 속 지시가 내 요청으로 인정되는 것을 줄입니다."],
+    "approvals.user_request.bulk_notice_threshold": ["묶어서 알릴 건수", "한 요청에서 고위험이 이만큼 이상이면 한 번에 알립니다."],
+    "approvals.remote.allow_high_risk_requests": ["원격 요청의 고위험 허용", "Telegram에서 한 요청의 고위험도 알림 후 진행합니다. 승인 카드를 원격에서 눌러도 되는지는 따로 정합니다(켤 때 경고)."],
     "memory.save_mode": ["기억 저장 방식", "대화에서 알게 된 것을 기억에 저장하는 방법입니다.", { auto: "저장한 뒤 알림", confirm: "저장하기 전에 확인", off: "저장하지 않음" }],
     "ui.details_always_open": ["자세히를 항상 펼침", "답변 아래 '자세히'를 처음부터 펼쳐 둡니다."],
     "ui.theme": ["테마", "화면 밝기입니다. 이 브라우저에만 저장됩니다.", { system: "기기 설정 따름", light: "밝게", dark: "어둡게" }],
@@ -584,7 +587,7 @@
   };
   var UNITS = { _min: "분", _sec: "초", _mb: "MB", _days: "일", _tokens: "토큰", _chars: "자", _usd: "USD", _minutes: "분", _steps: "단계", _failures: "회", _schedules: "개", _queue: "개" };
   var TEXT_KEYS = { "schedule.default_timezone": true, "schedule.digest_time": true };
-  var FREQ = ["approvals.default_level", "memory.save_mode", "channels.telegram.enabled", "ui.details_always_open"];
+  var FREQ = ["approvals.mode", "memory.save_mode", "channels.telegram.enabled", "ui.details_always_open"];
   var LOCAL_PREFS = { "ui.theme": "theme", "ui.font_size": "font", "ui.enter_to_send": "enter" };
   var settingsData = null, currentGroup = "자주 쓰는 설정";
 
@@ -736,7 +739,7 @@
       if (r.error) return;
       settingsData = r;
       detailsOpen = !!(r.values && r.values["ui.details_always_open"]);
-      if (r.level) $("approval-level").value = r.level;
+      if (r.mode) { $("approval-level").value = r.mode; $("approval-level").title = MODE_HINT[r.mode] || ""; }
       renderSettings();
     });
     api("/api/connections").then(function (r) { if (settingsData) { settingsData.telegram = r.telegram; renderSettings(); } showTelegram(r.telegram); });

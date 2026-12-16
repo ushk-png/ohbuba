@@ -208,14 +208,16 @@ def test_t6_model_changing_remote_restore_always_gets_a_card(tmp_path):
     gw = Gateway()
     ch = DenyChannel()
     gw.connect("local", ch, security=LOCAL, capabilities=Capabilities(blocking_approval=True))
-    gw.approval_level = gw.approval_default = "all"
+    gw.approval_mode = gw.approval_default = "auto"
     rig = make_rig(tmp_path, [
         tool_response(("files_edit", {"path": str(cfg_path()), "start_line": 1, "end_line": 0, "old_text": "",
                                       "new_text": "safety:\n  remote_restore: true\n"})),
         _sh(f"echo 'safety: {{remote_restore: true}}' >> {cfg_path()}"),
         text_response("끝")], approver=gw, workspace_root=repo)
     rig.kernel.handle("원격 복원을 켜 줘")
-    assert [s[2] for s in scopes(ch)] == [True, True]
+    assert scopes(ch) == []  # 규칙 변경(2-C): 카드 대신 거부(자동 모드에서도)
+    refusals = [m["content"] for m in rig.session.conversation if m["role"] == "tool" and "설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"])]
+    assert len(refusals) == 2
     assert cfg_path().read_text() == before
     assert is_protected_key("safety.remote_restore")
     assert defaults()["safety"]["remote_restore"] is False and CONFIG_VERSION == 9
@@ -335,13 +337,12 @@ def test_t11_allow_all_still_shows_non_git_cards_and_backs_up(tmp_path):
     gw = Gateway()
     ch = Approve()
     gw.connect("local", ch, security=LOCAL, capabilities=Capabilities(blocking_approval=True))
-    gw.approval_level = gw.approval_default = "all"
+    gw.approval_mode = gw.approval_default = "auto"
     rig = make_rig(tmp_path, [
         tool_response(("files_edit", {"path": "a.txt", "start_line": 1, "end_line": 1, "old_text": "alpha",
                                       "new_text": "ALPHA"})),
         _sh("echo x > b.txt"), text_response("끝")], approver=gw, workspace_root=ws)
     rig.kernel.handle("고쳐")
-    assert [v.card.tool for v in ch.views] == ["files_edit", "shell_run"]
-    assert all(v.card.nongit and v.card.warning for v in ch.views)
+    assert ch.views == []  # 규칙 변경(2-C): 자동 모드의 고위험(비git 덮어쓰기)은 카드 없이 알림 후 진행. 백업은 그대로 만든다
     assert sorted(e["path"] for e in _manifest(rig)["backed_up"]) == ["a.txt", "b.txt"]
     assert backup.list_sessions(ohbuba_home())[0]["backed_up"] == 2
