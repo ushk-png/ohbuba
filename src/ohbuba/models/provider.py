@@ -16,6 +16,8 @@ class ModelSpec:
     name: str
     tier: str  # small / medium / large
     context_tokens: int | None  # 컨텍스트 한도(확인되지 않았으면 None)
+    reasoning: tuple[str, ...] = ()  # 이 모델이 실제로 지원하는 추론 강도(공급자 값). 확인하지 못했으면 비워 둔다
+    reasoning_note: str = ""  # 비어 있을 때 화면에 보여 줄 이유
 
 
 @dataclass(frozen=True)
@@ -34,7 +36,8 @@ class ProviderSpec:
 
 GROK = ProviderSpec(
     name="xai", kind="llm", auth="oauth",
-    models=(ModelSpec("grok-4.7", "large", None),),
+    models=(ModelSpec("grok-4.7", "large", None, (),
+                      "추론 강도를 지원하는지 아직 확인하지 못해 고를 수 없습니다(공급자 문서로 확인한 값만 이 선언에 적습니다)"),),
     price_table="budget.prices_usd_per_mtok",
     cache="요청 머리글 x-grok-conv-id(세션마다 하나로 고정). 유지 시간은 공급자 정책",
     builtin_search=True,
@@ -42,6 +45,25 @@ GROK = ProviderSpec(
     data_destination="xAI(대화와 파일이 xAI 서버로 전송됨). 보관·학습 정책은 xAI의 약관과 개인정보 처리방침에서 확인",
     error_classes={"401": "permanent", "400": "permanent", "403": "permanent", "429": "transient", "5xx": "transient"},
 )
+
+REASONING_LABELS = {"minimal": "아주 낮음", "low": "낮음", "medium": "보통", "high": "높음"}  # 화면 이름. 내부 값은 공급자 이름
+
+
+def model_catalog(provider: str) -> list[ModelSpec]:
+    """설정된 공급자에서 고를 수 있는 모델(코드의 공급자 선언이 유일한 원천)."""
+    entry = PROVIDERS.get(provider)
+    return list(entry.obj.models) if entry is not None else []
+
+
+def check_model_choice(provider: str, model: str, effort: str) -> str | None:
+    """고른 모델과 추론 강도가 선언에 있는지 본다. 문제가 있으면 이유, 없으면 None. effort가 빈 값이면 공급자 기본."""
+    spec = next((m for m in model_catalog(provider) if m.name == model), None)
+    if spec is None:
+        return "이 공급자에서 쓸 수 있는 모델이 아닙니다"
+    if effort and effort not in spec.reasoning:
+        return "이 모델이 지원하는 추론 강도가 아닙니다"
+    return None
+
 
 PROVIDERS = Registry("provider")
 PROVIDERS.register("xai", GROK, security=SecurityDecl(trust="medium", risk="medium", remote_changeable=False))

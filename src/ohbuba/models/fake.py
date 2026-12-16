@@ -49,6 +49,7 @@ class FakeModel:
                 purpose=request.purpose,
                 timeout_sec=request.timeout_sec,
                 web_search=request.web_search,
+                reasoning_effort=request.reasoning_effort,
             )
         )
         if not self._steps:

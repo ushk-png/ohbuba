@@ -19,6 +19,7 @@ class ModelRequest:
     purpose: str = "chat"
     timeout_sec: float | None = None
     web_search: bool = False  # 공급자 내장 웹 검색을 쓰게 한다(설정 tools.web.search_enabled)
+    reasoning_effort: str = ""  # 사용자가 고른 추론 강도(공급자 값). 비어 있으면 보내지 않는다
 
 
 @dataclass(frozen=True)

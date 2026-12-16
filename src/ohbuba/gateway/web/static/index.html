@@ -14,8 +14,6 @@
     <div class="head-buttons">
       <button type="button" id="agent-state" class="state-pill" title=""><span class="dot"></span><span id="agent-state-label">Ready</span></button>
       <span id="agent-state-reason" class="hint" hidden></span>
-      <button type="button" id="btn-schedule">예약</button>
-      <button type="button" id="btn-memory">기억</button>
       <button type="button" id="btn-settings">설정</button>
     </div>
   </header>
@@ -24,6 +22,10 @@
       <div class="sb-top"><button type="button" id="sb-new" class="primary">새 대화</button>
         <button type="button" id="sb-close" class="icon-btn" aria-label="대화 목록 닫기">×</button></div>
       <input id="sb-q" type="search" placeholder="기록 검색" autocomplete="off" aria-label="기록 검색">
+      <nav id="sb-nav" class="sb-nav" aria-label="기능">
+        <button type="button" id="sb-schedule" class="sb-nav-item" aria-controls="panel-schedule"><span>예약작업</span><span id="sb-sch-badge" class="badge" hidden></span></button>
+        <button type="button" id="sb-memory" class="sb-nav-item" aria-controls="panel-memory"><span>기억</span></button>
+      </nav>
       <div id="sb-filters" hidden>
         <label>기간 <select id="sb-days"><option value="">전체</option><option value="1">오늘</option><option value="7">7일</option><option value="30">30일</option><option value="custom">직접 지정</option></select></label>
         <div id="sb-range" class="row" hidden><input type="date" id="sb-from" aria-label="시작 날짜"><input type="date" id="sb-to" aria-label="끝 날짜"></div>
@@ -40,7 +42,7 @@
       <div id="cv-body"></div>
     </section>
     <div id="chat" role="log" aria-live="polite"></div>
-    <aside id="panel-memory" class="panel" hidden>
+    <aside id="panel-memory" class="panel main-panel" aria-label="기억" hidden>
       <div class="panel-head"><h2>기억</h2><button type="button" class="close" data-close="panel-memory">닫기</button></div>
       <p class="hint">모델이 저장한 기억입니다. 참고 자료로만 쓰이며 언제든 지우거나 되돌릴 수 있습니다.</p>
       <div class="row"><input id="mem-q" placeholder="검색" autocomplete="off">
@@ -50,8 +52,8 @@
       <ul id="mem-list"></ul>
       <p id="mem-note" class="hint"></p>
     </aside>
-    <aside id="panel-schedule" class="panel schedule" hidden>
-      <div class="panel-head"><h2>예약</h2><button type="button" class="close" data-close="panel-schedule">닫기</button></div>
+    <aside id="panel-schedule" class="panel main-panel schedule" aria-label="예약작업" hidden>
+      <div class="panel-head"><h2>예약작업</h2><button type="button" class="close" data-close="panel-schedule">닫기</button></div>
       <p class="hint">정한 시각마다 사용자가 없을 때 실행하는 작업입니다. 실행마다 저장한 지시문 그대로 실행하고, 상한(시간·비용·단계)에 닿으면 멈춥니다.</p>
       <div id="sch-status"></div>
       <p id="sch-note" class="hint" role="status"></p>
@@ -152,20 +154,30 @@
     <div id="progress-line" hidden><button type="button" id="progress-toggle" class="progress-toggle"></button><div id="progress-steps" hidden></div></div>
     <button type="button" id="scope-badge" class="small" hidden title="누르면 작업 범위를 바로 해제합니다(확인 없음)"></button>
     <div id="approval-bar" class="approval-bar">
-      <label>승인 <select id="approval-level"><option value="high_only">고위험만 확인</option><option value="medium_up">중위험까지 확인</option></select></label>
+      <label>승인 <select id="approval-level" aria-describedby="approval-desc">
+        <option value="high_only">고위험만 확인 · 되돌릴 수 없는 일만 묻기</option>
+        <option value="medium_up">중위험까지 확인 · 파일 수정·명령도 묻기</option>
+        <option value="auto">자동 모드 · 고위험도 묻지 않고 실행(이 세션만)</option>
+      </select></label>
       <label class="row small"><input type="checkbox" id="approval-save"> 기본값으로 저장</label>
-      <label>범위 <select id="scope-preset"><option value="">정하지 않음</option><option value="read">읽기만</option><option value="edit">이 폴더 수정까지</option><option value="edit_test">수정과 테스트까지</option></select></label>
+      <label>범위 <select id="scope-preset" aria-describedby="scope-help"><option value="">정하지 않음</option><option value="read">읽기만</option><option value="edit">이 폴더 수정까지</option><option value="edit_test">수정과 테스트까지</option></select></label>
+      <span id="scope-help" class="hint">허용 범위(예: 이 폴더 수정까지는 묻지 않기)</span>
       <input id="scope-test" placeholder="허용할 테스트·빌드 명령 하나" size="26" hidden>
-      <button type="button" id="btn-auto-on" class="small">자동 모드 켜기…</button>
       <button type="button" id="btn-auto-off" class="auto-indicator" hidden title="누르면 자동 모드를 끕니다">⚠ 자동 모드 켜짐 — 끄기</button>
       <button type="button" id="btn-stop-now" hidden>멈추기</button>
     </div>
+    <p id="approval-desc" class="hint approval-desc"></p>
     <div id="chips"></div>
     <div class="composer">
-      <button type="button" id="btn-attach" title="파일 첨부">첨부</button>
+      <button type="button" id="btn-attach" class="icon-btn" aria-label="첨부" title="첨부"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.9 1.9 0 0 1-2.6-2.6l8.3-8.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <input type="file" id="file-input" multiple hidden>
       <textarea id="input" rows="1" placeholder="메시지 입력…" aria-label="메시지"></textarea>
       <button type="button" id="btn-send" class="primary">보내기</button>
+    </div>
+    <div id="model-bar" class="model-bar">
+      <span id="model-note" class="hint" role="status"></span>
+      <label>모델 <select id="model-select"></select></label>
+      <label>추론 강도 <select id="effort-select"></select></label>
     </div>
   </footer>
 </div>

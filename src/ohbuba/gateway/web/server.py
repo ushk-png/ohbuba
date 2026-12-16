@@ -472,6 +472,13 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     q = {k: v[0] for k, v in query.items()}
                     status, body = fn(q.pop("op", "list"), q, self._local())
                     self._json(status, body)
+            elif path == "/api/model":
+                fn = adapter.model_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "모델 선택을 쓸 수 없습니다"})
+                else:
+                    status, body = fn("get", {}, self._local())
+                    self._json(status, body)
             elif path in ("/api/approvals/rules", "/api/approvals/log"):
                 fn = adapter.approvals_fn
                 if fn is None:
@@ -796,6 +803,13 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
                 else:
                     status, body = fn(str(data.get("op", "")), data, True)
+                    self._json(status, body)
+            elif path == "/api/model":  # 모델·추론 강도(이 컴퓨터에서만, 서버가 목록 밖 값을 거부)
+                fn = adapter.model_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                else:
+                    status, body = fn("set", data, True)
                     self._json(status, body)
             elif path == "/api/approvals/preset":
                 self._scope_preset(data)

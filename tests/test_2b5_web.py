@@ -273,7 +273,7 @@ def test_top_status_says_schedule_running_and_progress_line_is_reused(web, tmp_p
 def test_static_screen_has_schedule_tab_and_settings_group():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    for needle in ('id="btn-schedule"', 'id="panel-schedule"', 'id="sch-list"', 'id="sf-minutes"', 'id="sf-cost"',
+    for needle in ('id="sb-schedule"', 'id="panel-schedule"', 'id="sch-list"', 'id="sf-minutes"', 'id="sf-cost"',
                    'value="read"', 'value="write"', "파일 수정 포함", 'id="sp-save"', 'id="sh-list"'):
         assert needle in html, needle
     for needle in ('"/api/schedules"', '"preview"', '"save"', '"run"', '"pause"', '"resume"', '"delete"',

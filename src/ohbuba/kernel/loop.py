@@ -312,6 +312,9 @@ class Kernel:
         self.history_settings = HistorySettings.from_raw(config.raw)
         self._history_index: list[str] = []  # /기록 목록의 번호 → 대화 id(목록을 보여 준 직후에만 유효)
         self.conversation_listeners: list[Callable[[str, str], None]] = []  # (대화 id, 이유): 웹 화면이 비운다
+        self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)
+        self._reasoning = ""
+        self._pending_model: tuple[str, str] | None = None  # 실행 중에 고른 값: 다음 작업부터 적용
         self._retention_migrate: int | None = None
         self._history_notes: list[str] = []
         self._session_log = self._open_session_log(config)
@@ -484,6 +487,37 @@ class Kernel:
     def is_busy(self) -> bool:
         return self._run is not None
 
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    @property
+    def reasoning_effort(self) -> str:
+        return self._reasoning
+
+    @property
+    def pending_model(self) -> tuple[str, str] | None:
+        return self._pending_model
+
+    def choose_model(self, model: str, effort: str = "") -> str:
+        """현재 대화의 모델과 추론 강도를 정한다(목록에 없는 값은 거부). 실행 중이면 다음 작업부터 적용한다.
+
+        돌려주는 값: "applied" 또는 "pending". 새 대화는 설정의 기본 모델로 돌아간다."""
+        from ohbuba.models.provider import check_model_choice
+
+        problem = check_model_choice(self._config.provider, model, effort)
+        if problem is not None:
+            raise ValueError(problem)
+        if self.is_busy():
+            self._pending_model = (model, effort)
+            return "pending"
+        self._apply_model(model, effort)
+        return "applied"
+
+    def _apply_model(self, model: str, effort: str) -> None:
+        self._model_name, self._reasoning, self._pending_model = model, effort, None
+        self._session.model_name = model  # 사용자가 직접 고른 전환이라 bind_model의 고정을 거치지 않는다
+
     def _switch_conversation(self, cid: str, reason: str) -> None:
         session = self._session
         session.conversation.clear()
@@ -493,6 +527,7 @@ class Kernel:
         session.pending_answer = ""
         session.history_block = ""
         session.conversation_id = cid
+        self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
         for listener in list(self.conversation_listeners):
             try:
                 listener(cid, reason)
@@ -583,6 +618,8 @@ class Kernel:
     def handle(self, user_message: str, images: tuple[str, ...] = (), *, resume: _Paused | None = None) -> None:
         """메시지 하나를 처리한다. 응답은 출구(finish)로만 나간다. images는 함께 보낼 첨부 이미지 파일 경로."""
         self._paused = None
+        if self._pending_model is not None:
+            self._apply_model(*self._pending_model)
         if self._retention_migrate:
             self.persist_history_migration()
         run = _RunState(
@@ -950,7 +987,8 @@ class Kernel:
                 messages=assembled.messages,
                 tools=assembled.tools,
                 conv_id=session.conv_id,
-                model=self._config.model_name,
+                model=self._model_name,
+                reasoning_effort=self._reasoning,
                 purpose="retry" if run.retry_next else "chat",
                 timeout_sec=max(1.0, (self._limits.limit(run, "time") or 0.0) - self._elapsed(run)),
                 web_search=self._config.web_search_enabled,
@@ -1483,8 +1521,8 @@ class Kernel:
         timeout = float(self._config.limit("review_timeout_sec"))
         try:
             response = self._model.complete(ModelRequest(
-                messages=messages, tools=[], conv_id=session.conv_id, model=self._config.model_name,
-                purpose="review", timeout_sec=timeout,
+                messages=messages, tools=[], conv_id=session.conv_id, model=self._model_name,
+                reasoning_effort=self._reasoning, purpose="review", timeout_sec=timeout,
             ))
         except ModelError as exc:
             self._observer.end_run(run_id, "model_error")
