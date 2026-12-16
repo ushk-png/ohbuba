@@ -66,7 +66,7 @@ def test_no_ack_when_the_model_just_answers_or_says_nothing_before_tools(tmp_pat
 
 def test_system_prompt_asks_for_the_intent_sentence_without_changing_the_action():
     prompt = (Path(web_server.__file__).parents[2] / "prompts" / "system.md").read_text(encoding="utf-8")
-    assert "첫 도구를 부르기 전에 한 문장으로" in prompt and "복사인지 이동인지" in prompt
+    assert "첫 도구를 부르기 전에 한 문장으로" in prompt and "자신이 이해한 것" in prompt and "그대로 따라 읽지 말고" in prompt
 
 
 def test_web_adapter_turns_ack_and_work_events_into_chat_items():
