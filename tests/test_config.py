@@ -9,7 +9,7 @@ def test_missing_file_gives_defaults(tmp_path):
     cfg = load_config(tmp_path / "none.yaml")
     assert cfg.raw == DEFAULTS
     assert cfg.model_name == "grok-4.7" and cfg.provider == "xai"
-    assert cfg.run_time_limit_min == 25 and cfg.slow_call_sec == 60
+    assert cfg.run_time_limit_min == 15 and cfg.slow_call_sec == 60
 
 
 def test_override_merges_deeply_and_keeps_other_defaults(tmp_path):

@@ -440,7 +440,7 @@ def test_config_defaults_feed_the_gateway_policy():
     p = cfg.approval_policy()
     assert (p.card_ttl_min, p.confirm_hash_chars, p.approve_high_risk_remote) == (10, 0, False)
     assert (p.max_total_wait_min, p.max_approvals_per_task, cfg.queue_max_waiting) == (30, 5, 3)
-    assert cfg.raw["config_version"] == 7
+    assert cfg.raw["config_version"] == 8
 
 
 # ------------------------------------------------------------------ 커널과의 연결
