@@ -5,6 +5,8 @@ from __future__ import annotations
 import posixpath
 import re
 
+from ohbuba.safety.pathcheck import is_within
+
 _DRIVE = re.compile(r"^[A-Za-z]:")
 
 # 경로 조각 앞은 문자열 처음, `/`, `=`, 공백 중 하나(옵션 값 `--file=…`도 잡는다)
@@ -89,9 +91,8 @@ def inside(word: str, workspace: str, *, home: str) -> bool | None:
     expanded = expand(word, home=home)
     if expanded is None:
         return None
-    ws = normalize(workspace)
+    ws = workspace.strip().replace("\\", "/")
     target = expanded.replace("\\", "/")
     if not is_absolute_like(expanded):
-        target = posixpath.normpath(ws + "/" + target)
-    target = normalize(target)
-    return target == ws or target.startswith(ws.rstrip("/") + "/")
+        target = ws + "/" + target  # 상대 경로는 작업 공간 기준(`..`는 아래 정리에서 접힌다)
+    return is_within(target, ws)  # 링크를 푼 실제 경로, 구성요소 단위, 대소문자는 OS별(safety/pathcheck.py)

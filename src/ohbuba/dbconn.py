@@ -6,18 +6,37 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
 
 
+def restrict_permissions(path: Path) -> None:
+    """기록 파일과 같은 폴더의 -wal, -shm 파일을 소유자만 읽고 쓰게(600) 한다. 감사 표가 도구 인자 원문을 담기 때문이다.
+
+    Windows에는 의미 있는 권한 비트가 없어 건너뛴다(오류 없음). 이미 있는 644 파일도 열 때 고친다."""
+    if os.name == "nt":
+        return
+    for suffix in ("", "-wal", "-shm"):
+        target = Path(str(path) + suffix)
+        try:
+            if target.exists():
+                os.chmod(target, 0o600)
+        except OSError:
+            pass  # 남의 파일이거나 지원하지 않는 파일 시스템: 열기를 막지 않는다
+
+
 class SharedDb:
     def __init__(self, path: Path) -> None:
         self._lock = threading.RLock()
+        if os.name != "nt" and str(path) != ":memory:" and not Path(path).exists():
+            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))  # 만드는 순간부터 600(-wal, -shm은 이 파일의 권한을 따른다)
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
+        restrict_permissions(Path(path))
 
     def execute(self, sql: str, params: Any = ()) -> sqlite3.Cursor:
         with self._lock:
