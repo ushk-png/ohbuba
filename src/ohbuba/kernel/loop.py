@@ -52,6 +52,7 @@ from ohbuba.safety.cardfacts import CardConfig
 from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
 from ohbuba.safety.modes import resolve_mode
 from ohbuba.safety.provenance import Provenance
+from ohbuba.safety.rules import RulesConfig, RuleStore
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.sessionlog import SessionLog, project_id
@@ -76,6 +77,16 @@ NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "�
 LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작되는 크기(경고 문구용)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
+
+
+def _batch_from(raw: dict[str, Any]) -> tuple[bool, int]:
+    """설정 approvals.batch.*: (묶음 승인 사용, 한 묶음 최대 항목 수)."""
+    a = raw.get("approvals") if isinstance(raw.get("approvals"), dict) else {}
+    b = a.get("batch") if isinstance(a.get("batch"), dict) else {}
+    enabled = b.get("enabled", True)
+    n = b.get("max_items", 20)
+    return (enabled if isinstance(enabled, bool) else True,
+            n if isinstance(n, int) and not isinstance(n, bool) and 2 <= n <= 100 else 20)
 
 
 def _approval_log_from(config: Any) -> ApprovalLog:
@@ -258,6 +269,7 @@ class Kernel:
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
         self._provenance = Provenance()
         self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
+        self._rules = RuleStore(ohbuba_home(), RulesConfig(config.raw))  # 허용 규칙(2C-4): 파일이 깨졌으면 규칙을 모두 쓰지 않는다
         self._gate = SafetyGate(
             approver=self._approver,
             audit=audit,
@@ -275,6 +287,8 @@ class Kernel:
             default_mode=resolve_mode(config.raw)[0],
             message_fn=lambda: session.turn_message,
             remote_fn=lambda: self._turn_remote(),
+            rules=self._rules,
+            batch=_batch_from(config.raw),
         )
         self._model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(카드의 "모델의 설명(참고)")
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
@@ -992,6 +1006,9 @@ class Kernel:
             except ToolError:
                 continue
             raw = prepared.args.get("path")
+            if call.name == "files_edit" and isinstance(raw, str):  # 되돌릴 수 있는 수정 묶음(2-C): 폴더와 상관없이 한 묶음
+                groups.setdefault((call.name, "*"), []).append((call.id, prepared))
+                continue
             if getattr(prepared.tool, "approval", "none") != "each" or not isinstance(raw, str):
                 continue
             try:

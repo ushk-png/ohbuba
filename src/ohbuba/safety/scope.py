@@ -166,7 +166,10 @@ _SECRET_PART = re.compile(r"secret|token|session|auth|login|cookie|key|credentia
 
 def is_auth_file(raw: str) -> bool:
     """OhBuba 폴더 안의 토큰·인증·세션 파일(읽기도 보호)."""
-    name = _norm(raw).rsplit("/", 1)[-1]
+    path = _norm(raw)
+    if path.endswith("/approvals/rules.yaml"):
+        return True  # 승인 허용 규칙 파일(2-C): 모델의 파일 도구가 읽거나 고치지 못한다
+    name = path.rsplit("/", 1)[-1]
     return bool(_SECRET_PART.search(name))
 
 

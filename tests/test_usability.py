@@ -40,11 +40,8 @@ def test_levels_skip_or_show_cards():
     gw.approval_mode = "auto"
     assert gw._auto_allowed(card(risk="high")) is not None
     assert gw._auto_allowed(card(scope="config", protected=True)) is None  # 보호 항목은 모두 허용에서도 카드
-    gw._same_kind.add("files_delete")
-    gw.approval_mode = "high_only"
-    assert gw._auto_allowed(card(tool="files_delete", risk="high")) == "이 작업 동안 같은 종류 허용"
-    gw._same_kind.add("shell_run")
-    assert gw._auto_allowed(card(scope="config", protected=True)) is None  # 같은 종류 허용으로도 넘기지 않는다
+    # 규칙 변경(2-C): "이 작업 동안 같은 종류 허용"은 없어졌다(허용 규칙으로 바뀜)
+    assert not hasattr(gw, "allow_kind_for_task")
 
 
 def test_remote_high_risk_is_not_auto_allowed_even_when_all():

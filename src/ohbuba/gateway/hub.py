@@ -97,7 +97,9 @@ class Gateway:
         self._task_wait = TaskWait()
         self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
         self.approval_default = modes_mod.DEFAULT_MODE
-        self._same_kind: set[str] = set()
+        self.scope_preset = ""  # 사용자가 고른 작업 범위(메모리에만, 다시 시작하면 해제)
+        self.scope_test_command = ""
+        self._choices: dict[str, dict[str, Any]] = {}  # 카드 번호 → 사용자가 카드에서 고른 규칙 버튼·제외 항목(2C-4)
         self.last_choice = self.last_reason = self.last_outcome = self.last_card_id = self.last_channel = ""
         self.progress_listeners: list[Any] = []
         self.progress_steps: list[dict[str, Any]] = []
@@ -208,7 +210,7 @@ class Gateway:
 
     def begin_task(self) -> None:
         self._task_wait = TaskWait()
-        self._same_kind.clear()
+        self._choices.clear()
         self.progress_event("start", "받았습니다. 작업을 시작합니다")
         self.limit_reached = None
         self.stop_requested = False
@@ -303,8 +305,34 @@ class Gateway:
             self.approval_mode = self.approval_default if self.approval_default != modes_mod.AUTO else modes_mod.DEFAULT_MODE
             self.notify(f"자동 모드를 껐습니다. 승인 모드: {MODE_LABELS[self.approval_mode]}.")
 
-    def allow_kind_for_task(self, tool: str) -> None:
-        self._same_kind.add(tool)
+    SCOPE_PRESETS = ("", "read", "edit", "edit_test")
+
+    def set_scope_preset(self, preset: str, test_command: str = "") -> str | None:
+        """작업 범위 프리셋(2-C A-9): 사용자가 이 컴퓨터에서 고른다. 모델의 계획 문장·한도 검토로는 넓어지지 않는다. 메모리에만 둔다.
+        잘못된 값이면 안내 문구를 돌려준다."""
+        if preset not in self.SCOPE_PRESETS:
+            return "작업 범위는 읽기만, 이 폴더 수정까지, 수정과 테스트까지 중 하나입니다."
+        if preset == "edit_test" and (not test_command.strip() or len(test_command) > 300):
+            return "수정과 테스트까지를 고르려면 허용할 테스트·빌드 명령 하나를 적어 주세요."
+        self.scope_preset = preset
+        self.scope_test_command = test_command.strip() if preset == "edit_test" else ""
+        label = {"": "해제", "read": "읽기만", "edit": "이 폴더 수정까지", "edit_test": "수정과 테스트까지"}[preset]
+        self.notify(f"작업 범위: {label}" + (f" (허용 명령: {self.scope_test_command})" if self.scope_test_command else ""))
+        return None
+
+    def note_choice(self, card_id: str, *, remember: str = "", excluded: list[int] | None = None, local: bool = True,
+                    allow_remote_rules: bool = False) -> None:
+        """사용자가 카드에서 규칙 버튼을 눌렀거나 묶음 항목을 뺐다. 승인 답이 오기 전에 기록한다. 원격 채널은 규칙을 만들 수 없다."""
+        entry: dict[str, Any] = {}
+        if remember in ("session", "folder", "global") and (local or allow_remote_rules):
+            entry["remember"] = remember
+        if excluded:
+            entry["excluded"] = [i for i in excluded if isinstance(i, int)][:200]
+        if entry:
+            self._choices[card_id] = entry
+
+    def take_choice(self, card_id: str) -> dict[str, Any] | None:
+        return self._choices.pop(card_id, None)
 
     def _auto_allowed(self, card: Card) -> str | None:
         """카드 없이 진행해도 되면 이유 문구, 아니면 None.
@@ -323,8 +351,6 @@ class Gateway:
         if getattr(card, "nongit", False):  # 비git 폴더의 편집·덮어쓰기는 모두 허용·같은 종류 허용에서도 카드(Rev 2.5 X1-5)
             return None
         kind = classify_card(card)
-        if card.tool in self._same_kind and not self._remote_high(card):
-            return "이 작업 동안 같은 종류 허용"
         if level == "few":
             if kind not in FEW_AUTO:
                 return None
@@ -371,7 +397,7 @@ class Gateway:
             return True
         self.progress_event("approval", "승인을 기다리는 중")
         wait = self._task_wait
-        wait.count += 1
+        wait.count += max(1, len(getattr(card, "items", None) or []))  # 묶음 카드는 항목 수만큼 센다(2-C)
         if wait.count > self.policy.max_approvals_per_task:
             self.limit_reached = f"승인 요청이 한 작업에 {self.policy.max_approvals_per_task}건을 넘었습니다. 카드를 묶어 요청하거나 설정 approvals.max_approvals_per_task로 상한을 올릴 수 있습니다."
             return False

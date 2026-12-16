@@ -19,11 +19,13 @@ from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
 from ohbuba.safety import cardfacts, modes, shellrisk
 from ohbuba.safety import origin as origin_mod
+from ohbuba.safety import rules as rules_mod
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
 from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, shell_writes
+from ohbuba.safety.pathcheck import is_within, real_path
 from ohbuba.safety.paths import inside, is_sensitive_path
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.scope import (
@@ -130,12 +132,17 @@ class SafetyGate:
         default_mode: str = modes.DEFAULT_MODE,
         message_fn: Callable[[], str] | None = None,
         remote_fn: Callable[[], bool] | None = None,
+        rules: rules_mod.RuleStore | None = None,
+        batch: tuple[bool, int] = (True, 20),
     ) -> None:
+        self._batch = batch  # (묶음 승인 사용, 한 묶음의 최대 항목 수)
         self._policy = policy or RequestPolicy()
         self._default_mode = default_mode if default_mode in modes.MODES else modes.DEFAULT_MODE
         self._message_fn = message_fn  # 이번 작업의 사용자 메시지(요청 출처 판정 전용 필드). 없으면 판정하지 못한다(에이전트가 만든 작업)
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
+        self._rules = rules  # 허용 규칙(2C-4). None이면 규칙을 쓰지 않는다
+        self._approved_kinds: dict[tuple[str, str, str, str], int] = {}  # 같은 종류를 이 세션에서 허용한 횟수(규칙 제안용)
         self._high_run = 0  # 이번 작업에서 자동 모드로 진행한 에이전트의 고위험 수(자동 모드 일시 멈춤, 2C-3)
         self._high_run_msg: str | None = None
         self._approval_log = approval_log  # 2C-1: 카드로 물은 결과(허용·거절·시간 초과)를 기록한다. None이면 기록하지 않는다
@@ -423,6 +430,9 @@ class SafetyGate:
         card = self._with_facts(card, tool, args, scope.value, model_note)
         if origin is not None:
             card = replace(card, origin_text=origin[0].text, tier=origin[1].value, decided=origin[2])
+            options = self._remember_options(tool, args, env, origin[1]) if not protected else ()
+            if options:
+                card = replace(card, remember_scopes=options, can_remember=True)
         approved = self._approver.ask(card)
         self._log_decision(card, tool, args, approved, source=origin[0].label if origin is not None else "판정 안 함",
                            basis=origin[0].basis if origin is not None else "")
@@ -443,6 +453,8 @@ class SafetyGate:
             )
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                           ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
+        if origin is not None:
+            self._after_approval(card, tool, args, env, origin[1])
         if name == "files_edit" and "nongit_edit" in tags:
             self._nongit_ok = True  # warn_once: 같은 세션에서는 다시 묻지 않는다
         for target in overwrite_backups:  # 덮어쓰기 직전에 원본을 백업한다
@@ -520,7 +532,108 @@ class SafetyGate:
                                              preview=preview, overwrite_backups=overwrite_backups, run_id=run_id,
                                              digest=digest, canonical=canonical, tags=tags, outside_read=outside_read,
                                              protected=bool(protected_write))
+        ruled = self._rule_verdict(tool, args, env, tier=tier, origin=origin, scope=scope, run_id=run_id, digest=digest,
+                                   canonical=canonical, tags=tags, outside_read=outside_read, grant=grant)
+        if ruled is not None:
+            return ruled
         return origin, tier, True  # modes.Action.CARD: 승인 카드(승인자는 다시 걸러 내지 않는다)
+
+    # ------------------------------------------------------------ 2-C: 허용 규칙(A-8)
+    def _call_key(self, tool: Any, args: dict[str, Any], env: ToolEnv) -> tuple[str | None, str | None]:
+        """(셸 명령 또는 None, 파일 수정 대상 경로 또는 None)."""
+        param = getattr(tool, "shell_command_param", None)
+        command = str(args.get(param, "")) if param else None
+        target = None
+        if tool.name == "files_edit" and isinstance(args.get("path"), str):
+            raw = args["path"]
+            target = raw if os.path.isabs(raw) else f"{env.workspace.primary.as_posix()}/{raw}"
+        return command, target
+
+    def _rule_verdict(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, tier: modes.Tier, origin: origin_mod.Origin,
+                      scope: Scope, run_id: int | None, digest: str, canonical: str, tags: frozenset[str],
+                      outside_read: bool, grant: Grant | None) -> Verdict | None:
+        """에이전트가 만든 읽기·중위험 호출이 허용 규칙에 맞으면 카드 없이 진행한다(한 줄 알림과 기록은 남긴다)."""
+        if tier not in (modes.Tier.READ, modes.Tier.MEDIUM) or origin.user:
+            return None
+        command, target = self._call_key(tool, args, env)
+        preset = self._preset_covers(tool, args, env, tier, command, target)
+        if preset is not None:  # 사용자가 고른 작업 범위가 덮는 호출(모델의 계획 문장은 범위를 늘리지 못한다)
+            notice = getattr(self._approver, "notice", None)
+            if callable(notice):
+                notice(f"작업 범위({preset})로 허용: {cardfacts.title_for(tool.name, args, scope=scope.value)}", delay_sec=0.0)
+            self._audit.write("approval", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=True,
+                              detail=f"작업 범위({preset})로 허용")
+            self._log_row(tool, args, tier, origin, "규칙으로 자동 허용", basis_override=f"작업 범위: {preset}")
+            return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
+        if self._rules is None:
+            return None
+        rule = self._rules.match(tool.name, args, tier=tier.value, workspace=env.workspace.primary.as_posix(),
+                                 command=command, target=target)
+        if rule is None:
+            return None
+        text = f"규칙 #{rule.id}로 허용: {cardfacts.title_for(tool.name, args, scope=scope.value)} (지우기: /승인 규칙 삭제 {rule.id})"
+        notice = getattr(self._approver, "notice", None)
+        if callable(notice):
+            notice(text, delay_sec=0.0)
+        self._audit.write("approval", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=True,
+                          detail=f"규칙 #{rule.id}로 허용: {rule.describe(self._rules.now())}")
+        self._log_row(tool, args, tier, origin, "규칙으로 자동 허용", rule=rule.id)
+        return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
+
+    PRESET_LABELS = {"read": "읽기만", "edit": "이 폴더 수정까지", "edit_test": "수정과 테스트까지"}
+
+    def _preset_covers(self, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier, command: str | None,
+                       target: str | None) -> str | None:
+        """사용자가 고른 작업 범위 프리셋이 이 호출을 덮으면 프리셋 이름. 프리셋은 승인자(사용자가 고른 값)에서만 읽는다."""
+        preset = getattr(self._approver, "scope_preset", "") or ""
+        if preset not in self.PRESET_LABELS or tier is not modes.Tier.MEDIUM:
+            return None
+        label = self.PRESET_LABELS[preset]
+        if preset in ("edit", "edit_test") and tool.name == "files_edit" and target is not None \
+                and env.workspace.in_git() and is_within(real_path(target), real_path(env.workspace.primary.as_posix())):
+            return label
+        if preset == "edit_test" and command is not None and not rules_mod.opaque_command(command):
+            allowed = getattr(self._approver, "scope_test_command", "") or ""
+            if allowed and command == allowed:
+                return label
+        return None
+
+    def _remember_options(self, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier) -> tuple[str, ...]:
+        """이 카드에 규칙 버튼을 보일지(같은 종류를 `suggest_after`번 허용한 뒤): 보일 범위들."""
+        rules = self._rules
+        if rules is None or tier not in (modes.Tier.READ, modes.Tier.MEDIUM) or not rules.cfg.enabled or rules.corrupt:
+            return ()
+        command, _target = self._call_key(tool, args, env)
+        if rules.key_for(tool.name, args, command) is None:
+            return ()
+        if self._approved_kinds.get(self._kind_id(tool, args, env), 0) < rules.cfg.suggest_after:
+            return ()
+        return tuple(s for s in rules_mod.SCOPES if rules.cfg.allows(s))
+
+    def _kind_id(self, tool: Any, args: dict[str, Any], env: ToolEnv) -> tuple[str, str, str, str]:
+        command, _ = self._call_key(tool, args, env)
+        return tool.name, command if command is not None else "", "", env.workspace.primary.as_posix()
+
+    def _after_approval(self, card: Card, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier) -> None:
+        """승인된 카드: 같은 종류의 허용 횟수를 올리고, 사용자가 규칙 버튼을 눌렀다면 규칙을 만든다(이 컴퓨터의 사용자만)."""
+        if self._rules is None or tier not in (modes.Tier.READ, modes.Tier.MEDIUM):
+            return
+        kind_id = self._kind_id(tool, args, env)
+        self._approved_kinds[kind_id] = self._approved_kinds.get(kind_id, 0) + 1
+        take = getattr(self._approver, "take_choice", None)
+        choice = take(getattr(self._approver, "last_card_id", "")) if callable(take) else None
+        scope = (choice or {}).get("remember") or ""
+        if not scope or scope not in card.remember_scopes:  # 카드에 없던 버튼 값은 무시한다(조작 방지)
+            return
+        command, _ = self._call_key(tool, args, env)
+        key = self._rules.key_for(tool.name, args, command)
+        if key is None:
+            return
+        made = self._rules.add(scope, tool.name, key[0], key[1], tier.value, env.workspace.primary.as_posix())
+        notify = getattr(self._approver, "notify", None)
+        if callable(notify):
+            notify(f"허용 규칙 #{made.id}을(를) 만들었습니다: {made.describe(self._rules.now())}"
+                   if isinstance(made, rules_mod.Rule) else made)
 
     def _pause_needed(self) -> bool:
         limit = self._policy.pause_after_high_risk
@@ -546,13 +659,13 @@ class SafetyGate:
         return approved
 
     def _log_row(self, tool: Any, args: dict[str, Any], tier: modes.Tier, origin: origin_mod.Origin, result: str, *,
-                 card_id: str = "", channel: str = "") -> None:
+                 card_id: str = "", channel: str = "", rule: int | None = None, basis_override: str = "") -> None:
         if self._approval_log is None:
             return
         target = next((str(args[k]) for k in ("path", "command", "remote", "request", "name") if k in args), tool.name)
         self._approval_log.write(tool=tool.name, target=target, tier=modes.TIER_LABELS[tier], source=origin.label, result=result,
                                  channel=channel or str(getattr(self._approver, "last_channel", "") or "") or "local",
-                                 card=card_id, basis=origin.basis)
+                                 card=card_id, rule=rule, basis=basis_override or origin.basis)
 
     def _proceed_with_notice(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, tier: modes.Tier,
                              origin: origin_mod.Origin, scope: Scope, reasons: list[str], preview: ActionPreview | None,
@@ -662,6 +775,8 @@ class SafetyGate:
 
         묶는 것은 개별 승인 도구(작업 공간 안 삭제)뿐이다. 밖으로 나가는 행동, 작업 공간 밖·민감한 경로, 외부 문장이
         섞인 인자가 하나라도 있으면 묶지 않는다. 승인은 호출마다 자기 해시로 잠기므로 목록 밖 대상은 실행되지 않는다."""
+        if tool.name == "files_edit":
+            return self._review_edit_batch(tool, args_list, env, run_id=run_id, user_texts=user_texts, model_note=model_note)
         if len(args_list) < 2 or not needs_individual_approval(tool) or tool.action_class.value == "outbound":
             return None
         ws_root = env.workspace.primary.as_posix()
@@ -723,6 +838,88 @@ class SafetyGate:
             else:
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail=f"사용자가 묶음 카드를 거절함({len(previews)}건)")
+                verdicts.append(Verdict(False, self._denial_text(), carded=True))
+        return verdicts
+
+    def _review_edit_batch(self, tool: Any, args_list: list[dict[str, Any]], env: ToolEnv, *, run_id: int | None,
+                           user_texts: list[str], model_note: str | None) -> list[Verdict] | None:
+        """같은 응답의 되돌릴 수 있는 파일 수정(git 폴더, 중위험)을 카드 한 장으로 묶는다(2-C A-9).
+
+        중위험까지 확인 모드에서 에이전트가 만든 수정일 때만 묶는다. 항목마다 미리보기가 보이고 사용자가 항목을 뺄 수 있으며, 뺀 항목은
+        모델에게 거절로 돌아간다. 승인 상한은 항목 수만큼 센다. 같은 파일을 두 번 고치거나 하나라도 묶을 수 없으면 None(각각 검토)."""
+        cfg = self._batch
+        if not cfg[0] or len(args_list) < 2 or self._allowed_scopes is not None or self._mode() != modes.MEDIUM_UP:
+            return None
+        ws = env.workspace
+        if not ws.in_git():
+            return None
+        ws_root = ws.primary.as_posix()
+        home = os.path.expanduser("~")
+        oh_home = _ohbuba_home()
+        previews: list[ActionPreview] = []
+        paths: set[str] = set()
+        try:
+            for args in args_list:
+                raw = args.get("path")
+                if not isinstance(raw, str) or inside(raw, ws_root, home=home) is not True or is_sensitive_path(raw):
+                    return None
+                full = raw if raw.startswith(("/", "~", "$")) else f"{ws_root}/{raw}"
+                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) or raw in paths or self._prov.check(raw, user_texts):
+                    return None
+                if self._origin_of(tool, args, env, modes.Tier.MEDIUM).user:
+                    return None  # 사용자가 요청한 수정은 묻지 않고 진행한다: 묶음 대상이 아니다
+                paths.add(raw)
+                previews.append(ActionPreview(
+                    command_text=f"files_edit {raw} {args.get('start_line')}-{args.get('end_line')}줄",
+                    impact="작업 폴더(git)의 파일을 고칩니다.", reversible="예. git 작업 복사본의 수정이라 되돌릴 수 있습니다.",
+                    reason="코드가 본 사실: git 폴더 안 파일 수정(되돌릴 수 있음)."))
+        except ToolError:
+            return None
+        count = len(args_list)
+        if count > cfg[1]:
+            return None  # 한 묶음 상한을 넘으면 각각 검토한다
+        name = tool.name
+        digests = [action_hash(name, a) for a in args_list]
+        for args, digest in zip(args_list, digests, strict=True):
+            self._audit.write("call", run_id=run_id, tool=name, args=json.dumps(args, ensure_ascii=False, sort_keys=True),
+                              action_hash=digest)
+        batch_args = {"batch": [dict(a) for a in args_list]}
+        items = []
+        for args, pv in zip(args_list, previews, strict=True):
+            lines, _more = cardfacts.diff_preview(name, args, max_lines=self._card_cfg.diff_max_lines)
+            items.append({"label": pv.command_text, "preview": "\n".join(lines) or pv.impact})
+        card = Card(
+            title=f"파일 {count}개를 수정합니다 ({count}건 묶음)", tool=name,
+            command_text=f"{name} {count}건 묶음:\n" + "\n".join(f"- {p.command_text}" for p in previews[:BATCH_SHOWN_MAX]),
+            impact=f"{count}건을 한 번에 승인합니다. 빼고 싶은 항목은 체크를 풀면 그 수정은 하지 않습니다.",
+            reversible=previews[0].reversible,
+            reasons=["같은 응답의 되돌릴 수 있는 파일 수정이라 카드를 한 장으로 묶었습니다(승인 상한은 항목 수만큼 셉니다)."],
+            action_hash=action_hash(name, batch_args), args=batch_args, risk="warning",
+            scope=Scope.REVERSIBLE.value, tier=modes.Tier.MEDIUM.value, decided=True, items=items,
+            origin_text=origin_mod.AGENT_MADE.text,
+        )
+        card = self._with_facts(card, tool, batch_args, Scope.REVERSIBLE.value, model_note, batch=count)
+        approved = self._approver.ask(card)
+        take = getattr(self._approver, "take_choice", None)
+        choice = take(getattr(self._approver, "last_card_id", "")) if callable(take) and approved else None
+        excluded = {int(i) for i in (choice or {}).get("excluded", []) if isinstance(i, int) and 0 <= i < count}
+        self._log_decision(card, tool, batch_args, approved, count=count - len(excluded) if approved else count)
+        verdicts: list[Verdict] = []
+        for i, (args, digest) in enumerate(zip(args_list, digests, strict=True)):
+            canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
+            if approved and i not in excluded:
+                self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
+                                  detail=f"사용자가 묶음 카드로 승인함({count}건)")
+                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.REVERSIBLE.value))
+            elif approved:  # 사용자가 이 항목을 뺐다
+                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                                  detail="사용자가 묶음 카드에서 이 항목을 뺌")
+                self._log_row(tool, args, modes.Tier.MEDIUM, origin_mod.AGENT_MADE, "묶음 항목 제외")
+                verdicts.append(Verdict(False, "오류: 사용자가 이 수정을 묶음 카드에서 뺐습니다.\n"
+                                               "다음: 같은 수정을 다시 시도하지 말고, 필요하면 사용자에게 이유를 물으세요.", carded=True))
+            else:
+                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                                  detail=f"사용자가 묶음 카드를 거절함({count}건)")
                 verdicts.append(Verdict(False, self._denial_text(), carded=True))
         return verdicts
 

@@ -52,6 +52,7 @@ class Card:
     items: list[dict[str, Any]] = field(default_factory=list)  # 묶음 카드의 항목(제목, 미리보기)
     tier: str = ""  # 위험 단계(read/medium/high/protected). 게이트가 정한다
     decided: bool = False  # 게이트가 승인 모드와 요청 출처를 이미 적용해 띄운 카드(승인자가 다시 걸러 내지 않는다)
+    remember_scopes: tuple[str, ...] = ()  # 카드에 보일 규칙 버튼(session·folder·global). 비면 버튼 없음(2C-4)
     can_remember: bool = False  # 규칙 버튼(이번 세션/이 폴더 허용)을 보일 수 있는 등급인가(2C-4)
 
     def render(self) -> str:

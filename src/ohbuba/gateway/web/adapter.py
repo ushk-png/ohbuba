@@ -154,6 +154,9 @@ class WebAdapter(ChannelAdapter):
             "mismatch": redact(card.mismatch) if card.mismatch else None, "diff": [redact(d) for d in card.diff],
             "diff_more": card.diff_more, "redacted": bool(card.redacted),
             "origin_text": redact(card.origin_text) if card.origin_text else "",
+            "items": [{"label": redact(str(i.get("label", ""))), "preview": redact(str(i.get("preview", "")))[:2000]}
+                      for i in (card.items or [])][:100],
+            "remember_scopes": list(card.remember_scopes or ()),
         })
         return None  # 응답은 화면에서 POST /approve로 오고 서버가 게이트웨이로 전달한다
 

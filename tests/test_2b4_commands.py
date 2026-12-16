@@ -194,7 +194,6 @@ def test_protected_card_is_shown_even_at_allow_all(tmp_path, clock):
     gw = Gateway(clock=clock)
     for level in ("few", "all"):
         gw.approval_mode = {"always":"medium_up","few":"high_only","all":"auto"}.get(level, level)
-        gw.allow_kind_for_task("schedule_create")
         assert gw._auto_allowed(approver.cards[0]) is None
 
 

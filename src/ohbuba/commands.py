@@ -13,7 +13,7 @@ from ohbuba.observe import Observer
 HELP = (
     "명령: /지시 [내용|금지 경로|허용 경로|테스트 경로|화면|확정 번호|취소 번호] · "
     "/프로필 [coder|general] · /검토 · /정리 · /평가 성공|실패 · "
-    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /계속 · /상태 · /예약 [만들기|실행|일시정지|재개|수정|삭제|기록] · /백업 목록|복원 <세션ID> · /승인 기록 [개수]|자동 켜기·확인·끄기 · /설정 <이름> <값> · /종료\n"
+    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /계속 · /상태 · /예약 [만들기|실행|일시정지|재개|수정|삭제|기록] · /백업 목록|복원 <세션ID> · /승인 기록 [개수]|규칙|자동 켜기·확인·끄기 · /설정 <이름> <값> · /종료\n"
     "말로도 됩니다. 예: 내일 오전 9시에 저장소 상태 점검해줘 · 내 예약 보여줘 · 기억 자동 저장 꺼줘"
 )
 
@@ -56,6 +56,54 @@ def _auto_command(arg: str, kernel: Kernel, *, remote: bool) -> str:
     return "사용법: /승인 자동 켜기(경고 보기) · /승인 자동 확인(켜기) · /승인 자동 끄기"
 
 
+def _rules_command(arg: str, kernel: Kernel, *, remote: bool) -> str:
+    """`/승인 규칙` 보기(읽기) · `삭제 <번호>` · `초기화`(개수를 보여 주는 확인 카드). 규칙을 만드는 명령은 없다(카드 버튼으로만)."""
+    rules = getattr(kernel, "_rules", None)
+    if rules is None:
+        return "이 화면에서는 허용 규칙을 쓸 수 없습니다."
+    sub, _, rest = arg.partition(" ")
+    if not sub:
+        return rules.format()
+    if sub == "삭제":
+        if not rest.strip().isdigit():
+            return "사용법: /승인 규칙 삭제 <번호>"
+        return f"규칙 #{rest.strip()}을(를) 지웠습니다." if rules.delete(int(rest.strip())) else f"그 번호의 규칙이 없습니다: {rest.strip()}"
+    if sub == "초기화":
+        count = rules.count()
+        if count == 0:
+            return "지울 규칙이 없습니다."
+        from ohbuba.safety.approval import Card, action_hash
+        from ohbuba.safety.scope import Scope
+
+        ask = getattr(getattr(kernel, "_approver", None), "ask", None)
+        if not callable(ask):
+            return "확인 카드를 띄울 수 없어 지우지 않았습니다."
+        card = Card(title="허용 규칙을 모두 지웁니다", tool="approval_rules_reset", command_text=f"/승인 규칙 초기화 (규칙 {count}개)",
+                    impact=f"허용 규칙 {count}개를 모두 지웁니다. 지운 뒤에는 같은 요청에 다시 확인 카드가 뜹니다.",
+                    reversible="규칙은 다시 만들 수 있지만 지운 규칙 자체는 복구되지 않습니다.", reasons=[f"규칙 {count}개 삭제"],
+                    action_hash=action_hash("approval_rules_reset", {"count": count}), args={"count": count}, risk="warning",
+                    scope=Scope.REVERSIBLE.value, decided=True)
+        if not ask(card):
+            return "규칙을 지우지 않았습니다."
+        return f"규칙 {rules.clear()}개를 모두 지웠습니다."
+    return "사용법: /승인 규칙 · /승인 규칙 삭제 <번호> · /승인 규칙 초기화"
+
+
+def _preset_command(arg: str, kernel: Kernel, *, remote: bool) -> str:
+    """`/승인 범위 읽기만|폴더수정|테스트까지 <명령>|해제`: 작업 범위 프리셋. 이 컴퓨터에서 사용자가 직접 입력한 것만 받는다."""
+    gw = getattr(kernel, "_approver", None)
+    if remote:
+        return "작업 범위는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서만 고를 수 있습니다."
+    if not hasattr(gw, "set_scope_preset"):
+        return "이 화면에서는 작업 범위를 고를 수 없습니다."
+    name, _, command = arg.partition(" ")
+    table = {"읽기만": "read", "폴더수정": "edit", "테스트까지": "edit_test", "해제": ""}
+    if name not in table:
+        return "사용법: /승인 범위 읽기만 · 폴더수정 · 테스트까지 <테스트 명령> · 해제"
+    problem = gw.set_scope_preset(table[name], command)
+    return problem or f"작업 범위를 '{name}'(으)로 정했습니다. 이 세션에서만 적용됩니다."
+
+
 def _approval_command(rest: str, kernel: Kernel, *, remote: bool = False) -> str:
     from ohbuba.config import ohbuba_home
     from ohbuba.safety.approvallog import ApprovalLog, format_rows
@@ -67,6 +115,10 @@ def _approval_command(rest: str, kernel: Kernel, *, remote: bool = False) -> str
         elif arg.strip() == "끄기":
             kernel._auto_warned = False
         return _auto_command(arg, kernel, remote=remote)
+    if sub == "규칙":
+        return _rules_command(arg.strip(), kernel, remote=remote)
+    if sub == "범위":
+        return _preset_command(arg.strip(), kernel, remote=remote)
     if sub == "기록":
         count = 20
         if arg.strip():
@@ -74,7 +126,7 @@ def _approval_command(rest: str, kernel: Kernel, *, remote: bool = False) -> str
                 return "사용법: /승인 기록 [개수(1~200)]"
             count = int(arg.strip())
         return format_rows(ApprovalLog(ohbuba_home(), enabled=False).recent(count))
-    return "사용법: /승인 기록 [개수] · /승인 자동 켜기|확인|끄기"
+    return "사용법: /승인 기록 [개수] · /승인 규칙 · /승인 범위 · /승인 자동 켜기|확인|끄기"
 
 
 def _remote_restore_check(kernel: Kernel, session_id: str) -> str | None:

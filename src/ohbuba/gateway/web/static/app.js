@@ -104,21 +104,43 @@
       var lab = el("label", "meta", "해시 앞 " + c.confirm_chars + "자 입력"); confirmInput = el("input"); confirmInput.maxLength = 16;
       confirmInput.autocomplete = "off"; lab.appendChild(confirmInput); slot.appendChild(lab);
     }
-    var sameLab = el("label", "row small same-kind"); var same = el("input"); same.type = "checkbox";
-    sameLab.appendChild(same); sameLab.appendChild(el("span", "", "이 작업 동안 같은 종류 허용")); slot.appendChild(sameLab);
+    var checks = [];  // 묶음 카드: 항목마다 체크(풀면 그 항목은 하지 않는다)
+    if ((c.items || []).length) {
+      var list = el("div", "batch-items");
+      c.items.forEach(function (it) {
+        var row = el("label", "row small"); var cb = el("input"); cb.type = "checkbox"; cb.checked = true; checks.push(cb);
+        row.appendChild(cb); row.appendChild(el("span", "", it.label)); list.appendChild(row);
+        if (it.preview) list.appendChild(el("pre", "diff", it.preview));
+      });
+      slot.appendChild(list);
+    }
     var reasonLab = el("label", "meta", "거절하는 이유(선택, 모델에게 참고로만 전달됩니다) "); var reasonIn = el("input");
     reasonIn.maxLength = 300; reasonIn.autocomplete = "off"; reasonLab.appendChild(reasonIn); slot.appendChild(reasonLab);
     var actions = el("div", "actions");
     var no = el("button", "", "거절"), yes = el("button", "ok", "승인");
     no.onclick = function () { decide(c, false, "", false, "", reasonIn.value); };
-    yes.onclick = function () { decide(c, true, confirmInput ? confirmInput.value : "", same.checked); };
+    yes.onclick = function () { decide(c, true, confirmInput ? confirmInput.value : "", "", "", "", excludedOf(checks)); };
     actions.appendChild(no);
     if (c.alt) { var alt = el("button", "alt", c.alt); alt.onclick = function () { decide(c, false, "", false, "alt"); }; actions.appendChild(alt); }
     actions.appendChild(yes); slot.appendChild(actions);
+    var NAMES = { session: "이번 세션 허용", folder: "이 폴더 허용(30일)", global: "모든 폴더 허용(90일)" };
+    if ((c.remember_scopes || []).length) {  // 같은 종류를 여러 번 허용했을 때만 보이는 규칙 버튼
+      var rules = el("div", "actions"); rules.appendChild(el("span", "meta", "자주 허용하셨어요. 같은 요청을 다시 묻지 않게 할까요? "));
+      c.remember_scopes.forEach(function (sc) {
+        var b = el("button", "small", NAMES[sc] || sc);
+        b.onclick = function () {
+          if (sc === "global" && !window.confirm("모든 폴더에서 같은 요청을 묻지 않게 됩니다. 계속할까요?")) return;
+          decide(c, true, confirmInput ? confirmInput.value : "", sc, "", "", excludedOf(checks));
+        };
+        rules.appendChild(b);
+      });
+      slot.appendChild(rules);
+    }
   }
 
-  function decide(c, approved, confirm, sameKind, choice, reason) {
-    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, same_kind: !!sameKind, choice: choice || "", reason: reason || "" }).then(function (r) {
+  function excludedOf(checks) { var out = []; checks.forEach(function (cb, i) { if (!cb.checked) out.push(i); }); return out; }
+  function decide(c, approved, confirm, remember, choice, reason, excluded) {
+    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, remember: remember || "", excluded: excluded || [], choice: choice || "", reason: reason || "" }).then(function (r) {
       if (r.result === "approved" || r.result === "denied" || r.result === "expired" || r.result === "used") return;
       var entry = items[c.seq]; if (entry) { var s = entry.node.querySelector(".slot"); s.appendChild(el("div", "blocked", r.message || r.error || r.result)); }
     });
@@ -515,6 +537,12 @@
       loadSettings();
     });
   }
+  function sendPreset() {
+    var p = $("scope-preset").value; $("scope-test").hidden = p !== "edit_test";
+    if (p === "edit_test" && !$("scope-test").value.trim()) return;  // 명령을 적은 뒤에 보낸다
+    connectPost("/api/approvals/preset", { preset: p, test_command: $("scope-test").value }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
+  }
+  $("scope-preset").onchange = sendPreset; $("scope-test").onchange = sendPreset;
   var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
   function showAuto(on) { $("btn-auto-on").hidden = !!on; $("btn-auto-off").hidden = !on; $("approval-level").disabled = !!on; }
   $("btn-auto-on").onclick = function () {
@@ -749,6 +777,7 @@
       settingsData = r;
       detailsOpen = !!(r.values && r.values["ui.details_always_open"]);
       showAuto(r.mode === "auto");
+      $("scope-preset").value = r.preset || ""; $("scope-test").hidden = r.preset !== "edit_test"; if (r.test_command) $("scope-test").value = r.test_command;
       if (r.mode && r.mode !== "auto") { $("approval-level").value = r.mode; $("approval-level").title = MODE_HINT[r.mode] || ""; }
       renderSettings();
     });

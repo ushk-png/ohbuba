@@ -439,7 +439,7 @@ def test_config_defaults_feed_the_gateway_policy():
     cfg = Config()
     p = cfg.approval_policy()
     assert (p.card_ttl_min, p.confirm_hash_chars, p.approve_high_risk_remote) == (10, 0, False)
-    assert (p.max_total_wait_min, p.max_approvals_per_task, cfg.queue_max_waiting) == (30, 5, 3)
+    assert (p.max_total_wait_min, p.max_approvals_per_task, cfg.queue_max_waiting) == (30, 30, 3)  # 규칙 변경(2-C): 한 작업의 승인 요청 상한 기본값 5 → 30
     assert cfg.raw["config_version"] == 9
 
 

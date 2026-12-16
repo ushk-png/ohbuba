@@ -34,7 +34,7 @@ class ApprovalPolicy:
     confirm_timeout_sec: float = 120
     approve_high_risk_remote: bool = False
     max_total_wait_min: float = 30
-    max_approvals_per_task: int = 5
+    max_approvals_per_task: int = 30
 
     def decide(self, risk: Risk, trust: str) -> tuple[bool, int, str]:
         """(승인 가능, 확인 입력 자리수, 불가 안내). 신뢰 등급이 높으면(CLI, 로컬 웹) 모두 승인할 수 있다."""
