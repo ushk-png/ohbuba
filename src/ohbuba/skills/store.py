@@ -219,6 +219,16 @@ class SkillStore:
     def active_files(self, name: str) -> dict[str, str]:
         return read_tree(self.active_dir(name))
 
+    def approved_files(self, name: str) -> dict[str, str]:
+        """승인한 그대로의 파일(사본의 해시가 맞을 때). 사본이 없거나 다르면 지금 파일."""
+        item = self.entry(name) or {}
+        copy = self.active_dir(name) / VERSIONS_DIR / str(item.get("version"))
+        if copy.is_dir() and not _has_link(copy):
+            files = read_tree(copy, skip=())
+            if tree_hash(files) == item.get("hash"):
+                return files
+        return self.active_files(name)
+
     def current_hash(self, name: str) -> str:
         return tree_hash(self.active_files(name))
 
@@ -383,7 +393,7 @@ class SkillStore:
                     similar.append({"name": item["name"], "score": round(score, 2)})
         diff = ""
         if mode == "edit" and existing is not None:
-            diff = tree_diff(self.active_files(name), files)
+            diff = tree_diff(self.approved_files(name), files)
         return {"meta": meta, "problems": problems, "files": files, "hints": hints_mod.scan(files),
                 "similar": similar, "mode": mode, "diff": diff, "hash": tree_hash(files)}
 
@@ -416,12 +426,19 @@ class SkillStore:
                 if prev.is_dir():
                     shutil.copytree(prev, tmp / VERSIONS_DIR, symlinks=True)
                 current = read_tree(target)
-                if tree_hash(current) == old.get("hash"):  # 승인 뒤 바뀐 파일은 승인한 버전으로 보관하지 않는다
-                    _write_files(tmp / VERSIONS_DIR / str(old.get("version")), current)
+                kept = tmp / VERSIONS_DIR / str(old.get("version"))
+                if tree_hash(current) != old.get("hash"):  # 승인 뒤 바뀐 파일은 보관하지 않고, 승인 때 사본이 맞으면 그것을 보관한다
+                    current = read_tree(kept, skip=()) if kept.is_dir() else {}
+                if current and tree_hash(current) == old.get("hash"):
+                    shutil.rmtree(kept, ignore_errors=True)
+                    _write_files(kept, current)
                     history = [h for h in history if h.get("version") != old.get("version")]
                     history.append({"version": old.get("version"), "hash": old.get("hash"),
                                     "approved_at": old.get("approved_at")})
+                else:
+                    shutil.rmtree(kept, ignore_errors=True)
             history = self._trim_versions(tmp, history)
+            _write_files(tmp / VERSIONS_DIR / str(version), files)  # 승인한 그대로의 사본(다시 검토의 차이, 바뀐 뒤 되돌리기에 쓴다)
             data = self.registry()
             items = [i for i in data["items"] if not (i.get("kind") == "skill" and i["name"] == name)]
             entry = {"name": name, "kind": "skill", "version": version, "hash": digest, "approved_at": now,
@@ -472,14 +489,18 @@ class SkillStore:
         if item is None:
             raise ToolError("스킬이 없음", f"`{name}`이라는 스킬이 없습니다.", "/스킬 로 목록을 보세요.")
         history = sorted(item.get("history") or [], key=lambda h: int(h.get("version") or 0))
-        if not history:
+        candidates = list(history)
+        if item.get("status") == "mismatch":  # 바뀐 스킬: 승인한 그대로의 사본으로 되돌릴 수 있다(기본값)
+            candidates.append({"version": item.get("version"), "hash": item.get("hash"),
+                               "approved_at": item.get("approved_at")})
+        if not candidates:
             raise ToolError("되돌릴 버전이 없음", f"`{name}`에는 보관된 이전 버전이 없습니다.", "")
-        pick = history[-1] if version is None else next((h for h in history if h.get("version") == version), None)
+        pick = candidates[-1] if version is None else next((h for h in candidates if h.get("version") == version), None)
         if pick is None:
-            raise ToolError("그 버전이 없음", f"보관된 버전: {', '.join(str(h['version']) for h in history)}", "")
+            raise ToolError("그 버전이 없음", f"보관된 버전: {', '.join(str(h['version']) for h in candidates)}", "")
         target = self.active_dir(name)
         source = target / VERSIONS_DIR / str(pick["version"])
-        files = read_tree(source, skip=())
+        files = read_tree(source, skip=()) if source.is_dir() and not _has_link(source) else {}
         if tree_hash(files) != pick.get("hash"):  # 되돌릴 때도 해시를 다시 대조한다
             self._log("rollback", name, pick["version"], pick.get("hash", ""), "해시 불일치")
             raise ToolError("이전 버전이 승인한 내용과 다름", f"v{pick['version']}의 내용이 보관할 때와 다릅니다.",
@@ -491,10 +512,14 @@ class SkillStore:
             shutil.copytree(target / VERSIONS_DIR, tmp / VERSIONS_DIR, symlinks=True)
             current = read_tree(target)
             rest = [h for h in history if h.get("version") != pick["version"]]
-            if item.get("status") != "mismatch" and tree_hash(current) == item.get("hash"):  # 지금 버전도 보관
-                _write_files(tmp / VERSIONS_DIR / str(item["version"]), current)
-                rest.append({"version": item["version"], "hash": item["hash"], "approved_at": item.get("approved_at")})
-            shutil.rmtree(tmp / VERSIONS_DIR / str(pick["version"]), ignore_errors=True)
+            if pick["version"] != item["version"]:  # 지금 버전도 보관(바뀌었으면 승인 때 사본이 맞을 때만)
+                kept = tmp / VERSIONS_DIR / str(item["version"])
+                if tree_hash(current) != item.get("hash"):
+                    current = read_tree(kept, skip=()) if kept.is_dir() else {}
+                shutil.rmtree(kept, ignore_errors=True)
+                if current and tree_hash(current) == item.get("hash"):
+                    _write_files(kept, current)
+                    rest.append({"version": item["version"], "hash": item["hash"], "approved_at": item.get("approved_at")})
             rest = self._trim_versions(tmp, rest)
             data = self.registry()
             for i in data["items"]:

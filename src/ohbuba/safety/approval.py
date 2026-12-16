@@ -62,6 +62,8 @@ class Card:
             lines.append(f"│ ⚠ {self.warning}")
         if self.mismatch:
             lines.append(f"│ ⚠ {self.mismatch}")
+        if self.skill_review:  # 위험 힌트 띠는 카드 맨 위에 고정(승인 답 바로 위에 한 번 더 나온다)
+            lines.append(f"│ [위험 힌트: {self.skill_review.get('band', '')}]")
         lines += [
             f"│ {self.title}",
             f"│ 위험 표시: {self.risk_text}" if self.risk_text else "│ 위험 표시: (분류 없음)",
@@ -95,8 +97,7 @@ class Card:
 
 def skill_review_lines(review: dict[str, Any]) -> list[str]:
     """스킬 검토 카드의 CLI 글자(웹은 같은 내용을 띠와 펼침으로 그린다)."""
-    out = [f"[{review.get('band', '')}]"]
-    out += [f"  {h}" for h in review.get("hint_lines", [])]
+    out = [f"  {h}" for h in review.get("hint_lines", [])]
     for key, label in (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("not_for", "쓰지 말 상황"),
                        ("mode_label", "새로 만들기·수정"), ("similar_text", "비슷한 스킬"), ("request_text", "만들기 요청")):
         if review.get(key):
@@ -109,7 +110,7 @@ def skill_review_lines(review: dict[str, Any]) -> list[str]:
     for rel, text in (review.get("files") or {}).items():
         out.append(f"--- {rel} ---")
         out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
-    out.append(f"[{review.get('band', '')}]")
+    out.append(f"[위험 힌트: {review.get('band', '')}]")
     out.append("답: y 승인 / n 이유 → 수정 요청(이유는 모델에게 데이터로 전달) / n → 거절(초안 삭제)")
     return out
 
