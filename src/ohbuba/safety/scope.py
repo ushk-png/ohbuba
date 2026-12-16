@@ -84,6 +84,7 @@ PROTECTED_CONFIG_KEYS: tuple[str, ...] = (
     "history.",  # 대화 기록 사용·보관·LAN 공개(Rev 2.12): 기록에는 비밀이 섞일 수 있어 모델이 바꾸지 못한다
     "schedule.",  # 예약 사용 여부, 예약 비용·시간 상한(2-B)
     "commands.",  # 말 명령 사용 여부와 확인 방식(Rev 2.4 파트 B)
+    "skills.",  # 스킬·도구 사용 여부, 개수·불러오기 한도, 버전·휴지통(2-E)
 )
 
 

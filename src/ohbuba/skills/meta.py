@@ -1,0 +1,105 @@
+"""SKILL.md 앞부분(메타) 읽기와 검사."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+import yaml
+
+from ohbuba.safety.secrets import redact
+
+NAME_MAX = 40
+DESC_MAX = 200
+NOT_FOR_MAX = 200
+NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+NO_NOT_FOR = "쓰지 말 상황 없음"
+
+
+@dataclass(frozen=True)
+class SkillMeta:
+    name: str
+    description: str
+    not_for: str
+    version: int | None
+    body: str  # 앞부분을 뺀 본문
+
+
+def split_front(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
+    """(메타 dict, 본문, 문제). 앞부분은 맨 위의 `---` 두 줄 사이 YAML이다."""
+    norm = text.replace("\r\n", "\n")
+    if not norm.startswith("---\n"):
+        return None, norm, "SKILL.md 맨 위에 `---`로 감싼 메타(name, description)가 없습니다"
+    end = norm.find("\n---", 4)
+    if end < 0:
+        return None, norm, "메타를 닫는 `---` 줄이 없습니다"
+    head = norm[4:end]
+    rest = norm[end + 4:]
+    body = rest[1:] if rest.startswith("\n") else rest
+    try:
+        data = yaml.safe_load(head) if head.strip() else {}
+    except yaml.YAMLError:
+        return None, body, "메타의 YAML 형식이 올바르지 않습니다"
+    if not isinstance(data, dict):
+        return None, body, "메타는 `키: 값` 목록이어야 합니다"
+    return data, body, None
+
+
+def name_problem(name: Any, builtin: frozenset[str] | set[str] = frozenset()) -> str | None:
+    if not isinstance(name, str) or not name:
+        return "name이 없습니다"
+    if len(name) > NAME_MAX:
+        return f"name은 {NAME_MAX}자 이하여야 합니다"
+    if not NAME_RE.match(name):
+        return "name은 영문 소문자, 숫자, 하이픈만 쓸 수 있습니다(하이픈으로 시작·끝나지 않음)"
+    if name in builtin or name.replace("-", "_") in builtin:
+        return f"name `{name}`이(가) 내장 도구 이름과 겹칩니다"
+    return None
+
+
+def parse(text: str, builtin: frozenset[str] | set[str] = frozenset()) -> tuple[SkillMeta | None, list[str]]:
+    """SKILL.md를 읽어 (메타, 문제 목록). 문제가 있으면 승인할 수 없다."""
+    data, body, problem = split_front(text)
+    if data is None:
+        return None, [problem or "메타가 없습니다"]
+    problems: list[str] = []
+    name = data.get("name")
+    bad = name_problem(name, builtin)
+    if bad:
+        problems.append(bad)
+    desc = data.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        problems.append("description이 없습니다")
+        desc = ""
+    elif len(desc) > DESC_MAX:
+        problems.append(f"description은 {DESC_MAX}자 이하여야 합니다")
+    not_for = data.get("not_for", "")
+    if not_for is None:
+        not_for = ""
+    if not isinstance(not_for, str):
+        problems.append("not_for는 문장이어야 합니다")
+        not_for = ""
+    elif len(not_for) > NOT_FOR_MAX:
+        problems.append(f"not_for는 {NOT_FOR_MAX}자 이하여야 합니다")
+    version = data.get("version")
+    if version is not None and (not isinstance(version, int) or isinstance(version, bool) or version < 1):
+        problems.append("version은 1 이상의 정수여야 합니다(승인할 때 코드가 정합니다)")
+        version = None
+    if not body.strip():
+        problems.append("본문(지침)이 비어 있습니다")
+    meta = SkillMeta(str(name or ""), redact(" ".join(str(desc).split())), redact(" ".join(not_for.split())),
+                     version, body)
+    return meta, problems
+
+
+def with_version(text: str, version: int) -> str:
+    """메타의 version을 코드가 정한 값으로 바꾼다(없으면 넣는다). 다른 줄은 그대로 둔다."""
+    norm = text.replace("\r\n", "\n")
+    end = norm.find("\n---", 4)
+    if not norm.startswith("---\n") or end < 0:
+        return norm
+    head = norm[4:end].split("\n")
+    kept = [line for line in head if not re.match(r"^version\s*:", line)]
+    kept.append(f"version: {version}")
+    return "---\n" + "\n".join(kept) + norm[end:]

@@ -85,6 +85,7 @@ class ToolEnv:
     user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(기억 증거 인용의 기준)
     counters: dict[str, int] = field(default_factory=dict)  # 요청(턴)마다 0으로 돌아가는 도구별 호출 횟수
     backup: Any = None  # 비git 폴더 편집 백업 보관소(safety.backup.BackupStore)
+    skills: Any = None  # 스킬 실행 상태(skills.runtime.SkillContext). 없으면 스킬 도구가 쓸 수 없다고 답한다
 
 
 class Tool(Protocol):

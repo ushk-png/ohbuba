@@ -54,6 +54,7 @@ class Card:
     decided: bool = False  # 게이트가 승인 모드와 요청 출처를 이미 적용해 띄운 카드(승인자가 다시 걸러 내지 않는다)
     remember_scopes: tuple[str, ...] = ()  # 카드에 보일 규칙 버튼(session·folder·global). 비면 버튼 없음(2C-4)
     can_remember: bool = False  # 규칙 버튼(이번 세션/이 폴더 허용)을 보일 수 있는 등급인가(2C-4)
+    skill_review: dict[str, Any] | None = None  # 스킬 검토 카드(2-E)의 내용: 힌트 띠, 메타, 파일 전문, 차이
 
     def render(self) -> str:
         lines = ["┌─ 승인이 필요합니다 ─────────────────────────"]
@@ -85,9 +86,32 @@ class Card:
             lines.append("│ 미리 돌려 본 결과:\n│   " + redact(self.dry_run).strip().replace("\n", "\n│   "))
         if self.model_note:
             lines.append(f"│ 모델의 설명(참고): {self.model_note}")
+        if self.skill_review:
+            lines += ["│ " + line for line in skill_review_lines(self.skill_review)]
         lines.append(f"│ 확인 코드(해시): {self.action_hash[:12]}")
         lines.append("└─────────────────────────────────────────────")
         return "\n".join(lines)
+
+
+def skill_review_lines(review: dict[str, Any]) -> list[str]:
+    """스킬 검토 카드의 CLI 글자(웹은 같은 내용을 띠와 펼침으로 그린다)."""
+    out = [f"[{review.get('band', '')}]"]
+    out += [f"  {h}" for h in review.get("hint_lines", [])]
+    for key, label in (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("not_for", "쓰지 말 상황"),
+                       ("mode_label", "새로 만들기·수정"), ("similar_text", "비슷한 스킬"), ("request_text", "만들기 요청")):
+        if review.get(key):
+            out.append(f"{label}: {review[key]}")
+    if review.get("source"):
+        out.append(f"가져온 곳: {review['source']} (해시 {str(review.get('source_hash', ''))[:12]})")
+    if review.get("diff"):
+        out.append("이전 버전과의 차이:")
+        out += [f"  {d}" for d in str(review["diff"]).splitlines()[:80]]
+    for rel, text in (review.get("files") or {}).items():
+        out.append(f"--- {rel} ---")
+        out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
+    out.append(f"[{review.get('band', '')}]")
+    out.append("답: y 승인 / n 이유 → 수정 요청(이유는 모델에게 데이터로 전달) / n → 거절(초안 삭제)")
+    return out
 
 
 class Approver(Protocol):

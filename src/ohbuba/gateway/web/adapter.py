@@ -259,7 +259,7 @@ class WebAdapter(ChannelAdapter):
         return {"result": reply.result, "message": reply.message}
 
     def risk_label(self, value: str) -> str:
-        return {Risk.WARNING: "경고", Risk.EXTERNAL: "외부 행동", Risk.HIGH: "고위험"}[risk_of(value)]
+        return {Risk.WARNING: "경고", Risk.EXTERNAL: "외부 행동", Risk.HIGH: "고위험", Risk.LOCAL: "로컬 검토"}[risk_of(value)]
 
 
 _MEMORY_PREFIXES = ("기억 저장:", "기억 수정:", "기억 삭제:", "기억 설정")

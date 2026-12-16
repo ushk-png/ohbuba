@@ -58,6 +58,10 @@ from ohbuba.safety.rules import RulesConfig, RuleStore
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.sessionlog import SessionLog, project_id
+from ohbuba.skills.prompt import build_block as build_skill_block
+from ohbuba.skills.review import outcome_of as skill_outcome
+from ohbuba.skills.runtime import SkillContext
+from ohbuba.skills.store import SkillSettings, SkillStore
 from ohbuba.tools.base import (
     Prepared,
     ToolEnv,
@@ -267,6 +271,7 @@ class Kernel:
         checks: list[CompletionCheck] | None = None,
         sleep: Callable[[float], None] | None = None,
         unattended: Any = None,
+        skills_allowed: Any = None,
     ) -> None:
         self._config = config
         # 예약 실행(2B-2)의 무인 실행 정책(schedule.unattended.UnattendedApprover). None이면 사용자가 보는 대화 실행
@@ -283,6 +288,7 @@ class Kernel:
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
         self._provenance = Provenance()
         self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
+        approval_log = _approval_log_from(config)
         self._rules = RuleStore(ohbuba_home(), RulesConfig(config.raw))  # 허용 규칙(2C-4): 파일이 깨졌으면 규칙을 모두 쓰지 않는다
         self._gate = SafetyGate(
             approver=self._approver,
@@ -295,7 +301,7 @@ class Kernel:
             allowed_scopes=getattr(unattended, "allowed", None) if unattended is not None else None,
             scope_exempt=NON_WORK_TOOLS,
             nongit=BackupConfig.from_raw(config.raw),
-            approval_log=_approval_log_from(config),
+            approval_log=approval_log,
             card_cfg=CardConfig.from_raw(config.raw),
             policy=RequestPolicy.from_raw(config.raw),
             default_mode=resolve_mode(config.raw)[0],
@@ -345,6 +351,20 @@ class Kernel:
             self._memory.events.append(f"기억 설정: 저장 모드가 {self._memory.settings.save_mode}입니다.")
         self._env.memory = self._memory
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
+        self._memory_block = ""
+        # 스킬(2-E): 예약 실행은 지정한 스킬만, 사용자 없는 실행은 초안·검토 카드가 없다
+        allowed = frozenset(skills_allowed or ()) if (unattended is not None or skills_allowed is not None) else None
+        self._skills = SkillContext(
+            SkillStore(ohbuba_home(), SkillSettings.from_raw(config.raw), log=approval_log,
+                       builtin=frozenset(tools.names)),
+            allowed=allowed,
+            review=None if unattended is not None else self._review_skill,
+            remote=lambda: self._turn_remote(),
+            message=lambda: session.turn_message,
+            previous_answer=self._previous_answer,
+        )
+        self._env.skills = self._skills
+        self._refresh_skill_block()
         self._load_memory_prefix()
         self._prefix_notes = [*self._history_notes, *self._prefix_notes]  # 보관 기간 정리 알림도 첫 응답에 한 번 붙는다
         self._env.user_texts = session.user_texts
@@ -539,6 +559,9 @@ class Kernel:
         session.pending_answer = ""
         session.history_block = ""
         session.conversation_id = cid
+        self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
+        self._refresh_skill_block()
+        self._compose_prompt()
         self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
         for listener in list(self.conversation_listeners):
             try:
@@ -578,9 +601,62 @@ class Kernel:
             block, notes = "", []
         else:
             block, notes = build_block(self._memory.store, budget)
-        self._session.system_prompt = self._base_prompt + ("\n\n" + block if block else "")
-        self._prefix_notes = notes
+        self._memory_block = block
+        self._compose_prompt()
+        self._prefix_notes = [*notes, *getattr(self, "_skill_notes", [])]
+        self._skill_notes = []
         return block
+
+    def _compose_prompt(self) -> None:
+        """시스템 지시 = 기본 지시 + 기억 블록 + 스킬 목록 블록(둘 다 고정 앞부분)."""
+        parts = [self._base_prompt]
+        if self._memory_block:
+            parts.append(self._memory_block)
+        if self._skills.block:
+            parts.append(self._skills.block)
+        self._session.system_prompt = "\n\n".join(parts)
+
+    def _refresh_skill_block(self) -> None:
+        try:
+            self._skills.store.purge_trash()
+            block, notes = build_skill_block(self._skills.store, allowed=self._skills.allowed)
+        except OSError:
+            block, notes = "", ["스킬 목록을 읽지 못해 이번 대화에서는 스킬 없이 진행합니다."]
+        self._skills.block = block
+        self._skills.listed = tuple(line[2:].split(" ", 1)[0] for line in block.splitlines() if line.startswith("- "))
+        self._skill_notes = notes
+
+    def _previous_answer(self) -> str:
+        for message in reversed(self._session.conversation[:-1]):
+            if message.get("role") == "assistant" and isinstance(message.get("content"), str):
+                return message["content"]
+        return ""
+
+    def _review_skill(self, card: Card, draft: Any) -> tuple[str, str]:
+        """스킬 검토 카드를 이 컴퓨터에 띄운다. 승인이면 활성화(한 번에 바꿔 끼우기), 거절이면 초안 삭제."""
+        store = self._skills.store
+        approved = bool(self._approver.ask(card))
+        outcome, reason = skill_outcome(self._approver, approved)
+        channel = getattr(self._approver, "last_channel", "") or "local"
+        if outcome == "approved":
+            try:
+                store.approve(draft.id, channel=channel)
+            except ToolError as exc:
+                return "pending", exc.why
+        elif outcome in ("changes", "rejected"):
+            if outcome == "changes":
+                store._log("changes", draft.meta.get("name", "?"), "-", card.args.get("hash", ""), "수정 요청", channel)
+                store.remove_draft(draft.id)
+            else:
+                store.reject(draft.id, channel=channel)
+        return outcome, reason
+
+    def skills_store(self) -> SkillStore:
+        return self._skills.store
+
+    def drain_skill_notices(self) -> list[str]:
+        notes, self._skills.store.notices = list(self._skills.store.notices), []
+        return notes
 
     def memory_refresh(self) -> str:
         before = self._session.system_prompt
@@ -695,7 +771,8 @@ class Kernel:
             tools_used=ending.tools_used,
             failed_check=ending.failed_check,
             unchecked_answer=ending.unchecked_answer,
-            memory_notes=(*limit_notes, *self._memory.drain_events(), *self._gate.drain_notes()),
+            memory_notes=(*limit_notes, *self._memory.drain_events(), *self._gate.drain_notes(),
+                          *self.drain_skill_notices()),
         )
         pending, self._deferred = self._deferred, []
         for line in pending:  # 대화를 비우거나 새 실행을 시작하는 말 명령은 이 턴이 끝난 뒤에 돈다
