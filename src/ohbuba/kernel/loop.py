@@ -44,6 +44,7 @@ from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.gate import SafetyGate, Verdict
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
@@ -240,6 +241,7 @@ class Kernel:
             web_port=int((config.raw.get("channels", {}).get("web", {}) or {}).get("port") or 8765),
             allowed_scopes=getattr(unattended, "allowed", None) if unattended is not None else None,
             scope_exempt=NON_WORK_TOOLS,
+            nongit=BackupConfig.from_raw(config.raw),
         )
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
         self._sink = sink
@@ -254,6 +256,8 @@ class Kernel:
             limits=ToolLimits.from_config(config),
             actions=_Actions(self),
             session_id=session.session_id,
+            backup=BackupStore(ohbuba_home(), session.session_id, session.workspace.original_root,
+                               BackupConfig.from_raw(config.raw)),
         )
         self._session_log = self._open_session_log(config)
         self._env.session_log = self._session_log
