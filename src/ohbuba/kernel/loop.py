@@ -1020,11 +1020,16 @@ class Kernel:
         for items in groups.values():
             if len(items) < 2 or self._over_limit(run, in_turn=True):
                 continue
-            verdicts = self._gate.review_batch(items[0][1].tool, [p.args for _, p in items], self._env,
-                                               run_id=run.run_id, user_texts=self._session.user_texts,
-                                               model_note=self._model_note)
-            if verdicts is not None:
-                out.update({cid: v for (cid, _), v in zip(items, verdicts, strict=True)})
+            size = _batch_from(self._config.raw)[1] if items[0][1].tool.name == "files_edit" else len(items)  # 수정 묶음은 최대 항목 수로 나눠 묻는다
+            for start in range(0, len(items), size):
+                chunk = items[start:start + size]
+                if len(chunk) < 2:
+                    continue
+                verdicts = self._gate.review_batch(chunk[0][1].tool, [p.args for _, p in chunk], self._env,
+                                                   run_id=run.run_id, user_texts=self._session.user_texts,
+                                                   model_note=self._model_note)
+                if verdicts is not None:
+                    out.update({cid: v for (cid, _), v in zip(chunk, verdicts, strict=True)})
         return out
 
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str,

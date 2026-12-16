@@ -70,7 +70,7 @@ class GitPush:
             impact=f"원격 `{args['remote']}`의 브랜치 `{branch}`{warn}에 커밋 {len(commits)}개를 올립니다: "
             + ("; ".join(commits[:5]) or "(없음)"),
             reversible="아니오. 올린 뒤에는 다른 사람이 가져갔을 수 있어 완전히 되돌릴 수 없습니다(되돌리려면 별도 푸시가 필요).",
-            reason="사용자가 변경 내용을 원격 저장소에 올리기를 요청했습니다.",
+            reason="코드가 본 사실: 변경 내용을 원격 저장소에 올립니다.",
             dry_run=(dry.out + dry.err).strip() or f"(종료 코드 {dry.rc})",
         )
 
