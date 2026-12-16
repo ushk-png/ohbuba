@@ -1,7 +1,9 @@
 """비git 작업 폴더의 파일 수정 경고(2-B 후속, 결정 #5).
 
 예약의 승인 범위에 reversible(되돌릴 수 있는 수정)이 있어도 작업 폴더가 git 저장소가 아니면 예약이 고친 파일을
-되돌릴 방법이 없다(Rev 1.6 백업 안전망은 main에 없음). 그래서
+git으로 되돌릴 방법이 없다. Rev 1.6 안전망이 files_edit 편집과 셸 mv/cp 덮어쓰기는 고치기 직전 원본을 백업하지만
+(/백업 복원 <세션ID>), 그 밖의 셸 명령이 바꾼 내용은 백업되지 않는다. 비git 폴더의 files_edit는 실행 때마다 고위험
+카드가 되므로 무인 실행에서는 '범위 밖의 일이 필요할 때' 설정대로 처리된다. 그래서
 - 저장할 때(웹 미리보기, /예약 수정, 손으로 고친 파일 확인) 경고 카드로 한 번 명시적으로 확인받고, 확인 사실을
   예약 파일의 nongit_edit_confirmed: true로 남긴다(파일 해시에 포함되므로 손으로 넣으면 '파일 확인 필요'가 된다).
 - 실행을 시작할 때 폴더가 git이 아니고 확인 기록이 없으면 reversible을 빼고(읽기만) 이유를 실행 기록에 남긴다.
@@ -15,7 +17,8 @@ from typing import Any
 
 from ohbuba.gitutil import SubprocessGit
 
-NONGIT_WARNING = "이 폴더는 git이 아니라 예약이 고친 파일을 되돌릴 수 없습니다"
+NONGIT_WARNING = ("이 폴더는 git이 아니라 예약이 고친 파일을 git으로 되돌릴 수 없습니다. 파일 편집(files_edit)과 mv/cp 덮어쓰기는 "
+                  "고치기 직전 원본을 백업해 /백업 복원 <세션ID>로 되돌릴 수 있지만, 그 밖의 셸 명령이 바꾼 내용은 백업되지 않습니다")
 ACK_NOTE = NONGIT_WARNING + ". 그래도 이 예약이 확인 없이 파일을 고치게 하려면 이 카드를 허용하세요(한 번만 묻습니다)"
 CONFIRMED_NOTE = NONGIT_WARNING + "(저장할 때 확인함)"
 RUN_NOTE = (NONGIT_WARNING + ". 저장할 때 이 위험을 확인한 기록이 없어 이번 실행은 읽기만 미리 허용합니다"

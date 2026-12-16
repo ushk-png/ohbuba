@@ -75,6 +75,7 @@ PROTECTED_CONFIG_KEYS: tuple[str, ...] = (
     "provider.on_quota_exhausted",
     "policy.",  # 작업 공간, 신뢰 대상, 밖 읽기 승인(보안)
     "tools.shell.",  # 위험 명령 경고, 삭제 면제(보안)
+    "safety.",  # 비git 폴더 편집 경고와 백업(Rev 1.6, 보안)
     "channels.telegram.",  # 토큰·허용 사용자·잠금(인증)
     "channels.web.lan",
     "channels.web.host",

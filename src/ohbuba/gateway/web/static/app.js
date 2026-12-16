@@ -508,7 +508,7 @@
   var GROUPS = [
     ["자주 쓰는 설정", []],
     ["연결", ["channels.telegram", "channels.web", "channels.cli"]],
-    ["승인과 안전", ["approvals.", "tools."]],
+    ["승인과 안전", ["approvals.", "tools.", "safety."]],
     ["기억", ["memory."]],
     ["예산과 모델", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],
     ["화면", ["ui.", "attachments."]],
@@ -756,7 +756,7 @@
         var lim = it.limits || {};
         li.appendChild(el("div", "meta", "상한: " + (lim.max_minutes || "-") + "분 · $" + (lim.max_cost_usd || "-") + " · " + (lim.max_steps || "-") + "단계 · 범위: " + it.approval_scope.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ")));
         if (it.never && it.never.length) li.appendChild(el("div", "hint warn", it.never.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ") + ": " + r.never_note));
-        if (it.nongit_edits) li.appendChild(el("div", "hint warn", "git이 아닌 폴더라 고친 파일을 되돌릴 수 없습니다" + (it.nongit_edit_confirmed ? "(저장할 때 확인함)" : ". 확인 기록이 없어 실행 때 읽기만 합니다. [수정]에서 확인하세요")));
+        if (it.nongit_edits) li.appendChild(el("div", "hint warn", "git이 아닌 폴더라 고친 파일을 git으로 되돌릴 수 없습니다(파일 편집과 mv/cp 덮어쓰기만 백업, /백업 복원)" + (it.nongit_edit_confirmed ? "(저장할 때 확인함)" : ". 확인 기록이 없어 실행 때 읽기만 합니다. [수정]에서 확인하세요")));
         if (it.unverified) li.appendChild(el("div", "hint warn", it.unverified + ". 확인할 때까지 실행되지 않습니다."));
         if (it.failures >= 2) li.appendChild(el("div", "hint warn", "연속 실패 " + it.failures + "회"));
       }
