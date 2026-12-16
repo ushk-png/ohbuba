@@ -79,7 +79,7 @@ class ScheduleCreate:
 
         return ScheduleStore(ohbuba_home(), self.cfg())
 
-    def draft(self, args: dict[str, Any], env: ToolEnv):
+    def draft(self, args: dict[str, Any], env: ToolEnv, origin: str | None = None):
         """인자로 예약 초안을 만든다(저장하지 않음). ID는 인자의 해시로 정해 카드와 저장이 같은 ID를 쓴다."""
         from ohbuba.schedule.present import parse_schedule_text
         from ohbuba.schedule.store import Schedule
@@ -110,7 +110,7 @@ class ScheduleCreate:
             limits=limits, approval_scope=["read"], on_approval_needed=str(d.get("default_on_approval_needed", "stop")),
             memory=str(args.get("memory") or d.get("default_memory", "read")),
             notify=str(args.get("notify") or d.get("default_notify", "always")),
-            expires=args.get("expires") or None, created_by=self.origin)
+            expires=args.get("expires") or None, created_by=origin or self.origin)
         try:
             return self._store().check(sched)
         except ScheduleError as exc:
@@ -135,16 +135,19 @@ class ScheduleCreate:
         if env.grant is None or not env.grant.matches(self.name, args):  # 게이트와 별개의 마지막 방어선
             raise ToolError("확인 카드 없이 예약을 저장할 수 없음", "예약은 사용자가 확인 카드에서 허용해야만 저장됩니다.",
                             "재시도하지 말고 사용자에게 알리세요.")
+        return ToolResult(True, self.save(self.draft(args, env)))
+
+    def save(self, sched, now: datetime | None = None) -> str:
+        """초안을 저장하고 결과 안내문을 돌려준다(말 명령 `예약 만들기`도 같은 저장 경로를 쓴다)."""
         from ohbuba.schedule.present import next_three
         from ohbuba.schedule.scheduler import host_note
 
-        sched = self.draft(args, env)
         try:
             saved = self._store().save(sched)
         except (ScheduleError, OSError) as exc:
             raise ToolError("예약을 저장하지 못함", str(exc)[:200], "사용자에게 알리세요.") from exc
         lines = [f"예약을 저장했습니다: {saved.name} (ID {saved.id})"]
-        times = next_three(saved, self._now())
+        times = next_three(saved, now or self._now())
         if times:
             lines.append(f"다음 실행: {times[0]}")
         cfg = self.cfg()
@@ -155,4 +158,4 @@ class ScheduleCreate:
         if note:
             lines.append(note)
         lines.append("승인 범위는 읽기만입니다. 넓히려면 사용자가 /예약 수정 " + saved.id + " 범위=... 로 직접 바꿉니다.")
-        return ToolResult(True, "\n".join(lines))
+        return "\n".join(lines)

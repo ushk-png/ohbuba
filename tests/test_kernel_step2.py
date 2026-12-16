@@ -217,7 +217,7 @@ def _prices(**rates):
 
 
 def test_daily_cap_is_enforced_when_prices_are_configured(rig_factory, clock):
-    config = cfg(budget={"daily_usd": 1, "task_soft_limit_tokens": 10**9,
+    config = cfg(limits__interactive_cost_usd=100, budget={"daily_usd": 1, "task_soft_limit_tokens": 10**9,
                          "prices_usd_per_mtok": _prices(input=1000.0, cached_input=100.0, output=2000.0)})
     rig = rig_factory([tool_response(("files_search", {"pattern": "x"}), input_tokens=10_000, output_tokens=100),
                        text_response("호출되면 안 됨")], clock=clock, config=config)

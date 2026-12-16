@@ -6,7 +6,8 @@
   var detailsOpen = false;
   var csrf = "", pairTimer = null, lanTimer = null, connectLocal = true;
   var COMMANDS = [["/정리", "대화 원문을 비웁니다"], ["/검토", "검토합니다"], ["/상태", "현재 상태"],
-                  ["/프로필", "프로필을 보거나 바꿉니다"], ["/지시", "지시를 추가합니다"], ["/예약", "예약을 보거나 만듭니다"]];
+                  ["/프로필", "프로필을 보거나 바꿉니다"], ["/지시", "지시를 추가합니다"], ["/예약", "예약을 보거나 만듭니다"],
+                  ["/계속", "한도로 멈춘 작업을 이어 갑니다"], ["/설정", "승인 수준 등을 바꿉니다"]];
 
   function loadPrefs() {
     try { var raw = localStorage.getItem("ohbuba.prefs"); if (raw) Object.assign(prefs, JSON.parse(raw)); } catch (e) { /* 저장이 막히면 기본값 */ }
@@ -100,11 +101,13 @@
     var no = el("button", "", "거절"), yes = el("button", "ok", "승인");
     no.onclick = function () { decide(c, false, ""); };
     yes.onclick = function () { decide(c, true, confirmInput ? confirmInput.value : "", same.checked); };
-    actions.appendChild(no); actions.appendChild(yes); slot.appendChild(actions);
+    actions.appendChild(no);
+    if (c.alt) { var alt = el("button", "alt", c.alt); alt.onclick = function () { decide(c, false, "", false, "alt"); }; actions.appendChild(alt); }
+    actions.appendChild(yes); slot.appendChild(actions);
   }
 
-  function decide(c, approved, confirm, sameKind) {
-    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, same_kind: !!sameKind }).then(function (r) {
+  function decide(c, approved, confirm, sameKind, choice) {
+    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, same_kind: !!sameKind, choice: choice || "" }).then(function (r) {
       if (r.result === "approved" || r.result === "denied" || r.result === "expired" || r.result === "used") return;
       var entry = items[c.seq]; if (entry) { var s = entry.node.querySelector(".slot"); s.appendChild(el("div", "blocked", r.message || r.error || r.result)); }
     });
@@ -185,6 +188,7 @@
       var b = el("button", "", c[0] + "  " + c[1]); b.onclick = function () { input.value = c[0] + " "; hideSlash(); input.focus(); }; box.appendChild(b);
     });
     if (!box.children.length) hideSlash();
+    else box.appendChild(el("div", "hint", "말로도 됩니다. 예: 내일 9시에 ○○ 해줘, 내 예약 보여줘"));
   }
 
   function refreshStatus() {
@@ -508,7 +512,7 @@
   var GROUPS = [
     ["자주 쓰는 설정", []],
     ["연결", ["channels.telegram", "channels.web", "channels.cli"]],
-    ["승인과 안전", ["approvals.", "tools.", "safety."]],
+    ["승인과 안전", ["approvals.", "tools.", "safety.", "commands."]],
     ["기억", ["memory."]],
     ["예산과 한도", ["limits."]],
     ["예산과 모델", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],
@@ -519,9 +523,14 @@
   var GRACE = { 0: "끔", 1: "보수적", 2: "보통", 3: "여유" };
   var GRACE_HELP = "한도에 닿았을 때 거의 끝났다면 한도를 조금 늘려 줄지 정합니다. 늘리는 여부는 코드가 정하고, 모델은 근거만 냅니다. 0 끔: 닿으면 바로 멈춤 · 1 보수적: 1회, 1.5배까지 · 2 보통: 2회, 2배까지 · 3 여유: 3회, 비용 3배까지(최악의 경우 비용이 크게 늘 수 있습니다).";
   var NAMES = {
+    "commands.natural_language": ["말로 하는 명령 사용", "켜면 \"내일 9시에 ○○ 해줘\"처럼 말로도 예약·기억·설정 명령을 시킬 수 있습니다. 끄면 슬래시 명령(/로 시작)만 됩니다. 실행 중인 화면에는 다음 시작부터 적용됩니다."],
+    "commands.confirm_mode": ["말 명령 확인 방식", "기본: 읽기는 바로, 되돌릴 수 있는 변경은 바로 하고 취소 방법을 알리며, 예약 만들기·백업 복원·설정 변경·개선은 항상 확인 카드를 띄웁니다. 항상 확인: 되돌릴 수 있는 변경도 카드를 띄웁니다. 확인 없이 실행하는 선택지는 없습니다.", { smart: "기본", always: "항상 확인" }],
+    "commands.max_per_turn": ["한 번에 실행할 말 명령 수", "메시지 하나에서 말 명령을 이만큼까지 실행합니다."],
+    "commands.log": ["말 명령 기록 남기기", "실행하거나 거부한 말 명령과 근거 문장을 기록합니다(~/.ohbuba/command_log.jsonl)."],
     "limits.grace.level_interactive": ["지켜보는 실행의 한도 유예 수준", GRACE_HELP + " 바로 적용됩니다(다음 한도 도달부터).", GRACE],
     "limits.grace.level_scheduled": ["예약 실행의 한도 유예 수준", GRACE_HELP + " 예약마다 따로 정하지 않으면 이 값을 씁니다.", GRACE],
     "limits.hard_max_minutes": ["실행 시간의 절대 상한", "연장해도 한 번 실행이 이 시간을 넘지 않습니다(분)."],
+    "limits.interactive_cost_usd": ["지켜보는 실행 1회 비용 상한", "채팅에서 시킨 작업 한 번이 환산 비용으로 이 금액(USD)에 닿으면 멈춥니다. 연장하지 않는 단단한 상한이라, 한 번의 폭주가 하루 예산을 다 쓰지 않게 합니다."],
     "limits.review_call_max_usd": ["한도 재검토 호출 1회 비용 상한", "재검토 질문 한 번에 쓸 수 있는 최대 비용입니다(USD). 넘을 것 같으면 묻지 않고 멈춥니다."],
     "limits.grace.loop_repeat_calls": ["루프로 보는 같은 호출 반복 횟수", "최근 20단계에서 같은 도구 호출이 이만큼 반복되면 모델에게 묻지 않고 멈춥니다."],
     "limits.grace.loop_repeat_errors": ["루프로 보는 같은 오류 반복 횟수", "같은 오류가 이만큼 반복되면 멈춥니다."],

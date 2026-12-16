@@ -149,6 +149,14 @@ class SafetyGate:
                 protected_write.append(always)
                 preview = tool.preview(args, env)  # 카드 내용(초안 검증 실패는 ToolError로 카드 없이 거절)
 
+            dynamic = getattr(tool, "card_reason", None)
+            if callable(dynamic):  # 인자에 따라 카드가 필요한 도구(말 명령): 검사에 실패하면 ToolError로 카드 없이 거절
+                got = dynamic(args, env)
+                if got is not None:
+                    reason_text, always_card = got
+                    (protected_write if always_card else reasons).append(reason_text)
+                    preview = tool.preview(args, env)
+
             command_param = getattr(tool, "shell_command_param", None)
             if command_param:
                 command = str(args.get(command_param, ""))
@@ -340,6 +348,11 @@ class SafetyGate:
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
             card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
         approved = self._approver.ask(card)
+        if not approved and getattr(card, "alt", None) and getattr(self._approver, "last_choice", "") == "alt" \
+                and callable(getattr(tool, "alt_result", None)):  # 사용자가 세 번째 버튼을 눌렀다(예: 지금 바로 한 번 실행)
+            self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                              detail="사용자가 카드의 다른 선택지를 고름: " + str(card.alt))
+            return Verdict(False, tool.alt_result(args, env), carded=True, scope=scope.value, protected=bool(protected))
         if not approved:
             custom = getattr(self._approver, "denial_message", None)  # 무인 승인은 거절 이유를 따로 알려 준다
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
@@ -487,4 +500,5 @@ class SafetyGate:
             dry_run=preview.dry_run,
             action_hash=digest,
             args=args,
+            alt=preview.alt,
         )

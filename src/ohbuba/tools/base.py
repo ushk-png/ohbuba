@@ -136,6 +136,8 @@ def _type_ok(spec: dict[str, Any], value: Any) -> bool:
         return isinstance(value, int) and not isinstance(value, bool)
     if kind == "boolean":
         return isinstance(value, bool)
+    if kind == "object":  # 말 명령 도구의 args(레지스트리 스키마로 따로 검사한다)
+        return isinstance(value, dict)
     if kind == "array":  # 1단계 도구는 문자열 배열만 쓴다
         return isinstance(value, list) and all(isinstance(v, str) for v in value)
     raise ValueError(f"지원하지 않는 스키마 형식: {kind}")

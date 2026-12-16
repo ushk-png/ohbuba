@@ -51,6 +51,8 @@ def is_schedule_tool(name: str) -> bool:
 
 def refuse_reason(name: str, memory: str) -> str | None:
     """예약 실행에서 쓸 수 없는 도구면 그 이유."""
+    if name == "ohbuba_command":
+        return "예약 실행 중에는 말 명령을 쓸 수 없습니다(예약이 설정·예약·기억을 바꾸지 못합니다)"
     if is_schedule_tool(name):
         return "예약 실행 중에는 예약을 만들거나 바꾸거나 지우거나 바로 실행할 수 없습니다(예약은 사용자만 만듭니다)"
     if name in MEMORY_WRITE_TOOLS:

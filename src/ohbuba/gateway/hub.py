@@ -325,6 +325,7 @@ class Gateway:
 
     # ---------------------------------------------------------------- 승인 (Approver)
     def ask(self, card: Card) -> bool:
+        self.last_choice = ""
         why = self._auto_allowed(card)
         if why is not None:
             kind = classify_card(card)
@@ -385,6 +386,7 @@ class Gateway:
             target = record.origin if record.origin in self._adapters else next(iter(self._adapters), "")
             self._send(target, ERROR, {"code": "approval_expired", "text": EXPIRED_TEXT})
             return "expired"
+        self.last_choice = record.choice if record.state is CardState.DENIED else ""  # 거절과 함께 고른 다른 선택지
         approved = record.state is CardState.APPROVED
         if approved and card.action_hash:  # 실행 직전 해시 대조
             approved = self.broker.verify_before_run(record.card_id, action_hash(card.tool, card.args))
@@ -413,7 +415,7 @@ class Gateway:
         with self._cond:
             result = self.broker.respond(reply.card_id, reply.approved, channel=channel,
                                          trust=self.trust_of(channel, claimed_trust), user_allowed=user_ok,
-                                         confirm=reply.confirm)
+                                         confirm=reply.confirm, choice=reply.choice)
             record = self.broker.get(reply.card_id)
             if result.ok and record is not None:
                 self._close_others(record, result.result, except_channel=channel)
