@@ -135,6 +135,7 @@ class _RunState:
     granted: limitreview.Granted = field(default_factory=limitreview.Granted)
     near_warned: set[str] = field(default_factory=set)
     limit_notes: list[str] = field(default_factory=list)
+    command_notes: list[str] = field(default_factory=list)  # 말 명령 실행 줄(답 끝에 붙는다, Rev 2.4 N5)
     seen_results: set[str] = field(default_factory=set)
     max_passed: int = 0
     plan_done: int = 0
@@ -292,6 +293,14 @@ class Kernel:
         self._last_run_warnings: tuple[str, ...] = ()
         self._passed_checks: list[str] = []
         self._limits = LimitControl(self)
+        self.turn_origin: tuple[str | None, str | None] = ("cli", None)  # (채널, 사용자). 말 명령이 원격 규칙을 따르려고 읽는다
+        self._deferred: list[str] = []  # 이 턴이 끝난 뒤 실행할 말 명령(슬래시 한 줄)
+        command_tool = tools.get("ohbuba_command")
+        if command_tool is not None and hasattr(command_tool, "bind"):
+            command_tool.bind(self)
+            if not bool(self._config.raw.get("commands", {}).get("natural_language", True)):  # 처음부터 꺼져 있으면 정의도 뺀다
+                self._tool_defs = [d for d in self._tool_defs if d["function"]["name"] != "ohbuba_command"]
+                session.tools_hash = definitions_hash(self._tool_defs)
 
     @property
     def paused_kind(self) -> str | None:
@@ -515,7 +524,7 @@ class Kernel:
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
-        limit_notes = tuple(run.limit_notes)  # 연장과 중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
+        limit_notes = (*run.command_notes, *run.limit_notes)  # 말 명령 실행 줄, 연장·중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
         self._run = None
         finish(
             self._sink,
@@ -533,6 +542,31 @@ class Kernel:
             unchecked_answer=ending.unchecked_answer,
             memory_notes=(*limit_notes, *self._memory.drain_events(), *self._gate.drain_notes()),
         )
+        pending, self._deferred = self._deferred, []
+        for line in pending:  # 대화를 비우거나 새 실행을 시작하는 말 명령은 이 턴이 끝난 뒤에 돈다
+            self._run_deferred(line)
+
+    def defer_command(self, line: str) -> None:
+        """말 명령 도구가 호출 도중에 돌 수 없는 명령을 맡긴다. 이 턴의 응답이 나간 뒤 슬래시 처리기로 실행된다."""
+        self._deferred.append(line)
+
+    def note_command(self, text: str) -> None:
+        """말 명령이 실행됐다는 한 줄을 진행 줄과 답 끝에 남긴다(\"자세히\"에 숨기지 않는다)."""
+        run = self._run
+        if run is not None:
+            run.command_notes.append(text)
+            self._progress("command", text)
+
+    def _run_deferred(self, line: str) -> None:
+        from ohbuba.commands import handle_command
+
+        channel, user = self.turn_origin
+        try:
+            text = handle_command(line, self, self._observer, channel, user=user)
+        except Exception as exc:  # noqa: BLE001 - 명령 하나가 실패해도 다음 요청은 계속 받는다
+            text = f"말 명령 `{line}` 처리 중 오류가 났습니다({type(exc).__name__})."
+        if text:
+            finish(self._sink, "answer", self.status_info(), text=text)
 
     # ------------------------------------------------------------ 상태
     def status_info(self, run: _RunState | None = None) -> StatusInfo:

@@ -80,8 +80,13 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
         node[leaf] = value
         return node.get(leaf) == value
 
+    def commands(key: str, value: Any) -> bool:
+        """말 명령 설정(Rev 2.4). 끄는 것·확인 방식·개수·기록은 바로 적용. 켜는 것은 도구 정의를 시작할 때 정하므로 재시작 뒤 적용."""
+        done = limits(key, value)
+        return done and not (key == "commands.natural_language" and value is True)
+
     return {"approvals.default_level": default_level, "memory.save_mode": save_mode, "ui.": browser,
-            "limits.": limits}
+            "limits.": limits, "commands.": commands}
 
 
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,
@@ -179,6 +184,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             return
         text, images = intake.prepare(task)
         if text:
+            kernel.turn_origin = (task.channel, getattr(task, "user_id", None))  # 말 명령이 원격 규칙을 따르려고 읽는다
             try:
                 kernel.handle(text, images)
             except KeyboardInterrupt:  # 재시작·종료로 작업이 끊김: 표시를 남겨 다음 시작 때 알린다
