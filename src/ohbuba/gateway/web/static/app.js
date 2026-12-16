@@ -541,6 +541,7 @@
     "ui.font_size": ["글자 크기", "화면 글자 크기입니다. 이 브라우저에만 저장됩니다.", { small: "작게", normal: "보통", large: "크게" }],
     "ui.enter_to_send": ["Enter로 보내기", "PC에서 Enter 키로 메시지를 보냅니다. 이 브라우저에만 저장됩니다."],
     "approvals.approve_high_risk_remote": ["고위험 작업의 원격 승인 허용", "켜면 삭제 같은 고위험 작업을 폰에서도 승인할 수 있습니다. 주의하세요."],
+    "safety.remote_restore": ["Telegram에서 백업 복원 허용", "켜면 Telegram이나 다른 기기에서도 /백업 복원을 할 수 있습니다(확인 카드는 그대로). 끄면 이 컴퓨터(웹·CLI)에서만 됩니다."],
     "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업에서 승인 카드를 띄우는 최대 횟수입니다."],
     "approvals.max_total_wait_min": ["승인 대기 시간 합계 한도", "한 작업에서 승인을 기다리는 시간의 합계 상한입니다."],
     "approvals.card_ttl_min": ["승인 카드 유효 시간", "이 시간이 지나면 카드가 만료됩니다."],
@@ -585,6 +586,7 @@
   }
   function saveChange(key, value) {
     if (LOCAL_PREFS[key]) { prefs[LOCAL_PREFS[key]] = value; savePrefs(); applyPrefs(); $("connect-note").textContent = "이 브라우저에 저장했습니다."; return; }
+    if (key === "safety.remote_restore" && value === true && !window.confirm("Telegram이나 같은 와이파이의 다른 기기에서도 /백업 복원을 할 수 있게 됩니다. 복원은 현재 파일을 옛 원본으로 덮어씁니다. 그때도 확인 카드가 뜨고, 고위험 원격 승인 규칙은 그대로입니다. 켤까요?")) { loadSettings(); return; }
     var changes = {}; changes[key] = value;
     connectPost("/api/config", { changes: changes }).then(function (r) {
       var note = $("connect-note"); note.textContent = r.error || r.message || "";
@@ -756,7 +758,7 @@
         var lim = it.limits || {};
         li.appendChild(el("div", "meta", "상한: " + (lim.max_minutes || "-") + "분 · $" + (lim.max_cost_usd || "-") + " · " + (lim.max_steps || "-") + "단계 · 범위: " + it.approval_scope.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ")));
         if (it.never && it.never.length) li.appendChild(el("div", "hint warn", it.never.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ") + ": " + r.never_note));
-        if (it.nongit_edits) li.appendChild(el("div", "hint warn", "git이 아닌 폴더라 고친 파일을 git으로 되돌릴 수 없습니다(파일 편집과 mv/cp 덮어쓰기만 백업, /백업 복원)" + (it.nongit_edit_confirmed ? "(저장할 때 확인함)" : ". 확인 기록이 없어 실행 때 읽기만 합니다. [수정]에서 확인하세요")));
+        if (it.nongit_edits) li.appendChild(el("div", "hint warn", "git이 아닌 폴더라 고친 파일을 git으로 되돌릴 수 없습니다(예약 실행 중 파일 수정은 승인이 필요해 멈춤. 파일 편집과 셸 덮어쓰기만 백업, /백업 복원)" + (it.nongit_edit_confirmed ? "(저장할 때 확인함)" : ". 확인 기록이 없어 실행 때 읽기만 합니다. [수정]에서 확인하세요")));
         if (it.unverified) li.appendChild(el("div", "hint warn", it.unverified + ". 확인할 때까지 실행되지 않습니다."));
         if (it.failures >= 2) li.appendChild(el("div", "hint warn", "연속 실패 " + it.failures + "회"));
       }

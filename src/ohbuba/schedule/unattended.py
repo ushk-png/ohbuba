@@ -40,6 +40,8 @@ INTERNAL_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획·장부(컴�
 NEVER_UNATTENDED = frozenset({Scope.IRREVERSIBLE.value, Scope.EXTERNAL.value, Scope.SYSTEM.value})
 ALLOWABLE = frozenset(s.value for s in Scope if s is not Scope.UNKNOWN)
 
+NONGIT_STOP_REASON = "비git 폴더의 파일 수정은 승인이 필요해 멈춤"  # Rev 2.5 X4-2
+NONGIT_SKIP_REASON = "비git 폴더의 파일 수정은 승인이 필요해 이 단계만 건너뜁니다"
 RESULT_LABELS = {"requested": "요청됨", "approved": "승인", "denied": "거부", "expired": "만료", "skipped": "건너뜀"}
 
 
@@ -198,11 +200,14 @@ class UnattendedApprover:
                                 stop=True)
         if (not card.protected and scope in self.allowed and risk_of(card.risk) is not Risk.HIGH):
             return True  # 만들 때 허용한 분류(스냅샷)
+        nongit = bool(getattr(card, "nongit", False))  # X4: 멈춘 이유를 정확히 적는다
         if self.mode == "skip":
-            return self._refuse(entry, "skipped", f"승인 범위 밖({label(scope)})이라 이 단계만 건너뜁니다", stop=False)
+            return self._refuse(entry, "skipped", NONGIT_SKIP_REASON if nongit else
+                                f"승인 범위 밖({label(scope)})이라 이 단계만 건너뜁니다", stop=False)
         if self.mode == "wait":
             return self._wait(card, entry)
-        return self._refuse(entry, "denied", f"승인이 필요해 멈춤({label(scope)})", stop=True)
+        return self._refuse(entry, "denied", NONGIT_STOP_REASON if nongit else f"승인이 필요해 멈춤({label(scope)})",
+                            stop=True)
 
     def _wait(self, card: Card, entry: dict[str, Any]) -> bool:
         gw = self.gateway

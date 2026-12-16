@@ -20,7 +20,7 @@ from ohbuba.safety import shellrisk
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
 from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
-from ohbuba.safety.backup import BackupConfig, overwrite_targets
+from ohbuba.safety.backup import BackupConfig, shell_writes
 from ohbuba.safety.paths import inside, is_sensitive_path
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.scope import (
@@ -48,6 +48,7 @@ def _ohbuba_home() -> str:
 NON_GIT_EDIT_WARNING = ("이 폴더는 git 저장소가 아니라 자동 되돌리기가 없습니다. 수정 전 원본을 백업해 두지만, "
                         "백업은 세션 단위이며 ~/.ohbuba/ 아래에 보관됩니다. 계속할까요?")
 NON_GIT_OVERWRITE_WARNING = "이 폴더는 git 저장소가 아니라서 덮어쓰면 되돌릴 수 없습니다(원본은 백업해 둡니다)."
+NON_GIT_SHELL_NOTE = "이 폴더는 git이 아니라서, 셸 명령으로 바뀌는 파일은 백업되지 않을 수 있습니다."  # X1: 세션당 한 번
 BATCH_SHOWN_MAX = 50  # 묶음 카드에 보여 주는 대상 수(넘으면 "외 N개")
 
 
@@ -90,6 +91,8 @@ class SafetyGate:
         self._web_port = web_port  # 실행 중인 웹 서버를 셸로 직접 부르는지 보는 데 쓴다
         self._nongit = nongit  # None이면 비git 편집을 허용하지 않는다(이전 동작)
         self._nongit_ok = False  # 이 세션에서 사용자가 비git 편집 경고를 허용했는가
+        self._shell_note_shown = False  # X1: 해석하지 못한 셸 명령 경고를 이 세션에서 보였는가
+        self._notes: list[str] = []  # 답 본문에 붙일 안내(상태 줄의 '자세히'에 숨기지 않는다)
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
         self._approver = approver
@@ -97,6 +100,10 @@ class SafetyGate:
         self._prov = provenance
         self._trusted = set(trusted or [])
         self._shell = shell or ("powershell" if os.name == "nt" else "posix")
+
+    def drain_notes(self) -> tuple[str, ...]:
+        notes, self._notes = tuple(self._notes), []
+        return notes
 
     @property
     def audit(self) -> AuditLog:
@@ -116,6 +123,7 @@ class SafetyGate:
         outside_read = False
         warning: str | None = None
         overwrite_backups: list[Path] = []
+        nongit_card = False  # 비git 폴더의 편집·덮어쓰기 카드: 승인 수준(모두 허용 포함)과 상관없이 띄운다(Rev 2.5 X1-5)
         ws = env.workspace
         ws_root = ws.primary.as_posix()
         home = os.path.expanduser("~")
@@ -170,14 +178,22 @@ class SafetyGate:
                 edit_card = self._nongit_edit_reasons(args, env)
                 tags.add("nongit_edit")
                 if edit_card is not None:
+                    nongit_card = True
                     warning, extra, edit_preview = edit_card
                     reasons.extend(extra)
                     preview = edit_preview
                     risk_level = "high"
 
             if command_param and self._nongit is not None and not ws.in_git():
-                targets = overwrite_targets(str(args.get(command_param, "")), ws.original_root)
+                writes = shell_writes(str(args.get(command_param, "")), ws.original_root)
+                targets = writes.targets
+                if writes.unparsed and not self._shell_note_shown:
+                    self._shell_note_shown = True
+                    self._notes.append(NON_GIT_SHELL_NOTE)
+                    self._audit.write("warning", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                                      detail="nongit_shell_unparsed: " + NON_GIT_SHELL_NOTE)
                 if targets:
+                    nongit_card = True
                     plans = [(t, env.backup.plan(t)) for t in targets] if env.backup is not None else []
                     shown = ", ".join(ws.display(t) for t in targets[:5]) + (f" 외 {len(targets) - 5}개" if len(targets) > 5 else "")
                     warning = warning or NON_GIT_OVERWRITE_WARNING
@@ -319,7 +335,8 @@ class SafetyGate:
                            tags=frozenset(tags), scope=scope.value)
 
         card = self._card(tool, args, preview, reasons, digest)
-        card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning)
+        card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning,
+                       nongit=nongit_card)
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
             card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
         approved = self._approver.ask(card)

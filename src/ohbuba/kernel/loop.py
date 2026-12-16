@@ -492,7 +492,7 @@ class Kernel:
             tools_used=ending.tools_used,
             failed_check=ending.failed_check,
             unchecked_answer=ending.unchecked_answer,
-            memory_notes=self._memory.drain_events(),
+            memory_notes=(*self._memory.drain_events(), *self._gate.drain_notes()),
         )
 
     # ------------------------------------------------------------ 상태

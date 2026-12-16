@@ -35,8 +35,41 @@ def _resume_schedules() -> str:
         return ""
 
 
-def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str | None = None) -> str | None:
-    """명령이면 안내 문구를, 명령이 아니면 None을 돌려준다."""
+def _remote_restore_check(kernel: Kernel, session_id: str) -> str | None:
+    """원격 /백업 복원(Rev 2.5 X2). 거절 문구, 또는 확인 카드에서 허용되면 None.
+
+    복원은 현재 파일을 옛 원본으로 덮어쓰는 고위험 일이다. 기본은 이 컴퓨터(CLI·로컬 웹)에서만 한다.
+    safety.remote_restore를 켜도 확인 카드가 필수이고, 고위험 원격 승인 규칙(approve_high_risk_remote)은 그대로다."""
+    raw = getattr(getattr(kernel, "config", None), "raw", {}) or {}
+    if not bool((raw.get("safety") or {}).get("remote_restore", False)):
+        return REMOTE_RESTORE_REFUSED
+    from ohbuba.gateway.cards import TaskWait
+    from ohbuba.safety.approval import Card, action_hash
+    from ohbuba.safety.scope import Scope
+
+    present = getattr(getattr(kernel, "_approver", None), "present", None)
+    if not callable(present):
+        return "확인 카드를 띄울 수 없어 복원하지 않았습니다. " + REMOTE_RESTORE_REFUSED
+    args = {"session": session_id}
+    card = Card(title="백업 복원 확인", tool="backup_restore", command_text=f"/백업 복원 {session_id}",
+                impact="이 세션에서 백업한 원본으로 현재 파일을 덮어씁니다.",
+                reversible="아니오. 복원 직전의 현재 내용은 따로 보관하지 않습니다.",
+                reasons=["원격에서 요청한 백업 복원입니다(safety.remote_restore가 켜져 있음)."],
+                action_hash=action_hash("backup_restore", args), args=args, risk="high",
+                scope=Scope.IRREVERSIBLE.value)
+    try:
+        state = present(card, TaskWait())
+    except Exception:
+        state = "denied"
+    return None if state == "approved" else "복원하지 않았습니다(확인 카드에서 허용되지 않았거나 시간이 지났습니다)."
+
+
+REMOTE_RESTORE_REFUSED = "복원은 이 컴퓨터에서만 할 수 있습니다. 웹이나 CLI에서 해 주세요."
+
+
+def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str | None = None,
+                   user: str | None = None) -> str | None:
+    """명령이면 안내 문구를, 명령이 아니면 None을 돌려준다. user는 웹의 web-local/web-remote 구분(LAN 기기)."""
     if not line.startswith("/"):
         return None
     name, _, rest = line.partition(" ")
@@ -127,6 +160,11 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
             return "\n".join(f"{r['session']}: 백업 {r['backed_up']}개, 새로 만듦 {r['created']}개, 백업 못 함 {r['skipped']}개"
                              for r in rows)
         if sub == "복원" and arg.strip():
+            remote = channel not in (None, "cli", "web") or user == "web-remote"
+            if remote:
+                refused = _remote_restore_check(kernel, arg.strip())
+                if refused is not None:
+                    return refused
             return backup.restore(ohbuba_home(), arg.strip())
         return "사용법: /백업 목록 · /백업 복원 <세션ID>"
 

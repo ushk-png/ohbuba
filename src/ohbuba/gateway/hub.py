@@ -286,6 +286,8 @@ class Gateway:
         level = self.approval_level
         if level == "always" or getattr(card, "protected", False):
             return None
+        if getattr(card, "nongit", False):  # 비git 폴더의 편집·덮어쓰기는 모두 허용·같은 종류 허용에서도 카드(Rev 2.5 X1-5)
+            return None
         kind = classify_card(card)
         if card.tool in self._same_kind and not self._remote_high(card):
             return "이 작업 동안 같은 종류 허용"
