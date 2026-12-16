@@ -79,7 +79,9 @@ def test_c14_with_exclude_code_blocks_off_the_code_block_text_counts(tmp_path, m
     r = Rig2C(tmp_path, monkeypatch, [shell("rm -rf x"), text_response("끝")], mode="high_only", answers=False, config=cfg,
               files={"x/f.txt": "1\n", "a.txt": "x\n"})
     r.say("이 글을 정리해줘\n```\nrm -rf x\n```")
-    assert r.cards == [] and not (r.work / "x").exists()
+    assert r.cards == []  # 코드 블록 안 글자가 요청으로 인정돼 카드가 없다
+    if os.name != "nt":  # Windows에는 rm이 없어 실제 삭제는 확인하지 않는다
+        assert not (r.work / "x").exists()
 
 
 def test_c14_text_from_files_and_the_models_own_claim_are_not_requests(tmp_path, monkeypatch):
