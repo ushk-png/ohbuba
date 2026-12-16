@@ -66,6 +66,7 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
         ChannelCommand("예약", "예약 목록·기록·지금 실행·일시정지(설정 변경은 이 컴퓨터에서)",
                        "[기록|실행|일시정지 ID]", False, queued("예약")),
         ChannelCommand("스킬", "승인된 스킬 이름 목록(만들기·승인·켜기는 이 컴퓨터에서)", "", False, queued("스킬")),
+        ChannelCommand("도구", "승인된 사용자 도구 이름 목록(만들기·승인·켜기는 이 컴퓨터에서)", "", False, queued("도구")),
         ChannelCommand("상태", "상태 요약 보기", "", True, status),
         ChannelCommand("중지", "진행 중인 작업 멈추기", "", True, stop),
     ]

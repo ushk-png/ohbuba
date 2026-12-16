@@ -110,6 +110,47 @@ def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
     return 200, {"line": line}
 
 
+def tools_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
+    """설정 화면 "스킬과 도구"의 도구 목록(2-E 도구). 목록은 읽기. 바꾸는 일은 슬래시 명령으로 작업 순서에 넣는다(이 컴퓨터에서만)."""
+    from ohbuba.skills.commands import state_of
+    from ohbuba.skills.toolmeta import RISK_LABELS
+
+    store = kernel.user_tools().store
+    if op == "list":
+        rows = []
+        for item in sorted(store.entries(), key=lambda i: i["name"]):
+            meta = store.read_meta(item["name"])
+            rows.append({"name": item["name"], "description": meta.description if meta and local else "",
+                         "version": item.get("version"), "state": state_of(item), "enabled": bool(item.get("enabled")),
+                         "mismatch": item.get("status") == "mismatch",
+                         "risk": RISK_LABELS.get(item.get("risk") or "medium", item.get("risk") or ""),
+                         "last_used": item.get("last_used", ""), "use_count": int(item.get("use_count") or 0),
+                         "fail_count": int(item.get("fail_count") or 0), "approved_at": item.get("approved_at", ""),
+                         "versions": [h.get("version") for h in item.get("history") or []]})
+        drafts = [{"id": d.id, "name": d.meta.get("name", ""), "mode": d.meta.get("mode", ""), "created": d.meta.get("created", "")}
+                  for d in store.drafts()] if local else []
+        if not local:  # 원격은 이름 목록만
+            rows = [{"name": r["name"], "state": r["state"]} for r in rows if r["enabled"] and not r["mismatch"]]
+        return 200, {"tools": rows, "drafts": drafts, "local": local, "enabled": store.settings.tools_enabled}
+    if not local:
+        return 403, {"error": "도구는 이 컴퓨터에서 관리합니다"}
+    name = str(data.get("name") or "").strip()
+    target = str(data.get("id") or name).strip()
+    if op == "view" and name:
+        if store.entry(name) is None:
+            return 404, {"error": "그 도구가 없습니다"}
+        return 200, {"name": name, "files": store.active_files(name)}
+    lines = {"on": f"/도구 켜기 {name}", "off": f"/도구 끄기 {name}", "delete": f"/도구 삭제 {name} 확인",
+             "review": f"/도구 검토 {target}"}
+    if op == "rollback":
+        ver = data.get("version")
+        lines["rollback"] = f"/도구 되돌리기 {name}" + (f" {int(ver)}" if isinstance(ver, int) and not isinstance(ver, bool) else "")
+    line = lines.get(op)
+    if line is None or not target or any(ch.isspace() for ch in target):
+        return 400, {"error": "알 수 없는 요청입니다"}
+    return 200, {"line": line}
+
+
 CACHE_COST_NOTE = "모델이나 추론 강도를 바꾸면 프롬프트 캐시가 새로 쓰여 한 번 비용이 더 들 수 있습니다."
 
 
@@ -238,6 +279,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.model_fn = lambda op, data, local: model_api(kernel, op, data, local)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
+    adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
 
     def on_conversation(cid: str, reason: str) -> None:
         """대화가 바뀌면(/정리, [새 대화], 이어가기) 화면의 대화를 비우고 한 줄로 알린다."""

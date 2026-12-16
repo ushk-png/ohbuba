@@ -618,6 +618,48 @@ class Kernel:
             out["tools_skipped"] = skipped
         return out
 
+    def start_tool_create(self, description: str) -> str:
+        """`/도구 만들기 <설명>`: 사용자가 요청한 만들기. 모델이 tool_draft_write로 초안을 쓰고 이 컴퓨터에 검토 카드가 뜬다."""
+        self.handle(f"도구를 만들어 주세요. tool_draft_write로 초안을 쓰세요. 설명: {description}")
+        return ""
+
+    def review_tool(self, target: str = "") -> str:
+        """`/도구 검토 [초안ID|이름]`: 검토 대기 초안이나 승인 뒤 바뀐 도구를 로컬 검토 카드로 연다."""
+        from ohbuba.skills.review import build_tool_card
+
+        store = self._user_tools.store
+        target = target.strip()
+        draft = store.draft(target) if target else None
+        if draft is None and target and store.entry(target) is not None:
+            draft = store.rereview_draft(target)
+        if draft is None and not target:
+            drafts = store.drafts()
+            if len(drafts) == 1:
+                draft = drafts[0]
+            elif drafts:
+                return "검토할 초안을 고르세요: " + ", ".join(f"{d.id}({d.meta.get('name') or '?'})" for d in drafts)
+            else:
+                return "검토 대기 도구 초안이 없습니다."
+        if draft is None:
+            return f"`{target}`이라는 도구 초안이나 도구가 없습니다."
+        checked = store.check(draft)
+        if checked["problems"]:
+            store.remove_draft(draft.id)
+            return "초안이 코드 검사를 통과하지 못해 지웠습니다: " + "; ".join(checked["problems"])
+        card = build_tool_card(draft, checked, requested=bool(draft.meta.get("requested")))
+        outcome, reason = self._review_tool(card, draft)
+        name = checked["meta"].name
+        return {
+            "approved": f"도구 `{name}`을(를) 승인했습니다. 모델의 도구 목록에는 다음 새 대화부터 보입니다.",
+            "unchecked": f"'코드를 확인했습니다'를 체크하지 않아 도구 `{name}`을(를) 켜지 않았습니다. 초안은 검토 대기로 남아 있습니다.",
+            "changes": f"수정 요청을 남기고 초안을 지웠습니다. 이유: {reason}",
+            "rejected": f"도구 `{name}` 초안을 거절해 지웠습니다.",
+        }.get(outcome, f"도구 `{name}` 초안은 검토 대기로 남아 있습니다.")
+
+    def drop_tool_rules(self, name: str) -> None:
+        """도구를 지우거나 버전이 바뀌면 그 도구의 허용 규칙을 지운다."""
+        self._rules.drop_tool(f"user_{name}")
+
     def _review_tool(self, card: Card, draft: Any) -> tuple[str, str]:
         """도구 검토 카드를 이 컴퓨터에 띄운다. '코드를 확인했습니다'가 체크된 승인만 활성화한다(자동 모드도 대신 못 한다)."""
         store = self._user_tools.store
