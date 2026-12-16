@@ -81,6 +81,7 @@ PROTECTED_CONFIG_KEYS: tuple[str, ...] = (
     "channels.web.host",
     "pairing.",
     "schedule.",  # 예약 사용 여부, 예약 비용·시간 상한(2-B)
+    "commands.",  # 말 명령 사용 여부와 확인 방식(Rev 2.4 파트 B)
 )
 
 
