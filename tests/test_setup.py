@@ -147,7 +147,7 @@ def test_config_update_keeps_unknown_keys_and_makes_backup(ohbuba_home):
     config_store.update({"channels.telegram.enabled": True})
     raw = config_raw(ohbuba_home)
     assert raw["future_key"] == 1 and raw["channels"]["web"]["port"] == 9000
-    assert raw["channels"]["telegram"]["enabled"] is True and raw["config_version"] == 5
+    assert raw["channels"]["telegram"]["enabled"] is True and raw["config_version"] == 6
     assert "future_key" in (ohbuba_home / "config.yaml.bak").read_text(encoding="utf-8")
 
 

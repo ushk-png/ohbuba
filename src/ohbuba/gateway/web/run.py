@@ -67,7 +67,21 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
     def browser(key: str, value: Any) -> bool:
         return True  # 화면 설정은 브라우저가 저장 응답 직후 다시 읽어 적용한다
 
-    return {"approvals.default_level": default_level, "memory.save_mode": save_mode, "ui.": browser}
+    def limits(key: str, value: Any) -> bool:
+        """한도 재검토 설정(Rev 2.3): 실행 중인 설정 사본에 넣는다. 다음 한도 도달부터 쓰이며, 다시 읽어 맞을 때만 True."""
+        node: Any = kernel.config.raw
+        *parents, leaf = key.split(".")
+        for part in parents:
+            child = node.get(part)
+            if not isinstance(child, dict):
+                child = {}
+                node[part] = child
+            node = child
+        node[leaf] = value
+        return node.get(leaf) == value
+
+    return {"approvals.default_level": default_level, "memory.save_mode": save_mode, "ui.": browser,
+            "limits.": limits}
 
 
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,

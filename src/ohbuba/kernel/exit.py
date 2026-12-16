@@ -140,6 +140,8 @@ def finish(
             f"기록: run #{status.run_id}.\n"
             "다음: 요청을 더 작게 나누어 다시 시키거나, 필요하면 설정의 run_time_limit_min을 조정하세요."
         )
+        if text:  # 한도 재검토가 정한 멈춘 이유(반복 중, 연장 횟수 소진 등)
+            body = f"{text}\n기록: run #{status.run_id}. 요청을 더 작게 나누어 다시 시키거나 설정의 유예 수준을 조정하세요."
     else:
         body = error.format() if error is not None else "오류: 알 수 없는 오류"
         if failed_check is not None:

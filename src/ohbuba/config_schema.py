@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 5
+CONFIG_VERSION = 6
 
 
 @dataclass(frozen=True)
@@ -102,6 +102,26 @@ SETTINGS: tuple[Setting, ...] = (
     _s("pairing.code_ttl_min", (int, float), 5, "페어링 코드 유효 시간(분)", min=1, max=60),
     _s("pairing.max_attempts", int, 3, "페어링 코드 시도 횟수", min=1, max=10),
     # 예약 작업(2-B). 기본은 꺼짐이고 사용자가 켜야 한다. 2B-1은 저장소와 스케줄러 중심만 쓴다(실행·상한·알림은 2B-2~2B-5)
+    # 한도 재검토와 유예 수준(Rev 2.3, 파트 A). 위 limits.* 의 기존 키는 스키마 밖의 내부 한도다
+    _s("limits.hard_max_minutes", (int, float), 25, "1회 실행 시간의 상위 한도(분). 연장해도 이 값을 넘지 않는다", min=1, max=240),
+    _s("limits.review_call_max_usd", (int, float), 0.05, "한도 재검토 호출 1회의 비용 상한(USD)", min=0.001, max=1),
+    _s("limits.grace.level_interactive", int, 1, "지켜보는 실행의 유예 수준: 0 끔 · 1 보수적 · 2 보통 · 3 여유", min=0, max=3),
+    _s("limits.grace.level_scheduled", int, 1, "예약 실행의 유예 수준: 0 끔 · 1 보수적 · 2 보통 · 3 여유", min=0, max=3),
+    _s("limits.grace.levels.1.max_extensions", int, 1, "수준 1 최대 연장 횟수", min=0, max=10),
+    _s("limits.grace.levels.1.time_x", (int, float), 1.5, "수준 1 시간 상한 배수(기본 한도 대비 총 상한)", min=1, max=5),
+    _s("limits.grace.levels.1.cost_x", (int, float), 1.5, "수준 1 비용 상한 배수", min=1, max=5),
+    _s("limits.grace.levels.1.steps_x", (int, float), 1.5, "수준 1 단계 수 상한 배수", min=1, max=5),
+    _s("limits.grace.levels.2.max_extensions", int, 2, "수준 2 최대 연장 횟수", min=0, max=10),
+    _s("limits.grace.levels.2.time_x", (int, float), 2.0, "수준 2 시간 상한 배수", min=1, max=5),
+    _s("limits.grace.levels.2.cost_x", (int, float), 2.0, "수준 2 비용 상한 배수", min=1, max=5),
+    _s("limits.grace.levels.2.steps_x", (int, float), 2.0, "수준 2 단계 수 상한 배수", min=1, max=5),
+    _s("limits.grace.levels.3.max_extensions", int, 3, "수준 3 최대 연장 횟수", min=0, max=10),
+    _s("limits.grace.levels.3.time_x", (int, float), 2.5, "수준 3 시간 상한 배수", min=1, max=5),
+    _s("limits.grace.levels.3.cost_x", (int, float), 3.0, "수준 3 비용 상한 배수", min=1, max=5),
+    _s("limits.grace.levels.3.steps_x", (int, float), 2.5, "수준 3 단계 수 상한 배수", min=1, max=5),
+    _s("limits.grace.loop_repeat_calls", int, 3, "최근 20단계에서 같은 도구 호출이 이만큼 반복되면 루프로 본다", min=2, max=20),
+    _s("limits.grace.loop_repeat_errors", int, 3, "같은 오류가 이만큼 반복되면 루프로 본다", min=2, max=20),
+    _s("limits.grace.loop_no_progress_steps", int, 10, "최근 이 단계 수 동안 진전 신호가 없으면 루프로 본다", min=3, max=100),
     _s("schedule.enabled", bool, False, "예약 작업 사용(기본 꺼짐, 사용자가 켬)"),
     _s("schedule.default_timezone", str, "Asia/Seoul", "예약의 기본 시간대(IANA 이름)"),
     _s("schedule.tick_sec", (int, float), 30, "실행 시각이 지난 예약을 찾는 주기(초)", min=5, max=300),
@@ -165,7 +185,8 @@ def _get(raw: dict[str, Any], path: str) -> tuple[bool, Any]:
     return True, node
 
 
-def validate(raw: dict[str, Any], known_roots: set[str] | frozenset[str] = frozenset()) -> list[str]:
+def validate(raw: dict[str, Any], known_roots: set[str] | frozenset[str] = frozenset(),
+             known_keys: dict[str, frozenset[str]] | None = None) -> list[str]:
     """값이 틀리면 ConfigError, 모르는 키와 모르는 버전은 경고 목록으로 돌려준다(값은 유지)."""
     warnings: list[str] = []
     for s in SETTINGS:
@@ -191,6 +212,7 @@ def validate(raw: dict[str, Any], known_roots: set[str] | frozenset[str] = froze
             warnings.append(f"설정 키 `{root}`는 이 버전이 모릅니다(지우지 않고 그대로 둡니다)")
         elif root in ROOTS and root not in _OPEN_BLOCKS and isinstance(value, dict):
             known = {s.path.split(".", 1)[1].split(".")[0] for s in SETTINGS if s.path.startswith(root + ".")}
+            known |= (known_keys or {}).get(root, frozenset())  # 스키마 밖의 내부 키(예: 기존 limits.*)
             for key in value:
                 if key not in known:
                     warnings.append(f"설정 키 `{root}.{key}`는 이 버전이 모릅니다(지우지 않고 그대로 둡니다)")

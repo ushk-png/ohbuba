@@ -135,7 +135,7 @@ def test_run_cost_limit_stops_before_next_model_call(tmp_path, clock):
     status, record, model = run_direct(tmp_path, clock, [
         tool_response(("fake_read", {}), input_tokens=150_000, output_tokens=10),  # 약 $0.30
         text_response("여기까지 오면 안 됨"),
-    ], extra_tools=[reader], limits={"max_cost_usd": 0.25})
+    ], extra_tools=[reader], limits={"max_cost_usd": 0.25}, grace_level=0)  # 유예 수준 끔 = 기존 하드 한도(Rev 2.3)
     assert reader.calls == 1 and len(model.requests) == 1  # 다음 모델 호출 전(안전한 지점)에 멈춤
     assert status == "limit_stopped" and record["run_status"] == "cost_limit"
     assert record["cost_usd"] >= 0.25 and record["cost_allowance_by"] == "1회 비용 상한"

@@ -13,7 +13,7 @@ from ohbuba.observe import Observer
 HELP = (
     "명령: /지시 [내용|금지 경로|허용 경로|테스트 경로|화면|확정 번호|취소 번호] · "
     "/프로필 [coder|general] · /검토 · /정리 · /평가 성공|실패 · "
-    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /상태 · /예약 [만들기|실행|일시정지|재개|수정|삭제|기록] · /백업 목록|복원 <세션ID> · /종료"
+    "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /계속 · /상태 · /예약 [만들기|실행|일시정지|재개|수정|삭제|기록] · /백업 목록|복원 <세션ID> · /종료"
 )
 
 NOTHING_TO_RESUME = "이어 갈 일시 정지된 작업이 없습니다."
@@ -123,6 +123,9 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
         if note and text == NOTHING_TO_RESUME:
             return note
         return "\n".join(t for t in (text, note) if t)
+
+    if name == "/계속":  # 한도로 멈춘 작업을 사용자의 결정으로 이어 간다(Rev 2.3). 상위 한도·하루 예산은 넘지 못한다
+        return kernel.continue_after_limit()
 
     if name == "/평가":
         if kernel.last_run_id is None:

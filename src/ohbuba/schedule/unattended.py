@@ -139,6 +139,8 @@ class UnattendedApprover:
         self.folder_guard = ScheduleFolderGuard(Path(ohbuba_home) / "schedules")
         # 1회 실행 상한(2B-3). 실행기가 시작 때 정한다. None이면 적용하지 않음
         self.max_cost_usd: float | None = None  # 세 겹 비용 상한 중 가장 작은 남은 금액
+        self.max_cost_ceiling_usd: float | None = None  # 한도 재검토가 비용을 연장해도 넘지 못하는 값(예약별·전체 상한의 남은 금액)
+        self.grace_level: int | None = getattr(schedule, "grace_level", None)  # 이 예약만의 유예 수준(없으면 설정값)
         self.cost_reason = "1회 비용 상한"
         self.max_steps: int | None = None  # 단계 수(도구 호출) 상한
         self.ohbuba_home = str(ohbuba_home)

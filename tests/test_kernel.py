@@ -232,11 +232,9 @@ def test_time_limit_is_configurable_and_checked_before_each_call(rig_factory, cl
         clock.advance(60)
         return tool_response(("files_read", {"path": "a.txt"}))
 
-    rig = rig_factory(
-        [one_minute, one_minute, one_minute, text_response("x")],
-        clock=clock,
-        config=_config(run_time_limit_min=2, slow_call_sec=3600),
-    )
+    config = _config(run_time_limit_min=2, slow_call_sec=3600)
+    config.raw["limits"]["grace"]["level_interactive"] = 0  # 이 시험은 기존 하드 한도(유예 수준 끔, Rev 2.3)를 본다
+    rig = rig_factory([one_minute, one_minute, one_minute, text_response("x")], clock=clock, config=config)
     (rig.workspace_root / "a.txt").write_text("x\n", encoding="utf-8")
     rig.kernel.handle("x")
     assert rig.sink.responses[0].outcome == "time_limit"

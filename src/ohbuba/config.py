@@ -76,8 +76,6 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
-DEFAULTS.update(config_schema.defaults())  # 채널·승인·큐·첨부 설정은 스키마가 기본값을 선언한다
-
 
 def ohbuba_home() -> Path:
     """상태 폴더. 시험에서는 OHBUBA_HOME으로 바꾼다."""
@@ -93,6 +91,10 @@ def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
         else:
             out[key] = value
     return out
+
+
+# 채널·승인·큐·첨부 설정은 스키마가 기본값을 선언한다. 이미 있는 블록(limits)은 합친다
+DEFAULTS.update(_merge(DEFAULTS, config_schema.defaults()))
 
 
 def _positive_number(raw: dict[str, Any], key: str) -> float:
@@ -203,7 +205,8 @@ def load_config(path: Path | None = None) -> Config:
             f"{type(data).__name__} 형식입니다.",
             "config.yaml을 `키: 값` 형식으로 고치세요.",
         )
-    warnings = config_schema.validate(data, known_roots=frozenset(DEFAULTS))
+    warnings = config_schema.validate(data, known_roots=frozenset(DEFAULTS),
+                                      known_keys={"limits": frozenset(DEFAULTS["limits"])})
     config = Config(_merge(DEFAULTS, data), tuple(warnings))
     # 값 검사를 시작할 때 한 번에 한다.
     _ = (config.run_time_limit_min, config.slow_call_sec)
