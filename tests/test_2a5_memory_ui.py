@@ -120,7 +120,7 @@ def test_old_sessions_are_reported(tmp_path):
 
 
 def test_config_version_bumped_and_remote_view_default():
-    assert CONFIG_VERSION == 5 and defaults()["memory"]["remote_view"] is True
+    assert CONFIG_VERSION == 6 and defaults()["memory"]["remote_view"] is True
 
 
 @pytest.mark.parametrize("bad", [0, -3])

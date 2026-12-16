@@ -470,6 +470,12 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                                 read=True)
             elif path == "/api/state":
                 self._json(HTTPStatus.OK, self._state())
+            elif path == "/api/limit-reviews":  # 설정 화면의 "한도 재검토 기록"(파일 이름이 들어 있어 이 컴퓨터에서만)
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                else:
+                    from ohbuba.kernel.limitctl import read_log
+                    self._json(HTTPStatus.OK, {"items": read_log(50)})
             elif path == "/api/config":
                 self._config_get()
             elif path == "/api/connections":

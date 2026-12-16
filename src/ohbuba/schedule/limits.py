@@ -125,6 +125,15 @@ class Budget:
         return max(0.0, round(amount, 6)), why
 
 
+    def ceiling(self, sched: Any, now: datetime) -> float:
+        """한도 재검토가 1회 비용을 연장해도 넘지 못하는 값: 예약별 하루·월 상한과 전체 하루 상한의 남은 금액 중 가장 작은 것."""
+        tz = sched.timezone
+        left = min(self.per_daily - self.spent(sched.id, day_start(now, tz)),
+                   self.per_monthly - self.spent(sched.id, month_start(now, tz)),
+                   self.total_daily - self.total_today(now))
+        return max(0.0, round(left, 6))
+
+
 def consecutive_failures(records: list[dict[str, Any]]) -> int:
     """가장 최근부터 센 연속 실패 수. 완료가 나오거나 자동으로 꺼졌던 실행(사용자가 다시 켬)에 닿으면 멈춘다.
 

@@ -123,6 +123,7 @@ class UnattendedRunner:
         now = datetime.fromtimestamp((self.clock or SystemClock()).time(), UTC)
         allowance, why = Budget(self.store, self.config.raw).allowance(sched, now)
         approver.max_cost_usd, approver.cost_reason = allowance, why  # 세 겹 비용 상한 중 가장 작은 남은 금액
+        approver.max_cost_ceiling_usd = Budget(self.store, self.config.raw).ceiling(sched, now)  # 재검토 연장의 상한
         try:
             approver.max_steps = max(1, int((sched.limits or {}).get("max_steps", 40)))
         except (TypeError, ValueError):

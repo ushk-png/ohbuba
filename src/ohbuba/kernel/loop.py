@@ -25,7 +25,9 @@ from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
 from ohbuba.errors import ModelError, OhbubaError, ToolError
+from ohbuba.kernel import limitreview
 from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
+from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
 from ohbuba.memory import commands as memory_commands
@@ -128,6 +130,14 @@ class _RunState:
     soft_limit_warned: bool = False
     tools_used: bool = False
     final_turn: bool = False  # 예약 실행이 멈추기 전에 정리 답을 한 번 받았다
+    # 한도 재검토(Rev 2.3): 도구 호출 기록, 연장해 준 합계, 알림
+    history: list[limitreview.Step] = field(default_factory=list)
+    granted: limitreview.Granted = field(default_factory=limitreview.Granted)
+    near_warned: set[str] = field(default_factory=set)
+    limit_notes: list[str] = field(default_factory=list)
+    seen_results: set[str] = field(default_factory=set)
+    max_passed: int = 0
+    plan_done: int = 0
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -138,6 +148,9 @@ class _RunState:
 class _Paused:
     elapsed: float  # 정지할 때까지 쓴 실행 시간(재개해도 이 시간부터 센다)
     kind: str
+    limit_kind: str | None = None  # kind가 "limit"일 때 닿은 한도(time/cost/steps)
+    granted: limitreview.Granted | None = None
+    history: tuple[limitreview.Step, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -278,6 +291,7 @@ class Kernel:
         self._last_patch_hash: str | None = None
         self._last_run_warnings: tuple[str, ...] = ()
         self._passed_checks: list[str] = []
+        self._limits = LimitControl(self)
 
     @property
     def paused_kind(self) -> str | None:
@@ -314,7 +328,28 @@ class Kernel:
         paused = self._paused
         if paused is None:
             return "이어 갈 일시 정지된 작업이 없습니다."
+        if paused.kind == "limit":
+            return "한도로 멈춘 작업은 `/계속`으로 이어 갑니다."
         self.handle("", resume=paused)
+        return ""
+
+    def continue_after_limit(self) -> str:
+        """한도로 멈춘 작업을 사용자의 명시적 결정으로 이어 간다(Rev 2.3 W4). 수준 규칙과 상관없이 기본 한도만큼 더 준다.
+        단 상위 시간 한도와 하루 예산은 넘지 못한다. 이어 갈 수 없으면 이유를 돌려주고 멈춘 채로 둔다."""
+        paused = self._paused
+        if paused is None or paused.kind != "limit" or paused.limit_kind is None or paused.granted is None:
+            return "이어 갈 한도 중단 작업이 없습니다."
+        ctl, kind = self._limits, paused.limit_kind
+        base = ctl.base(kind) or 0.0
+        if self._spent_today() is not None and self._spent_today() >= self._config.daily_usd:
+            return "하루 예산에 닿아 이어 갈 수 없습니다."
+        room = limitreview.hard_room(kind, ctl.grace, base, paused.granted, ctl.ceiling(kind))
+        amount = min(base, room)
+        if amount <= 0:
+            return f"상위 한도에 닿아 {limitreview.KIND_NAMES[kind]} 한도를 더 늘릴 수 없습니다. 설정에서 상위 한도를 올린 뒤 다시 시도하세요."
+        granted = dataclasses.replace(paused.granted)
+        granted.add(kind, amount)
+        self.handle("", resume=dataclasses.replace(paused, granted=granted, limit_kind=None))
         return ""
 
     def _notice(self, text: str) -> None:
@@ -440,6 +475,8 @@ class Kernel:
             started=self._clock.monotonic() - (resume.elapsed if resume else 0.0),
             wait_base=self._approval_wait(),
         )
+        if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
+            run.granted, run.history = resume.granted, list(resume.history)
         self._run = run
         self.last_run_id = run.run_id
         for note in getattr(self, "_prefix_notes", []):  # 세션 시작 때 기억을 불러오며 생긴 알림(한 번만)
@@ -477,6 +514,8 @@ class Kernel:
         self.last_run_status = ending.run_status
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
+        limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
+        limit_notes = tuple(run.limit_notes)  # 연장과 중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
         self._run = None
         finish(
             self._sink,
@@ -484,7 +523,7 @@ class Kernel:
             status,
             text=ending.text,
             error=ending.error,
-            limit_min=self._config.run_time_limit_min,
+            limit_min=limit_min,
             patch=patch,
             patch_error=patch_error,
             checks_cleared=ending.checks_cleared,
@@ -492,7 +531,7 @@ class Kernel:
             tools_used=ending.tools_used,
             failed_check=ending.failed_check,
             unchecked_answer=ending.unchecked_answer,
-            memory_notes=(*self._memory.drain_events(), *self._gate.drain_notes()),
+            memory_notes=(*limit_notes, *self._memory.drain_events(), *self._gate.drain_notes()),
         )
 
     # ------------------------------------------------------------ 상태
@@ -585,8 +624,35 @@ class Kernel:
         """실행 시간. 승인을 기다린 시간은 25분 상한에서 뺀다(대신 게이트웨이가 대기 합계·건수 상한을 둔다)."""
         return self._clock.monotonic() - run.started - max(0.0, self._approval_wait() - run.wait_base)
 
-    def _over_limit(self, run: _RunState) -> bool:
-        return self._elapsed(run) >= self._config.run_time_limit_min * 60
+    def _over_limit(self, run: _RunState, *, in_turn: bool = False) -> bool:
+        """실행 시간 한도(연장분 포함). 도구 호출 도중(in_turn)에는 턴 경계에서 멈추도록 연장 여지까지 기다린다."""
+        if in_turn:
+            return self._elapsed(run) >= self._limits.in_turn_cutoff_sec(run)
+        return self._elapsed(run) >= (self._limits.limit(run, "time") or 0.0)
+
+    def _progress(self, kind: str, text: str) -> None:
+        _progress(self._approver, kind, text)
+
+    def _limit_ending(self, run: _RunState, kind: str, reason: str | None, *, resumable: bool) -> _Ending:
+        """한도에서 멈추는 끝. reason이 없으면 기존 문구, 있으면 재검토가 정한 이유를 쓴다."""
+        if reason is None:
+            return self._time_limit(run) if kind == "time" else self._unattended_limit(run) or self._time_limit(run)
+        self._observer.record_event(run.run_id, f"{kind}_limit", reason)
+        tail = ""
+        if resumable:
+            self._paused = _Paused(elapsed=self._elapsed(run), kind="limit", limit_kind=kind,
+                                   granted=run.granted, history=tuple(run.history))
+            self._save_snapshot()
+            tail = "\n작업 상태는 저장했습니다. 이어 가려면 `/계속`을 입력하세요(한도를 한 번 더 늘려 이어 갑니다)."
+            return _Ending("paused", "limit_paused", text=f"한도에 닿아 멈췄습니다: {reason}.{tail}")
+        if self._unattended is not None:
+            self._save_snapshot()  # 예약 실행: 상태를 남기고 멈춘다
+            tail = " 작업 상태를 저장했습니다."
+        if kind == "time":
+            return _Ending("time_limit", "time_limit", text=f"한도에 닿아 멈췄습니다: {reason}.{tail}")
+        names = {"cost": ("cost_limit", "비용 상한에 닿아 멈춤"), "steps": ("step_limit", "단계 수 상한에 닿아 멈춤")}
+        status, what = names[kind]
+        return self._stop(run, status, what, f"{reason}.{tail}", "상한은 사용자가 예약의 limits나 설정에서 직접 바꿉니다.")
 
     def _time_limit(self, run: _RunState) -> _Ending:
         self._observer.record_event(run.run_id, "time_limit", f"elapsed={self._elapsed(run):.1f}s")
@@ -599,8 +665,14 @@ class Kernel:
     def _guards(self, run: _RunState, messages: list[dict[str, Any]]) -> _Ending | None:
         """모델을 부르기 전의 한도 검사. 멈춰야 하면 _Ending, 알리기만 하면 경고를 남기고 None."""
         session, config = self._session, self._config
-        if self._over_limit(run):
-            return self._time_limit(run)
+        for _ in range(len(limitreview.KINDS)):  # 한도에 닿으면 재검토한다(연장하면 이어 가고, 아니면 멈춘다)
+            hit = self._limits.hit(run)
+            if hit is None:
+                break
+            ending = self._limits.on_limit(run, hit, messages)
+            if ending is not None:
+                return ending
+        self._limits.warn_near(run)
         limit = self._unattended_limit(run)
         if limit is not None:
             return limit
@@ -659,8 +731,8 @@ class Kernel:
         ua = self._unattended
         if ua is None:
             return None
-        cap = getattr(ua, "max_cost_usd", None)
-        if isinstance(cap, (int, float)) and not isinstance(cap, bool):
+        cap = self._limits.limit(run, "cost")
+        if cap is not None:
             spent = self._observer.spend_usd_for_run(run.run_id)
             if spent >= cap:
                 why = str(getattr(ua, "cost_reason", "1회 비용 상한"))
@@ -669,11 +741,11 @@ class Kernel:
                     f"이번 예약 실행의 환산 비용 $${spent:.4f}이(가) ${why} $${cap:.2f} 이상입니다(실패한 호출 포함, 공개 가격표 환산값).",
                     "상한은 사용자가 예약의 limits나 설정 schedule.*에서 직접 바꿉니다.",
                 )
-        steps = getattr(ua, "max_steps", None)
-        if isinstance(steps, int) and not isinstance(steps, bool) and run.tool_uses >= steps:
+        steps = self._limits.limit(run, "steps")
+        if steps is not None and run.tool_uses >= steps:
             return self._stop(
                 run, "step_limit", "단계 수 상한에 닿아 멈춤",
-                f"이번 예약 실행이 도구를 ${run.tool_uses}번 불러 단계 수 상한 ${steps}에 닿았습니다.",
+                f"이번 예약 실행이 도구를 ${run.tool_uses}번 불러 단계 수 상한 ${int(steps)}에 닿았습니다.",
                 "상한은 사용자가 예약의 limits.max_steps에서 직접 바꿉니다.",
             )
         return None
@@ -717,7 +789,6 @@ class Kernel:
 
     def _loop(self, run: _RunState) -> _Ending:
         session = self._session
-        limit_sec = self._config.run_time_limit_min * 60
         while True:
             assembled = assemble(
                 system_prompt=session.system_prompt,
@@ -737,7 +808,7 @@ class Kernel:
                 conv_id=session.conv_id,
                 model=self._config.model_name,
                 purpose="retry" if run.retry_next else "chat",
-                timeout_sec=max(1.0, limit_sec - self._elapsed(run)),
+                timeout_sec=max(1.0, (self._limits.limit(run, "time") or 0.0) - self._elapsed(run)),
                 web_search=self._config.web_search_enabled,
             )
             run.retry_next = False
@@ -813,7 +884,7 @@ class Kernel:
                 batched = self._batch_verdicts(run, response.tool_calls)
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
                 for index, call in enumerate(response.tool_calls):
-                    if self._over_limit(run):
+                    if self._over_limit(run, in_turn=True):
                         for skipped in response.tool_calls[index:]:
                             session.conversation.append(
                                 {
@@ -868,7 +939,7 @@ class Kernel:
             groups.setdefault((call.name, folder), []).append((call.id, prepared))
         out: dict[str, Verdict] = {}
         for items in groups.values():
-            if len(items) < 2 or self._over_limit(run):
+            if len(items) < 2 or self._over_limit(run, in_turn=True):
                 continue
             verdicts = self._gate.review_batch(items[0][1].tool, [p.args for _, p in items], self._env,
                                                run_id=run.run_id, user_texts=self._session.user_texts)
@@ -882,9 +953,9 @@ class Kernel:
         run.tools_used = True
         prepared: Prepared | None = None
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
-        steps = getattr(self._unattended, "max_steps", None) if self._unattended is not None else None
-        if not refused and isinstance(steps, int) and name not in NON_WORK_TOOLS and run.tool_uses >= steps:
-            refused = f"이번 예약 실행의 단계 수 상한({steps})에 닿았습니다"  # 한 응답의 여러 호출도 상한을 넘지 못한다
+        steps = self._limits.limit(run, "steps")
+        if not refused and steps is not None and name not in NON_WORK_TOOLS and run.tool_uses >= steps:
+            refused = f"이번 예약 실행의 단계 수 상한({int(steps)})에 닿았습니다"  # 한 응답의 여러 호출도 상한을 넘지 못한다
         if refused:  # 예약 실행: 예약 도구·기억 쓰기 도구는 목록에 없어도 불리면 코드가 거부한다
             result = ToolResult(ok=False, keep_full=True, text=(
                 f"오류: {name}을(를) 실행하지 않음\n이유: {refused}.\n"
@@ -927,6 +998,7 @@ class Kernel:
             )
             run.warn(f"반복 호출 {name} ×{repeat_n}")
             self._observer.record_event(run.run_id, "repeat_call", f"{name} x{repeat_n}")
+        self._limits.note_step(run, name, raw_args, prepared, result, text)
         self._observer.record_tool_call(
             run_id=run.run_id,
             name=name,

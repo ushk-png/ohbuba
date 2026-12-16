@@ -510,12 +510,22 @@
     ["연결", ["channels.telegram", "channels.web", "channels.cli"]],
     ["승인과 안전", ["approvals.", "tools.", "safety."]],
     ["기억", ["memory."]],
+    ["예산과 한도", ["limits."]],
     ["예산과 모델", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],
     ["화면", ["ui.", "attachments."]],
     ["예약", ["schedule."]],
     ["고급", ["queue.", "pairing.", "config_version"]]
   ];
+  var GRACE = { 0: "끔", 1: "보수적", 2: "보통", 3: "여유" };
+  var GRACE_HELP = "한도에 닿았을 때 거의 끝났다면 한도를 조금 늘려 줄지 정합니다. 늘리는 여부는 코드가 정하고, 모델은 근거만 냅니다. 0 끔: 닿으면 바로 멈춤 · 1 보수적: 1회, 1.5배까지 · 2 보통: 2회, 2배까지 · 3 여유: 3회, 비용 3배까지(최악의 경우 비용이 크게 늘 수 있습니다).";
   var NAMES = {
+    "limits.grace.level_interactive": ["지켜보는 실행의 한도 유예 수준", GRACE_HELP + " 바로 적용됩니다(다음 한도 도달부터).", GRACE],
+    "limits.grace.level_scheduled": ["예약 실행의 한도 유예 수준", GRACE_HELP + " 예약마다 따로 정하지 않으면 이 값을 씁니다.", GRACE],
+    "limits.hard_max_minutes": ["실행 시간의 절대 상한", "연장해도 한 번 실행이 이 시간을 넘지 않습니다(분)."],
+    "limits.review_call_max_usd": ["한도 재검토 호출 1회 비용 상한", "재검토 질문 한 번에 쓸 수 있는 최대 비용입니다(USD). 넘을 것 같으면 묻지 않고 멈춥니다."],
+    "limits.grace.loop_repeat_calls": ["루프로 보는 같은 호출 반복 횟수", "최근 20단계에서 같은 도구 호출이 이만큼 반복되면 모델에게 묻지 않고 멈춥니다."],
+    "limits.grace.loop_repeat_errors": ["루프로 보는 같은 오류 반복 횟수", "같은 오류가 이만큼 반복되면 멈춥니다."],
+    "limits.grace.loop_no_progress_steps": ["진전 없음으로 보는 단계 수", "최근 이 단계 수 동안 새 정보·변경·통과가 없으면 멈춥니다."],
     "schedule.enabled": ["예약 작업 사용", "켜면 정한 시각마다 사용자가 없을 때 예약을 실행합니다. 웹 서버나 서비스가 켜져 있어야 하고, 바꾼 뒤 다시 켜야 적용됩니다."],
     "schedule.default_timezone": ["기본 시간대", "새 예약에 쓰는 시간대입니다(IANA 이름, 예: Asia/Seoul)."],
     "schedule.digest_time": ["하루 요약 보내는 시각", "알림을 '하루 요약'으로 정한 예약의 결과를 모아 보내는 시각입니다(HH:MM, 기본 시간대 기준)."],
@@ -576,6 +586,11 @@
     search_max_tokens: "지난 대화 검색 결과 크기 상한", max_waiting: "작업 대기열 길이", code_digits: "페어링 코드 자리수",
     code_ttl_min: "페어링 코드 유효 시간", max_attempts: "페어링 코드 시도 횟수", max_file_mb: "첨부 파일당 크기 한도",
     max_files_per_message: "한 메시지의 첨부 수 한도", keep_days: "첨부 보관 기간", extract_max_chars: "첨부 글자 추출 상한", allowed: "허용 첨부 형식" };
+  var LEVEL_PART = { max_extensions: ["최대 연장 횟수", "한 번 실행에서 한도를 늘릴 수 있는 최대 횟수입니다."], time_x: ["시간 상한 배수", "기본 시간 한도의 몇 배까지 늘릴 수 있는지입니다."], cost_x: ["비용 상한 배수", "기본 비용 한도의 몇 배까지 늘릴 수 있는지입니다."], steps_x: ["단계 수 상한 배수", "기본 단계 수 한도의 몇 배까지 늘릴 수 있는지입니다."] };
+  function levelName(key) {
+    var m = /^limits\.grace\.levels\.(\d)\.(\w+)$/.exec(key);
+    return m && LEVEL_PART[m[2]] ? ["수준 " + m[1] + "(" + GRACE[m[1]] + ") " + LEVEL_PART[m[2]][0], LEVEL_PART[m[2]][1]] : null;
+  }
   function fallbackName(key) {
     var leaf = key.split(".").pop();
     return WORDS[leaf] || "기타 설정";
@@ -586,6 +601,8 @@
   }
   function saveChange(key, value) {
     if (LOCAL_PREFS[key]) { prefs[LOCAL_PREFS[key]] = value; savePrefs(); applyPrefs(); $("connect-note").textContent = "이 브라우저에 저장했습니다."; return; }
+    if (key === "limits.grace.level_scheduled" && value === 3 && !window.confirm("수준 3은 사용자가 없을 때도 한도를 최대 3번, 비용은 최대 3배까지 늘릴 수 있습니다. 예약별·전체 하루 상한은 그대로 넘지 못합니다. 켤까요?")) { loadSettings(); return; }
+    if (key === "limits.grace.level_interactive" && value === 3 && !window.confirm("수준 3은 한도를 최대 3번, 비용은 최대 3배까지 자동으로 늘릴 수 있습니다. 켤까요?")) { loadSettings(); return; }
     if (key === "safety.remote_restore" && value === true && !window.confirm("Telegram이나 같은 와이파이의 다른 기기에서도 /백업 복원을 할 수 있게 됩니다. 복원은 현재 파일을 옛 원본으로 덮어씁니다. 그때도 확인 카드가 뜨고, 고위험 원격 승인 규칙은 그대로입니다. 켤까요?")) { loadSettings(); return; }
     var changes = {}; changes[key] = value;
     connectPost("/api/config", { changes: changes }).then(function (r) {
@@ -599,7 +616,7 @@
   }
   var restartPending = {};  // 저장했지만 실행 중인 서버에 아직 반영되지 않은 항목(서버가 확인해 알려 줌)
   function settingRow(key, value) {
-    var meta = NAMES[key] || [fallbackName(key), ""];
+    var meta = NAMES[key] || levelName(key) || [fallbackName(key), ""];
     var row = el("div", "set-row");
     var name = el("div", "set-name", meta[0] === "기타 설정" ? key : meta[0]);
     row.appendChild(name);
@@ -665,6 +682,7 @@
       var v = LOCAL_PREFS[k] ? prefs[LOCAL_PREFS[k]] : values[k];
       body.appendChild(settingRow(k, v));
     });
+    if (currentGroup === "예산과 한도") { appendLimitLog(body); }
     if (currentGroup === "화면") {
       ["ui.theme", "ui.font_size", "ui.enter_to_send"].forEach(function (k) { if (shown.indexOf(k) < 0) body.appendChild(settingRow(k, prefs[LOCAL_PREFS[k]])); });
     }
@@ -678,6 +696,20 @@
       body.appendChild(el("div", "key-name", "설정 파일 버전: " + values.config_version));
       refreshStatus();
     }
+  }
+  function appendLimitLog(body) {
+    var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "한도 재검토 기록"));
+    var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    api("/api/limit-reviews").then(function (r) {
+      list.textContent = "";
+      var items = r.items || [];
+      if (!items.length) { list.textContent = "아직 재검토한 적이 없습니다."; return; }
+      items.forEach(function (it) {
+        var d = it.decision || {};
+        var label = it.result === "extended" ? "연장" : "중단";
+        list.appendChild(el("div", "", (it.ts ? new Date(it.ts * 1000).toLocaleString() : "") + " · " + ({ time: "시간", cost: "비용", steps: "단계" }[it.kind] || it.kind || "") + " · " + label + (it.reason || d.reason ? " · " + (it.reason || d.reason) : "")));
+      });
+    });
   }
   function loadSettings() {
     api("/api/config").then(function (r) {
