@@ -1,10 +1,12 @@
-"""감사 기록. 도구 인자는 자르지 않고 원문으로 남긴다(비밀 값만 가린다).
+"""감사 기록. 도구 인자는 비밀을 가리고 긴 값은 잘라서 남긴다(원문 전체의 SHA-256은 action_hash에 둔다).
 
 승인, 거절, 경고, 실행 결과를 함께 적고, 재시작 규칙을 위한 실행 의도와 완료 표시도 여기에 둔다.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +23,7 @@ CREATE TABLE IF NOT EXISTS audit (
     run_id INTEGER,
     kind TEXT NOT NULL,       -- call | warning | approval | denial | tool_error | result | read_outside | commit | recovery | web_search | check_failed
     tool TEXT NOT NULL DEFAULT '',
-    args TEXT NOT NULL DEFAULT '',   -- 도구 인자 원문(JSON, 자르지 않음)
+    args TEXT NOT NULL DEFAULT '',   -- 도구 인자(JSON): 비밀 가림, 500자 초과 문자열은 잘림, 파일 쓰기 본문은 해시만
     action_hash TEXT NOT NULL DEFAULT '',
     ok INTEGER,
     detail TEXT NOT NULL DEFAULT ''
@@ -38,6 +40,38 @@ CREATE TABLE IF NOT EXISTS intents (
     finished_ts REAL
 );
 """
+
+
+ARG_LIMIT = 500  # 문자열 값이 이보다 길면 앞부분만 남긴다
+BODY_KEYS = {"files_edit": ("old_text", "new_text")}  # 파일 쓰기 도구의 본문: 길이와 해시만 남긴다
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= ARG_LIMIT else f"{text[:ARG_LIMIT]}…({len(text) - ARG_LIMIT}자 생략)"
+
+
+def shrink_args(tool: str, args: str) -> str:
+    """감사 표에 넣을 인자: 비밀을 먼저 가리고, 긴 문자열은 자르고, 파일 쓰기 본문은 길이와 해시로 바꾼다."""
+    try:
+        data = json.loads(args)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return _clip(redact(args))
+    for key in BODY_KEYS.get(tool, ()):
+        if isinstance(data.get(key), str):
+            data[key] = f"(본문 저장 안 함: {len(data[key])}자, sha256:{_sha(data[key])[:16]})"
+    masked = redact(json.dumps(data, ensure_ascii=False))
+    try:
+        clean = json.loads(masked)
+    except ValueError:  # 가리기가 JSON을 깨뜨린 드문 경우: 문자열로 남긴다
+        return _clip(masked)
+    return json.dumps({k: _clip(v) if isinstance(v, str) else v for k, v in clean.items()}, ensure_ascii=False,
+                      sort_keys=True)
 
 
 @dataclass(frozen=True)
@@ -62,11 +96,13 @@ class AuditLog:
 
     def write(self, kind: str, *, run_id: int | None = None, tool: str = "", args: str = "",
               action_hash: str = "", ok: bool | None = None, detail: str = "") -> int:
+        if args and not action_hash:
+            action_hash = _sha(args)  # 원본 전체 인자의 해시(나중에 같은 호출인지 대조)
         with self._db:
             cur = self._db.execute(
                 "INSERT INTO audit (ts, session_id, run_id, kind, tool, args, action_hash, ok, detail)"
                 " VALUES (?,?,?,?,?,?,?,?,?)",
-                (self._clock.time(), self.session_id, run_id, kind, tool, redact(args), action_hash,
+                (self._clock.time(), self.session_id, run_id, kind, tool, shrink_args(tool, args), action_hash,
                  None if ok is None else int(ok), redact(detail)),
             )
         return int(cur.lastrowid or 0)
