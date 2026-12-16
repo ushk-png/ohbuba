@@ -117,6 +117,21 @@ def _usd(value: Any) -> str:
     return "$" + f"{float(value):g}"
 
 
+def _skill_label(name: str) -> str:
+    """예약 카드용: 스킬 이름과 지금 승인된 버전(없거나 꺼졌으면 그렇게 적는다)."""
+    try:
+        from ohbuba.config import ohbuba_home
+        from ohbuba.skills.store import SkillStore
+
+        item = SkillStore(ohbuba_home()).entry(name)
+    except Exception:
+        item = None
+    if item is None:
+        return f"{name}(승인된 스킬 없음)"
+    state = "" if item.get("enabled") and item.get("status") != "mismatch" else ", 꺼짐"
+    return f"{name} v{item.get('version')}{state}"
+
+
 def render_card(sched: Any, cfg: dict[str, Any], now: datetime, *, created_by: str | None = None,
                 notes: list[str] | None = None) -> str:
     """확인 카드 본문(카드의 명령 전문 자리에 그대로 들어간다)."""
@@ -140,6 +155,9 @@ def render_card(sched: Any, cfg: dict[str, Any], now: datetime, *, created_by: s
         "기억: " + ("읽기만(저장·수정·삭제 안 함)" if sched.memory == "read" else "사용 안 함"),
         f"알림: {sched.notify}",
     ]
+    skills = list(getattr(sched, "skills", None) or [])
+    if skills:
+        lines.append("스킬(이 예약에서만 씀): " + ", ".join(_skill_label(n) for n in skills))
     if sched.expires:
         lines.append(f"만료: {sched.expires}")
     if created_by:

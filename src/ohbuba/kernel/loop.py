@@ -59,7 +59,10 @@ from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.sessionlog import SessionLog, project_id
 from ohbuba.skills.prompt import build_block as build_skill_block
+from ohbuba.skills.review import PROPOSAL as SKILL_PROPOSAL
+from ohbuba.skills.review import build_card as build_skill_card
 from ohbuba.skills.review import outcome_of as skill_outcome
+from ohbuba.skills.runtime import PICKED_LEAD as PICKED_SKILL_LEAD
 from ohbuba.skills.runtime import SkillContext
 from ohbuba.skills.store import SkillSettings, SkillStore
 from ohbuba.tools.base import (
@@ -654,6 +657,133 @@ class Kernel:
     def skills_store(self) -> SkillStore:
         return self._skills.store
 
+    def skill_mismatches(self) -> list[str]:
+        return list(self._skills.mismatches)
+
+    def schedule_skill_info(self, names: list[str]) -> dict[str, Any]:
+        """예약 실행 기록용: 지정한 스킬 중 쓴(목록에 넣은) 것과 버전, 못 쓴 것과 이유."""
+        if not names:
+            return {}
+        store = self._skills.store
+        used, skipped = [], []
+        for name in names:
+            item = store.entry(name)
+            if name in self._skills.listed and item is not None:
+                used.append(f"{name} v{item.get('version')}")
+            elif item is None:
+                skipped.append(f"{name}(없음)")
+            elif item.get("status") == "mismatch":
+                skipped.append(f"{name}(승인 내용과 다름)")
+            elif not item.get("enabled"):
+                skipped.append(f"{name}(꺼짐)")
+            else:
+                skipped.append(f"{name}(목록에 넣지 못함)")
+        out: dict[str, Any] = {"skills": used}
+        if skipped:
+            out["skills_skipped"] = skipped
+        return out
+
+    def skills_loaded(self) -> tuple[str, ...]:
+        return tuple(self._skills.loaded)
+
+    def workspace_root(self) -> Path:
+        return Path(self._session.workspace.primary)
+
+    def pick_skill(self, name: str) -> str:
+        """`/스킬 <이름>`: 다음 메시지에 그 스킬 본문을 붙인다(사용자가 고른 스킬은 모델이 고른 것보다 우선)."""
+        store = self._skills.store
+        item = store.entry(name)
+        if not store.settings.enabled:
+            return "스킬 기능이 꺼져 있습니다(skills.enabled)."
+        if item is None:
+            return f"`{name}`이라는 스킬이 없습니다. /스킬 로 목록을 보세요."
+        if not item.get("enabled"):
+            return f"스킬 `{name}`은(는) 꺼져 있습니다. 이 컴퓨터에서 `/스킬 켜기 {name}`으로 켤 수 있습니다."
+        if self._skills.allowed is not None and name not in self._skills.allowed:
+            return f"스킬 `{name}`은(는) 이 실행에서 쓸 수 없습니다."
+        if name not in self._skills.pending_picks:
+            self._skills.pending_picks.append(name)
+        return f"다음 메시지에 스킬 `{name}`을(를) 불러옵니다. 직접 고른 스킬이라 모델이 고른 스킬보다 먼저 따릅니다."
+
+    def start_skill_create(self, description: str) -> str:
+        """`/스킬 만들기 <설명>`: 사용자가 요청한 만들기. 모델이 초안 전용 도구로 초안을 쓰고 검토 카드가 뜬다."""
+        self.handle(f"스킬을 만들어 주세요. skill_draft_write로 초안을 쓰세요. 설명: {description}")
+        return ""
+
+    def review_skill(self, target: str = "") -> str:
+        """`/스킬 검토 [초안ID|이름]`: 검토 대기 초안이나 승인 뒤 바뀐 스킬을 로컬 검토 카드로 연다."""
+        store = self._skills.store
+        target = target.strip()
+        draft = store.draft(target) if target else None
+        if draft is None and target and store.entry(target) is not None:
+            draft = store.rereview_draft(target)  # 승인 뒤 바뀐 파일을 다시 검토(승인하면 새 버전으로 켜진다)
+        if draft is None and not target:
+            drafts = store.drafts()
+            if len(drafts) == 1:
+                draft = drafts[0]
+            elif drafts:
+                return "검토할 초안을 고르세요: " + ", ".join(f"{d.id}({d.meta.get('name') or '?'})" for d in drafts)
+            else:
+                return "검토 대기 초안이 없습니다."
+        if draft is None:
+            return f"`{target}`이라는 초안이나 스킬이 없습니다."
+        checked = store.check(draft)
+        if checked["problems"]:
+            store.remove_draft(draft.id)
+            return "초안이 코드 검사를 통과하지 못해 지웠습니다: " + "; ".join(checked["problems"])
+        card = build_skill_card(draft, checked, requested=bool(draft.meta.get("requested")))
+        outcome, reason = self._review_skill(card, draft)
+        name = checked["meta"].name
+        return {
+            "approved": f"스킬 `{name}`을(를) 승인했습니다. 목록에는 다음 새 대화부터 보이고, 지금 대화에서도 불러올 수 있습니다.",
+            "changes": f"수정 요청을 남기고 초안을 지웠습니다. 이유: {reason}",
+            "rejected": f"스킬 `{name}` 초안을 거절해 지웠습니다.",
+        }.get(outcome, f"스킬 `{name}` 초안은 검토 대기로 남아 있습니다.")
+
+    def _limit_skill_proposal(self, text: str) -> str:
+        """모델의 "스킬로 저장할까요?" 제안은 한 작업에 한 줄 한 번까지, 설정이 꺼져 있으면 없앤다(코드가 지킨다)."""
+        if SKILL_PROPOSAL not in text:
+            return text
+        store = self._skills.store
+        allowed = store.settings.enabled and store.settings.propose_after_task and self._skills.review is not None
+        lines, kept = [], False
+        for line in text.splitlines():
+            if SKILL_PROPOSAL in line:
+                if not allowed or kept:
+                    rest = line.replace(SKILL_PROPOSAL, "").strip()
+                    if rest:
+                        lines.append(rest)
+                    continue
+                kept = True
+            lines.append(line)
+        self._skills.proposed = self._skills.proposed or kept
+        return "\n".join(lines).rstrip()
+
+    def _picked_skill_text(self, user_message: str, run: _RunState) -> str:
+        """사용자가 `/스킬 <이름>`으로 고르거나 메시지에 이름을 그대로 적은 스킬의 본문(코드가 붙인 머리글 포함)."""
+        ctx = self._skills
+        store = ctx.store
+        if not store.settings.enabled:
+            ctx.pending_picks.clear()
+            return ""
+        names = list(ctx.pending_picks)
+        ctx.pending_picks.clear()
+        lowered = user_message.lower()
+        for item in sorted(store.entries(), key=lambda i: i["name"]):
+            name = item["name"]
+            if len(name) >= 3 and item.get("enabled") and name not in names and name not in ctx.loaded \
+                    and re.search(rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])", lowered):
+                names.append(name)
+        texts = []
+        for name in names:
+            try:
+                texts.append(ctx.load(name, picked=True))
+            except ToolError as exc:
+                run.warn(f"스킬 `{name}`을(를) 불러오지 못했습니다: {exc.why}")
+        if not texts:
+            return ""
+        return "\n\n".join([PICKED_SKILL_LEAD, *texts])
+
     def drain_skill_notices(self) -> list[str]:
         notes, self._skills.store.notices = list(self._skills.store.notices), []
         return notes
@@ -747,6 +877,7 @@ class Kernel:
                 ),
             )
         if ending.outcome == "answer" and ending.text:
+            ending = replace(ending, text=self._limit_skill_proposal(ending.text))
             self._log_message(run, "assistant", ending.text)
         self._index_turn(run)
         patch, patch_error = self._collect_patch()
@@ -876,6 +1007,9 @@ class Kernel:
                 if snip.complete:
                     mark_prefetched_full(self._env, snip.path)
             self._observer.record_event(run.run_id, "prefetch", f"{len(snippets)}개 파일")
+        picked = self._picked_skill_text(user_message, run)  # 스킬 글은 사용자 요청이 아니다(turn_message에 넣지 않는다)
+        if picked:
+            content = f"{content}\n\n{picked}"
         if session.history_block:  # 이어가기: 인용 블록은 이번 한 번만, 사용자 글 앞에 붙는다(기록·출처 판정에는 들어가지 않는다)
             content = f"{session.history_block}\n\n{content}"
             session.history_block = ""

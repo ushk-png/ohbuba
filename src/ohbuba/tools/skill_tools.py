@@ -7,7 +7,6 @@ from typing import Any
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
-from ohbuba.skills.prompt import load_text
 from ohbuba.skills.review import build_card, was_requested
 from ohbuba.skills.store import DRAFTS_PER_TASK, REF_DIR, SKILL_FILE
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
@@ -38,33 +37,10 @@ class SkillLoad:
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         ctx = _ctx(env)
-        store = ctx.store
         name = str(args["name"]).strip()
-        if ctx.allowed is not None and name not in ctx.allowed:
-            raise ToolError("이 실행에서 쓸 수 없는 스킬", f"`{name}`은(는) 이 예약에 지정되지 않았습니다.",
-                            "지정된 스킬 없이 진행하세요.")
-        item = store.entry(name)
-        if item is None:
-            raise ToolError("스킬이 없음", f"`{name}`이라는 승인된 스킬이 없습니다.", "목록에 있는 이름만 쓰세요.")
-        if not item.get("enabled"):
-            raise ToolError("꺼진 스킬", f"`{name}`은(는) 꺼져 있습니다.", "사용자에게 켜 달라고 하거나 스킬 없이 진행하세요.")
-        if name in ctx.loaded:
-            return ToolResult(True, f"스킬 `{name}`은(는) 이번 대화에서 이미 불러왔습니다. 위의 지침을 그대로 쓰세요.")
-        limit = store.settings.max_loaded_per_conversation
-        if len(ctx.loaded) >= limit:
-            raise ToolError("불러오기 한도", f"한 대화에서 스킬은 {limit}개까지 불러옵니다.", "이미 불러온 스킬로 진행하세요.")
-        if not store.verify(name):  # 승인 때 해시와 다르면 거부하고 끈 뒤 알린다
-            ctx.mismatches.append(name)
-            raise ToolError("승인한 내용과 다른 스킬", f"`{name}`의 내용이 승인 때와 달라 꺼 두었습니다.",
-                            "스킬 없이 진행하고, 사용자에게 이 컴퓨터에서 다시 검토하라고 알리세요.")
-        files = store.active_files(name)
-        meta = store.read_meta(name)
-        body = meta.body if meta is not None else files.get(SKILL_FILE, "")
-        refs = {k: v for k, v in files.items() if k.startswith(REF_DIR + "/")}
-        ctx.loaded.append(name)
-        store.note_use(name)
-        return ToolResult(True, load_text(name, item.get("version"), body, refs), keep_full=True,
-                          meta={"skill": name, "version": item.get("version")})
+        text = ctx.load(name)
+        item = ctx.store.entry(name) or {}
+        return ToolResult(True, text, keep_full=True, meta={"skill": name, "version": item.get("version")})
 
 
 class SkillDraftWrite:

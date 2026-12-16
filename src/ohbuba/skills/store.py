@@ -342,6 +342,13 @@ class SkillStore:
         problems: list[str] = []
         if _has_link(draft.path):
             problems.append("초안 폴더에 링크가 있습니다")
+        for f in sorted(draft.path.rglob("*")):  # 승인 단계에서도 실행 파일을 다시 본다
+            rel = str(f.relative_to(draft.path)).replace("\\", "/")
+            if f.is_file() and not f.is_symlink():
+                if not f.name.endswith(".md"):
+                    problems.append(f"`{rel}`: 스킬에는 .md 파일만 넣을 수 있습니다")
+                elif os.name != "nt" and f.stat().st_mode & 0o111:
+                    problems.append(f"`{rel}`: 실행 권한이 있는 파일은 스킬에 넣을 수 없습니다")
         text = files.get(SKILL_FILE, "")
         meta, meta_problems = parse(text, self.builtin)
         problems += meta_problems
@@ -408,10 +415,12 @@ class SkillStore:
                 prev = target / VERSIONS_DIR
                 if prev.is_dir():
                     shutil.copytree(prev, tmp / VERSIONS_DIR, symlinks=True)
-                _write_files(tmp / VERSIONS_DIR / str(old.get("version")), read_tree(target))
-                history = [h for h in history if h.get("version") != old.get("version")]
-                history.append({"version": old.get("version"), "hash": old.get("hash"),
-                                "approved_at": old.get("approved_at")})
+                current = read_tree(target)
+                if tree_hash(current) == old.get("hash"):  # 승인 뒤 바뀐 파일은 승인한 버전으로 보관하지 않는다
+                    _write_files(tmp / VERSIONS_DIR / str(old.get("version")), current)
+                    history = [h for h in history if h.get("version") != old.get("version")]
+                    history.append({"version": old.get("version"), "hash": old.get("hash"),
+                                    "approved_at": old.get("approved_at")})
             history = self._trim_versions(tmp, history)
             data = self.registry()
             items = [i for i in data["items"] if not (i.get("kind") == "skill" and i["name"] == name)]
@@ -561,6 +570,17 @@ class SkillStore:
                 continue
         return gone
 
+    def rereview_draft(self, name: str) -> Draft:
+        """승인 뒤 바뀐 스킬의 지금 파일을 초안으로 만든다. 검토 카드에서 승인하면 새 버전으로 다시 켜진다."""
+        item = self.entry(name)
+        if item is None:
+            raise ToolError("스킬이 없음", f"`{name}`이라는 스킬이 없습니다.", "/스킬 로 목록을 보세요.")
+        target = self.active_dir(name)
+        if _has_link(target):
+            raise ToolError("링크가 든 스킬", "스킬 폴더에 링크가 있어 검토하지 않습니다.", "링크를 지우거나 이전 버전으로 되돌리세요.")
+        files = read_tree(target)
+        return self.write_draft(files, mode="edit", requested=True, source="승인 뒤 바뀐 파일", source_hash=tree_hash(files))
+
     # ------------------------------------------------------------ 가져오기
     def import_path(self, raw: str, *, cwd: Path | None = None) -> Draft:
         """사용자가 입력한 로컬 경로의 SKILL.md 폴더(또는 파일)를 초안으로 가져온다. URL은 받지 않는다."""
@@ -578,6 +598,13 @@ class SkillStore:
             folder = path
         if not (folder / SKILL_FILE).is_file():
             raise ToolError("가져올 SKILL.md가 없음", f"{_short(folder)}에 SKILL.md가 없습니다.", "경로를 확인하세요.")
+        extra = sorted(str(f.relative_to(folder)).replace("\\", "/") for f in folder.rglob("*")
+                       if (f.is_file() or f.is_symlink()) and not any(part.startswith(".") for part in f.relative_to(folder).parts)
+                       and not (f.name == SKILL_FILE and f.parent == folder)
+                       and not (f.parent == folder / REF_DIR and f.suffix == ".md" and not f.is_symlink()))
+        if extra:  # 실행 파일이나 다른 파일이 든 폴더는 가져오지 않는다(스킬은 .md만)
+            raise ToolError("스킬에 넣을 수 없는 파일이 있음", "스킬은 SKILL.md와 references/*.md만 담습니다: " + ", ".join(extra[:5]),
+                            "그 파일을 뺀 폴더를 가져오세요. 스크립트는 나중에 사용자 도구로 따로 만듭니다.")
         files: dict[str, str] = {SKILL_FILE: (folder / SKILL_FILE).read_text(encoding="utf-8")}
         refs = folder / REF_DIR
         if refs.is_dir():

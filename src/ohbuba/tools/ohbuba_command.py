@@ -390,7 +390,7 @@ class OhbubaCommand:
             from ohbuba.commands import handle_command
 
             channel, user = getattr(kernel, "turn_origin", ("cli", None))
-            text = handle_command(plan.line or "", kernel, kernel._observer, channel, user=user) or "(결과 없음)"
+            text = handle_command(plan.line or "", kernel, kernel._observer, channel, user=user, by_model=True) or "(결과 없음)"
             note = f"말 명령 실행됨: {plan.command.name}"
             if plan.command.name == "설정 바꾸기":  # 말로 바꾼 설정: 이전 값과 [되돌리기]
                 undo_line = next((ln.split("되돌리려면 ", 1)[1].strip() for ln in text.splitlines() if ln.startswith("되돌리려면 ")), "")
