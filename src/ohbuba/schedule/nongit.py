@@ -17,8 +17,12 @@ from typing import Any
 
 from ohbuba.gitutil import SubprocessGit
 
-NONGIT_WARNING = ("이 폴더는 git이 아니라 예약이 고친 파일을 git으로 되돌릴 수 없습니다. 파일 편집(files_edit)과 mv/cp 덮어쓰기는 "
-                  "고치기 직전 원본을 백업해 /백업 복원 <세션ID>로 되돌릴 수 있지만, 그 밖의 셸 명령이 바꾼 내용은 백업되지 않습니다")
+# Rev 2.5 X4: 만들거나 고칠 때(웹, /예약, 대화) 확인 카드와 화면에 보이는 경고(선택 자체는 막지 않는다)
+SCHEDULE_NONGIT_WARNING = ("이 폴더는 git이 아니라서, 예약 실행 중 파일 수정은 승인이 필요해 멈춥니다. "
+                           "수정이 필요하면 폴더를 git 저장소로 만들거나 직접 지켜보며 실행하세요")
+NONGIT_WARNING = (SCHEDULE_NONGIT_WARNING + ". 예약이 고친 파일은 git으로 되돌릴 수 없고, 셸 덮어쓰기(mv/cp, >, >>, sed -i, "
+                  "tee, truncate, dd of=)는 고치기 직전 원본을 백업해 /백업 복원 <세션ID>로 되돌릴 수 있지만, "
+                  "그 밖의 셸 명령이 바꾼 내용은 백업되지 않습니다")
 ACK_NOTE = NONGIT_WARNING + ". 그래도 이 예약이 확인 없이 파일을 고치게 하려면 이 카드를 허용하세요(한 번만 묻습니다)"
 CONFIRMED_NOTE = NONGIT_WARNING + "(저장할 때 확인함)"
 RUN_NOTE = (NONGIT_WARNING + ". 저장할 때 이 위험을 확인한 기록이 없어 이번 실행은 읽기만 미리 허용합니다"

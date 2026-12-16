@@ -260,3 +260,157 @@ def overwrite_targets(command: str, root: Path) -> list[Path]:
             continue
         inside.append(f.resolve())
     return list(dict.fromkeys(inside))
+
+
+# --- 셸 쓰기 판별(Rev 2.5 X1, 비git 폴더) ----------------------------------------------
+# 셸 문자열을 완벽히 해석할 수는 없으므로 "모든 쓰기를 잡는다"고 주장하지 않는다. 대상이 글자 그대로인 흔한 형태만 잡는다.
+# 지원하는 형태(그 파일이 이미 있을 때만 카드와 백업, 새 파일이면 아무것도 하지 않음):
+#   - mv a b, cp [-r] a b (Rev 1.6, overwrite_targets)
+#   - 명령 > 파일, 명령 >> 파일 (>|, &>, &>>, 2> 포함. 대상이 글자 그대로인 경로일 때)
+#   - sed -i[접미사] [-e 식|-f 파일|식] 파일…  (macOS의 sed -i '' 포함)
+#   - tee [-a] 파일…  (파이프 끝의 tee 포함)
+#   - truncate -s 크기 파일…, dd … of=파일
+# 지원하지 않는 형태(카드 없이 세션당 한 번 경고):
+#   - 변수 확장($VAR, ${VAR}), 명령 치환(`…`, $(…)), 서브셸·묶음((…), {…}), here-doc(<<)
+#   - 글롭이 든 쓰기 대상(> *.txt), 알 수 없는 명령·스크립트·인터프리터 실행(python, bash x.sh, ./run, make, awk, perl …)
+#   - find -exec, xargs, sudo 같은 다른 명령을 대신 실행하는 형태
+#   - PowerShell 전용 쓰기(Set-Content, Out-File 등)
+_UNPARSED = re.compile(r"[`$(){}]|<<")
+_GLOB = re.compile(r"[*?\[]")
+_STAGE_OPS = frozenset({"|", "||", "&&", ";", "&", "|&", ";;"})
+_REDIRECT_OUT = frozenset({">", ">>", ">|", "&>", "&>>"})
+_KNOWN_CMDS = frozenset({
+    # 읽기·출력만 하는 명령
+    "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ls", "wc", "stat", "file", "diff", "sort",
+    "uniq", "cut", "tr", "echo", "printf", "pwd", "which", "type", "date", "true", "false", "test", "[", "basename",
+    "dirname", "realpath", "readlink", "du", "df", "tree", "nl", "column", "jq", "md5sum", "sha256sum", "cd", "env",
+    "find", "sed",
+    # 직접 판별하는 쓰기와 다른 안전 장치가 보는 명령
+    "mv", "cp", "tee", "truncate", "dd", "mkdir", "touch", "rm", "rmdir", "git", "ln",
+})
+_FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf", "-fls"})
+
+
+@dataclass(frozen=True)
+class ShellWrites:
+    targets: list[Path]  # 덮어써질, 이미 있는 작업 폴더 안 파일
+    unparsed: bool  # 해석하지 못한 부분이 있다(세션당 한 번 경고)
+
+
+def _tokens(command: str) -> list[str] | None:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        return list(lexer)
+    except ValueError:
+        return None
+
+
+def _sed_files(words: list[str]) -> list[str] | None:
+    """sed -i면 대상 파일 목록, 아니면 None(읽기)."""
+    in_place = False
+    script_given = False
+    positional: list[str] = []
+    i = 1
+    while i < len(words):
+        w = words[i]
+        if w == "-i" or w == "--in-place":
+            in_place = True
+            if i + 1 < len(words) and words[i + 1] == "":  # macOS: sed -i '' …
+                i += 1
+        elif w.startswith("--in-place=") or (w.startswith("-i") and not w.startswith("--")):
+            in_place = True
+        elif w in ("-e", "--expression", "-f", "--file"):
+            script_given = True
+            i += 1
+        elif w.startswith(("--expression=", "--file=")):
+            script_given = True
+        elif w.startswith("-") and len(w) > 1:
+            if "i" in w[1:] and not w.startswith("--"):
+                in_place = True  # -Ei, -ni 같은 묶음
+        else:
+            positional.append(w)
+        i += 1
+    if not in_place:
+        return None
+    return positional if script_given else positional[1:]
+
+
+def _stage_targets(words: list[str]) -> tuple[list[str], bool]:
+    """한 단계(파이프·&&·; 사이)의 쓰기 대상 후보와 해석하지 못했는지."""
+    while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+        words = words[1:]  # 앞의 환경변수 지정
+    if not words:
+        return [], False
+    cmd = words[0].replace("\\", "/").rsplit("/", 1)[-1]
+    if cmd not in _KNOWN_CMDS:
+        return [], True
+    if cmd == "sed":
+        return _sed_files(words) or [], False
+    if cmd == "tee":
+        return [w for w in words[1:] if not w.startswith("-")], False
+    if cmd == "truncate":
+        out, skip = [], False
+        for w in words[1:]:
+            if skip:
+                skip = False
+            elif w in ("-s", "--size", "-r", "--reference"):
+                skip = True
+            elif not w.startswith("-"):
+                out.append(w)
+        return out, False
+    if cmd == "dd":
+        return [w[3:] for w in words[1:] if w.startswith("of=")], False
+    if cmd == "find" and any(w in _FIND_EXEC for w in words):
+        return [], True
+    return [], False
+
+
+def shell_writes(command: str, root: Path) -> ShellWrites:
+    """비git 폴더에서 셸 명령이 덮어쓸 기존 파일과, 해석하지 못한 부분이 있는지. 판별은 이 모듈 한 곳에 모은다."""
+    found = list(overwrite_targets(command, root))  # mv/cp
+    unparsed = bool(_UNPARSED.search(command))
+    tokens = _tokens(command)
+    if tokens is None:
+        return ShellWrites(found, True)
+    raw_targets: list[str] = []
+    stage: list[str] = []
+    i = 0
+    stages: list[list[str]] = []
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in _STAGE_OPS:
+            stages.append(stage)
+            stage = []
+        elif tok in _REDIRECT_OUT:
+            if i + 1 < len(tokens) and tokens[i + 1] not in _STAGE_OPS:
+                raw_targets.append(tokens[i + 1])
+                i += 1
+        elif tok in (">&", "<", "<&", "<>"):
+            i += 1  # 입력·파일 설명자 복제는 쓰기 대상이 아니다
+        elif tok.isdigit() and i + 1 < len(tokens) and tokens[i + 1] in (*_REDIRECT_OUT, ">&", "<"):
+            pass  # 2> 의 2
+        elif tok and set(tok) <= set("();<>|&"):
+            unparsed = True  # 모르는 기호 조합
+        else:
+            stage.append(tok)
+        i += 1
+    stages.append(stage)
+    for words in stages:
+        targets, unknown = _stage_targets(words)
+        raw_targets += targets
+        unparsed = unparsed or unknown
+    real_root = root.resolve()
+    for raw in raw_targets:
+        if not raw or _GLOB.search(raw) or raw.startswith("~"):
+            unparsed = unparsed or bool(_GLOB.search(raw or "")) or raw.startswith("~")
+            continue
+        path = Path(raw) if Path(raw).is_absolute() else root / raw
+        try:
+            resolved = path.resolve()
+            resolved.relative_to(real_root)
+        except (ValueError, OSError):
+            continue  # 작업 폴더 밖(/dev/null 등)은 다른 경고가 본다
+        if resolved.is_file():
+            found.append(resolved)
+    return ShellWrites(list(dict.fromkeys(found)), unparsed)

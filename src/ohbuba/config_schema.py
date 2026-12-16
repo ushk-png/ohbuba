@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 4
+CONFIG_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -96,6 +96,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("safety.backup_max_file_mb", int, 10, "백업할 파일 하나의 크기 상한(MB)", min=1, max=1024),
     _s("safety.backup_max_session_mb", int, 200, "한 세션 백업 총량 상한(MB)", min=1, max=10240),
     _s("safety.backup_retention_days", int, 7, "세션 백업 보존 일수", min=1, max=365),
+    _s("safety.remote_restore", bool, False, "원격(Telegram·다른 기기)에서 /백업 복원 허용. 켜도 확인 카드는 필수(Rev 2.5)"),
     _s("queue.max_waiting", int, 3, "작업 대기열 길이", min=0, max=50),
     _s("pairing.code_digits", int, 6, "페어링 코드 자리수", min=4, max=12),
     _s("pairing.code_ttl_min", (int, float), 5, "페어링 코드 유효 시간(분)", min=1, max=60),

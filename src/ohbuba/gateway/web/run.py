@@ -157,7 +157,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     cut: dict[str, Any] = {}
 
     def handler(task: Any) -> None:
-        notice = handle_command(task.text, kernel, observer, task.channel) if task.text.startswith("/") else None
+        notice = handle_command(task.text, kernel, observer, task.channel,
+                                user=getattr(task, "user_id", None)) if task.text.startswith("/") else None
         if notice is not None:
             if notice:
                 gateway.notify(notice, task.channel)

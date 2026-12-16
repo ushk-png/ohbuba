@@ -38,8 +38,11 @@ from ohbuba.schedule.store import CREATED_BY, MEMORY, NOTIFY, ON_APPROVAL, Sched
 MINUTES = (5, 15, 25)
 COSTS = (0.5, 1.0, 2.0)
 SCOPE_CHOICES = {"read": ("읽기만", ["read"]), "write": ("파일 수정 포함", ["read", "reversible"])}
+# Rev 2.5 X3-5: 승인 범위에서 실제로 쓸 수 있는 것을 쉬운 말로
+SCOPE_HELP = {"read": "읽기: 파일 읽기, 검색, git 상태·기록 조회(git_status, git_log, git_diff, git_show). 셸 명령은 쓰지 않습니다",
+              "write": "파일 수정 포함: 읽기에 더해 되돌릴 수 있는 수정(git 폴더의 파일 편집, 셸 명령)"}
 SCOPE_RISK = ("git이 아닌 폴더에서는 예약이 고친 파일을 git으로 되돌릴 수 없어, 저장 전에 한 번 더 확인합니다"
-              "(파일 편집과 mv/cp 덮어쓰기만 백업되어 /백업 복원으로 되돌릴 수 있음)")
+              "(파일 편집과 셸 덮어쓰기 mv/cp, >, >>, sed -i, tee, truncate, dd만 백업되어 /백업 복원으로 되돌릴 수 있음)")
 HISTORY_ROWS = 20
 RESULT_SHOW_CHARS = 4000
 LOCAL_ONLY = "이 컴퓨터에서 변경하세요. 예약 설정은 보호 항목이라 원격에서 바꾸지 않습니다."
