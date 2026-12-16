@@ -25,7 +25,7 @@ def test_eleven_deletes_in_one_folder_make_one_card(tmp_path, monkeypatch):
     approver = ScriptedApprover(True)
     rig = make_rig(tmp_path, [tool_response(*[_delete(f"logs/{n}") for n in names]), text_response("지웠습니다")],
                    workspace_root=repo, approver=approver)
-    rig.kernel.handle("logs의 tmp를 지워")
+    rig.kernel.handle("임시 파일을 정리해줘")  # 규칙 변경(2-C): 경로를 적으면 요청 출처로 인정돼 묶음 카드 대신 묶음 알림이 된다
     assert len(approver.cards) == 1
     card = approver.cards[0]
     assert "11건" in card.title and all(f"logs/{n}" in card.command_text for n in names)
