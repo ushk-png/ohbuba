@@ -159,3 +159,22 @@ header{gap:.5rem}header h1{flex:1;margin-left:.4rem}
   .sb-top #sb-close{display:block}
   .conv-view{left:0}
 }
+
+/* Rev 2.13: 사이드바 항목, 기억·예약 패널(가운데), 입력창 주변 */
+.sb-nav{display:flex;flex-direction:column;gap:.15rem}
+.sb-nav-item{display:flex;justify-content:space-between;align-items:center;text-align:left;padding:.4rem .6rem;background:transparent;border:1px solid transparent;border-radius:6px;color:var(--fg);cursor:pointer}
+.sb-nav-item:hover,.sb-nav-item:focus-visible,.sb-nav-item[aria-expanded=true]{background:var(--bg);border-color:var(--line)}
+.badge{min-width:1.2em;padding:0 .4em;border-radius:1em;background:#b45309;color:#fff;font-size:.75em;text-align:center}
+.badge[hidden]{display:none}
+.panel.main-panel{position:absolute;inset:0;width:auto;border:0;z-index:5;background:var(--bg)}
+#sidebar:not([hidden]) ~ .panel.main-panel{left:17rem}
+.panel.main-panel>*{max-width:46rem}
+.approval-bar select.auto-on{border-color:#b45309;background:#fef3c7;color:#7c2d12;font-weight:600}
+.approval-desc{margin:.1rem 0 .4rem}
+.icon-btn svg{display:block}
+.model-bar{display:flex;gap:.6rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:.4rem;font-size:.85em}
+.model-bar label{display:flex;gap:.3rem;align-items:center}
+.model-bar select{padding:.2rem .4rem;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:.4rem;max-width:11rem}
+.model-bar select:disabled{opacity:.6}
+.model-bar .hint{margin-right:auto}
+@media (max-width:700px){#sidebar:not([hidden]) ~ .panel.main-panel{left:0}.model-bar{justify-content:flex-start}.model-bar .hint{flex-basis:100%}.approval-bar{gap:.4rem}.approval-bar select{max-width:100%}}

@@ -289,6 +289,8 @@ class XaiModel:
             "input": items,
             "include": ["reasoning.encrypted_content"],
         }
+        if request.reasoning_effort:
+            body["reasoning"] = {"effort": request.reasoning_effort}
         tools = to_responses_tools(request.tools)
         if request.web_search:
             tools.append({"type": "web_search"})  # 공급자 서버가 실행하는 내장 검색

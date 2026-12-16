@@ -225,7 +225,7 @@ class LimitControl:
             {**facts.for_model(), "limit_kind": lr.KIND_NAMES[kind]}, ensure_ascii=False)
         request = ModelRequest(
             messages=[*messages, {"role": "user", "content": text}], tools=k._tool_defs, conv_id=k._session.conv_id,
-            model=k._config.model_name, purpose="limit_review", timeout_sec=60.0, web_search=False)
+            model=k._model_name, reasoning_effort=k._reasoning, purpose="limit_review", timeout_sec=60.0, web_search=False)
         table = k._config.price_table()
         spent = k._spent_today()
         if table is not None:

@@ -166,7 +166,7 @@
       if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
     });
     es.addEventListener("reset", function () {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
-      chat.textContent = ""; items = {}; progressNode = null;
+      chat.textContent = ""; items = {}; progressNode = null; loadModel();
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
     });
     es.addEventListener("update", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, +e.lastEventId || 0); applyUpdate(d); });
@@ -260,6 +260,9 @@
 
   function toggle(id) {
     var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; p.hidden = !open;
+    $("sb-memory").setAttribute("aria-expanded", String(id === "panel-memory" && open));
+    $("sb-schedule").setAttribute("aria-expanded", String(id === "panel-schedule" && open));
+    if (open && id !== "panel-settings" && window.OhbubaHistory) { OhbubaHistory.closeView(); OhbubaHistory.closeDrawer(); }  // 가운데에 하나만, 좁은 화면은 서랍을 닫고 전체 화면으로
     if (id === "panel-settings") { refreshStatus(); loadSettings(); }
     if (id === "panel-memory") loadMemory();
     if (id === "panel-schedule" && open) loadSchedules();
@@ -302,14 +305,18 @@
     });
     $("btn-send").onclick = send;
     $("agent-state").onclick = function () { var r = $("agent-state-reason"); r.hidden = !r.hidden; };
-    $("btn-memory").onclick = function () { toggle("panel-memory"); };
-    $("btn-schedule").onclick = function () { toggle("panel-schedule"); };
+    $("sb-memory").onclick = function () { toggle("panel-memory"); };
+    $("sb-schedule").onclick = function () { toggle("panel-schedule"); };
     $("mem-q").addEventListener("input", function () { loadMemory(); });
     $("mem-kind").onchange = function () { loadMemory(); };
     $("mem-mode").onchange = function () { memCall({ op: "mode", mode: $("mem-mode").value }); };
     $("mem-undo").onclick = function () { memCall({ op: "undo" }); };
     $("btn-settings").onclick = function () { toggle("panel-settings"); };
-    Array.prototype.forEach.call(document.querySelectorAll("[data-close]"), function (b) { b.onclick = function () { $(b.dataset.close).hidden = true; }; });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-close]"), function (b) { b.onclick = function () {
+      $(b.dataset.close).hidden = true;
+      var nav = { "panel-memory": "sb-memory", "panel-schedule": "sb-schedule" }[b.dataset.close];
+      if (nav) $(nav).setAttribute("aria-expanded", "false");
+    }; });
     $("btn-stop-now").onclick = function () { api("/stop", {}); };
     $("btn-new").onclick = function () { api("/settings", { new: true }); };
     $("set-profile").onchange = function () { api("/settings", { profile: $("set-profile").value }); };
@@ -566,15 +573,58 @@
     connectPost("/api/approvals/preset", { preset: "" }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
   };
   var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
-  function showAuto(on) { $("btn-auto-on").hidden = !!on; $("btn-auto-off").hidden = !on; $("approval-level").disabled = !!on; }
-  $("btn-auto-on").onclick = function () {
-    if (!window.confirm(AUTO_WARNING)) return;
-    connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
-  };
+  var levelNow = "high_only";
+  function showAuto(on) {  // 자동 모드가 켜져 있는 동안은 선택 상자 색과 배너가 계속 보인다
+    $("btn-auto-off").hidden = !on; $("approval-level").classList.toggle("auto-on", !!on);
+    if (on) $("approval-level").value = "auto";
+  }
+  function describeLevel() {
+    var v = $("approval-level").value;
+    $("approval-desc").textContent = v === "auto" ? "자동 모드: 고위험 작업도 카드 없이 알림만 하고 실행합니다. 이 세션에서만 켜지고 다시 시작하면 꺼집니다." : (MODE_HINT[v] || "");
+  }
   $("btn-auto-off").onclick = function () {
     connectPost("/api/approvals/level", { mode: "off_auto" }).then(function () { loadSettings(); });
   };
-  $("approval-level").onchange = function () { setLevel($("approval-level").value, $("approval-save").checked); };
+  $("approval-level").onchange = function () {
+    var v = $("approval-level").value;
+    if (v === "auto") {  // 경고 화면을 거친다. 취소하면 이전 선택으로 돌아간다. 서버도 로컬·확인 여부를 다시 검사한다
+      if (!window.confirm(AUTO_WARNING)) { $("approval-level").value = levelNow; describeLevel(); return; }
+      connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
+      return;
+    }
+    setLevel(v, $("approval-save").checked);  // 다른 모드를 고르면 자동 모드는 바로 꺼진다
+  };
+
+  // ---------------------------------------------------------------- 모델과 추론 강도(입력창 오른쪽 아래)
+  var modelData = null;
+  function renderModel(r, note) {
+    modelData = r;
+    var ms = $("model-select"), es = $("effort-select"); ms.textContent = ""; es.textContent = "";
+    (r.models || []).forEach(function (m) { var o = el("option", "", m.name); o.value = m.name; ms.appendChild(o); });
+    var shown = r.pending || { model: r.model, effort: r.effort };
+    ms.value = shown.model;
+    var spec = (r.models || []).filter(function (m) { return m.name === ms.value; })[0] || { reasoning: [] };
+    var base = el("option", "", spec.reasoning.length ? "기본" : "지원 안 함"); base.value = ""; es.appendChild(base);
+    spec.reasoning.forEach(function (x) { var o = el("option", "", x.label); o.value = x.value; es.appendChild(o); });
+    es.value = shown.effort || "";
+    var remote = !(settingsData ? settingsData.local !== false : true);
+    ms.disabled = remote; es.disabled = remote || !spec.reasoning.length;
+    es.title = !spec.reasoning.length ? (spec.reasoning_note || "이 모델은 추론 강도를 고를 수 없습니다") : "";
+    ms.title = remote ? "이 컴퓨터의 화면에서만 바꿀 수 있습니다" : "";
+    $("model-note").textContent = note || (r.pending ? "다음 작업부터 적용" : (!spec.reasoning.length ? es.title : ""));
+  }
+  function loadModel() {
+    if (document.activeElement === $("model-select") || document.activeElement === $("effort-select")) return;
+    api("/api/model").then(function (r) { if (!r.error) renderModel(r); });
+  }
+  function sendModel(model, effort) {
+    connectPost("/api/model", { model: model, effort: effort }).then(function (r) {
+      if (r.error) { setProgress(r.error); loadModel(); return; }
+      renderModel(r, (r.result === "pending" || r.busy ? "다음 작업부터 적용. " : "") + (r.cache_note || ""));
+    });
+  }
+  $("model-select").onchange = function () { sendModel($("model-select").value, ""); };  // 모델이 바뀌면 추론 강도는 기본으로
+  $("effort-select").onchange = function () { sendModel($("model-select").value, $("effort-select").value); };
 
   var GROUPS = [
     ["자주 쓰는 설정", []],
@@ -869,11 +919,15 @@
       if (r.error) return;
       settingsData = r;
       detailsOpen = !!(r.values && r.values["ui.details_always_open"]);
+      $("approval-level").querySelector('option[value="auto"]').disabled = r.local === false;
+      $("approval-level").title = r.local === false ? "자동 모드는 이 컴퓨터의 화면에서만 고를 수 있습니다" : "";
+      if (r.mode) levelNow = r.mode === "auto" ? "auto" : r.mode;
       showAuto(r.mode === "auto");
       $("scope-preset").parentNode.hidden = (r.values || {})["approvals.scope_presets"] === false;
       showScopeBadge(r.preset || "");
       $("scope-preset").value = r.preset || ""; $("scope-test").hidden = r.preset !== "edit_test"; if (r.test_command) $("scope-test").value = r.test_command;
-      if (r.mode && r.mode !== "auto") { $("approval-level").value = r.mode; $("approval-level").title = MODE_HINT[r.mode] || ""; }
+      if (r.mode && r.mode !== "auto") $("approval-level").value = r.mode;
+      describeLevel();
       renderSettings();
     });
     api("/api/connections").then(function (r) { if (settingsData) { settingsData.telegram = r.telegram; renderSettings(); } showTelegram(r.telegram); });
@@ -906,16 +960,16 @@
       return r;
     });
   }
-  function setScheduleBadge(n) {
-    var b = $("btn-schedule");
-    b.textContent = n ? "예약 (" + n + ")" : "예약";
-    b.title = n ? "읽지 않은 예약 결과 " + n + "건" : "예약";
+  function setScheduleBadge(problems) {  // 문제가 있는 예약 수(연속 실패, 한도 중지). 0이면 숨긴다
+    var b = $("sb-sch-badge");
+    b.hidden = !problems; b.textContent = problems ? String(problems) : "";
+    $("sb-schedule").setAttribute("aria-label", problems ? "예약작업, 문제가 있는 예약 " + problems + "개" : "예약작업");
   }
   function loadSchedules() {
     return api("/api/schedules").then(function (r) {
       if (r.error) { $("sch-note").textContent = r.error; return; }
       sch.data = r; sch.csrf = r.csrf || sch.csrf;
-      setScheduleBadge(r.unread_total);
+      setScheduleBadge((r.items || []).filter(function (it) { return !it.error && (it.failures > 0 || it.limit_stops > 0); }).length);
       renderSchedules();
     });
   }
@@ -1073,8 +1127,10 @@
     openHistory(m[1]);
   }
   window.addEventListener("hashchange", openScheduleFromHash);
+  setInterval(loadModel, 5000);
   setInterval(function () { api("/api/state").then(function (s) { if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
   loadSettings();
+  loadModel();
   init();
   loadSchedules().then(openScheduleFromHash);
   setInterval(function () { if (!$("panel-schedule").hidden || document.visibilityState === "visible") loadSchedules(); }, 30000);

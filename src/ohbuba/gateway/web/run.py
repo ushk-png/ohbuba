@@ -72,6 +72,39 @@ def approvals_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tu
     return 400, {"error": "알 수 없는 요청입니다"}
 
 
+CACHE_COST_NOTE = "모델이나 추론 강도를 바꾸면 프롬프트 캐시가 새로 쓰여 한 번 비용이 더 들 수 있습니다."
+
+
+def model_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
+    """입력창 옆 모델·추론 강도 선택. 보기는 어디서나, 바꾸기는 이 컴퓨터에서만(서버가 목록 밖 값을 거부한다)."""
+    from ohbuba.models.provider import REASONING_LABELS, model_catalog
+
+    provider = kernel._config.provider
+    if op == "set":
+        if not local:
+            return 403, {"error": "이 컴퓨터에서 변경하세요"}
+        model, effort = data.get("model"), data.get("effort", "")
+        if not isinstance(model, str) or not isinstance(effort, str):
+            return 400, {"error": "모델과 추론 강도가 필요합니다"}
+        try:
+            result = kernel.choose_model(model, effort)
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        return 200, {"result": result, **_model_view(kernel, provider, model_catalog, REASONING_LABELS)}
+    return 200, _model_view(kernel, provider, model_catalog, REASONING_LABELS)
+
+
+def _model_view(kernel: Any, provider: str, model_catalog: Any, labels: dict[str, str]) -> dict[str, Any]:
+    pending = kernel.pending_model
+    return {
+        "models": [{"name": m.name, "reasoning": [{"value": v, "label": labels.get(v, v)} for v in m.reasoning],
+                    "reasoning_note": m.reasoning_note if not m.reasoning else ""} for m in model_catalog(provider)],
+        "model": kernel.model_name, "effort": kernel.reasoning_effort,
+        "pending": {"model": pending[0], "effort": pending[1]} if pending else None,
+        "busy": kernel.is_busy(), "cache_note": CACHE_COST_NOTE,
+    }
+
+
 def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
     """설정 화면에서 저장한 값 중 실행 중인 서버에 바로 넣을 수 있는 항목. 넣은 뒤 다시 읽어 맞을 때만 True.
 
@@ -149,11 +182,12 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         pct = None if info.last_input_tokens is None else round(100 * info.last_input_tokens / cap)
         return {"goal": info.goal, "remaining_steps": list(info.remaining_steps), "decisions": list(info.decisions),
                 "spend_usd": info.spend_usd, "daily_cap_usd": info.daily_cap_usd, "context_pct": pct,
-                "profile": kernel.profile, "model": config.model_name, "warnings": list(info.warnings)}
+                "profile": kernel.profile, "model": kernel.model_name, "warnings": list(info.warnings)}
 
     adapter = WebAdapter(config.approval_policy(), state_fn=state)
     adapter.memory_fn = lambda data, remote: memory_api(kernel, data, remote)
     adapter.approvals_fn = lambda op, data, local: approvals_api(kernel, op, data, local)
+    adapter.model_fn = lambda op, data, local: model_api(kernel, op, data, local)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
 
     def on_conversation(cid: str, reason: str) -> None:
