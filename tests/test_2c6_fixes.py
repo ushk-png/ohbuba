@@ -49,3 +49,21 @@ def test_reasons_do_not_claim_the_user_asked_for_agent_made_actions(tmp_path, mo
                          mode="high_only")
     rig.kernel.handle("정리해줘")
     assert "사용자가 파일 삭제를 요청했습니다" not in approver.cards[0].render()
+
+
+def test_limit_settings_can_be_changed_by_words_when_the_value_is_in_the_users_message(tmp_path, monkeypatch):
+    from ohbuba.config import load_config
+    from ohbuba.models.fake import tool_response as tr
+
+    def ask(value, message):
+        call = ("ohbuba_command", {"command": "설정 바꾸기", "args": {"name": "실행시간한도", "value": value}, "user_quote": message})
+        rig, approver = _rig(tmp_path / f"v{value}", monkeypatch, [tr(call), text_response("끝")], {"a.txt": "x\n"}, mode="high_only")
+        rig.kernel.handle(message)
+        text = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
+        return approver, text
+
+    approver, text = ask("20", "실행 시간 한도를 20분으로 바꿔줘")
+    assert approver.cards == [] and "20" in text and "되돌리려면" in text and load_config().raw["limits"]["hard_max_minutes"] == 20
+    _, text = ask("30", "실행 시간 한도를 30분으로 바꿔줘")  # 25분 상한을 넘기는 값은 받지 않는다
+    assert "올바르지 않" in text or "오류" in text
+    assert load_config().raw["limits"]["hard_max_minutes"] == 20
