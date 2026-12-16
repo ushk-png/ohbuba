@@ -24,6 +24,7 @@ class ActionPreview:
     reversible: str  # 되돌릴 수 있는지
     reason: str  # 이 행동이 왜 필요한가(모델이 준 이유가 아니라 도구가 아는 사실)
     dry_run: str | None = None  # 미리 돌려 보기 결과
+    warning: str | None = None  # 카드 맨 위에 크게 보일 경고(예: 되돌릴 수 없음)
 
 
 def needs_individual_approval(tool: Any) -> bool:

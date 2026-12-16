@@ -73,7 +73,12 @@ class FilesEdit:
             )
 
         # 2) 코드를 고치는 순간부터 작업 복사본에서 일한다
-        ws.ensure_worktree(env.session_id)
+        nongit = not ws.in_git()
+        if nongit:
+            if "nongit_edit" not in env.approved_risks or env.backup is None or env.backup.cfg.mode == "block":
+                ws.ensure_worktree(env.session_id)  # 설정이 막거나 승인이 없으면 기존처럼 막힌다(오류 문구도 같다)
+        else:
+            ws.ensure_worktree(env.session_id)
         path = ws.resolve(args["path"])
         shown = ws.display(path)
 
@@ -89,7 +94,7 @@ class FilesEdit:
                     "경로를 확인하거나 새 파일 형식으로 호출하세요.",
                 )
             return self._write(env, path, shown, [], new_lines, start, end, crlf=False, bom=False,
-                               trailing=True, created=True)
+                               trailing=True, created=True, nongit=nongit)
 
         data = ws.fs.read_bytes(path)
         if b"\x00" in data[:8192]:
@@ -131,16 +136,18 @@ class FilesEdit:
         elif applied_here:  # 끼워 넣기를 이미 한 상태
             return ToolResult(True, f"[{shown}] 변경 없음: 이미 적용된 수정입니다(파일은 그대로).")
         return self._write(env, path, shown, lines, new_lines, start, end, crlf=crlf, bom=bom,
-                           trailing=trailing, created=False)
+                           trailing=trailing, created=False, nongit=nongit)
 
     def _write(self, env: ToolEnv, path: Path, shown: str, lines: list[str], new_lines: list[str],
-               start: int, end: int, *, crlf: bool, bom: bool, trailing: bool, created: bool) -> ToolResult:
+               start: int, end: int, *, crlf: bool, bom: bool, trailing: bool, created: bool, nongit: bool = False) -> ToolResult:
         result = lines[:start - 1] + new_lines + lines[end:]
         body = "\n".join(result) + ("\n" if result and trailing else "")
         if crlf:
             body = body.replace("\n", "\r\n")
         data = (BOM if bom else b"") + body.encode("utf-8")
         ws = env.workspace
+        if nongit:  # 되돌릴 방법이 없으므로 쓰기 직전에 원본을 백업한다(첫 수정만)
+            env.backup.prepare(path)
         ws.fs.write_bytes(path, data)
         env.read_cache.invalidate(path)
         env.artifacts.record(shown, "생성" if created else "수정")

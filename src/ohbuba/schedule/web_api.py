@@ -38,7 +38,8 @@ from ohbuba.schedule.store import CREATED_BY, MEMORY, NOTIFY, ON_APPROVAL, Sched
 MINUTES = (5, 15, 25)
 COSTS = (0.5, 1.0, 2.0)
 SCOPE_CHOICES = {"read": ("읽기만", ["read"]), "write": ("파일 수정 포함", ["read", "reversible"])}
-SCOPE_RISK = "git이 아닌 폴더에서는 예약이 고친 파일을 되돌릴 수 없어, 저장 전에 한 번 더 확인합니다"
+SCOPE_RISK = ("git이 아닌 폴더에서는 예약이 고친 파일을 git으로 되돌릴 수 없어, 저장 전에 한 번 더 확인합니다"
+              "(파일 편집과 mv/cp 덮어쓰기만 백업되어 /백업 복원으로 되돌릴 수 있음)")
 HISTORY_ROWS = 20
 RESULT_SHOW_CHARS = 4000
 LOCAL_ONLY = "이 컴퓨터에서 변경하세요. 예약 설정은 보호 항목이라 원격에서 바꾸지 않습니다."

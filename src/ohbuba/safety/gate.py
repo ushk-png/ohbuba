@@ -20,6 +20,7 @@ from ohbuba.safety import shellrisk
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
 from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.backup import BackupConfig, overwrite_targets
 from ohbuba.safety.paths import inside, is_sensitive_path
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.scope import (
@@ -35,7 +36,8 @@ from ohbuba.safety.scope import (
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
 from ohbuba.safety.urlrisk import PRIVATE, decoded
-from ohbuba.tools.base import ToolEnv
+from ohbuba.tools.base import ToolEnv, tool_error_text
+from ohbuba.tools.files_delete import NON_GIT_WARNING
 
 
 def _ohbuba_home() -> str:
@@ -43,6 +45,9 @@ def _ohbuba_home() -> str:
 
     return str(ohbuba_home())
 
+NON_GIT_EDIT_WARNING = ("이 폴더는 git 저장소가 아니라 자동 되돌리기가 없습니다. 수정 전 원본을 백업해 두지만, "
+                        "백업은 세션 단위이며 ~/.ohbuba/ 아래에 보관됩니다. 계속할까요?")
+NON_GIT_OVERWRITE_WARNING = "이 폴더는 git 저장소가 아니라서 덮어쓰면 되돌릴 수 없습니다(원본은 백업해 둡니다)."
 BATCH_SHOWN_MAX = 50  # 묶음 카드에 보여 주는 대상 수(넘으면 "외 N개")
 
 
@@ -76,12 +81,15 @@ class SafetyGate:
         web_port: int | None = None,
         allowed_scopes: frozenset[str] | None = None,
         scope_exempt: frozenset[str] = frozenset(),
+        nongit: BackupConfig | None = None,
     ) -> None:
         # 예약 실행(2B-2)의 권한 스냅샷. None이면 대화 실행(승인 수준이 정한다). 값이 있으면 이 분류 밖의 호출은 경고가
         # 없어도 카드로 만들어 승인 대역(무인 승인)에 넘긴다. scope_exempt는 계획·장부처럼 컴퓨터를 건드리지 않는 도구
         self._allowed_scopes = allowed_scopes
         self._scope_exempt = scope_exempt
         self._web_port = web_port  # 실행 중인 웹 서버를 셸로 직접 부르는지 보는 데 쓴다
+        self._nongit = nongit  # None이면 비git 편집을 허용하지 않는다(이전 동작)
+        self._nongit_ok = False  # 이 세션에서 사용자가 비git 편집 경고를 허용했는가
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
         self._approver = approver
@@ -106,6 +114,8 @@ class SafetyGate:
         risk_level = "warning"
         preview: ActionPreview | None = None
         outside_read = False
+        warning: str | None = None
+        overwrite_backups: list[Path] = []
         ws = env.workspace
         ws_root = ws.primary.as_posix()
         home = os.path.expanduser("~")
@@ -136,6 +146,8 @@ class SafetyGate:
                 command = str(args.get(command_param, ""))
                 created = env.artifacts.created() if self._delete_exempt else frozenset()
                 risks = shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home, created=created)
+                if any(r.category in ("delete", "delete_outside") for r in risks) and not env.workspace.in_git():
+                    warning = NON_GIT_WARNING  # git이 아니면 되돌릴 방법이 없다: 카드 맨 위에 크게 표시
                 if any(r.category == "delete" for r in risks):  # 카드에 실행할 명령과 함께 대상 범위를 보인다
                     targets = shellrisk.describe_delete_targets(command, shell=self._shell, workspace=ws_root, home=home)
                     if targets:
@@ -152,6 +164,31 @@ class SafetyGate:
                 for outside in shellrisk.outside_paths(command, shell=self._shell, workspace=ws_root, home=home):
                     self._audit.write("read_outside", run_id=run_id, tool=name, action_hash=digest,
                                       detail=f"작업 공간 밖 경로를 다룸: {outside}")
+
+            if name == "files_edit" and self._nongit is not None and self._nongit.mode != "block" \
+                    and env.backup is not None and not ws.in_git():
+                edit_card = self._nongit_edit_reasons(args, env)
+                tags.add("nongit_edit")
+                if edit_card is not None:
+                    warning, extra, edit_preview = edit_card
+                    reasons.extend(extra)
+                    preview = edit_preview
+                    risk_level = "high"
+
+            if command_param and self._nongit is not None and not ws.in_git():
+                targets = overwrite_targets(str(args.get(command_param, "")), ws.original_root)
+                if targets:
+                    plans = [(t, env.backup.plan(t)) for t in targets] if env.backup is not None else []
+                    shown = ", ".join(ws.display(t) for t in targets[:5]) + (f" 외 {len(targets) - 5}개" if len(targets) > 5 else "")
+                    warning = warning or NON_GIT_OVERWRITE_WARNING
+                    reasons.append(f"이미 있는 파일 {len(targets)}개를 덮어씁니다: {shown}")
+                    for _, (_status, why) in plans:
+                        if why:
+                            reasons.append(why)
+                    backups = [t for t, (status, _) in plans if status == "backup"]
+                    if backups:
+                        reasons.append("덮어쓰기 전에 원본을 세션 백업 폴더에 복사합니다.")
+                    overwrite_backups = backups
 
             for param in getattr(tool, "path_params", ()):
                 raw = args.get(param)
@@ -226,10 +263,10 @@ class SafetyGate:
                     )
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"external_text: {hit.source}: {hit.snippet}")
-        except ToolError as exc:
-            self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest,
-                              ok=False, detail=f"승인 카드를 만들 수 없음: {exc.what}")
-            return Verdict(False, exc.format())
+        except ToolError as exc:  # 사용자가 거절한 것이 아니라 도구가 전제 조건에서 멈춘 것이다
+            self._audit.write("tool_error", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                              ok=False, detail=f"승인 카드를 만들기 전에 도구 오류: {exc.what}")
+            return Verdict(False, tool_error_text(exc))
 
         if protected_write:
             scope = strongest(scope, Scope.CONFIG)
@@ -251,10 +288,14 @@ class SafetyGate:
             reasons.append(f"예약 실행의 승인 범위 밖입니다({label(scope.value)}). 예약을 만들 때 허용한 분류만 확인 없이 합니다.")
 
         if not reasons:
-            return Verdict(True, outside_ok=False, scope=scope.value)
+            return Verdict(True, outside_ok=False, scope=scope.value, tags=frozenset(tags))
 
         if preview is None and callable(getattr(tool, "preview", None)):
             preview = tool.preview(args, env)  # 읽기 도구도 영향을 사실대로 말하고 싶으면 preview를 낸다
+        if preview is not None and preview.warning:
+            warning = preview.warning
+        if warning:
+            reasons.insert(0, warning)
 
         if preview is None and command_param:  # 경고 이유가 위험이든 외부 문장이든 셸 카드는 같은 사실을 말한다
             preview = ActionPreview(
@@ -278,7 +319,9 @@ class SafetyGate:
                            tags=frozenset(tags), scope=scope.value)
 
         card = self._card(tool, args, preview, reasons, digest)
-        card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected))
+        card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning)
+        if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
+            card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
         approved = self._approver.ask(card)
         if not approved:
             custom = getattr(self._approver, "denial_message", None)  # 무인 승인은 거절 이유를 따로 알려 준다
@@ -294,6 +337,10 @@ class SafetyGate:
             )
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                           ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
+        if name == "files_edit" and "nongit_edit" in tags:
+            self._nongit_ok = True  # warn_once: 같은 세션에서는 다시 묻지 않는다
+        for target in overwrite_backups:  # 덮어쓰기 직전에 원본을 백업한다
+            env.backup.prepare(target)
         return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags),
                        scope=scope.value, protected=bool(protected))
 
@@ -335,13 +382,16 @@ class SafetyGate:
         import hashlib
 
         batch_hash = hashlib.sha256("\n".join(digests).encode()).hexdigest()
+        warning = next((p.warning for p in previews if p.warning), None)
         card = Card(
             title=f"도구 `{name}` 묶음 실행 확인 ({len(previews)}건)",
             tool=name,
             command_text=command_text,
             impact=f"{len(previews)}건을 한 번에 승인합니다. 아래 목록의 호출만 실행됩니다. " + previews[0].impact,
             reversible=previews[0].reversible,
-            reasons=[previews[0].reason, "같은 폴더의 같은 도구 호출이라 카드를 한 장으로 묶었습니다(승인 상한에서 1건)."],
+            reasons=[*([warning] if warning else []), previews[0].reason,
+                     "같은 폴더의 같은 도구 호출이라 카드를 한 장으로 묶었습니다(승인 상한에서 1건)."],
+            warning=warning,
             action_hash=batch_hash,
             args={"batch": [dict(a) for a in args_list]},
             risk="high",
@@ -365,6 +415,37 @@ class SafetyGate:
                     carded=True,
                 ))
         return verdicts
+
+    def _nongit_edit_reasons(self, args: dict[str, Any], env: ToolEnv):
+        """비git 폴더 편집에 카드가 필요하면 (경고, 이유 목록, 미리보기)를, 필요 없으면 None을 돌려준다."""
+        cfg = self._nongit
+        try:
+            path = env.workspace.resolve(args["path"])
+            status, why = env.backup.plan(path)
+        except (ToolError, ValueError, KeyError):
+            return None  # 경로 오류는 도구가 알려 준다
+        problem = status in ("secret", "too_big", "session_full")
+        if self._nongit_ok and cfg.mode == "warn_once" and not problem:
+            return None
+        shown = env.workspace.display(path)
+        reasons = ["git 저장소가 아닌 폴더의 편집입니다. 자동 되돌리기가 없습니다."]
+        if why:
+            reasons.append(why + " 허용하면 백업 없이 수정합니다.")
+        elif status == "backup":
+            reasons.append(f"수정하기 전에 원본 `{shown}`을(를) 세션 백업 폴더(~/.ohbuba/backups/)에 복사합니다.")
+        elif status == "new":
+            reasons.append(f"새 파일 `{shown}`을(를) 만듭니다(백업은 없고 세션 기록에 '새로 만듦'으로 남습니다).")
+        if cfg.mode_warning:
+            reasons.append(cfg.mode_warning)
+        preview = ActionPreview(
+            command_text=f"files_edit {shown} {args.get('start_line')}-{args.get('end_line')}줄",
+            impact="이 폴더의 파일을 바로 고칩니다(작업 복사본이 없습니다)."
+            + (" 이 세션에서는 이 확인을 다시 묻지 않습니다." if cfg.mode == "warn_once" else ""),
+            reversible="자동 되돌리기는 없습니다. 백업이 있으면 `/백업 복원 <세션ID>`로 되돌릴 수 있습니다.",
+            reason="모델이 작업을 위해 이 수정이 필요하다고 판단했습니다.",
+            warning=NON_GIT_EDIT_WARNING,
+        )
+        return NON_GIT_EDIT_WARNING, reasons, preview
 
     @staticmethod
     def _card(tool: Any, args: dict[str, Any], preview: ActionPreview | None, reasons: list[str],

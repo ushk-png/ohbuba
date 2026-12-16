@@ -44,6 +44,7 @@ from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.gate import SafetyGate, Verdict
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.secrets import redact
@@ -56,6 +57,7 @@ from ohbuba.tools.base import (
     ToolRegistry,
     ToolResult,
     definitions_hash,
+    tool_error_text,
 )
 from ohbuba.tools.files_read import mark_prefetched_full
 from ohbuba.tools.web_fetch import normalize_url
@@ -239,6 +241,7 @@ class Kernel:
             web_port=int((config.raw.get("channels", {}).get("web", {}) or {}).get("port") or 8765),
             allowed_scopes=getattr(unattended, "allowed", None) if unattended is not None else None,
             scope_exempt=NON_WORK_TOOLS,
+            nongit=BackupConfig.from_raw(config.raw),
         )
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
         self._sink = sink
@@ -253,6 +256,8 @@ class Kernel:
             limits=ToolLimits.from_config(config),
             actions=_Actions(self),
             session_id=session.session_id,
+            backup=BackupStore(ohbuba_home(), session.session_id, session.workspace.original_root,
+                               BackupConfig.from_raw(config.raw)),
         )
         self._session_log = self._open_session_log(config)
         self._env.session_log = self._session_log
@@ -890,9 +895,10 @@ class Kernel:
             try:
                 prepared = self._tools.prepare(name, raw_args)
             except ToolError as exc:
-                result = ToolResult(ok=False, text=exc.format(), keep_full=True)
-                self._audit.write("call", run_id=run.run_id, tool=name, args=raw_args, ok=False,
-                                  detail="인자 검사에서 거절: " + exc.what)
+                result = ToolResult(ok=False, text=tool_error_text(exc), keep_full=True, tool_error=True)
+                self._audit.write("call", run_id=run.run_id, tool=name, args=raw_args, ok=False, detail="인자 검사 오류")
+                self._audit.write("tool_error", run_id=run.run_id, tool=name, args=raw_args, ok=False,
+                                  detail="인자 검사에서 도구 오류: " + exc.what)
             else:
                 result = self._gated_run(run, prepared, verdict)
         latency = self._clock.monotonic() - started
@@ -1035,6 +1041,11 @@ class Kernel:
                 "다음: 다시 시도하지 말고, 필요하면 사용자에게 직접 바꿔 달라고 요청하세요."))
         self._audit.write("result", run_id=run.run_id, tool=name, action_hash=action_hash(name, args),
                           ok=result.ok, detail=result.text)
+        if result.tool_error:  # 사용자 거절(denial)과 구분해서 남긴다
+            self._audit.write("tool_error", run_id=run.run_id, tool=name, args=canonical,
+                              action_hash=action_hash(name, args), ok=False,
+                              detail=("승인됨, 실행 중 오류: " if verdict.grant is not None else "도구 오류: ")
+                              + result.text.splitlines()[0])
         if intent is not None:
             self._audit.finish_intent(intent)  # 완료 표시는 결과 기록 뒤에
         if getattr(tool, "writes_files", False):

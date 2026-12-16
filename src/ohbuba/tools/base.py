@@ -24,6 +24,7 @@ class ToolResult:
     keep_full: bool = False  # 오류, 스택, 실패한 명령의 출력은 자르지 않는다
     truncated: bool = False  # 도구가 이미 스스로 잘랐음
     meta: dict[str, Any] = field(default_factory=dict)  # kernel이 기록에 쓰는 값(예: reread)
+    tool_error: bool = False  # 명령이 실패한 것이 아니라 도구가 오류(ToolError)로 멈췄다(사용자 거절이 아니다)
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ class ToolEnv:
     memory: Any = None  # 기억 관리자(memory.manager.MemoryManager)
     user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(기억 증거 인용의 기준)
     counters: dict[str, int] = field(default_factory=dict)  # 요청(턴)마다 0으로 돌아가는 도구별 호출 횟수
+    backup: Any = None  # 비git 폴더 편집 백업 보관소(safety.backup.BackupStore)
 
 
 class Tool(Protocol):
@@ -92,6 +94,12 @@ class Tool(Protocol):
     def description(self) -> str: ...
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult: ...
+
+
+def tool_error_text(exc: ToolError, *, approved: bool = False) -> str:
+    """도구 자체 오류를 모델에게 알린다. 사용자 거절과 구분하려고 '거절'이라는 말을 쓰지 않는다."""
+    head = "승인됨, 실행 중 오류" if approved else "도구 오류"
+    return f"오류: {head} — {exc.what}\n이유: {exc.why}\n다음: {exc.next_step}"
 
 
 def load_description(name: str) -> str:
@@ -254,7 +262,8 @@ class ToolRegistry:
                 )
             result = tool.run(prepared.args, env)
         except ToolError as exc:
-            return ToolResult(ok=False, text=exc.format(), keep_full=True)
+            return ToolResult(ok=False, text=tool_error_text(exc, approved=env.grant is not None), keep_full=True,
+                              tool_error=True)
         if result.ok and not result.keep_full and not result.truncated:
             cut = truncate_text(
                 result.text,
@@ -270,5 +279,5 @@ class ToolRegistry:
         try:
             prepared = self.prepare(name, raw_arguments)
         except ToolError as exc:
-            return ToolResult(ok=False, text=exc.format(), keep_full=True)
+            return ToolResult(ok=False, text=tool_error_text(exc), keep_full=True, tool_error=True)
         return self.run_prepared(prepared, env)

@@ -47,6 +47,12 @@ class GitPush:
     def preview(self, args: dict[str, Any], env: ToolEnv) -> ActionPreview:
         refspec = self._refspec(args)
         ws = env.workspace
+        if not ws.in_git():
+            raise ToolError(
+                "이 폴더는 git 저장소가 아니라 push할 수 없음",
+                "git 저장소가 아니거나 첫 커밋이 없어 올릴 변경(커밋)이 없습니다.",
+                "재시도하지 말고, push가 필요하면 사용자에게 `git init`과 첫 커밋이 먼저 필요하다고 알리세요.",
+            )
         if ws.worktree is None:
             raise ToolError(
                 "푸시할 변경이 없음",
@@ -71,6 +77,12 @@ class GitPush:
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         refspec = self._refspec(args)
         ws = env.workspace
+        if not ws.in_git():
+            raise ToolError(
+                "이 폴더는 git 저장소가 아니라 push할 수 없음",
+                "git 저장소가 아니거나 첫 커밋이 없어 올릴 변경(커밋)이 없습니다.",
+                "재시도하지 말고, push가 필요하면 사용자에게 `git init`과 첫 커밋이 먼저 필요하다고 알리세요.",
+            )
         if ws.worktree is None:
             raise ToolError("푸시할 변경이 없음", "작업 복사본이 없습니다.", "files_edit로 수정한 뒤에 푸시하세요.")
         done = ws.git.run(refspec, ws.worktree.path)

@@ -46,7 +46,7 @@
         <label>1회 비용 상한 <select id="sf-cost"></select></label>
         <fieldset class="sf-scope"><legend>확인 없이 할 수 있는 일</legend>
           <label class="row"><input type="radio" name="sf-scope" value="read" checked> 읽기만</label>
-          <label class="row"><input type="radio" name="sf-scope" value="write"> 파일 수정 포함(작업 폴더 안 수정. git이 아닌 폴더에서는 고친 파일을 되돌릴 수 없어 저장 전에 한 번 더 확인)</label>
+          <label class="row"><input type="radio" name="sf-scope" value="write"> 파일 수정 포함(작업 폴더 안 수정. git이 아닌 폴더에서는 고친 파일을 git으로 되돌릴 수 없어 저장 전에 한 번 더 확인. 파일 편집과 mv/cp 덮어쓰기만 백업되어 /백업 복원으로 되돌릴 수 있음)</label>
           <div id="sf-never" hidden><p class="hint" id="sf-never-text"></p><label class="row"><input type="checkbox" id="sf-drop-never"> 이 범위 빼기</label></div>
         </fieldset>
         <details><summary>더 보기(비워 두면 기본값)</summary>
