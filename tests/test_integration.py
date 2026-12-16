@@ -91,9 +91,9 @@ class Stack:
             target=lambda: run_web(ns, self.config, self.gateway, self.kernel, self.observer, self.audit,
                                    self.session, self.out, self.err, until=self.stop), daemon=True)
         self.thread.start()
-        url = wait_for(lambda: re.search(r"http://127\.0\.0\.1:(\d+)/\?token=(\S+)", self.out.getvalue()), "웹 주소 표시")
-        self.port, token = int(url.group(1)), url.group(2)
-        resp, _ = self.req("GET", f"/?token={token}")
+        url = wait_for(lambda: re.search(r"웹 화면이 켜졌습니다: http://127\.0\.0\.1:(\d+)/", self.out.getvalue()), "웹 주소 표시")
+        self.port = int(url.group(1))
+        resp, _ = self.req("GET", "/")
         self.cookie = resp.getheader("Set-Cookie").split(";")[0]
         wait_for(lambda: self.gateway.status.get("telegram") == "connected", "Telegram 연결")
 

@@ -133,7 +133,7 @@ class WebSetup:
         ctx.say("저장했습니다. 켜려면: " + ("ohbuba web --lan" if lan else "ohbuba web"))
         if choice == "3":
             ctx.say("VPN이나 터널은 이 컴퓨터의 127.0.0.1 주소로 연결하세요. 인터넷에 포트를 직접 열지 마세요.")
-        ctx.say("주소에 붙은 일회용 토큰은 처음 열 때 쿠키로 바뀝니다. 연결 설정은 이 컴퓨터에서만 바꿀 수 있습니다.")
+        ctx.say("이 컴퓨터에서는 주소만 열면 됩니다(다른 기기는 토큰이 붙은 주소가 필요합니다). 연결 설정은 이 컴퓨터에서만 바꿀 수 있습니다.")
         return 0
 
     def status(self, ctx: SetupContext, config: Config) -> str:

@@ -169,6 +169,16 @@ def history_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], local:
     return history.api(kernel, gateway, op, data, local=local)
 
 
+def _open_browser(url: str) -> None:
+    """기본 브라우저로 이 컴퓨터의 화면 주소를 연다. 열지 못해도 서버는 계속 돈다."""
+    try:
+        import webbrowser
+
+        webbrowser.open(url)
+    except Exception:  # noqa: BLE001 - 브라우저가 없는 환경(서버, 원격 셸)
+        pass
+
+
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,
             out: TextIO, err: TextIO, *, until: threading.Event | None = None, model: Any = None,
             clock: Any = None) -> int:
@@ -250,16 +260,19 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         out.write("Telegram도 함께 켰습니다.\n" if state == "connected" else
                   "Telegram을 켜지 못했습니다. ohbuba doctor로 점검하세요.\n")
     adapter.start(gateway)
-    out.write(f"웹 화면이 켜졌습니다. 이 주소를 여세요(토큰은 한 번만 쓸 수 있습니다):\n  {server.login_url()}\n")
+    out.write(f"웹 화면이 켜졌습니다: {server.open_url()}\n")
     if lan:
-        out.write("같은 네트워크의 다른 기기에서는 아래 주소를 여세요. http라 암호화되지 않으니 믿을 수 있는 망에서만 쓰세요.\n")
+        out.write("같은 네트워크의 다른 기기에서는 아래 주소를 여세요(이 주소의 토큰은 한 번만 쓸 수 있습니다). "
+                  "http라 암호화되지 않으니 믿을 수 있는 망에서만 쓰세요.\n")
         for url in server.lan_urls():
             out.write(f"  {url}\n")
     if login_path is not None:  # 서비스: `ohbuba service status`가 읽는다(소유자 전용, 한 번 쓰면 지워진다)
         login_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(login_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(server.login_url())
+            f.write(server.open_url())
+    if login_path is None and not os.environ.get("OHBUBA_NO_BROWSER"):
+        _open_browser(server.open_url())  # 실행하면 웹 화면이 바로 뜬다(서비스로 돌 때는 열지 않는다)
     out.write("끝내려면 Ctrl+C\n")
     out.flush()
 

@@ -110,6 +110,18 @@ def _progress(approver: Any, kind: str, text: str) -> None:
             pass
 
 
+MAJOR_TOOLS = frozenset({"files_edit", "files_delete", "shell_run", "web_fetch", "git_push", "schedule_create"})  # 대화창에 보이는 주요 작업
+
+
+def _call(target: Any, method: str, text: str) -> None:
+    fn = getattr(target, method, None)
+    if callable(fn):
+        try:
+            fn(text)
+        except Exception:  # noqa: BLE001 - 화면 안내 오류가 작업을 멈추지 않는다
+            pass
+
+
 def _tool_step(name: str, args: dict[str, Any]) -> str:
     """진행 줄 문구. 파일 이름과 명령 이름 정도만 넣는다(내용·비밀은 넣지 않음)."""
     path = args.get("path") if isinstance(args, dict) else None
@@ -1048,6 +1060,8 @@ class Kernel:
                 run.warn(f"작업 토큰이 소프트 한도 {self._config.task_soft_limit_tokens:,}를 넘음(알림만, 멈추지 않음)")
                 self._observer.record_event(run.run_id, "task_soft_limit", "")
 
+            if run.calls == 1 and response.tool_calls and (response.text or "").strip():
+                _call(self._approver, "ack_event", response.text)  # 도구를 쓰기 전에 한 말을 대화창에 먼저 보인다
             assistant: dict[str, Any] = {"role": "assistant", "content": redact(response.text or "")}
             if response.reasoning_items:
                 assistant["x_reasoning"] = list(response.reasoning_items)
@@ -1274,6 +1288,8 @@ class Kernel:
             intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
                                               action_hash=verdict.grant.hash)
         _progress(self._approver, "tool", _tool_step(name, args))
+        if name in MAJOR_TOOLS:
+            _call(self._approver, "work_event", _tool_step(name, args))
         self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
         self._env.approved_risks = verdict.tags
         guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot()

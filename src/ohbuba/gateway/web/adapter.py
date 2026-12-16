@@ -148,7 +148,12 @@ class WebAdapter(ChannelAdapter):
             self._emit("item", {"type": "notice", "level": "error", "text": str(payload.get("text", ""))})
         elif event.kind == PROGRESS:
             text = str(payload.get("text", ""))
-            if payload.get("persist"):
+            if payload.get("work"):
+                self._emit("item", {"type": "work", "text": text})
+            elif payload.get("ack"):  # 작업 전 "이렇게 이해했고 이렇게 하겠습니다" 한 문장(모델이 쓴 문장)
+                self._emit("item", {"type": "assistant", "text": text, "html": to_html(text), "status": "",
+                                    "outcome": "ack", "memory_notes": [], "steps": [], "part": 1})
+            elif payload.get("persist"):
                 item = {"type": "notice", "level": "info", "text": text}
                 undo = payload.get("undo")
                 if isinstance(undo, str) and undo.startswith("/"):

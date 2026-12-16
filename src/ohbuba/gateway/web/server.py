@@ -150,6 +150,10 @@ class WebServer:
         if self._thread is not None:
             self._thread.join(5)
 
+    def open_url(self) -> str:
+        """이 컴퓨터에서 여는 주소. 토큰이 필요 없다."""
+        return f"http://127.0.0.1:{self.port}/"
+
     def login_url(self) -> str:
         return f"http://127.0.0.1:{self.port}/?token={self.token}"
 
@@ -182,6 +186,16 @@ class WebServer:
                 del self._blocked[client]
                 self._fails.pop(client, None)
             return False
+
+    def new_session(self) -> str:
+        """이 컴퓨터(loopback)에서 화면을 열면 토큰 없이 쿠키를 준다. 쿠키 수는 상한을 둔다."""
+        with self._lock:
+            value = secrets.token_urlsafe(32)
+            if len(self._sessions) >= MAX_PERSISTED:
+                self._sessions.pop()
+            self._sessions.add(value)
+            self._persist(value)
+            return value
 
     def try_token(self, client: str, token: str) -> str | None:
         """토큰이 맞으면 새 쿠키 값을 돌려준다(토큰은 한 번만 쓸 수 있다). 틀리면 None, 5번 연속이면 1분 차단."""
@@ -373,7 +387,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._deny(HTTPStatus.TOO_MANY_REQUESTS, "잠시 막았습니다. 1분 뒤에 다시 시도하세요")
                 return False
             if not server.has_session(self._cookie()):
-                self._deny(HTTPStatus.UNAUTHORIZED, "토큰이 필요합니다. 터미널에 표시된 주소로 여세요")
+                self._deny(HTTPStatus.UNAUTHORIZED, "화면을 새로 고쳐 다시 여세요" if self._local()
+                           else "토큰이 필요합니다. 터미널에 표시된 주소로 여세요")
                 return False
             if post and not server.origin_ok(self.headers.get("Origin"), self.headers.get("Host")):
                 self._deny(HTTPStatus.FORBIDDEN, "같은 출처의 요청만 받습니다")
@@ -454,6 +469,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if "token" in query and split.path == "/":
                 self._login(query["token"][0])
                 return
+            if split.path == "/" and self._local() and server.host_ok(self.headers.get("Host")) \
+                    and not server.has_session(self._cookie()):
+                self._auto_login()  # 이 컴퓨터에서는 토큰 없이 바로 열린다(Rev 2.13 이후). 다른 기기(LAN)는 토큰이 필요하다
+                return
             if not self._gate(post=False):
                 return
             path = split.path
@@ -523,6 +542,17 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
 
+        def _auto_login(self) -> None:
+            self._redirect_with_cookie(server.new_session())
+
+        def _redirect_with_cookie(self, value: str) -> None:
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", "/")
+            self.send_header("Set-Cookie", f"{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/")
+            self.send_header("Content-Length", "0")
+            self._security_headers()
+            self.end_headers()
+
         def _login(self, token: str) -> None:
             if not server.host_ok(self.headers.get("Host")):
                 self._deny(HTTPStatus.FORBIDDEN, "허용되지 않은 Host입니다")
@@ -534,12 +564,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if value is None:
                 self._deny(HTTPStatus.FORBIDDEN, "토큰이 맞지 않습니다")
                 return
-            self.send_response(HTTPStatus.FOUND)
-            self.send_header("Location", "/")  # 토큰은 주소창에서 사라진다
-            self.send_header("Set-Cookie", f"{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/")
-            self.send_header("Content-Length", "0")
-            self._security_headers()
-            self.end_headers()
+            self._redirect_with_cookie(value)  # 토큰은 주소창에서 사라진다
 
         def _approval_level(self, data: dict[str, Any], local: bool) -> None:
             """세션 승인 모드를 바꾼다(2-C). 자동 모드는 이 길로 켤 수 없다(경고 화면을 거치는 로컬 전용 경로, 2C-3)."""

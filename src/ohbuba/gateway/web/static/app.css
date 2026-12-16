@@ -178,3 +178,4 @@ header{gap:.5rem}header h1{flex:1;margin-left:.4rem}
 .model-bar select:disabled{opacity:.6}
 .model-bar .hint{margin-right:auto}
 @media (max-width:700px){#sidebar:not([hidden]) ~ .panel.main-panel{left:0}.model-bar{justify-content:flex-start}.model-bar .hint{flex-basis:100%}.approval-bar{gap:.4rem}.approval-bar select{max-width:100%}}
+.work{align-self:flex-start;color:var(--muted);font-size:.9em;padding-left:.4rem}

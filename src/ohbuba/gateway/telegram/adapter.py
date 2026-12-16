@@ -528,11 +528,7 @@ class TelegramAdapter(ChannelAdapter):
         text = str(payload.get("text") or "")
         if parts > self.max_parts and part == self.max_parts:
             return [text[: MESSAGE_MAX_CHARS - len(MORE_TEXT)] + MORE_TEXT]
-        status = str(payload.get("status") or "")
-        if status and part == parts:
-            joined = f"{text}\n\n{status}" if text else status
-            return [joined] if len(joined) <= MESSAGE_MAX_CHARS else [text, status]
-        return [text]
+        return [text]  # 호출 수·시간·금액 줄은 붙이지 않는다(/상태에서 본다)
 
     def _chats(self) -> list[int]:
         return [int(u) for u in sorted(self._allowed)]  # 개인 채팅의 채팅 ID는 사용자 ID와 같다

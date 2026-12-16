@@ -94,12 +94,34 @@ def card(risk="warning", args=None):
 
 
 # ------------------------------------------------------------------ 접속 보안
-def test_request_without_token_or_cookie_is_refused(rig):
-    for path in ("/", "/events", "/api/history", "/api/state", "/app.js"):
+def test_request_without_cookie_is_refused_except_the_first_page_on_this_computer(rig):
+    for path in ("/events", "/api/history", "/api/state", "/app.js"):
         resp, _ = rig.req("GET", path)
         assert resp.status == 401, path
     resp, _ = rig.req("POST", "/message", {"text": "x"})
     assert resp.status == 401
+
+
+def test_this_computer_opens_without_a_token_and_gets_a_session_cookie(rig):
+    """Rev 2.13: 이 컴퓨터(loopback)에서 화면 주소만 열면 쿠키를 받아 바로 쓴다. 쿠키 속성은 그대로다."""
+    resp, _ = rig.req("GET", "/", cookie=None)
+    assert resp.status == 302 and resp.getheader("Location") == "/"
+    cookie = resp.getheader("Set-Cookie")
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    value = cookie.split(";")[0].split("=", 1)[1]
+    resp, body = rig.req("GET", "/", cookie=value)
+    assert resp.status == 200 and b"OhBuba" in body
+    assert rig.req("GET", "/api/state", cookie=value)[0].status == 200
+    assert rig.req("GET", "/", host="evil.example:80", cookie=None)[0].status == 403  # Host 검사는 그대로
+
+
+def test_other_devices_still_need_the_token(rig, monkeypatch):
+    from ohbuba.gateway.web import server as web_server
+
+    monkeypatch.setattr(web_server, "is_loopback", lambda client: False)  # LAN 기기에서 온 요청인 것처럼
+    resp, _ = rig.req("GET", "/", cookie=None)
+    assert resp.status == 401 and resp.getheader("Set-Cookie") is None
+    assert rig.req("GET", f"/?token={rig.server.token}", cookie=None)[0].status == 302
 
 
 def test_wrong_token_is_refused_and_does_not_set_a_cookie(rig):
