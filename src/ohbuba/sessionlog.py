@@ -9,12 +9,16 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ohbuba.context import estimate_tokens
 from ohbuba.dbconn import SharedDb
+from ohbuba.safety.secrets import redact
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
@@ -25,9 +29,23 @@ CREATE TABLE IF NOT EXISTS messages (
     project_path TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL,          -- user | assistant
     text TEXT NOT NULL,
-    indexed INTEGER NOT NULL DEFAULT 0
+    indexed INTEGER NOT NULL DEFAULT 0,
+    conversation_id TEXT NOT NULL DEFAULT '',
+    channel TEXT NOT NULL DEFAULT ''   -- cli | web | telegram | schedule (옛 기록은 빈 값)
 );
 CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id, id);
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'chat',      -- chat | scheduled
+    title TEXT NOT NULL DEFAULT '',
+    title_custom INTEGER NOT NULL DEFAULT 0, -- 1이면 사용자가 바꾼 제목(자동으로 덮어쓰지 않음)
+    created_ts REAL NOT NULL,
+    last_ts REAL NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    deleted_ts REAL                          -- 휴지통에 들어간 시각(없으면 NULL)
+);
+CREATE INDEX IF NOT EXISTS conversations_last ON conversations(last_ts);
 CREATE TABLE IF NOT EXISTS search_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -46,6 +64,21 @@ _PARTICLES = ("에서는", "으로는", "에게는", "에서", "으로", "에게
 _TERM = re.compile(r"[0-9A-Za-z가-힣_.\-/]+")
 MAX_HITS = 5
 CONTEXT_CHARS = 160
+GAP_SEC = 6 * 3600  # 옛 기록을 대화로 가를 때: 이만큼 쉬면 다른 대화로 본다
+TITLE_CHARS = 40
+SNIPPET_CHARS = 60
+PAGE = 50
+NOT_TRASHED = ("messages.conversation_id NOT IN (SELECT id FROM conversations WHERE deleted_ts IS NOT NULL)")
+
+
+def new_conversation_id() -> str:
+    return uuid.uuid4().hex
+
+
+def make_title(text: str, chars: int = TITLE_CHARS) -> str:
+    """첫 사용자 메시지의 앞부분(줄바꿈 제거, 비밀 가림). 모델을 부르지 않는다."""
+    flat = " ".join(redact(text).split())
+    return flat[:chars] + ("…" if len(flat) > chars else "")
 
 
 def project_id(path: Path | str) -> str:
@@ -104,45 +137,283 @@ class SessionLog:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._db = SharedDb(db_path)
         self._db.executescript(SCHEMA)
+        self._add_missing_columns()
+        self._db.executescript("CREATE INDEX IF NOT EXISTS messages_conv ON messages(conversation_id, id);")
         self.fts = trigram_supported() if use_fts is None else (use_fts and trigram_supported())
         if self.fts:
             self._db.executescript(FTS_SCHEMA)
+        self.title_chars = TITLE_CHARS
+        self._reindex = {"running": False, "done": 0, "total": 0}
+        self._reindex_thread: threading.Thread | None = None
+        self.migrate_legacy()
 
     def close(self) -> None:
         self._db.close()
 
+    @property
+    def db(self) -> SharedDb:
+        return self._db
+
+    # --- 옛 기록 옮기기 ------------------------------------------------------
+    def _add_missing_columns(self) -> None:
+        have = {r["name"] for r in self._db.execute("PRAGMA table_info(messages)")}
+        with self._db:
+            if "conversation_id" not in have:
+                self._db.execute("ALTER TABLE messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''")
+            if "channel" not in have:
+                self._db.execute("ALTER TABLE messages ADD COLUMN channel TEXT NOT NULL DEFAULT ''")
+
+    def migrate_legacy(self) -> int:
+        """대화 번호가 없는 옛 메시지를 session_id별로 모으고, 시각 기준 6시간 이상 쉰 곳에서 나눠 대화로 만든다. 만든 대화 수."""
+        rows = self._db.execute(
+            "SELECT id, ts, session_id, role, text FROM messages WHERE conversation_id = '' ORDER BY session_id, id").fetchall()
+        if not rows:
+            return 0
+        made = 0
+        with self._db:
+            current: str | None = None
+            last_session, last_ts = None, 0.0
+            for row in rows:
+                if row["session_id"] != last_session or row["ts"] - last_ts >= GAP_SEC:
+                    current = new_conversation_id()
+                    made += 1
+                    self._db.execute(
+                        "INSERT INTO conversations (id, session_id, kind, title, created_ts, last_ts) VALUES (?,?,?,?,?,?)",
+                        (current, row["session_id"], "chat", "", row["ts"], row["ts"]))
+                last_session, last_ts = row["session_id"], row["ts"]
+                self._db.execute("UPDATE messages SET conversation_id = ? WHERE id = ?", (current, row["id"]))
+                self._db.execute("UPDATE conversations SET last_ts = ? WHERE id = ?", (row["ts"], current))
+                if row["role"] == "user":
+                    self._db.execute("UPDATE conversations SET title = ? WHERE id = ? AND title = ''",
+                                     (make_title(row["text"]), current))
+        return made
+
     # --- 기록과 색인 ---------------------------------------------------------
-    def record(self, session_id: str, project_path: Path | str, role: str, text: str, *, ts: float | None = None) -> int:
+    def record(self, session_id: str, project_path: Path | str, role: str, text: str, *, ts: float | None = None,
+               conversation_id: str = "", channel: str = "", kind: str = "chat") -> int:
         if role not in ("user", "assistant") or not text.strip():
             return 0
+        now = ts if ts is not None else time.time()
+        cid = conversation_id or session_id  # 대화 번호를 안 주는 옛 호출은 세션 하나가 대화 하나
         with self._db:
+            self._db.execute(
+                "INSERT OR IGNORE INTO conversations (id, session_id, kind, title, created_ts, last_ts) VALUES (?,?,?,?,?,?)",
+                (cid, session_id, kind if kind in ("chat", "scheduled") else "chat", "", now, now))
+            self._db.execute("UPDATE conversations SET last_ts = MAX(last_ts, ?) WHERE id = ?", (now, cid))
+            if role == "user":
+                self._db.execute("UPDATE conversations SET title = ? WHERE id = ? AND title = '' AND title_custom = 0",
+                                 (make_title(text, self.title_chars), cid))
             cur = self._db.execute(
-                "INSERT INTO messages (ts, session_id, project, project_path, role, text) VALUES (?,?,?,?,?,?)",
-                (ts if ts is not None else time.time(), session_id, project_id(project_path), str(project_path),
-                 role, text),
+                "INSERT INTO messages (ts, session_id, project, project_path, role, text, conversation_id, channel)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (now, session_id, project_id(project_path), str(project_path), role, text, cid, channel),
             )
         return int(cur.lastrowid or 0)
 
-    def index_pending(self) -> int:
-        """아직 색인하지 않은 기록을 색인에 넣는다. 넣은 개수를 돌려준다."""
+    def index_pending(self, limit: int | None = None) -> int:
+        """아직 색인하지 않은 기록을 색인에 넣는다(limit이 있으면 그만큼만). 넣은 개수를 돌려준다."""
         if not self.fts:
             with self._db:
                 self._db.execute("UPDATE messages SET indexed = 1 WHERE indexed = 0")
             return 0
-        rows = self._db.execute("SELECT id, text FROM messages WHERE indexed = 0").fetchall()
+        sql = "SELECT id, text FROM messages WHERE indexed = 0 ORDER BY id" + (f" LIMIT {int(limit)}" if limit else "")
+        rows = self._db.execute(sql).fetchall()
         with self._db:
             for row in rows:
                 self._db.execute("INSERT INTO messages_fts(rowid, text) VALUES (?, ?)", (row["id"], row["text"]))
-            self._db.execute("UPDATE messages SET indexed = 1 WHERE indexed = 0")
+                self._db.execute("UPDATE messages SET indexed = 1 WHERE id = ?", (row["id"],))
         return len(rows)
 
     def rebuild(self) -> int:
-        """색인이 없거나 깨졌을 때 기록에서 다시 만든다."""
+        """색인이 없거나 깨졌을 때 기록에서 다시 만든다(한 번에, 기다린다). 화면은 start_reindex를 쓴다."""
+        self._clear_index()
+        return self.index_pending()
+
+    def _clear_index(self) -> None:
         if self.fts:
             with self._db:
                 self._db.execute("INSERT INTO messages_fts(messages_fts) VALUES ('delete-all')")
                 self._db.execute("UPDATE messages SET indexed = 0")
-        return self.index_pending()
+
+    def start_reindex(self, *, chunk: int = 500) -> bool:
+        """색인을 백그라운드에서 나눠 다시 만든다. 이미 돌고 있으면 False. 한 번에 chunk건씩만 잡고 놓는다."""
+        with self._db:
+            if self._reindex["running"]:
+                return False
+            self._reindex = {"running": True, "done": 0,
+                             "total": int(self._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0])}
+        self._clear_index()
+
+        def work() -> None:
+            try:
+                while True:
+                    n = self.index_pending(limit=chunk)
+                    self._reindex["done"] += n
+                    if n == 0:
+                        break
+                    time.sleep(0)  # 다른 스레드에 자리를 넘긴다
+            except sqlite3.Error:
+                pass
+            finally:
+                self._reindex["running"] = False
+
+        self._reindex_thread = threading.Thread(target=work, name="ohbuba-reindex", daemon=True)
+        self._reindex_thread.start()
+        return True
+
+    def reindex_progress(self) -> dict[str, Any]:
+        return dict(self._reindex)
+
+    def wait_reindex(self, timeout: float = 30.0) -> bool:
+        thread = self._reindex_thread
+        if thread is not None:
+            thread.join(timeout)
+        return not self._reindex["running"]
+
+    # --- 대화 목록, 이름, 고정, 휴지통 ------------------------------------------
+    def ensure_conversation(self, cid: str, session_id: str, kind: str = "chat", *, now: float | None = None) -> None:
+        stamp = now if now is not None else time.time()
+        with self._db:
+            self._db.execute(
+                "INSERT OR IGNORE INTO conversations (id, session_id, kind, title, created_ts, last_ts) VALUES (?,?,?,?,?,?)",
+                (cid, session_id, kind if kind in ("chat", "scheduled") else "chat", "", stamp, stamp))
+
+    def conversation(self, cid: str) -> dict[str, Any] | None:
+        row = self._db.execute("SELECT * FROM conversations WHERE id = ?", (cid,)).fetchone()
+        return self._conv_dict(row) if row else None
+
+    def _conv_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        channels = [r[0] for r in self._db.execute(
+            "SELECT DISTINCT channel FROM messages WHERE conversation_id = ? AND channel != '' ORDER BY channel", (row["id"],))]
+        count = self._db.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (row["id"],)).fetchone()[0]
+        return {"id": row["id"], "title": row["title"] or "(제목 없음)", "kind": row["kind"], "last_ts": row["last_ts"],
+                "created_ts": row["created_ts"], "pinned": bool(row["pinned"]), "deleted_ts": row["deleted_ts"],
+                "channels": channels, "messages": count, "custom_title": bool(row["title_custom"])}
+
+    def list_conversations(self, *, kind: str = "chat", offset: int = 0, limit: int = PAGE,
+                           trash: bool = False) -> tuple[list[dict[str, Any]], bool]:
+        """목록과 '더 있는가'. 휴지통이 아니면 고정이 먼저, 그다음 최근 활동순."""
+        where = "deleted_ts IS NOT NULL" if trash else "deleted_ts IS NULL AND kind = ?"
+        order = "deleted_ts DESC" if trash else "pinned DESC, last_ts DESC"
+        params: list[Any] = [] if trash else [kind]
+        rows = self._db.execute(f"SELECT * FROM conversations WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+                                [*params, limit + 1, offset]).fetchall()
+        return [self._conv_dict(r) for r in rows[:limit]], len(rows) > limit
+
+    def messages_of(self, cid: str, *, limit: int = 2000) -> list[dict[str, Any]]:
+        rows = self._db.execute(
+            "SELECT id, ts, role, text, channel FROM messages WHERE conversation_id = ? ORDER BY id LIMIT ?",
+            (cid, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def rename(self, cid: str, title: str) -> bool:
+        clean = make_title(title, 80)
+        if not clean:
+            return False
+        with self._db:
+            cur = self._db.execute("UPDATE conversations SET title = ?, title_custom = 1 WHERE id = ?", (clean, cid))
+        return cur.rowcount > 0
+
+    def set_pinned(self, cid: str, pinned: bool) -> bool:
+        with self._db:
+            cur = self._db.execute("UPDATE conversations SET pinned = ? WHERE id = ?", (1 if pinned else 0, cid))
+        return cur.rowcount > 0
+
+    def trash(self, cid: str, *, now: float | None = None) -> bool:
+        with self._db:
+            cur = self._db.execute("UPDATE conversations SET deleted_ts = ? WHERE id = ? AND deleted_ts IS NULL",
+                                   (now if now is not None else time.time(), cid))
+        return cur.rowcount > 0
+
+    def restore(self, cid: str) -> bool:
+        with self._db:
+            cur = self._db.execute("UPDATE conversations SET deleted_ts = NULL WHERE id = ? AND deleted_ts IS NOT NULL", (cid,))
+        return cur.rowcount > 0
+
+    def delete_forever(self, cid: str) -> int:
+        """대화의 메시지와 색인을 지운다(되돌릴 수 없다). 지운 메시지 수."""
+        rows = self._db.execute("SELECT id, text, indexed FROM messages WHERE conversation_id = ?", (cid,)).fetchall()
+        with self._db:
+            for row in rows:
+                if self.fts and row["indexed"]:
+                    self._db.execute("INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', ?, ?)",
+                                     (row["id"], row["text"]))
+            self._db.execute("DELETE FROM messages WHERE conversation_id = ?", (cid,))
+            self._db.execute("DELETE FROM conversations WHERE id = ?", (cid,))
+        return len(rows)
+
+    def maintain(self, *, trash_days: int, retention_days: int, now: float | None = None) -> list[str]:
+        """보관 기간이 지난 대화는 휴지통으로, 휴지통 기간이 지난 대화는 영구 삭제한다(고정한 대화는 자동 정리에서 뺀다).
+        한 일을 한 줄씩 돌려준다(부르는 쪽이 사용자에게 알린다)."""
+        now = now if now is not None else time.time()
+        notes: list[str] = []
+        if retention_days > 0:
+            old = [r["id"] for r in self._db.execute(
+                "SELECT id FROM conversations WHERE deleted_ts IS NULL AND pinned = 0 AND last_ts < ?",
+                (now - retention_days * 86400,))]
+            for cid in old:
+                self.trash(cid, now=now)
+            if old:
+                notes.append(f"보관 기간({retention_days}일)이 지난 대화 {len(old)}개를 휴지통으로 옮겼습니다. "
+                             f"{trash_days}일 안에는 설정 화면의 휴지통에서 복구할 수 있습니다.")
+        gone = [r["id"] for r in self._db.execute(
+            "SELECT id FROM conversations WHERE deleted_ts IS NOT NULL AND deleted_ts < ?", (now - trash_days * 86400,))]
+        if gone:
+            notes.append(f"휴지통에 {trash_days}일이 지난 대화 {len(gone)}개를 영구 삭제합니다.")
+            for cid in gone:
+                self.delete_forever(cid)
+        return notes
+
+    def stats(self) -> dict[str, Any]:
+        row = self._db.execute("SELECT COUNT(*), COALESCE(SUM(deleted_ts IS NOT NULL), 0) FROM conversations").fetchone()
+        return {"conversations": row[0], "in_trash": int(row[1]),
+                "messages": self._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], "fts": self.fts}
+
+    # --- 화면 검색 ---------------------------------------------------------------
+    def find(self, query: str, *, since: float | None = None, until: float | None = None, channel: str = "",
+             include_trash: bool = False, offset: int = 0, limit: int = PAGE) -> tuple[list[dict[str, Any]], bool]:
+        """전체 기록에서 부분 문자열로 찾는다(낱말마다 모두 들어 있어야 함). 최신순. 3글자 이상은 색인, 그보다 짧으면 LIKE."""
+        words = [w for w in query.split() if w]
+        if not words:
+            return [], False
+        where, params = ["1=1"], []
+        long_words = [w for w in words if len(w) >= 3]
+        if self.fts and long_words:
+            match = " AND ".join('"' + w.replace('"', '""') + '"' for w in long_words)
+            where.append("messages.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)")
+            params.append(match)
+        for w in words:
+            where.append("messages.text LIKE ? ESCAPE '\\'")
+            params.append(_like(w))
+        if not include_trash:
+            where.append(NOT_TRASHED)
+        if since is not None:
+            where.append("messages.ts >= ?")
+            params.append(since)
+        if until is not None:
+            where.append("messages.ts <= ?")
+            params.append(until)
+        if channel:
+            where.append("messages.channel = ?")
+            params.append(channel)
+        sql = ("SELECT messages.id, messages.ts, messages.role, messages.text, messages.channel, messages.conversation_id,"
+               " c.title, c.kind, c.deleted_ts FROM messages JOIN conversations c ON c.id = messages.conversation_id"
+               f" WHERE {' AND '.join(where)} ORDER BY messages.ts DESC, messages.id DESC LIMIT ? OFFSET ?")
+        rows = self._db.execute(sql, [*params, limit + 1, offset]).fetchall()
+        out = []
+        for r in rows[:limit]:
+            text = r["text"]
+            low = text.lower()
+            pos, hit = min(((low.find(w.lower()), w) for w in words if w.lower() in low), default=(0, words[0]))
+            start = max(0, pos - SNIPPET_CHARS)
+            out.append({"message_id": r["id"], "conversation_id": r["conversation_id"], "title": r["title"] or "(제목 없음)",
+                        "ts": r["ts"], "role": r["role"], "channel": r["channel"], "kind": r["kind"],
+                        "deleted": r["deleted_ts"] is not None,
+                        "before": ("…" if start else "") + text[start:pos],
+                        "match": text[pos:pos + len(hit)],
+                        "after": text[pos + len(hit):pos + len(hit) + SNIPPET_CHARS]
+                        + ("…" if pos + len(hit) + SNIPPET_CHARS < len(text) else "")})
+        return out, len(rows) > limit
 
     def check(self) -> str | None:
         """색인이 기록과 맞는지 본다. 이상이 없으면 None, 있으면 문장."""
@@ -201,7 +472,7 @@ class SessionLog:
         if not ids:
             return SearchResult("no_matches")
         marks = ",".join("?" * len(ids))
-        sql = f"SELECT * FROM messages WHERE id IN ({marks})"
+        sql = f"SELECT * FROM messages WHERE id IN ({marks}) AND {NOT_TRASHED.replace('messages.', '')}"
         params: list = list(ids)
         if project:
             sql += " AND (project = ? OR project_path LIKE ? ESCAPE '\\')"

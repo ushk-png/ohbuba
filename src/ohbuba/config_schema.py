@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 9
+CONFIG_VERSION = 10
 
 
 @dataclass(frozen=True)
@@ -117,7 +117,14 @@ SETTINGS: tuple[Setting, ...] = (
     _s("memory.remote_view", bool, True, "Telegram 등 원격 채널에서 기억 목록·검색을 보여 줌(항목당 80자, 검색 5건)"),
     _s("memory.session_index", bool, True, "지난 대화(사용자 발화와 최종 답변)를 검색 색인에 기록"),
     _s("memory.index_tool_output", bool, False, "도구 원본 출력도 색인에 포함(지금은 켜도 기록하지 않음: 기본 제외)"),
-    _s("memory.session_retention_days", int, 0, "세션 기록 보관 일수(0=무제한). 지우면 색인도 함께 지움", min=0, max=3650),
+    _s("memory.session_retention_days", int, 0,
+       "옛 키: 읽기만 한다. 처음 읽을 때 history.retention_days로 값을 옮긴다(0=무제한)", min=0, max=3650),
+    _s("history.enabled", bool, True, "대화 기록 목록과 검색 색인에 대화를 남김(끄면 이후 대화는 남기지 않음. 이미 있는 기록은 그대로)"),
+    _s("history.title_chars", int, 40, "대화 제목으로 쓰는 첫 사용자 메시지 글자 수", min=10, max=120),
+    _s("history.trash_days", int, 7, "삭제한 대화를 휴지통에 두는 일수(지나면 영구 삭제)", min=1, max=365),
+    _s("history.retention_days", int, 0, "이 일수 동안 활동이 없는 대화는 휴지통으로 보냄(0=자동으로 정리하지 않음)", min=0, max=3650),
+    _s("history.allow_lan", bool, False, "같은 네트워크의 다른 기기에서도 대화 기록을 보게 함(기록에는 비밀이 섞일 수 있음)"),
+    _s("history.scheduled_group_collapsed", bool, True, "예약 실행 대화 묶음을 처음에 접어 둠"),
     _s("memory.search_max_calls_per_request", int, 3, "한 요청당 session_search 호출 한도", min=1, max=20),
     _s("memory.search_max_tokens", int, 1500, "session_search가 한 번에 돌려주는 토큰 상한", min=100, max=20000),
     _s("safety.non_git_edit", str, "warn_once",
