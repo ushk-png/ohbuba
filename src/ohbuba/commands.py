@@ -148,7 +148,7 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
         return f"run #{kernel.last_run_id}의 '같은 일을 다시 시킨 횟수'를 올렸습니다."
 
     if name == "/기억":
-        return kernel.memory_command(rest, remote=channel not in (None, "cli", "web"))
+        return kernel.memory_command(rest, remote=channel not in (None, "cli", "web") or user == "web-remote")
     if name == "/백업":
         from ohbuba.config import ohbuba_home
         from ohbuba.safety import backup

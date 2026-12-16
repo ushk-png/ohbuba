@@ -264,9 +264,10 @@ class Kernel:
         self._memory = manager_for(ohbuba_home(), project_id(session.workspace.original_root),
                                    MemorySettings.from_raw(config.raw), session.session_id)
         self._memory.confirm = self._confirm_memory
-        if not self._memory.settings.require_evidence:
+        # 예약 실행은 기억 저장을 끈 채 도는 것이 정상이라 설정 알림을 결과에 붙이지 않는다
+        if unattended is None and not self._memory.settings.require_evidence:
             self._memory.events.append("기억 설정: 증거 인용 요구(memory.require_evidence)가 꺼져 있습니다.")
-        if self._memory.settings.save_mode != "auto":
+        if unattended is None and self._memory.settings.save_mode != "auto":
             self._memory.events.append(f"기억 설정: 저장 모드가 {self._memory.settings.save_mode}입니다.")
         self._env.memory = self._memory
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시

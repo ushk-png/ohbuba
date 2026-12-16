@@ -396,9 +396,10 @@ class SafetyGate:
         command_text = f"{name} {len(previews)}건 묶음:\n" + "\n".join(f"- {t}" for t in shown)
         if more > 0:
             command_text += f"\n- 외 {more}개"
-        import hashlib
-
-        batch_hash = hashlib.sha256("\n".join(digests).encode()).hexdigest()
+        # 카드의 해시는 게이트웨이가 실행 직전에 action_hash(card.tool, card.args)로 다시 계산해 대조한다.
+        # 묶음 카드는 그 계산과 같은 식으로 만들어야 승인이 거절로 바뀌지 않는다.
+        batch_args = {"batch": [dict(a) for a in args_list]}
+        batch_hash = action_hash(name, batch_args)
         warning = next((p.warning for p in previews if p.warning), None)
         card = Card(
             title=f"도구 `{name}` 묶음 실행 확인 ({len(previews)}건)",
@@ -410,7 +411,7 @@ class SafetyGate:
                      "같은 폴더의 같은 도구 호출이라 카드를 한 장으로 묶었습니다(승인 상한에서 1건)."],
             warning=warning,
             action_hash=batch_hash,
-            args={"batch": [dict(a) for a in args_list]},
+            args=batch_args,
             risk="high",
             scope=strongest(tool_scope(tool), Scope.IRREVERSIBLE).value,
         )
