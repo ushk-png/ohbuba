@@ -117,3 +117,4 @@ textarea{flex:1;resize:none;max-height:10rem;padding:.5rem .7rem;border:1px soli
 .sch-card pre,.sch-run pre{white-space:pre-wrap;word-break:break-word;font-size:.85em}
 .hint.warn{color:var(--warn)}
 .warn-box{border:1px solid var(--warn);border-radius:6px;padding:.4rem;color:var(--warn)}
+.auto-indicator{background:#b45309;color:#fff;border:0;border-radius:.4rem;padding:.2rem .6rem;font-weight:600}

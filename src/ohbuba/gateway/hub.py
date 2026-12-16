@@ -273,13 +273,35 @@ class Gateway:
         """이 세션의 승인 모드를 바꾼다(메모리에만 둔다). 자동 모드는 켜는 쪽(경고 화면)에서만 부르고 기본값으로 저장하지 않는다."""
         if mode not in MODES:
             raise ValueError(mode)
-        if mode == modes_mod.AUTO:
-            save_default = False
+        if mode == modes_mod.AUTO:  # 자동 모드는 enable_auto_mode(경고 확인)로만 켠다
+            raise ValueError("자동 모드는 경고 화면을 거쳐 켭니다")
         self.approval_mode = mode
         if save_default:
             self.approval_default = mode
         self.notify(f"승인 모드를 '{MODE_LABELS[mode]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
         return mode
+
+    AUTO_WARNING = ("자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 "
+                    "카드 없이 알림만 하고 바로 실행됩니다. 설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다. "
+                    "이 세션에서만 켜지고 다시 시작하면 꺼집니다.")
+
+    def enable_auto_mode(self, *, local: bool, confirmed: bool) -> str | None:
+        """자동 모드를 켠다. 이 컴퓨터(CLI·로컬 웹)에서 경고 화면을 확인한 뒤에만 켜진다. 거절 이유 문구를 돌려주고, 켜졌으면 None.
+
+        모델·Telegram·원격 웹·예약 실행은 이 길을 쓸 수 없다. 기본값으로 저장하지 않는다(세션에서만)."""
+        if not local:
+            return "자동 모드는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서만 켤 수 있습니다."
+        if not confirmed:
+            return "경고를 확인해야 켤 수 있습니다. " + self.AUTO_WARNING
+        self.approval_mode = modes_mod.AUTO
+        self.auto_since = self._clock.now() if hasattr(self._clock, "now") else 0.0
+        self.notify("자동 모드를 켰습니다. 이 세션에서만 적용되고, 끄려면 '자동 모드' 표시를 누르거나 /승인 자동 끄기를 입력하세요.")
+        return None
+
+    def disable_auto_mode(self) -> None:
+        if self.approval_mode == modes_mod.AUTO:
+            self.approval_mode = self.approval_default if self.approval_default != modes_mod.AUTO else modes_mod.DEFAULT_MODE
+            self.notify(f"자동 모드를 껐습니다. 승인 모드: {MODE_LABELS[self.approval_mode]}.")
 
     def allow_kind_for_task(self, tool: str) -> None:
         self._same_kind.add(tool)

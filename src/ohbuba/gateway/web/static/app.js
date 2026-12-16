@@ -515,6 +515,15 @@
       loadSettings();
     });
   }
+  var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
+  function showAuto(on) { $("btn-auto-on").hidden = !!on; $("btn-auto-off").hidden = !on; $("approval-level").disabled = !!on; }
+  $("btn-auto-on").onclick = function () {
+    if (!window.confirm(AUTO_WARNING)) return;
+    connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
+  };
+  $("btn-auto-off").onclick = function () {
+    connectPost("/api/approvals/level", { mode: "off_auto" }).then(function () { loadSettings(); });
+  };
   $("approval-level").onchange = function () { setLevel($("approval-level").value, $("approval-save").checked); };
 
   var GROUPS = [
@@ -739,7 +748,8 @@
       if (r.error) return;
       settingsData = r;
       detailsOpen = !!(r.values && r.values["ui.details_always_open"]);
-      if (r.mode) { $("approval-level").value = r.mode; $("approval-level").title = MODE_HINT[r.mode] || ""; }
+      showAuto(r.mode === "auto");
+      if (r.mode && r.mode !== "auto") { $("approval-level").value = r.mode; $("approval-level").title = MODE_HINT[r.mode] || ""; }
       renderSettings();
     });
     api("/api/connections").then(function (r) { if (settingsData) { settingsData.telegram = r.telegram; renderSettings(); } showTelegram(r.telegram); });

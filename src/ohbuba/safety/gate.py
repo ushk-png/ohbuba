@@ -72,6 +72,7 @@ class RequestPolicy:
     exclude_code_blocks: bool = True  # 코드 블록·인용 안 글자를 요청 비교에서 뺀다
     bulk_notice_threshold: int = 6  # 한 요청에서 고위험이 이만큼 이상이면 묶어서 알린다
     allow_remote_high: bool = False  # 원격(Telegram) 요청의 고위험도 알림 후 진행
+    pause_after_high_risk: int = 10  # 자동 모드: 에이전트가 만든 고위험이 이만큼 넘으면 멈추고 묻는다(0이면 끔)
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> RequestPolicy:
@@ -91,6 +92,8 @@ class RequestPolicy:
             exclude_code_blocks=flag(ur.get("exclude_code_blocks"), True),
             bulk_notice_threshold=int(num(ur.get("bulk_notice_threshold"), 6, 2, 100)),
             allow_remote_high=flag(remote.get("allow_high_risk_requests"), False),
+            pause_after_high_risk=int(num((approvals.get("auto") or {}).get("pause_after_high_risk")
+                                          if isinstance(approvals.get("auto"), dict) else None, 10, 0, 1000)),
         )
 
 
@@ -133,7 +136,8 @@ class SafetyGate:
         self._message_fn = message_fn  # 이번 작업의 사용자 메시지(요청 출처 판정 전용 필드). 없으면 판정하지 못한다(에이전트가 만든 작업)
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
-        self._high_run = (None, 0)  # (run_id, 이번 실행에서 에이전트가 만든 고위험 수) — 자동 모드 일시정지(2C-3)가 쓴다
+        self._high_run = 0  # 이번 작업에서 자동 모드로 진행한 에이전트의 고위험 수(자동 모드 일시 멈춤, 2C-3)
+        self._high_run_msg: str | None = None
         self._approval_log = approval_log  # 2C-1: 카드로 물은 결과(허용·거절·시간 초과)를 기록한다. None이면 기록하지 않는다
         self._card_cfg = card_cfg or cardfacts.CardConfig()
         # 예약 실행(2B-2)의 권한 스냅샷. None이면 대화 실행(승인 수준이 정한다). 값이 있으면 이 분류 밖의 호출은 경고가
@@ -518,6 +522,29 @@ class SafetyGate:
                                              protected=bool(protected_write))
         return origin, tier, True  # modes.Action.CARD: 승인 카드(승인자는 다시 걸러 내지 않는다)
 
+    def _pause_needed(self) -> bool:
+        limit = self._policy.pause_after_high_risk
+        msg = self._message_fn() if self._message_fn is not None else None
+        if msg != self._high_run_msg:  # 새 작업(새 사용자 메시지)이면 다시 센다
+            self._high_run_msg, self._high_run = msg, 0
+        self._high_run += 1
+        return limit > 0 and self._high_run > limit
+
+    def _ask_continue_auto(self, tool: Any, args: dict[str, Any]) -> bool:
+        """자동 모드에서 고위험이 많이 쌓였다: 카드로 계속할지 묻는다. 허용하면 세는 값을 다시 0부터 센다."""
+        count = self._high_run - 1
+        card = Card(title="자동 모드: 고위험 작업이 많이 쌓였습니다", tool=tool.name,
+                    command_text=f"자동 모드로 에이전트가 만든 고위험 작업을 {count}번 실행했습니다. 계속할까요?",
+                    impact="허용하면 같은 방식으로 이어서 실행하고, 거절하면 이 작업을 하지 않습니다.", reversible="",
+                    reasons=[f"자동 모드의 일시 멈춤 기준({self._policy.pause_after_high_risk}번)을 넘었습니다."],
+                    action_hash=action_hash("auto_pause", {"count": count}), args={"count": count}, risk="high",
+                    scope=Scope.IRREVERSIBLE.value, decided=True, tier=modes.Tier.HIGH.value)
+        ask = getattr(self._approver, "ask", None)
+        approved = bool(ask(card)) if callable(ask) else False
+        if approved:
+            self._high_run = 0
+        return approved
+
     def _log_row(self, tool: Any, args: dict[str, Any], tier: modes.Tier, origin: origin_mod.Origin, result: str, *,
                  card_id: str = "", channel: str = "") -> None:
         if self._approval_log is None:
@@ -548,6 +575,13 @@ class SafetyGate:
         text = (f"{who} 진행합니다: {title}\n  {redact(command)[:200]}\n  위험: {modes.TIER_LABELS[tier]} · "
                 f"{cardfacts.risk_text(scope.value)} · 되돌리기: {redact(recover)[:120]}\n  요청 출처: {origin.text}")
         proceed = True
+        if auto and self._pause_needed():
+            if not self._ask_continue_auto(tool, args):
+                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                                  detail="자동 모드: 고위험 작업이 많아 멈췄고 사용자가 계속하지 않음")
+                self._log_row(tool, args, tier, origin, "거절")
+                return Verdict(False, "오류: 자동 모드에서 고위험 작업이 많아 사용자가 계속하지 않기로 했습니다.\n"
+                                      "다음: 같은 행동을 다시 시도하지 말고 사용자에게 어떻게 할지 물으세요.", scope=scope.value)
         notice = getattr(self._approver, "notice", None)
         if callable(notice):
             proceed = bool(notice(text, delay_sec=self._policy.notice_delay_sec,

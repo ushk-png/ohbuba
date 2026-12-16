@@ -514,11 +514,15 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             """세션 승인 모드를 바꾼다(2-C). 자동 모드는 이 길로 켤 수 없다(경고 화면을 거치는 로컬 전용 경로, 2C-3)."""
             gw = adapter.gateway
             mode = str(data.get("mode", ""))
-            if gw is None or mode not in ("high_only", "medium_up"):
+            if gw is None or mode not in ("high_only", "medium_up", "off_auto"):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 모드는 고위험만 확인, 중위험까지 확인 중 하나입니다"})
                 return
             if not self._local():  # 원격 웹에서는 세션의 승인 모드를 바꿀 수 없다(승인을 낮추는 길을 막는다)
                 self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            if mode == "off_auto":  # 자동 모드 끄기(표시를 한 번 눌러 끈다)
+                gw.disable_auto_mode()
+                self._json(HTTPStatus.OK, {"mode": gw.approval_mode, "saved": False})
                 return
             save = bool(data.get("save_default"))
             if save:
@@ -526,6 +530,19 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 config_store.update({"approvals.mode": mode}, path=server.config_path)
             gw.set_approval_mode(mode, save_default=save)
             self._json(HTTPStatus.OK, {"mode": mode, "saved": save})
+
+        def _auto_mode(self, data: dict[str, Any]) -> None:
+            """자동 모드 켜기(2-C): 이 컴퓨터에서만, 경고 화면에서 확인(`confirm: true`)한 뒤에만."""
+            gw = adapter.gateway
+            if gw is None:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "게이트웨이가 없습니다"})
+                return
+            refused = gw.enable_auto_mode(local=self._local(), confirmed=data.get("confirm") is True)
+            if refused is not None:
+                self._json(HTTPStatus.FORBIDDEN if not self._local() else HTTPStatus.BAD_REQUEST,
+                           {"error": refused, "warning": gw.AUTO_WARNING})
+                return
+            self._json(HTTPStatus.OK, {"mode": gw.approval_mode})
 
         def _config_get(self) -> None:
             from ohbuba.config import load_config
@@ -728,6 +745,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/api/schedules":
                 self._schedules(data, read=False)
+            elif path == "/api/approvals/auto":
+                self._auto_mode(data)
             elif path == "/api/approvals/level":
                 self._approval_level(data, local)
             elif path == "/api/config":
