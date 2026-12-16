@@ -170,12 +170,19 @@ class UnattendedRunner:
         try:
             kernel = Kernel(config=cfg, model=self.model, tools=unattended_registry(self.tools_factory(), approver.memory),
                             observer=self.observer, ledger=ledger, audit=audit, approver=approver, sink=sink,
-                            session=session, clock=self.clock, sleep=self.sleep, unattended=approver)
+                            session=session, clock=self.clock, sleep=self.sleep, unattended=approver,
+                            skills_allowed=frozenset(sched.skills))  # 예약에 지정한 스킬만(없으면 목록 없음)
+            skill_info = kernel.schedule_skill_info(sched.skills)
+            if skill_info:
+                base.update(skill_info)
             # 완료 검사의 테스트 명령 확인 카드는 물을 사람이 없으므로 거절(검사를 건너뜀)로 둔다
             kernel.completion_checks = BoundChecks(ledger, cfg.limit("check_timeout_sec"), None).as_list()
             kernel.handle(sched.prompt)  # 예약 파일의 지시문 그대로(이전 결과가 바꾸지 못함)
             run_status = kernel.last_run_status
             pause_kind = kernel.paused_kind
+            late = kernel.skill_mismatches()
+            if late:  # 실행 중에 승인 내용과 달라진 스킬은 쓰지 않았고 기록에 남긴다
+                base["skills_skipped"] = sorted({*base.get("skills_skipped", []), *(f"{n}(승인 내용과 다름)" for n in late)})
         finally:
             audit.close()
             ledger.close()

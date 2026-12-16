@@ -369,7 +369,7 @@ class Gateway:
     def _remote_high(self, card: Card) -> bool:
         origin = self.origin
         remote = self._remote.get(origin, False)
-        return remote and risk_of(getattr(card, "risk", None)) is Risk.HIGH and not self.policy.approve_high_risk_remote
+        return remote and risk_of(getattr(card, "risk", None)) in (Risk.HIGH, Risk.LOCAL) and not self.policy.approve_high_risk_remote
 
     # ---------------------------------------------------------------- 대화창에 보이는 진행 안내(Rev 2.13)
     def ack_event(self, text: str) -> None:

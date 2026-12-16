@@ -31,11 +31,13 @@ import yaml
 
 from ohbuba.safety.scope import Scope
 from ohbuba.schedule.spec import ScheduleError, Spec, parse, zone
+from ohbuba.skills.meta import NAME_RE as SKILL_NAME_RE
 
 NOTICE_KEEP = 500
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 FIELDS = ("id", "name", "schedule", "timezone", "prompt", "workdir", "limits", "approval_scope",
-          "on_approval_needed", "memory", "notify", "enabled", "expires", "created_by", "nongit_edit_confirmed", "grace_level")
+          "on_approval_needed", "memory", "notify", "enabled", "expires", "created_by", "nongit_edit_confirmed", "grace_level",
+          "skills")
 ON_APPROVAL = ("stop", "skip", "wait")
 MEMORY = ("read", "off")  # 저장을 허용하는 선택지는 두지 않는다
 NOTIFY = ("always", "on_issue", "digest")
@@ -86,6 +88,7 @@ class Schedule:
     created_by: str | None = None
     nongit_edit_confirmed: bool = False  # 비git 폴더에서 파일 수정을 허용한다고 사용자가 확인함(2-B 후속 #5)
     grace_level: int | None = None  # 한도 재검토 유예 수준(0~3)을 이 예약만 덮어씀(Rev 2.3). 없으면 설정의 level_scheduled
+    skills: list[str] = field(default_factory=list)  # 이 예약에서 쓸 승인된 스킬(2-E). 없으면 스킬 목록 없이 실행
     spec: Spec | None = None  # 읽을 때 계산(파일에는 쓰지 않음)
     warnings: list[str] = field(default_factory=list)
     error: str | None = None  # 파일이 깨졌으면 사유. 이때 예약은 꺼진 것으로 본다
@@ -115,6 +118,8 @@ class Schedule:
             data.pop("nongit_edit_confirmed")  # 확인하지 않았으면 파일에 쓰지 않는다(기존 파일 모양 유지)
         if data["grace_level"] is None:
             data.pop("grace_level")
+        if not data["skills"]:
+            data.pop("skills")
         return yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
 
 
@@ -201,6 +206,17 @@ def from_dict(raw: Any, cfg: dict[str, Any], *, file_id: str | None = None) -> S
     if grace is not None and (isinstance(grace, bool) or grace not in (0, 1, 2, 3)):
         warnings.append(f"grace_level 값 {grace!r}은(는) 0~3이 아니라 설정의 기본 수준을 씁니다")
         grace = None
+    skills_raw = raw.get("skills") or []
+    if isinstance(skills_raw, str):
+        skills_raw = [skills_raw]
+    skills: list[str] = []
+    for item in skills_raw if isinstance(skills_raw, list) else []:
+        if isinstance(item, str) and SKILL_NAME_RE.match(item) and item not in skills:
+            skills.append(item)
+        else:
+            warnings.append(f"skills의 {item!r}은(는) 스킬 이름이 아니라 뺍니다")
+    if not isinstance(skills_raw, list):
+        warnings.append(f"skills 형식이 올바르지 않아 스킬 없이 실행합니다: {skills_raw!r}")
     name = raw.get("name") or sid
     sched = Schedule(
         id=sid, name=str(name), schedule=raw["schedule"], prompt=prompt, workdir=workdir, timezone=str(tz_name),
@@ -210,7 +226,8 @@ def from_dict(raw: Any, cfg: dict[str, Any], *, file_id: str | None = None) -> S
                                    d.get("default_on_approval_needed", "stop"), warnings),
         memory=_choice(raw, "memory", MEMORY, d.get("default_memory", "read"), warnings),
         notify=_choice(raw, "notify", NOTIFY, d.get("default_notify", "always"), warnings),
-        enabled=enabled, expires=expires, created_by=created_by, nongit_edit_confirmed=nongit_ok, grace_level=grace, spec=spec,
+        enabled=enabled, expires=expires, created_by=created_by, nongit_edit_confirmed=nongit_ok, grace_level=grace,
+        skills=skills, spec=spec,
         warnings=warnings)
     if expires is not None:
         try:

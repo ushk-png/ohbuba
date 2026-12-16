@@ -41,6 +41,7 @@ from ohbuba.safety.scope import (
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
 from ohbuba.safety.urlrisk import PRIVATE, decoded
+from ohbuba.skills import guard as skill_guard
 from ohbuba.tools.base import ToolEnv, tool_error_text
 from ohbuba.tools.files_delete import NON_GIT_WARNING
 
@@ -197,6 +198,10 @@ class SafetyGate:
         protected_read: list[str] = []  # 토큰·인증 파일 읽기(항상 카드)
 
         try:
+            if skill_guard.check(tool, args, ohbuba_home=oh_home, home=home, ws_root=ws_root,
+                                 read_only=scope is Scope.READ and not getattr(tool, "shell_command_param", None)):
+                raise ToolError(f"{name}을 실행하지 않음: 스킬 보호 경로", skill_guard.DENY_TEXT,
+                                "재시도하지 말고 다른 방법으로 진행하세요. 스킬은 skill_load로 읽습니다.")
             if needs_individual_approval(tool):
                 preview = tool.preview(args, env)
                 if tool.action_class.value == "outbound":

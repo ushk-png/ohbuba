@@ -42,7 +42,7 @@ LOCAL_CHANNELS = (None, "cli", "web")
 HISTORY_ROWS = 10
 RESULT_SHOW_CHARS = 1500
 USAGE = ("사용법: /예약 · /예약 만들기 <말> · /예약 실행 <ID> · /예약 일시정지 <ID> · /예약 재개 <ID> · "
-         "/예약 수정 <ID> [이름= 일정= 시간= 비용= 단계= 범위= 승인필요시= 기억= 알림= 만료= 지시문=] · "
+         "/예약 수정 <ID> [이름= 일정= 시간= 비용= 단계= 범위= 승인필요시= 기억= 알림= 만료= 스킬= 지시문=] · "
          "/예약 삭제 <ID> · /예약 기록 <ID>")
 LOCAL_ONLY = "이 명령은 이 컴퓨터(웹 화면이나 터미널)에서만 할 수 있습니다. 예약 설정은 보호 항목이라 원격에서 바꾸지 않습니다."
 CREATE_EXAMPLE = "예: /예약 만들기 평일 아침 9시에 어제 이후 커밋과 CI 상태를 읽고 문제만 한 줄씩 정리해줘"
@@ -52,6 +52,7 @@ EDIT_KEYS = {
     "max_cost_usd": "max_cost_usd", "단계": "max_steps", "max_steps": "max_steps", "범위": "approval_scope",
     "approval_scope": "approval_scope", "승인필요시": "on_approval_needed", "on_approval_needed": "on_approval_needed",
     "기억": "memory", "memory": "memory", "알림": "notify", "notify": "notify", "만료": "expires", "expires": "expires",
+    "스킬": "skills", "skills": "skills",
 }
 PROMPT_KEYS = ("지시문=", "prompt=")
 
@@ -239,6 +240,10 @@ def _history(store: ScheduleStore, sid: str, remote: bool) -> str:
             stamp = "?"
         manual = " (직접 실행)" if r.get("trigger") == "manual" else ""
         lines.append(f"- {stamp}{manual} " + one_line(name, r, STATUS_LABELS).split("] ", 1)[-1])
+        if r.get("skills") or r.get("skills_skipped"):  # 2-E: 이 실행에서 쓴 스킬과 쓰지 않은 스킬(이유)
+            used = ", ".join(r.get("skills") or []) or "없음"
+            skipped = ", ".join(r.get("skills_skipped") or [])
+            lines.append(f"  스킬: {used}" + (f" · 쓰지 않음: {skipped}" if skipped else ""))
     if remote:  # 원격: 결과 한 줄만(본문은 이 컴퓨터에서만)
         lines.append("결과 본문은 이 컴퓨터의 웹 화면이나 터미널에서 /예약 기록으로 봅니다.")
         return "\n".join(lines)
@@ -288,6 +293,8 @@ def _apply(sched: Any, edits: dict[str, str]) -> Any:
                 raise ScheduleError(f"{key} 값이 숫자가 아닙니다: {value!r}") from exc
         elif key == "approval_scope":
             fields["approval_scope"] = [v.strip() for v in re.split(r"[,\s]+", value) if v.strip()]
+        elif key == "skills":  # 예약에서 쓸 승인된 스킬(쉼표로 여럿). 없음이면 스킬 없이 실행
+            fields["skills"] = [] if value in ("", "없음", "none") else [v.strip() for v in re.split(r"[,\s]+", value) if v.strip()]
         elif key == "expires":
             fields["expires"] = None if value in ("", "없음", "none") else value
         else:

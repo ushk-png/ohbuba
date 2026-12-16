@@ -55,6 +55,8 @@ def refuse_reason(name: str, memory: str) -> str | None:
         return "예약 실행 중에는 말 명령을 쓸 수 없습니다(예약이 설정·예약·기억을 바꾸지 못합니다)"
     if is_schedule_tool(name):
         return "예약 실행 중에는 예약을 만들거나 바꾸거나 지우거나 바로 실행할 수 없습니다(예약은 사용자만 만듭니다)"
+    if name == "skill_draft_write":
+        return "예약 실행에서는 스킬 초안을 쓰지 않습니다(스킬은 사용자가 이 컴퓨터에서 만들고 승인합니다)"
     if name in MEMORY_WRITE_TOOLS:
         return "예약 실행에서는 기억을 저장·수정·삭제하지 않습니다(기억은 읽기 전용)"
     if memory == "off" and name in MEMORY_READ_TOOLS:
@@ -202,7 +204,7 @@ class UnattendedApprover:
                                   "impact": redact(card.impact)[:300], "reversible": card.reversible})
             return self._refuse(entry, "denied", f"{label(scope)} 일은 사용자가 없을 때 하지 않습니다. 준비만 하고 멈춥니다",
                                 stop=True)
-        if (not card.protected and scope in self.allowed and risk_of(card.risk) is not Risk.HIGH):
+        if (not card.protected and scope in self.allowed and risk_of(card.risk) not in (Risk.HIGH, Risk.LOCAL)):
             return True  # 만들 때 허용한 분류(스냅샷)
         nongit = bool(getattr(card, "nongit", False))  # X4: 멈춘 이유를 정확히 적는다
         if self.mode == "skip":
@@ -220,7 +222,7 @@ class UnattendedApprover:
         remaining = self.max_wait_sec - self.wait.seconds
         if remaining <= 0:
             return self._refuse(entry, "denied", f"승인 대기 합계가 {self.max_wait_sec / 60:g}분을 넘어 멈춤", stop=True)
-        high = card.protected or risk_of(card.risk) is Risk.HIGH
+        high = card.protected or risk_of(card.risk) in (Risk.HIGH, Risk.LOCAL)
         if gw is None or not gw.can_reach(Risk.HIGH.value if high else card.risk):
             why = ("고위험 일은 이 컴퓨터의 웹 화면에서만 승인할 수 있는데 웹 화면이 열려 있지 않아 멈춤" if high
                    else "승인 카드를 받을 채널이 열려 있지 않아 멈춤")

@@ -514,6 +514,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     q = {k: v[0] for k, v in query.items()}
                     self._json(HTTPStatus.OK, fn({"op": "list", "q": q.get("q", ""), "kind": q.get("kind", "")},
                                                   not self._local()))
+            elif path == "/api/skills":
+                fn = adapter.skills_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "스킬 화면을 쓸 수 없습니다"})
+                else:
+                    q = {k: v[0] for k, v in query.items()}
+                    status, body = fn(q.get("op", "list") if q.get("op") in ("list", "view") else "list", q, self._local())
+                    self._json(status, body)
             elif path in ("/api/schedules", "/api/schedules/history"):
                 q = {k: v[0] for k, v in query.items()}
                 self._schedules({"op": "history" if path.endswith("history") else "list", "id": q.get("id", "")},
@@ -821,6 +829,17 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "대화 기록 화면을 쓸 수 없습니다"})
                 else:
                     status, body = fn(str(data.get("op", "")), data, local)
+                    self._json(status, body)
+            elif path == "/api/skills":  # 켜기·끄기·되돌리기·삭제·검토(이 컴퓨터에서만). 슬래시 명령으로 작업 순서에 넣는다
+                fn = adapter.skills_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "스킬은 이 컴퓨터에서 관리합니다")
+                elif not server.csrf_ok(self._cookie(), data.get("csrf")):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    status, body = fn(str(data.get("op", "")), data, True)
+                    if status == 200 and body.get("line"):
+                        body["result"] = adapter.post_message(body.pop("line"), local=True, session_id=server.session_id)
                     self._json(status, body)
             elif path == "/api/approvals/rules":  # 규칙 지우기·모두 지우기(이 컴퓨터에서만)
                 fn = adapter.approvals_fn

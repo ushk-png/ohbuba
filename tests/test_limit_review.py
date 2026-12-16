@@ -269,7 +269,7 @@ def test_defaults_match_the_instruction_and_validate_cleanly():
     assert raw["limits"]["plan_calls_per_turn"] == 3  # 기존 limits 키는 그대로
     warnings = config_schema.validate(raw, known_roots=frozenset(raw), known_keys={"limits": frozenset(raw["limits"])})
     assert not [w for w in warnings if "limits" in w]
-    assert config_schema.CONFIG_VERSION == 10
+    assert config_schema.CONFIG_VERSION == 11
 
 
 def test_hand_written_integer_level_keys_are_read_too():

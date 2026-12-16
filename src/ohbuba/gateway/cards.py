@@ -18,6 +18,7 @@ class Risk(StrEnum):
     WARNING = "warning"  # 경고(밖 재귀 탐색, 사설 주소 열기 등)
     EXTERNAL = "external"  # 외부 행동(푸시, 발송)
     HIGH = "high"  # 고위험(삭제, 재시작, 관리자 권한, 전역 설치, 커밋 작성자 변경)
+    LOCAL = "local"  # 이 컴퓨터에서만 승인(스킬·도구 검토 카드). approve_high_risk_remote로도 원격 승인을 열 수 없다
 
 
 def risk_of(value: str | None) -> Risk:
@@ -42,6 +43,8 @@ class ApprovalPolicy:
             trust = "low"
         if trust == "high":
             return True, 0, ""
+        if risk is Risk.LOCAL:
+            return False, 0, "이 카드는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서만 승인할 수 있습니다."
         if risk is Risk.HIGH and not self.approve_high_risk_remote:
             return False, 0, "고위험 작업은 이 채널에서 승인할 수 없습니다. 이 컴퓨터에서 확인해 주세요."
         if risk is Risk.EXTERNAL:

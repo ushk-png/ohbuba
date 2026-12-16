@@ -1,0 +1,71 @@
+"""한 커널의 스킬 실행 상태: 대화마다 고정한 목록, 이번 대화의 불러오기 횟수, 예약이 허용한 스킬, 검토 카드 호출."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from ohbuba.errors import ToolError
+from ohbuba.skills.prompt import load_text
+from ohbuba.skills.store import REF_DIR, SKILL_FILE, SkillStore
+
+PICKED_LEAD = "사용자가 직접 고른 스킬입니다. 모델이 고른 스킬보다 이 스킬을 먼저 따르세요."
+
+
+@dataclass
+class SkillContext:
+    store: SkillStore
+    allowed: frozenset[str] | None = None  # 예약 실행: 지정한 스킬만(없으면 빈 집합)
+    review: Callable[..., tuple[str, str]] | None = None  # 검토 카드(무인 실행이면 None)
+    remote: Callable[[], bool] = lambda: False
+    message: Callable[[], str] = lambda: ""
+    previous_answer: Callable[[], str] = lambda: ""
+    loaded: list[str] = field(default_factory=list)  # 이번 대화에서 불러온 스킬
+    listed: tuple[str, ...] = ()  # 이번 대화의 목록에 넣은 이름(고정)
+    block: str = ""
+    mismatches: list[str] = field(default_factory=list)  # 예약 실행 기록에 남길 해시 불일치
+    proposed: bool = False  # 이번 작업에서 저장 제안을 했나
+    picked: list[str] = field(default_factory=list)  # 사용자가 /스킬 <이름>이나 말로 직접 고른 스킬(모델이 고른 것보다 우선)
+    pending_picks: list[str] = field(default_factory=list)  # 다음 사용자 메시지에 붙일 스킬
+
+    def new_conversation(self) -> None:
+        self.loaded.clear()
+        self.picked.clear()
+        self.proposed = False
+
+    def load(self, name: str, *, picked: bool = False) -> str:
+        """승인되고 켜진 스킬의 본문을 머리글과 함께 돌려준다. 해시가 다르면 끄고 거부한다. 거부는 ToolError."""
+        store = self.store
+        if not store.settings.enabled:
+            raise ToolError("스킬 기능이 꺼져 있음", "설정 skills.enabled가 false입니다.", "스킬 없이 진행하세요.")
+        name = str(name).strip()
+        if self.allowed is not None and name not in self.allowed:
+            raise ToolError("이 실행에서 쓸 수 없는 스킬", f"`{name}`은(는) 이 예약에 지정되지 않았습니다.",
+                            "지정된 스킬 없이 진행하세요.")
+        item = store.entry(name)
+        if item is None:
+            raise ToolError("스킬이 없음", f"`{name}`이라는 승인된 스킬이 없습니다.", "목록에 있는 이름만 쓰세요.")
+        if not item.get("enabled"):
+            raise ToolError("꺼진 스킬", f"`{name}`은(는) 꺼져 있습니다.", "사용자에게 켜 달라고 하거나 스킬 없이 진행하세요.")
+        if picked and name not in self.picked:
+            self.picked.append(name)
+        if name in self.loaded:
+            return f"스킬 `{name}`은(는) 이번 대화에서 이미 불러왔습니다. 위의 지침을 그대로 쓰세요."
+        limit = store.settings.max_loaded_per_conversation
+        if len(self.loaded) >= limit:
+            raise ToolError("불러오기 한도", f"한 대화에서 스킬은 {limit}개까지 불러옵니다.", "이미 불러온 스킬로 진행하세요.")
+        if not store.verify(name):  # 승인 때 해시와 다르면 거부하고 끈 뒤 알린다
+            self.mismatches.append(name)
+            raise ToolError("승인한 내용과 다른 스킬", f"`{name}`의 내용이 승인 때와 달라 꺼 두었습니다.",
+                            "스킬 없이 진행하고, 사용자에게 이 컴퓨터에서 다시 검토하라고 알리세요.")
+        files = store.active_files(name)
+        meta = store.read_meta(name)
+        body = meta.body if meta is not None else files.get(SKILL_FILE, "")
+        refs = {k: v for k, v in files.items() if k.startswith(REF_DIR + "/") and k.endswith(".md")}
+        self.loaded.append(name)
+        store.note_use(name)
+        return load_text(name, item.get("version"), body, refs)
+
+    def info(self) -> dict[str, Any]:
+        return {"listed": list(self.listed), "loaded": list(self.loaded)}

@@ -147,7 +147,7 @@ def test_config_update_keeps_unknown_keys_and_makes_backup(ohbuba_home):
     config_store.update({"channels.telegram.enabled": True})
     raw = config_raw(ohbuba_home)
     assert raw["future_key"] == 1 and raw["channels"]["web"]["port"] == 9000
-    assert raw["channels"]["telegram"]["enabled"] is True and raw["config_version"] == 10
+    assert raw["channels"]["telegram"]["enabled"] is True and raw["config_version"] == 11
     assert "future_key" in (ohbuba_home / "config.yaml.bak").read_text(encoding="utf-8")
 
 
@@ -353,7 +353,7 @@ def test_channel_commands_registered_with_declared_security(monkeypatch):
     monkeypatch.setattr("ohbuba.channel_commands.format_status", lambda info: f"상태:{info}")
     gw = Gateway(clock=FakeClock())
     register_channel_commands(gw, FakeKernel())
-    assert set(gw.commands.names()) == {"정리", "검토", "프로필", "기억", "재개", "예약", "상태", "중지"}
+    assert set(gw.commands.names()) == {"정리", "검토", "프로필", "기억", "재개", "예약", "스킬", "상태", "중지"}
     assert all(e.declared and e.security.remote_changeable for e in gw.commands.entries())
     assert gw.commands.get("상태").obj("", channel="telegram") == "상태:info"
     assert gw.commands.get("중지").obj("", channel="telegram") == NOTHING_TO_STOP

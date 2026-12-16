@@ -7,7 +7,7 @@
   var csrf = "", pairTimer = null, lanTimer = null, connectLocal = true;
   var COMMANDS = [["/정리", "대화 원문을 비웁니다"], ["/검토", "검토합니다"], ["/상태", "현재 상태"],
                   ["/프로필", "프로필을 보거나 바꿉니다"], ["/지시", "지시를 추가합니다"], ["/예약", "예약을 보거나 만듭니다"],
-                  ["/계속", "한도로 멈춘 작업을 이어 갑니다"], ["/설정", "승인 수준 등을 바꿉니다"]];
+                  ["/계속", "한도로 멈춘 작업을 이어 갑니다"], ["/설정", "승인 수준 등을 바꿉니다"], ["/스킬", "승인된 스킬을 보거나 관리합니다"]];
 
   function loadPrefs() {
     try { var raw = localStorage.getItem("ohbuba.prefs"); if (raw) Object.assign(prefs, JSON.parse(raw)); } catch (e) { /* 저장이 막히면 기본값 */ }
@@ -64,6 +64,7 @@
   }
 
   function renderCard(c) {
+    if (c.skill_review) return renderSkillCard(c);
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
     if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
     node.appendChild(el("h3", "", "승인 요청 · " + c.title));
@@ -83,7 +84,77 @@
     var slot = el("div", "slot"); node.appendChild(slot); fillCard(node, c); return node;
   }
 
+  // 스킬 검토 카드(2-E). 위험 힌트 띠는 맨 위에 고정하고 승인 버튼 바로 위에 한 번 더 보인다. 색만이 아니라 아이콘과 글자로 구분한다
+  function hintBand(r, cls) {
+    var hints = r.hints || [], warn = hints.filter(function (h) { return h.level === "경고"; }).length;
+    var band = el("div", "hint-band " + (hints.length ? (warn ? "lvl-warn" : "lvl-caution") : "lvl-none") + (cls ? " " + cls : ""));
+    band.setAttribute("role", hints.length ? "alert" : "status");
+    band.appendChild(el("span", "hb-icon", hints.length ? (warn ? "⚠" : "ⓘ") : "✓"));
+    band.appendChild(el("span", "hb-text", r.band));
+    return band;
+  }
+  function renderSkillCard(c) {
+    var r = c.skill_review, node = el("div", "card skill-card");
+    node.appendChild(hintBand(r, "sticky"));
+    node.appendChild(el("h3", "", "스킬 검토 · " + r.name + " (" + r.mode_label + ")"));
+    if (!r.requested) node.appendChild(el("div", "warn strong", "⚠ " + r.request_text));
+    var dl = el("dl", "skill-meta");
+    [["종류", r.kind], ["설명", r.description], ["쓰지 말 상황", r.not_for], ["신규·수정", r.mode_label],
+     ["비슷한 스킬", r.similar_text], ["이번 메시지의 만들기 요청", r.requested ? "있음" : "없음"]].concat(
+      r.source ? [["가져온 곳", r.source + " · 해시 " + String(r.source_hash || "").slice(0, 12)]] : []).forEach(function (kv) {
+      dl.appendChild(el("dt", "", kv[0])); dl.appendChild(el("dd", "", kv[1] || ""));
+    });
+    node.appendChild(dl);
+    var hints = r.hints || [];
+    if (hints.length) {
+      var hl = el("ul", "hint-list");
+      hints.forEach(function (h) {
+        var li = el("li"), b = el("button", "link", (h.level === "경고" ? "⚠ 경고" : "ⓘ 주의") + " · " + h.file + " " + h.line + "줄: " + h.why);
+        b.type = "button";
+        b.onclick = function () { var t = node.querySelector('[data-line="' + h.file + ":" + h.line + '"]'); if (t) { t.scrollIntoView({ block: "center" }); t.classList.add("flash"); } };
+        li.appendChild(b); hl.appendChild(li);
+      });
+      node.appendChild(hl);
+    }
+    if (r.diff) { node.appendChild(el("div", "meta", "이전 승인 버전과의 차이")); node.appendChild(el("pre", "diff", r.diff)); }
+    var full = el("details", "skill-full"); full.appendChild(el("summary", "", "전문 펼치기"));
+    Object.keys(r.files || {}).sort().forEach(function (rel) {
+      full.appendChild(el("div", "meta", rel));
+      var pre = el("pre", "numbered");
+      String(r.files[rel]).split("\n").forEach(function (line, i) {
+        var row = el("span", "ln"); row.dataset.line = rel + ":" + (i + 1);
+        row.appendChild(el("span", "no", String(i + 1))); row.appendChild(document.createTextNode(line + "\n")); pre.appendChild(row);
+      });
+      full.appendChild(pre);
+    });
+    node.appendChild(full);
+    if (hints.length) full.open = true;  // 힌트를 누르면 그 줄로 가야 하므로 힌트가 있으면 펼쳐 둔다
+    node.appendChild(el("div", "meta", "확인 코드(해시) " + c.hash_prefix));
+    var slot = el("div", "slot"); node.appendChild(slot); fillSkillCard(node, c); return node;
+  }
+  function fillSkillCard(node, c) {
+    var slot = node.querySelector(".slot"), r = c.skill_review; slot.textContent = "";
+    if (c.state !== "pending") {
+      var label = { approved: "승인됨", denied: "처리됨(수정 요청 또는 거절)", expired: "만료됨(설정 → 스킬 → 검토에서 다시 열 수 있습니다)", used: "처리됨" }[c.state] || c.state;
+      slot.appendChild(el("div", "done", label)); return;
+    }
+    if (!c.can_approve) {
+      slot.appendChild(el("div", "blocked", c.blocked_reason || "이 컴퓨터에서 검토해 주세요"));
+      var dis = el("button", "", "이 컴퓨터에서 검토"); dis.disabled = true; slot.appendChild(dis); return;
+    }
+    var reasonLab = el("label", "meta", "수정 요청 이유(모델에게 데이터로 전달) "); var reasonIn = el("input");
+    reasonIn.maxLength = 300; reasonIn.autocomplete = "off"; reasonLab.appendChild(reasonIn); slot.appendChild(reasonLab);
+    slot.appendChild(hintBand(r, "again"));
+    var actions = el("div", "actions");
+    var rej = el("button", "", "거절"), chg = el("button", "", "수정 요청"), yes = el("button", "ok", "승인");
+    rej.onclick = function () { decide(c, false, "", false, "alt"); };
+    chg.onclick = function () { if (!reasonIn.value.trim()) { reasonIn.focus(); reasonIn.placeholder = "이유를 적어 주세요"; return; } decide(c, false, "", false, "", reasonIn.value); };
+    yes.onclick = function () { decide(c, true, "", "", "", ""); };
+    actions.appendChild(rej); actions.appendChild(chg); actions.appendChild(yes); slot.appendChild(actions);
+  }
+
   function fillCard(node, c) {
+    if (c.skill_review) return fillSkillCard(node, c);
     var slot = node.querySelector(".slot"); slot.textContent = "";
     if (c.state !== "pending") {
       var label = { approved: "승인됨", denied: "거절됨", expired: "만료됨(다시 요청하세요)", used: "처리됨" }[c.state] || c.state;
@@ -617,6 +688,7 @@
     ["승인과 안전", ["approvals.", "tools.", "safety.", "commands."]],
     ["대화 기록", ["history."]],
     ["기억", ["memory."]],
+    ["스킬", ["skills."]],
     ["예산과 한도", ["limits."]],
     ["예산과 모델", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],
     ["화면", ["ui.", "attachments."]],
@@ -762,6 +834,55 @@
       loadSettings();
     });
   }
+  var HIDDEN_KEYS = { "skills.tools_enabled": true };  // 도구 단계에서 쓰는 자리(이번에는 화면에 두지 않는다)
+  function appendSkillTools(body) {
+    var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "승인된 스킬"));
+    box.appendChild(el("div", "hint", "스킬은 사용자가 이 컴퓨터의 검토 카드에서 승인한 것만 쓰입니다. 목록은 새 대화부터 바뀝니다. 켜기는 사용자만 할 수 있습니다."));
+    var list = el("div", "skill-list", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    function act(data) { connectPost("/api/skills", data).then(function (x) { if (x.error) setProgress(x.error); else setProgress("요청을 보냈습니다. 결과는 대화에 나옵니다."); setTimeout(load, 800); }); }
+    function load() {
+      api("/api/skills").then(function (r) {
+        list.textContent = "";
+        if (r.enabled === false) list.appendChild(el("div", "blocked", "스킬 기능이 꺼져 있습니다(skills.enabled)."));
+        (r.drafts || []).forEach(function (d) {
+          var line = el("div", "row"); line.appendChild(el("span", "", "검토 대기: " + (d.name || "?") + " (" + (d.mode === "edit" ? "수정" : "새로 만들기") + ")"));
+          var b = el("button", "small", "검토"); b.onclick = function () { act({ op: "review", id: d.id }); }; line.appendChild(b); list.appendChild(line);
+        });
+        var rows = r.skills || [];
+        if (!rows.length) { list.appendChild(el("div", "", "승인된 스킬이 없습니다. 대화에서 /스킬 만들기 <설명>으로 시작합니다.")); return; }
+        rows.forEach(function (sk) {
+          var item = el("div", "skill-row");
+          item.appendChild(el("div", "set-name", sk.name + " v" + sk.version + " · " + (sk.mismatch ? "⚠ " : "") + sk.state));
+          if (sk.description) item.appendChild(el("div", "hint", sk.description));
+          item.appendChild(el("div", "hint", "사용 " + sk.use_count + "회" + (sk.last_used ? " · 마지막 " + sk.last_used : "") + " · 승인 " + (sk.approved_at || "")));
+          if (!r.local) { list.appendChild(item); return; }
+          var acts = el("div", "row");
+          var view = el("button", "small", "보기");
+          view.onclick = function () {
+            api("/api/skills?op=view&name=" + encodeURIComponent(sk.name)).then(function (v) {
+              var pre = item.querySelector("pre") || item.appendChild(el("pre"));
+              pre.textContent = Object.keys(v.files || {}).sort().map(function (k) { return "--- " + k + " ---\n" + v.files[k]; }).join("\n\n") || (v.error || "");
+            });
+          };
+          acts.appendChild(view);
+          if (sk.mismatch) {
+            var rv = el("button", "small", "다시 검토"); rv.onclick = function () { act({ op: "review", name: sk.name }); }; acts.appendChild(rv);
+          } else {
+            var tg = el("button", "small", sk.enabled ? "끄기" : "켜기"); tg.onclick = function () { act({ op: sk.enabled ? "off" : "on", name: sk.name }); }; acts.appendChild(tg);
+          }
+          if ((sk.versions || []).length) {
+            var rb = el("button", "small", "이전 버전으로 되돌리기");
+            rb.onclick = function () { var v = window.prompt("되돌릴 버전(보관: " + sk.versions.join(", ") + ")", String(sk.versions[sk.versions.length - 1])); if (v) act({ op: "rollback", name: sk.name, version: Number(v) }); };
+            acts.appendChild(rb);
+          }
+          var del = el("button", "small", "삭제");
+          del.onclick = function () { if (window.confirm("스킬 " + sk.name + "을(를) 지웁니다. 휴지통에 7일 보관한 뒤 영구 삭제합니다. 계속할까요?")) act({ op: "delete", name: sk.name }); };
+          acts.appendChild(del); item.appendChild(acts); list.appendChild(item);
+        });
+      });
+    }
+    load();
+  }
   var restartPending = {};  // 저장했지만 실행 중인 서버에 아직 반영되지 않은 항목(서버가 확인해 알려 줌)
   function appendApprovalTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));
@@ -864,12 +985,13 @@
       if (currentGroup === "자주 쓰는 설정") body.appendChild(card);
     }
     shown.forEach(function (k) {
-      if (k === "channels.telegram.enabled") return;
+      if (k === "channels.telegram.enabled" || HIDDEN_KEYS[k]) return;
       var v = LOCAL_PREFS[k] ? prefs[LOCAL_PREFS[k]] : values[k];
       body.appendChild(settingRow(k, v));
     });
     if (currentGroup === "예산과 한도") { appendLimitLog(body); }
     if (currentGroup === "승인과 안전") { appendApprovalTools(body); }
+    if (currentGroup === "스킬") { appendSkillTools(body); }
     if (currentGroup === "대화 기록" && window.OhbubaHistory) { window.OhbubaHistory.appendSettingsTools(body); }
     if (currentGroup === "화면") {
       ["ui.theme", "ui.font_size", "ui.enter_to_send"].forEach(function (k) { if (shown.indexOf(k) < 0) body.appendChild(settingRow(k, prefs[LOCAL_PREFS[k]])); });
