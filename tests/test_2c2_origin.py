@@ -147,7 +147,11 @@ def test_tier_mapping_from_old_scopes():
 def test_legacy_levels_migrate_without_ever_storing_auto(old, new):
     raw = {"approvals": {"default_level": old, "mode": ""}}
     mode, notice = modes.resolve_mode(raw)
-    assert mode == new and "승인 모드로 바뀌었습니다" in notice and "다시 묻지 않습니다" in notice
+    assert mode == new
+    if old == "few":  # 기본값과 구분할 수 없어 알리지 않는다
+        assert notice is None
+    else:
+        assert "승인 모드로 바뀌었습니다" in notice and "다시 묻지 않습니다" in notice
     assert raw["approvals"]["default_level"] == old  # 옛 키는 지우지 않는다
 
 

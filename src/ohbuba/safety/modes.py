@@ -87,6 +87,8 @@ def resolve_mode(raw: dict[str, Any]) -> tuple[str, str | None]:
     legacy = approvals.get("default_level")
     if isinstance(legacy, str) and legacy in LEGACY_LEVELS:
         new = LEGACY_LEVELS[legacy]
+        if legacy == "few":  # 설정 기본값과 같아서 사용자가 고른 것인지 알 수 없다: 이름만 바뀐 것이라 알리지 않는다
+            return new, None
         return new, (f"승인 수준이 새 승인 모드로 바뀌었습니다: {LEGACY_LABELS[legacy]} → {MODE_LABELS[new]}. "
                      "직접 요청하신 작업은 다시 묻지 않습니다. 자동 모드는 켤 때마다 경고가 나옵니다.")
     return DEFAULT_MODE, None
