@@ -113,8 +113,27 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
         done = limits(key, value)
         return done and not (key == "commands.natural_language" and value is True)
 
+    def history(key: str, value: Any) -> bool:
+        """대화 기록 설정(Rev 2.12): 바로 적용한다(보관 정리는 다음 시작 때 한다)."""
+        from ohbuba.history import HistorySettings
+
+        done = limits(key, value)
+        kernel.history_settings = HistorySettings.from_raw(kernel.config.raw)
+        if kernel._session_log is not None:
+            kernel._session_log.title_chars = kernel.history_settings.title_chars
+        return done
+
     return {"approvals.mode": default_mode, "memory.save_mode": save_mode, "ui.": browser,
-            "limits.": limits, "commands.": commands}
+            "limits.": limits, "commands.": commands, "history.": history}
+
+
+def history_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
+    """웹 대화 기록 사이드바. 같은 네트워크의 다른 기기는 history.allow_lan이 켜져 있을 때만 읽는다(바꾸기는 이 컴퓨터만)."""
+    from ohbuba import history
+
+    if not local and not kernel.history_settings.allow_lan:
+        return 403, {"error": history.LAN_REFUSAL}
+    return history.api(kernel, gateway, op, data, local=local)
 
 
 def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, audit: Any, session: Any,
@@ -135,6 +154,15 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter = WebAdapter(config.approval_policy(), state_fn=state)
     adapter.memory_fn = lambda data, remote: memory_api(kernel, data, remote)
     adapter.approvals_fn = lambda op, data, local: approvals_api(kernel, op, data, local)
+    adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
+
+    def on_conversation(cid: str, reason: str) -> None:
+        """대화가 바뀌면(/정리, [새 대화], 이어가기) 화면의 대화를 비우고 한 줄로 알린다."""
+        from ohbuba import history
+
+        adapter.reset_view("새 대화를 시작했습니다. " + history.SWITCH_NOTE if reason == "new" else history.CACHE_NOTE + " " + history.SWITCH_NOTE)
+
+    kernel.conversation_listeners.append(on_conversation)
     from ohbuba.schedule.web_api import ScheduleWeb
 
     adapter.schedule_fn = ScheduleWeb(lambda: config.raw, workdir=lambda: str(session.workspace.original_root),

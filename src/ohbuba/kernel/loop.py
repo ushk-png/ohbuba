@@ -25,6 +25,8 @@ from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
 from ohbuba.errors import ModelError, OhbubaError, ToolError
+from ohbuba.gateway.events import new_session_id
+from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import limitreview
 from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
 from ohbuba.kernel.limitctl import LimitControl
@@ -307,8 +309,17 @@ class Kernel:
             backup=BackupStore(ohbuba_home(), session.session_id, session.workspace.original_root,
                                BackupConfig.from_raw(config.raw)),
         )
+        self.history_settings = HistorySettings.from_raw(config.raw)
+        self._history_index: list[str] = []  # /기록 목록의 번호 → 대화 id(목록을 보여 준 직후에만 유효)
+        self.conversation_listeners: list[Callable[[str, str], None]] = []  # (대화 id, 이유): 웹 화면이 비운다
+        self._retention_migrate: int | None = None
+        self._history_notes: list[str] = []
         self._session_log = self._open_session_log(config)
         self._env.session_log = self._session_log
+        if self._session_log is not None:
+            self._session_log.title_chars = self.history_settings.title_chars
+            if session.kind == "scheduled":  # 예약 세션은 만들 때 대화 목록에 '예약'으로 올린다
+                self._session_log.ensure_conversation(session.conversation_id, session.session_id, "scheduled")
         self._memory = manager_for(ohbuba_home(), project_id(session.workspace.original_root),
                                    MemorySettings.from_raw(config.raw), session.session_id)
         self._memory.confirm = self._confirm_memory
@@ -320,6 +331,7 @@ class Kernel:
         self._env.memory = self._memory
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._load_memory_prefix()
+        self._prefix_notes = [*self._history_notes, *self._prefix_notes]  # 보관 기간 정리 알림도 첫 응답에 한 번 붙는다
         self._env.user_texts = session.user_texts
         self._tool_defs = tools.definitions()
         session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
@@ -451,17 +463,66 @@ class Kernel:
         except (OSError, TypeError, ValueError):
             pass  # 저장하지 못해도 메모리의 대화로 이어 갈 수 있다
 
-    @staticmethod
-    def _open_session_log(config: Config) -> SessionLog | None:
-        """세션 기록 색인. 열지 못해도 본 작업은 계속한다(fail-open)."""
+    def _open_session_log(self, config: Config) -> SessionLog | None:
+        """세션 기록 색인. 열지 못해도 본 작업은 계속한다(fail-open). 보관 기간이 지난 대화는 휴지통을 거쳐 정리한다."""
         if not config.raw["memory"]["session_index"]:
             return None
         try:
             log = SessionLog(ohbuba_home() / "state.db")
-            log.purge(int(config.raw["memory"]["session_retention_days"]))
+            days, migrate = effective_retention(config.raw)
+            self._retention_migrate = migrate
+            self._history_notes = log.maintain(trash_days=self.history_settings.trash_days, retention_days=days)
             return log
         except Exception:  # noqa: BLE001 - 보조 장치는 어떤 이유로든 본 작업을 막지 않는다
             return None
+
+    # ------------------------------------------------------------ 대화(기록의 단위)
+    @property
+    def conversation_id(self) -> str:
+        return self._session.conversation_id
+
+    def is_busy(self) -> bool:
+        return self._run is not None
+
+    def _switch_conversation(self, cid: str, reason: str) -> None:
+        session = self._session
+        session.conversation.clear()
+        session.user_texts.clear()
+        session.read_texts.clear()
+        session.web_pages.clear()
+        session.pending_answer = ""
+        session.history_block = ""
+        session.conversation_id = cid
+        for listener in list(self.conversation_listeners):
+            try:
+                listener(cid, reason)
+            except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
+                pass
+
+    def new_conversation(self) -> str:
+        """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 장부와 계획, 최근 산출물 참조는 그대로다."""
+        cid = new_session_id()
+        self._switch_conversation(cid, "new")
+        return cid
+
+    def continue_conversation(self, cid: str) -> None:
+        """지난 대화에서 이어간다. 지난 내용은 다음 사용자 메시지에 인용 블록 하나로만 붙고 진짜 대화 턴으로 넣지 않는다."""
+        block = continuation_block(self._session_log, cid) if self._session_log is not None else ""
+        self._switch_conversation(cid, "continue")
+        self._session.history_block = block
+
+    def persist_history_migration(self) -> None:
+        """옛 memory.session_retention_days 값을 history.retention_days로 한 번 옮긴다(옛 키는 지우지 않는다)."""
+        value, self._retention_migrate = self._retention_migrate, None
+        if not value:
+            return
+        try:
+            from ohbuba import config_store
+
+            config_store.update({"history.retention_days": value}, path=self.config_path)
+            self._config.raw.setdefault("history", {})["retention_days"] = value
+        except Exception:  # noqa: BLE001 - 옮기지 못해도 옛 값이 그대로 쓰인다
+            self._retention_migrate = value
 
     def _load_memory_prefix(self) -> str:
         """프로필과 현재 프로젝트의 기억을 고정 앞부분(시스템 지시 뒤)에 붙인다. 세션 시작 때와 /기억 새로고침 때만 부른다."""
@@ -500,10 +561,13 @@ class Kernel:
         return bool(self._approver.ask(card))
 
     def _log_message(self, run: _RunState | None, role: str, text: str) -> None:
-        if self._session_log is None:
+        if self._session_log is None or not self.history_settings.enabled:
             return
         try:
-            self._session_log.record(self._session.session_id, self._session.workspace.original_root, role, text)
+            session = self._session
+            channel = "schedule" if session.kind == "scheduled" else (self.turn_origin[0] or "cli")
+            self._session_log.record(session.session_id, session.workspace.original_root, role, text,
+                                     conversation_id=session.conversation_id, channel=channel, kind=session.kind)
         except Exception:  # noqa: BLE001
             if run is not None:
                 run.warn("세션 기록을 건너뜀: 기록 중 오류(본 작업은 계속함)")
@@ -519,6 +583,8 @@ class Kernel:
     def handle(self, user_message: str, images: tuple[str, ...] = (), *, resume: _Paused | None = None) -> None:
         """메시지 하나를 처리한다. 응답은 출구(finish)로만 나간다. images는 함께 보낼 첨부 이미지 파일 경로."""
         self._paused = None
+        if self._retention_migrate:
+            self.persist_history_migration()
         run = _RunState(
             run_id=self._observer.start_run(self._session.session_id),
             started=self._clock.monotonic() - (resume.elapsed if resume else 0.0),
@@ -684,6 +750,9 @@ class Kernel:
                 if snip.complete:
                     mark_prefetched_full(self._env, snip.path)
             self._observer.record_event(run.run_id, "prefetch", f"{len(snippets)}개 파일")
+        if session.history_block:  # 이어가기: 인용 블록은 이번 한 번만, 사용자 글 앞에 붙는다(기록·출처 판정에는 들어가지 않는다)
+            content = f"{session.history_block}\n\n{content}"
+            session.history_block = ""
         message: dict[str, Any] = {"role": "user", "content": content}
         if images:
             message["x_images"] = list(images)  # 파일 경로만 들고 있다가 모델 요청을 만들 때 읽는다
@@ -1384,13 +1453,8 @@ class Kernel:
 
     def tidy(self) -> str:
         """장부, 계획, 최근 산출물 참조만 남기고 대화 원문을 비운다."""
-        session = self._session
-        session.conversation.clear()
-        session.user_texts.clear()
-        session.read_texts.clear()
-        session.web_pages.clear()
-        session.pending_answer = ""
-        return "대화를 비웠습니다. 장부, 계획, 최근 산출물 참조는 그대로입니다."
+        self.new_conversation()
+        return "대화를 비웠습니다. 새 대화로 시작합니다. 장부, 계획, 최근 산출물 참조는 그대로입니다."
 
     def review(self) -> str | None:
         """사용자가 요청할 때만 같은 맥락에서 한 번 검토한다. 응답은 출구로만 나간다."""

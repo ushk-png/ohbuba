@@ -333,6 +333,11 @@ class TelegramAdapter(ChannelAdapter):
         if name == "start":
             self._say(chat_id, ALREADY_PAIRED_TEXT)
             return "command"
+        if name == "기록":  # 대화 기록은 채팅 앱에 남지 않게 이 컴퓨터의 웹 화면에서만(Rev 2.12)
+            from ohbuba.history import REMOTE_REFUSAL
+
+            self._say(chat_id, REMOTE_REFUSAL)
+            return "command"
         if name not in COMMANDS:
             self._say(chat_id, "알 수 없는 명령입니다. 쓸 수 있는 명령: " + " ".join(f"/{c}" for c in COMMANDS))
             return "command"

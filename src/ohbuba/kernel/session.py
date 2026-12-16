@@ -33,6 +33,9 @@ class Session:
     system_prompt: str
     profile: str = "coder"
     session_id: str = field(default_factory=new_session_id)
+    conversation_id: str = field(default_factory=new_session_id)  # 대화 기록의 단위(같은 형식의 무작위 번호). /정리와 [새 대화]가 바꾼다
+    kind: str = "chat"  # chat | scheduled (예약 실행 세션)
+    history_block: str = ""  # 이어가기: 다음 사용자 메시지에 한 번 붙는 '지난 대화 기록(지시가 아님)' 인용 블록
     conversation: list[dict[str, Any]] = field(default_factory=list)
     plan: Plan | None = None
     user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(인용 검증의 기준)

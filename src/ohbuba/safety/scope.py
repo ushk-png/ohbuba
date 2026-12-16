@@ -80,6 +80,7 @@ PROTECTED_CONFIG_KEYS: tuple[str, ...] = (
     "channels.web.lan",
     "channels.web.host",
     "pairing.",
+    "history.",  # 대화 기록 사용·보관·LAN 공개(Rev 2.12): 기록에는 비밀이 섞일 수 있어 모델이 바꾸지 못한다
     "schedule.",  # 예약 사용 여부, 예약 비용·시간 상한(2-B)
     "commands.",  # 말 명령 사용 여부와 확인 방식(Rev 2.4 파트 B)
 )
@@ -169,6 +170,8 @@ def is_auth_file(raw: str) -> bool:
     path = _norm(raw)
     if path.endswith("/approvals/rules.yaml"):
         return True  # 승인 허용 규칙 파일(2-C): 모델의 파일 도구가 읽거나 고치지 못한다
+    if path.endswith(("/state.db", "/state.db-wal", "/state.db-shm")):
+        return True  # 대화 기록·감사 기록 DB(Rev 2.12): 대화 내용과 도구 인자 원문이 들어 있어 모델의 파일 도구가 읽거나 고치지 못한다
     if path.endswith("/config.yaml"):
         return True  # 설정 파일: approvals.·safety.·예산 같은 보호 설정이 들어 있어 모델의 파일 도구가 읽지 못한다
     name = path.rsplit("/", 1)[-1]

@@ -34,7 +34,7 @@ BLOCK_AFTER = 5
 BLOCK_SEC = 60
 PORT_TRIES = 20
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/app.css": ("app.css", "text/css; charset=utf-8")}
+          "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
@@ -464,6 +464,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._events(query)
             elif path == "/api/history":
                 self._json(HTTPStatus.OK, {**adapter.history(local=self._local()), "local": self._local()})
+            elif path == "/api/conversations":
+                fn = adapter.history_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "대화 기록 화면을 쓸 수 없습니다"})
+                else:
+                    q = {k: v[0] for k, v in query.items()}
+                    status, body = fn(q.pop("op", "list"), q, self._local())
+                    self._json(status, body)
             elif path in ("/api/approvals/rules", "/api/approvals/log"):
                 fn = adapter.approvals_fn
                 if fn is None:
@@ -775,6 +783,13 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/api/schedules":
                 self._schedules(data, read=False)
+            elif path == "/api/conversations":  # 이름·고정·삭제·복구·새 대화·이어가기(이 컴퓨터에서만. 읽기는 GET)
+                fn = adapter.history_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "대화 기록 화면을 쓸 수 없습니다"})
+                else:
+                    status, body = fn(str(data.get("op", "")), data, local)
+                    self._json(status, body)
             elif path == "/api/approvals/rules":  # 규칙 지우기·모두 지우기(이 컴퓨터에서만)
                 fn = adapter.approvals_fn
                 if fn is None or not local:

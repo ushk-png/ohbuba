@@ -141,6 +141,7 @@ class UnattendedRunner:
             return "error"
         cfg = run_config(self.config, sched)
         session = new_session(Workspace([root]), self.profile)
+        session.kind = "scheduled"  # 대화 목록의 '예약 실행' 묶음
         session.bind_model(cfg.provider, cfg.model_name)
         sink = _Capture()
         ledger = Ledger(home / "state.db", session.session_id, self.clock)

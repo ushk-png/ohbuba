@@ -161,7 +161,14 @@
 
   function connect() {
     es = new EventSource("/events?after=" + lastSeq);
-    es.addEventListener("item", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); if (!items[d.seq]) render(d); });
+    es.addEventListener("item", function (e) {
+      var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); if (!items[d.seq]) render(d);
+      if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
+    });
+    es.addEventListener("reset", function () {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
+      chat.textContent = ""; items = {}; progressNode = null;
+      if (window.OhbubaHistory) window.OhbubaHistory.refresh();
+    });
     es.addEventListener("update", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, +e.lastEventId || 0); applyUpdate(d); });
     es.addEventListener("progress", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); setProgress(d.text); });
     es.addEventListener("progress_state", function (e) { showProgress(JSON.parse(e.data)); });
@@ -573,6 +580,7 @@
     ["자주 쓰는 설정", []],
     ["연결", ["channels.telegram", "channels.web", "channels.cli"]],
     ["승인과 안전", ["approvals.", "tools.", "safety.", "commands."]],
+    ["대화 기록", ["history."]],
     ["기억", ["memory."]],
     ["예산과 한도", ["limits."]],
     ["예산과 모델", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],
@@ -583,6 +591,12 @@
   var GRACE = { 0: "끔", 1: "보수적", 2: "보통", 3: "여유" };
   var GRACE_HELP = "한도에 닿았을 때 거의 끝났다면 한도를 조금 늘려 줄지 정합니다. 늘리는 여부는 코드가 정하고, 모델은 근거만 냅니다. 0 끔: 닿으면 바로 멈춤 · 1 보수적: 1회, 1.5배까지 · 2 보통: 2회, 2배까지 · 3 여유: 3회, 비용 3배까지(최악의 경우 비용이 크게 늘 수 있습니다).";
   var NAMES = {
+    "history.enabled": ["대화 기록 남기기", "끄면 이후 대화는 목록과 검색에 남지 않습니다. 이미 있는 기록은 그대로 있고, 기억과 감사 기록은 따로입니다."],
+    "history.title_chars": ["대화 제목 글자 수", "대화 제목은 첫 사용자 메시지의 앞부분으로 코드가 만듭니다(모델을 부르지 않습니다)."],
+    "history.trash_days": ["휴지통 보관 일수", "삭제한 대화를 이 일수 동안 휴지통에 두었다가 영구 삭제합니다."],
+    "history.retention_days": ["대화 보관 기간", "이 일수 동안 활동이 없는 대화는 시작할 때 휴지통으로 옮깁니다(바로 지우지 않습니다). 0이면 자동으로 정리하지 않습니다. 고정한 대화는 빼 둡니다."],
+    "history.allow_lan": ["같은 와이파이에서 대화 기록 보기", "켜면 같은 네트워크의 다른 기기도 대화 기록을 읽을 수 있습니다. 기록에는 비밀이 섞여 있을 수 있어 기본은 꺼짐입니다. 바꾸기는 이 컴퓨터에서만 됩니다."],
+    "history.scheduled_group_collapsed": ["예약 실행 대화 묶음 접어 두기", "예약이 만든 대화는 목록 아래 따로 모으고, 처음에는 접어 둡니다."],
     "commands.natural_language": ["말로 하는 명령 사용", "켜면 \"내일 9시에 ○○ 해줘\"처럼 말로도 예약·기억·설정 명령을 시킬 수 있습니다. 끄면 슬래시 명령(/로 시작)만 됩니다. 실행 중인 화면에는 다음 시작부터 적용됩니다."],
     "commands.confirm_mode": ["말 명령 확인 방식", "기본: 읽기는 바로, 되돌릴 수 있는 변경은 바로 하고 취소 방법을 알리며, 예약 만들기·백업 복원·설정 변경·개선은 항상 확인 카드를 띄웁니다. 항상 확인: 되돌릴 수 있는 변경도 카드를 띄웁니다. 확인 없이 실행하는 선택지는 없습니다.", { smart: "기본", always: "항상 확인" }],
     "commands.max_per_turn": ["한 번에 실행할 말 명령 수", "메시지 하나에서 말 명령을 이만큼까지 실행합니다."],
@@ -702,6 +716,7 @@
     if (key === "limits.grace.level_scheduled" && value === 3 && !window.confirm("수준 3은 사용자가 없을 때도 한도를 최대 3번, 비용은 최대 3배까지 늘릴 수 있습니다. 예약별·전체 하루 상한은 그대로 넘지 못합니다. 켤까요?")) { loadSettings(); return; }
     if (key === "limits.grace.level_interactive" && value === 3 && !window.confirm("수준 3은 한도를 최대 3번, 비용은 최대 3배까지 자동으로 늘릴 수 있습니다. 켤까요?")) { loadSettings(); return; }
     if (key === "safety.remote_restore" && value === true && !window.confirm("Telegram이나 같은 와이파이의 다른 기기에서도 /백업 복원을 할 수 있게 됩니다. 복원은 현재 파일을 옛 원본으로 덮어씁니다. 그때도 확인 카드가 뜨고, 고위험 원격 승인 규칙은 그대로입니다. 켤까요?")) { loadSettings(); return; }
+    if (key === "history.allow_lan" && value === true && !window.confirm("기록에는 비밀이 섞일 수 있습니다. 같은 네트워크의 다른 기기에서도 대화 기록을 읽을 수 있게 할까요?")) { loadSettings(); return; }
     var changes = {}; changes[key] = value;
     connectPost("/api/config", { changes: changes }).then(function (r) {
       var note = $("connect-note"); note.textContent = r.error || r.message || "";
@@ -820,6 +835,7 @@
     });
     if (currentGroup === "예산과 한도") { appendLimitLog(body); }
     if (currentGroup === "승인과 안전") { appendApprovalTools(body); }
+    if (currentGroup === "대화 기록" && window.OhbubaHistory) { window.OhbubaHistory.appendSettingsTools(body); }
     if (currentGroup === "화면") {
       ["ui.theme", "ui.font_size", "ui.enter_to_send"].forEach(function (k) { if (shown.indexOf(k) < 0) body.appendChild(settingRow(k, prefs[LOCAL_PREFS[k]])); });
     }
