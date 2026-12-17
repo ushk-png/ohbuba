@@ -10,6 +10,7 @@ import queue
 import secrets
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,9 @@ class WebAdapter(ChannelAdapter):
         self.inbox: Inbox | None = None
         self.gateway: Any = None  # 서버가 응답 전달과 중지에 쓴다(게이트웨이가 연결해 준다)
         self._lock = threading.RLock()
-        self._seq = 0
+        # 이벤트 번호는 시작 시각(마이크로초)에서 센다. 다시 시작한 서버의 번호가 이전 서버가 쓴 번호보다 항상 커서,
+        # 새로 고치지 않은 탭(번호가 이미 있는 항목은 다시 그리지 않는다)도 재시작 뒤의 새 항목을 받는다(2F-1 A5)
+        self._seq = int(time.time() * 1_000_000)
         self._items: dict[int, dict[str, Any]] = {}
         self._log: list[tuple[int, str, dict[str, Any]]] = []
         self._subs: list[queue.Queue[tuple[int, str, dict[str, Any]]]] = []

@@ -239,3 +239,49 @@ def test_a4_non_ascii_cookie_token_csrf_are_refused_counted_and_blocked():
         assert state() == 200  # 차단이 풀리면 정상 요청은 다시 200
     finally:
         server.stop()
+
+
+# ------------------------------------------------------------------ A5 웹 이벤트 번호가 재시작 뒤에도 이어진다
+class FakeBrowser:
+    """app.js의 번호 비교를 그대로 흉내 낸다: lastSeq를 올리고, 이미 가진 번호의 항목은 다시 그리지 않는다."""
+
+    def __init__(self) -> None:
+        self.last_seq = 0
+        self.items: dict[int, dict] = {}
+
+    def feed(self, events) -> None:
+        for _seq, name, data in events:
+            if name == "item":
+                self.last_seq = max(self.last_seq, data["seq"])
+                self.items.setdefault(data["seq"], data)
+
+    def texts(self) -> list[str]:
+        return [str(d.get("text")) for _, d in sorted(self.items.items())]
+
+
+NEW_SERVER = """
+import json, sys
+from ohbuba.gateway.web.adapter import WebAdapter
+a = WebAdapter()
+a.add_user_message("재시작 뒤 새 메시지", "web-local")
+_, backlog = a.subscribe(int(sys.argv[1]))  # 다시 연결한 브라우저: /events?after=<그 탭의 마지막 번호>
+print(json.dumps(backlog, ensure_ascii=False))
+"""
+
+
+def test_a5_event_numbers_continue_after_server_restart(tmp_path):
+    old = WebAdapter()
+    browser = FakeBrowser()
+    for i in range(5):
+        old.add_user_message(f"이전 메시지 {i}", "web-local")
+    browser.feed(old.subscribe(0)[1])
+    assert len(browser.items) == 5
+    script = tmp_path / "new_server.py"
+    script.write_text(NEW_SERVER, encoding="utf-8")
+    done = subprocess.run([sys.executable, str(script), str(browser.last_seq)], capture_output=True, timeout=60,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    backlog = [tuple(e) for e in json.loads(done.stdout.decode("utf-8"))]
+    browser.feed(backlog)
+    assert "재시작 뒤 새 메시지" in browser.texts()  # 새로 고치지 않은 탭에도 새 항목이 보인다
+    assert browser.texts()[:5] == [f"이전 메시지 {i}" for i in range(5)]  # 같은 서버가 돌던 동안의 항목은 그대로
