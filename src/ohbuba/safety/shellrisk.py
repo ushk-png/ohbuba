@@ -329,7 +329,8 @@ class _Assessor:
     def segment(self, seg: _Segment) -> None:
         words = seg.words
         for text in [*words, *(t for _, t in seg.redirects)]:
-            if is_sensitive_path(text):
+            values = [text, text.split("=", 1)[1]] if "=" in text else [text]  # `--file=링크`
+            if any(is_sensitive_path(v, base=self.workspace, home=self.home) for v in values if v):
                 self.add("sensitive_read", seg.raw)
                 break
         self._identity(seg)

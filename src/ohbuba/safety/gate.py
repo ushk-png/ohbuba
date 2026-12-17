@@ -312,7 +312,7 @@ class SafetyGate:
                                       action_hash=digest, detail=f"작업 공간 밖 {what}: {raw}")
                 if under_ohbuba_home(raw, ohbuba_home=oh_home, home=home) and is_auth_file(raw):
                     protected_read.append(f"OhBuba의 토큰·인증·세션 파일을 읽습니다: {raw}")
-                if is_sensitive_path(raw):
+                if is_sensitive_path(raw, base=ws_root, home=home):
                     reasons.append(f"경고({shellrisk.LABELS['sensitive_read']}): {raw}")
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"sensitive_read: {raw}")
@@ -812,7 +812,7 @@ class SafetyGate:
         try:
             for args in args_list:
                 raw = args.get("path")
-                if not isinstance(raw, str) or inside(raw, ws_root, home=home) is not True or is_sensitive_path(raw):
+                if not isinstance(raw, str) or inside(raw, ws_root, home=home) is not True or is_sensitive_path(raw, base=ws_root, home=home):
                     return None
                 full = raw if raw.startswith(("/", "~", "$")) else f"{ws_root}/{raw}"
                 if under_ohbuba_home(full, ohbuba_home=oh_home, home=home):
@@ -935,7 +935,7 @@ class SafetyGate:
         try:
             for args in args_list:
                 raw = args.get("path")
-                if not isinstance(raw, str) or inside(raw, ws_root, home=home) is not True or is_sensitive_path(raw):
+                if not isinstance(raw, str) or inside(raw, ws_root, home=home) is not True or is_sensitive_path(raw, base=ws_root, home=home):
                     return None
                 full = raw if raw.startswith(("/", "~", "$")) else f"{ws_root}/{raw}"
                 if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) or raw in paths or self._prov.check(raw, user_texts):

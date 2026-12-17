@@ -69,7 +69,7 @@ class FilesSearch:
                 timed_out = True
                 break
             rel = ws.display(file)
-            if is_sensitive_path(rel):  # 비밀 파일의 내용은 검색 결과로 새지 않게 건너뛴다
+            if is_sensitive_path(rel) or is_sensitive_path(str(file), base=str(base)):  # 링크를 푼 경로도 본다. 비밀 파일의 내용은 검색 결과로 새지 않게 건너뛴다
                 skipped_sensitive += 1
                 continue
             if glob and not (
