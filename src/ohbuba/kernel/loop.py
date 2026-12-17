@@ -28,7 +28,16 @@ from ohbuba.errors import ModelError, OhbubaError, ToolError
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import limitreview
-from ohbuba.kernel.exit import Outcome, PatchInfo, Receipt, Sink, StatusInfo, finish, format_receipt
+from ohbuba.kernel.exit import (
+    START_LINE,
+    Outcome,
+    PatchInfo,
+    Receipt,
+    Sink,
+    StatusInfo,
+    finish,
+    format_receipt,
+)
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
@@ -122,7 +131,7 @@ def _progress(approver: Any, kind: str, text: str) -> None:
 MAJOR_TOOLS = frozenset({"files_edit", "files_delete", "shell_run", "web_fetch", "git_push", "schedule_create"})  # 대화창에 보이는 주요 작업
 
 
-ACK_DEFAULT = "받았습니다. 작업을 시작합니다"  # 게이트웨이가 작업을 시작할 때 보이는 기본 줄과 같은 문구
+ACK_DEFAULT = START_LINE  # 게이트웨이가 작업을 시작할 때 보이는 기본 줄과 같은 문구
 # "답변 먼저" 줄에서 아직 하지 않은 일을 했다고 보이게 하는 과거형 완료 표현(2F-4 D3). 띄어쓰기는 무시하고 본다.
 ACK_DONE_PHRASES = ("저장했습니다", "수정했습니다", "고쳤습니다", "만들었습니다", "생성했습니다", "삭제했습니다",
                     "지웠습니다", "설치했습니다", "완료했습니다", "완료되었습니다", "실행했습니다", "옮겼습니다",

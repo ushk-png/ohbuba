@@ -35,7 +35,7 @@ from ohbuba.gateway.events import (
 from ohbuba.gateway.output import render_for_channel
 from ohbuba.gateway.queue import QueuedTask, TaskQueue
 from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
-from ohbuba.kernel.exit import Response
+from ohbuba.kernel.exit import START_LINE, Response
 from ohbuba.safety import modes as modes_mod
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.safety.scope import FEW_AUTO, Scope
@@ -232,7 +232,7 @@ class Gateway:
         self._task_wait = TaskWait()
         self._choices.clear()
         self._last_work = ""
-        self.progress_event("start", "받았습니다. 작업을 시작합니다")
+        self.progress_event("start", START_LINE)
         self.limit_reached = None
         with self._cond:
             # 지난 작업(또는 쉬는 동안)의 중지는 지운다. 앞 작업이 끝나 이 작업이 실행 중으로 올라온 뒤에 들어온 중지는
@@ -417,7 +417,10 @@ class Gateway:
     # ---------------------------------------------------------------- 대화창에 보이는 진행 안내(Rev 2.13)
     def ack_event(self, text: str) -> None:
         """작업을 시작하기 전에 모델이 한 문장으로 말한 이해한 내용. 요청이 온 채널의 대화창에 보인다."""
-        self._send(self.origin, PROGRESS, {"text": redact(text).strip()[:300], "persist": True, "ack": True})
+        line = redact(text).strip()[:300]
+        if line.rstrip(".") == START_LINE and any(s["text"] == START_LINE for s in self.progress_steps[:1]):
+            return  # 작업 시작 때 같은 줄을 이미 보였다
+        self._send(self.origin, PROGRESS, {"text": line, "persist": True, "ack": True})
 
     def work_event(self, text: str) -> None:
         """주요 진행 한 줄(파일 수정, 명령 실행 등). 웹 대화창에만 보이고 같은 줄을 연달아 보내지 않는다."""
