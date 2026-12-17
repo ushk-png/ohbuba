@@ -615,10 +615,11 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 if fn is None:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "대화 기록 화면을 쓸 수 없습니다"})
                 else:
+                    from ohbuba.history import READ_OPS
+
                     q = {k: v[0] for k, v in query.items()}
                     op = q.pop("op", "list")  # GET은 Origin을 보지 않으므로 읽기만. 바꾸기는 POST로(2F-9)
-                    status, body = fn(op if op in ("list", "trash", "search", "open", "stats") else "list", q,
-                                      self._local())
+                    status, body = fn(op if op in READ_OPS else "list", q, self._local())
                     self._json(status, body)
             elif path == "/api/model":
                 fn = adapter.model_fn
