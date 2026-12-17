@@ -43,6 +43,7 @@ from ohbuba.safety.secrets import redact
 
 BUSY_TEXT = "작업 중입니다. 대기열이 가득 차서 이 메시지는 받지 못했습니다. 잠시 뒤에 다시 보내세요."
 EXPIRED_TEXT = "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요."
+INTERNAL_ERROR_TEXT = "내부 오류로 이 작업을 끝냈습니다. 다음 작업은 계속합니다."
 POLL_SEC = 0.05
 
 
@@ -109,6 +110,7 @@ class Gateway:
         self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
         self.stop_requested = False  # 사용자가 중지를 눌렀다(커널이 다음 호출 전에 작업을 멈춘다)
         self._stop_task: QueuedTask | None = None  # 중지를 누른 때 실행 중이던 작업(begin_task가 중지를 지울지 정한다)
+        self.log: Any = None  # 운영 로그 출력(없으면 남기지 않음). CLI·웹 실행이 오류 출력을 넣는다
         self.schedule_running: str | None = None  # 지금 실행 중인 예약 이름(2B-5 상단 상태 '예약 실행 중')
         self._max_wait_sec = (max_total_wait_min if max_total_wait_min is not None
                               else self.policy.max_total_wait_min) * 60
@@ -192,17 +194,33 @@ class Gateway:
             task = self.queue.running
             self._origin = task.channel
             self.begin_task(task)
+            failed = False
             try:
                 handler(task)
+            except Exception as exc:  # 커널 밖(첨부 준비, 명령 처리 등)의 오류: 이 작업만 실패로 끝내고 다음 작업을 계속한다
+                failed = True
+                self._log(f"작업 처리 중 내부 오류({task.channel}): {type(exc).__name__}: {exc}")
+                self._send(task.channel, ERROR, {"code": "internal", "text": INTERNAL_ERROR_TEXT})
             finally:
-                stopped = self.stop_requested
+                stopped = self.stop_requested or failed
                 self.queue.finish()
                 n = len(self.progress_steps)
                 paused = bool(self.progress_steps) and self.progress_steps[-1].get("kind") == "paused"
                 if paused and not stopped:
                     self.progress_event("paused_end", str(self.progress_steps[-1].get("text")))
                 else:
-                    self.progress_event("stopped" if stopped else "done", "중단됨" if stopped else f"{n}단계 완료")
+                    self.progress_event("stopped" if stopped else "done",
+                                        ("내부 오류로 끝남" if failed else "중단됨") if stopped else f"{n}단계 완료")
+
+    def _log(self, line: str) -> None:
+        """운영 로그 한 줄(비밀 가림). CLI·웹 실행이 log에 오류 출력을 넣는다(서비스면 가려서 돌려 쓰는 로그 파일)."""
+        if self.log is None:
+            return
+        try:
+            self.log.write(redact(line) + "\n")
+            self.log.flush()
+        except Exception:
+            pass
 
     @property
     def origin(self) -> str:
