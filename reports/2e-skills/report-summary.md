@@ -2,8 +2,8 @@
 
 **한 줄 결론:** 스킬 목록을 `- 이름: 한 줄`로 바꾸고, 승인된 스킬이 20개를 넘으면 이름만 보내고 `skill_find`로 찾게 했습니다. 기존 승인 스킬은 재승인 없이 `description` 앞 60자를 한 줄로 씁니다. 브랜치 `feat/skills-summary`에 푸시하고 draft PR을 열었으며 병합은 하지 않았습니다.
 
-- PR: (PR_LINK)
-- CI: (CI_RESULT)
+- PR: https://github.com/ushk-png/ohbuba/pull/52 (draft)
+- CI: 코드 커밋 `13af455`의 push 실행에서 ubuntu·macOS·Windows × Python 3.11·3.13 6개 작업 모두 통과. 이 보고서만 고친 뒤 커밋의 CI는 PR에서 확인합니다
 
 ## 1. 조사 이후 코드가 "현재 코드 상태"와 달랐던 부분
 
