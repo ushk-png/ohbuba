@@ -512,9 +512,10 @@
       var n = $(id); if (n) n.disabled = !on;
     });
   }
-  function connectPost(path, extra) {
-    var body = extra || {}; body.csrf = csrf;
-    return api(path, body).then(function (r) { if (r.csrf) csrf = r.csrf; return r; });
+  function connectPost(path, extra) {  // 아직 CSRF를 받지 않았으면 먼저 받는다(설정·승인 저장도 이 길로 보낸다, 2F-8 R2)
+    return (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () { var body = extra || {}; body.csrf = csrf; return api(path, body); })
+      .then(function (r) { if (r.csrf) csrf = r.csrf; return r; });
   }
   function showConnectResult(r) {
     var note = $("connect-note");
