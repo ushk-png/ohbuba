@@ -616,7 +616,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "대화 기록 화면을 쓸 수 없습니다"})
                 else:
                     q = {k: v[0] for k, v in query.items()}
-                    status, body = fn(q.pop("op", "list"), q, self._local())
+                    op = q.pop("op", "list")  # GET은 Origin을 보지 않으므로 읽기만. 바꾸기는 POST로(2F-9)
+                    status, body = fn(op if op in ("list", "trash", "search", "open", "stats") else "list", q,
+                                      self._local())
                     self._json(status, body)
             elif path == "/api/model":
                 fn = adapter.model_fn
