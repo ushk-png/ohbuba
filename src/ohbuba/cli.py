@@ -85,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
     sub.add_parser("logout", help="저장된 xAI 로그인 토큰을 지웁니다")
     sub.add_parser("replay", help="저장된 실패 사례 검사를 다시 돌립니다")
+    sub.add_parser("update", help="새 버전이 있으면 확인을 받고 설치합니다(터미널에서 직접 실행)")
     for entry in LOCAL_COMMANDS.entries():  # 설정 명령은 명령 등록부에서 만든다(C4)
         command = sub.add_parser(entry.name, help=entry.obj.help)
         command.add_argument("--config", type=Path, dest="config_sub", default=None,
@@ -138,6 +139,10 @@ def main(
             return _replay(out, workspace_arg)
         if args.command == "service":
             return service_mod.run_service(args, out)
+        if args.command == "update":  # 2F-6a H1: 터미널(TTY)에서 사용자가 직접 실행할 때만 설치한다
+            from ohbuba.update import run_update
+
+            return run_update(out, inp)
         if args.command == "dev":
             top = [t for opt, val in (("--workspace", workspace_arg), ("--config", config_arg),
                                       ("--profile", getattr(args, "profile_sub", None) or args.profile)) if val
