@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.errors import ToolError
+from ohbuba.restart import ENV_DEV, ENV_SERVICE
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
@@ -35,8 +36,8 @@ def is_secret_name(name: str) -> bool:
 
 
 def child_env(base: Mapping[str, str], tmp_dir: Path) -> dict[str, str]:
-    """비밀 환경변수를 뺀 자식 프로세스 환경. TMPDIR/TEMP/TMP는 작업 공간 안 임시 폴더."""
-    env = {k: v for k, v in base.items() if not is_secret_name(k)}
+    """비밀 환경변수와 재시작용 환경변수를 뺀 자식 프로세스 환경. TMPDIR/TEMP/TMP는 작업 공간 안 임시 폴더."""
+    env = {k: v for k, v in base.items() if not is_secret_name(k) and k not in (ENV_DEV, ENV_SERVICE)}
     for name in ("TMPDIR", "TEMP", "TMP"):
         env[name] = str(tmp_dir)
     env["PYTHONUTF8"] = "1"

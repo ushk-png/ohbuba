@@ -344,3 +344,14 @@ def test_a7_web_token_and_session_cookies_are_masked_and_list_follows_cookie_cha
     kept = next(v for v in reversed(made) if v in live)
     assert restarted.has_session(kept) and kept not in secrets_mod.redact(f"쿠키 {kept}")
     secrets_mod.clear_known()
+
+
+# ------------------------------------------------------------------ A8 셸 자식 환경에 재시작용 환경변수를 넘기지 않는다
+def test_a8_shell_child_env_drops_restart_variables(tmp_path, monkeypatch):
+    monkeypatch.setenv("OHBUBA_DEV", "1")
+    monkeypatch.setenv("OHBUBA_SERVICE", "1")
+    monkeypatch.setenv("OHBUBA_LABEL", "keep-me")  # 다른 OHBUBA_ 변수의 전달 규칙은 그대로
+    monkeypatch.setenv("A8_PLAIN", "plain-value")
+    code = "import os; print([os.environ.get(n) for n in ('OHBUBA_DEV', 'OHBUBA_SERVICE', 'OHBUBA_LABEL', 'A8_PLAIN')])"
+    r = run_shell(tmp_path, command=f'{PY} -c "{code}"')
+    assert r.ok and "[None, None, 'keep-me', 'plain-value']" in r.text, r.text
