@@ -39,6 +39,7 @@ class Card:
     risk: str = "warning"  # warning(경고) / external(외부 행동) / high(고위험): 채널별 승인 정책이 읽는다
     scope: str = "unknown"  # 승인 분류(safety.scope.Scope 값). 분류가 없으면 unknown(카드가 뜨는 쪽)
     protected: bool = False  # 승인 수준과 상관없이 항상 카드(설정·승인·인증·보안)
+    user_tool: bool = False  # 사용자 도구(2-E) 호출 카드. skills.tools_remote_any면 고위험이어도 원격에서 승인할 수 있다
     nongit: bool = False  # 비git 폴더의 편집·기존 파일 덮어쓰기(Rev 1.6/2.5): 모두 허용에서도 카드와 백업
     alt: str | None = None  # 세 번째 선택지의 버튼 이름. 누르면 거절로 처리되고 `choice`가 "alt"로 남는다(웹 화면)
     # --- 2-C 카드 개선(코드가 만든 사실). 모델이 쓴 말은 model_note에만 담긴다 ---
@@ -98,10 +99,23 @@ class Card:
 def skill_review_lines(review: dict[str, Any]) -> list[str]:
     """스킬 검토 카드의 CLI 글자(웹은 같은 내용을 띠와 펼침으로 그린다)."""
     out = [f"  {h}" for h in review.get("hint_lines", [])]
-    for key, label in (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("not_for", "쓰지 말 상황"),
-                       ("mode_label", "새로 만들기·수정"), ("similar_text", "비슷한 스킬"), ("request_text", "만들기 요청")):
+    tool = review.get("kind") == "도구"
+    fields = (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("not_for", "쓰지 말 상황"),
+              ("mode_label", "새로 만들기·수정"), ("similar_text", "비슷한 도구" if tool else "비슷한 스킬"),
+              ("request_text", "만들기 요청"))
+    if tool:
+        fields += (("model_name", "모델이 부르는 이름"), ("effective_risk", "실효 위험"), ("declared_risk", "선언 위험"),
+                   ("inputs", "입력"), ("path_params", "경로 인자"), ("command", "실행 명령"), ("env", "넘기는 환경변수"),
+                   ("network", "네트워크"), ("schedule_remote", "예약·원격"), ("timeout", "시간 제한"),
+                   ("no_sandbox", "샌드박스"))
+    for key, label in fields:
         if review.get(key):
             out.append(f"{label}: {review[key]}")
+    if tool:
+        out.append("남는 위험(그대로 적습니다):")
+        out += [f"  - {r}" for r in review.get("remaining_risks", [])]
+        if review.get("new_conversation"):
+            out.append(str(review["new_conversation"]))
     if review.get("source"):
         out.append(f"가져온 곳: {review['source']} (해시 {str(review.get('source_hash', ''))[:12]})")
     if review.get("diff"):
@@ -111,7 +125,13 @@ def skill_review_lines(review: dict[str, Any]) -> list[str]:
         out.append(f"--- {rel} ---")
         out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
     out.append(f"[위험 힌트: {review.get('band', '')}]")
-    out.append("답: y 승인 / n 이유 → 수정 요청(이유는 모델에게 데이터로 전달) / n → 거절(초안 삭제)")
+    if tool:
+        out.append(f"[ ] {review.get('code_check_text', '코드를 확인했습니다')} ← 체크해야 승인할 수 있습니다")
+        if review.get("read_check_text"):
+            out.append(f"[ ] {review['read_check_text']} ← 체크하지 않으면 읽기 선언은 중위험으로 다룹니다")
+        out.append("답: 확인 y 승인(코드 확인 체크) / 확인 읽기 y 승인(읽기 확인도 체크) / n 이유 → 수정 요청 / n → 거절(초안 삭제)")
+    else:
+        out.append("답: y 승인 / n 이유 → 수정 요청(이유는 모델에게 데이터로 전달) / n → 거절(초안 삭제)")
     return out
 
 
@@ -133,11 +153,32 @@ class CliApprover:
         self._inp, self._out = inp, out
         self._readline = readline or inp.readline
         self.last_reason = ""
+        self.last_checks: tuple[str, ...] = ()
 
     def ask(self, card: Card) -> bool:
+        review = getattr(card, "skill_review", None) or {}
+        need = tuple(review.get("checks_required") or ())
+        self.last_checks = ()
         self._out.write(card.render() + "\n승인할까요? [y/N] ")
         self._out.flush()
         answer = self._readline().strip()
+        for _ in range(3):  # 도구 검토 카드: "확인 y"(코드를 확인했습니다 체크 + 승인), "확인 읽기 y"(읽기 확인도 체크)
+            if not need:
+                break
+            tokens = answer.split()
+            checks: set[str] = set()
+            while tokens and tokens[0] in ("확인", "읽기"):
+                checks.add("code" if tokens.pop(0) == "확인" else "read")
+            rest = " ".join(tokens)
+            if rest.lower() in ("y", "yes", "예", "네", "ㅇ") and "code" not in checks:
+                self._out.write("'코드를 확인했습니다'에 체크해야 승인할 수 있습니다. 확인했으면 '확인 y'로 답하세요"
+                                "(읽기 선언도 확인하면 '확인 읽기 y'). 거절은 n: ")
+                self._out.flush()
+                answer = self._readline().strip()
+                continue
+            self.last_checks = tuple(sorted(checks))
+            answer = rest
+            break
         approved = answer.lower() in ("y", "yes", "예", "네", "ㅇ")
         head, _, rest = answer.partition(" ")
         # 거절 이유: "n 이유 한 줄"처럼 거절 낱말 뒤에 적는다. 이유는 모델에게 데이터로만 전달된다

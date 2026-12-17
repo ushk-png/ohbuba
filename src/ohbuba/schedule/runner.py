@@ -171,7 +171,11 @@ class UnattendedRunner:
             kernel = Kernel(config=cfg, model=self.model, tools=unattended_registry(self.tools_factory(), approver.memory),
                             observer=self.observer, ledger=ledger, audit=audit, approver=approver, sink=sink,
                             session=session, clock=self.clock, sleep=self.sleep, unattended=approver,
-                            skills_allowed=frozenset(sched.skills))  # 예약에 지정한 스킬만(없으면 목록 없음)
+                            skills_allowed=frozenset(sched.skills),  # 예약에 지정한 스킬만(없으면 목록 없음)
+                            tools_allowed=frozenset(getattr(sched, "tools", None) or ()))  # 지정한 도구만
+            tool_info = kernel.schedule_tool_info(list(getattr(sched, "tools", None) or []))
+            if tool_info:
+                base.update(tool_info)
             skill_info = kernel.schedule_skill_info(sched.skills)
             if skill_info:
                 base.update(skill_info)

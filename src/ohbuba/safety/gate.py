@@ -62,6 +62,12 @@ NON_GIT_SHELL_NOTE = "이 폴더는 git이 아니라서, 셸 명령으로 바뀌
 BATCH_SHOWN_MAX = 50  # 묶음 카드에 보여 주는 대상 수(넘으면 "외 N개")
 
 
+def _exact_key(tool: Any, args: dict[str, Any]) -> str | None:
+    """사용자 도구의 허용 규칙 열쇠(정확히 같은 인자 + 도구 해시). 사용자 도구가 아니면 None."""
+    hook = getattr(tool, "rule_match", None)
+    return str(hook(args) or "") if callable(hook) else None
+
+
 def _is_upload(raw: str) -> bool:
     return is_upload_path(Path(os.path.expanduser(raw)))
 
@@ -202,6 +208,10 @@ class SafetyGate:
                                  read_only=scope is Scope.READ and not getattr(tool, "shell_command_param", None)):
                 raise ToolError(f"{name}을 실행하지 않음: 스킬 보호 경로", skill_guard.DENY_TEXT,
                                 "재시도하지 말고 다른 방법으로 진행하세요. 스킬은 skill_load로 읽습니다.")
+            pre = getattr(tool, "precheck", None)
+            if callable(pre):  # 사용자 도구: 원격·예약에서 쓸 수 있는지, 인자 값 검사(카드 없이 거부)
+                pre(args, env, remote=bool(self._remote_fn()) if self._remote_fn is not None else False,
+                    allowed_scopes=self._allowed_scopes)
             if needs_individual_approval(tool):
                 preview = tool.preview(args, env)
                 if tool.action_class.value == "outbound":
@@ -296,9 +306,10 @@ class SafetyGate:
                 location = inside(raw, ws_root, home=home)
                 if location is not True and not _is_upload(raw):  # 첨부 보관 폴더 읽기는 카드 없이 허용
                     outside_read = True
-                    reasons.append(f"작업 공간 밖 읽기: {raw}")
+                    what = (getattr(tool, "path_access_labels", None) or {}).get(param, "읽기")
+                    reasons.append(f"작업 공간 밖 {what}: {raw}")
                     self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,
-                                      action_hash=digest, detail=f"작업 공간 밖 읽기: {raw}")
+                                      action_hash=digest, detail=f"작업 공간 밖 {what}: {raw}")
                 if under_ohbuba_home(raw, ohbuba_home=oh_home, home=home) and is_auth_file(raw):
                     protected_read.append(f"OhBuba의 토큰·인증·세션 파일을 읽습니다: {raw}")
                 if is_sensitive_path(raw):
@@ -374,6 +385,9 @@ class SafetyGate:
             reasons.append(f"보호 항목: {why} 승인 수준과 상관없이 항상 확인합니다.")
             self._audit.write("warning", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                               detail=f"protected: {why}")
+        call_risk = getattr(tool, "call_risk", None)
+        if callable(call_risk) and risk_level == "warning":  # 사용자 도구: 경로 판정까지 합친 실효 위험이 고위험이면 high
+            risk_level = call_risk(args, env) or risk_level
         if protected:
             risk_level = "high"  # 원격(Telegram)에서는 기본으로 승인할 수 없다. 이 컴퓨터에서 확인한다
         elif scope is Scope.EXTERNAL and risk_level == "warning":
@@ -429,7 +443,7 @@ class SafetyGate:
 
         card = self._card(tool, args, preview, reasons, digest)
         card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning,
-                       nongit=nongit_card)
+                       nongit=nongit_card, user_tool=bool(getattr(tool, "user_tool", False)) and not protected)
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
             card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
         card = self._with_facts(card, tool, args, scope.value, model_note)
@@ -561,7 +575,8 @@ class SafetyGate:
         if tier not in (modes.Tier.READ, modes.Tier.MEDIUM) or origin.user:
             return None
         command, target = self._call_key(tool, args, env)
-        preset = self._preset_covers(tool, args, env, tier, command, target)
+        exact = _exact_key(tool, args)
+        preset = None if exact is not None else self._preset_covers(tool, args, env, tier, command, target)
         if preset is not None:  # 사용자가 고른 작업 범위가 덮는 호출(모델의 계획 문장은 범위를 늘리지 못한다)
             notice = getattr(self._approver, "notice", None)
             if callable(notice):
@@ -573,7 +588,7 @@ class SafetyGate:
         if self._rules is None:
             return None
         rule = self._rules.match(tool.name, args, tier=tier.value, workspace=env.workspace.original_root.as_posix(),
-                                 command=command, target=target)
+                                 command=command, target=target, exact=exact)
         if rule is None:
             return None
         text = f"규칙 #{rule.id}로 허용: {cardfacts.title_for(tool.name, args, scope=scope.value)} (지우기: /승인 규칙 삭제 {rule.id})"
@@ -609,7 +624,7 @@ class SafetyGate:
         if rules is None or tier not in (modes.Tier.READ, modes.Tier.MEDIUM) or not rules.cfg.enabled or rules.corrupt:
             return ()
         command, _target = self._call_key(tool, args, env)
-        if rules.key_for(tool.name, args, command) is None:
+        if rules.key_for(tool.name, args, command, _exact_key(tool, args)) is None:
             return ()
         if self._approved_kinds.get(self._kind_id(tool, args, env), 0) < rules.cfg.suggest_after:
             return ()
@@ -617,7 +632,8 @@ class SafetyGate:
 
     def _kind_id(self, tool: Any, args: dict[str, Any], env: ToolEnv) -> tuple[str, str, str, str]:
         command, _ = self._call_key(tool, args, env)
-        return tool.name, command if command is not None else "", "", env.workspace.original_root.as_posix()
+        return tool.name, command if command is not None else (_exact_key(tool, args) or ""), "", \
+            env.workspace.original_root.as_posix()
 
     def _after_approval(self, card: Card, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier) -> None:
         """승인된 카드: 같은 종류의 허용 횟수를 올리고, 사용자가 규칙 버튼을 눌렀다면 규칙을 만든다(이 컴퓨터의 사용자만)."""
@@ -631,7 +647,7 @@ class SafetyGate:
         if not scope or scope not in card.remember_scopes:  # 카드에 없던 버튼 값은 무시한다(조작 방지)
             return
         command, _ = self._call_key(tool, args, env)
-        key = self._rules.key_for(tool.name, args, command)
+        key = self._rules.key_for(tool.name, args, command, _exact_key(tool, args))
         if key is None:
             return
         made = self._rules.add(scope, tool.name, key[0], key[1], tier.value, env.workspace.original_root.as_posix())
@@ -836,6 +852,7 @@ class SafetyGate:
             action_hash=batch_hash,
             args=batch_args,
             risk="high",
+            user_tool=bool(getattr(tool, "user_tool", False)),
             scope=strongest(tool_scope(tool), Scope.IRREVERSIBLE).value,
             items=[{"label": p.command_text, "preview": p.impact} for p in previews],  # 항목별로 뺄 수 있다(고위험 묶음은 이것만 유지)
         )

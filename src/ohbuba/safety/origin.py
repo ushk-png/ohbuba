@@ -136,6 +136,10 @@ def judge(tool: Any, args: dict[str, Any], message: str | None, *, workspace: st
     if not text.strip():
         return AGENT_MADE
     name = getattr(tool, "name", "")
+    literal = getattr(tool, "origin_basis", None)
+    if callable(literal):  # 사용자 도구: 도구 이름과 모든 경로 인자가 글자 그대로 있어야 한다
+        basis = literal(args, text)
+        return Origin(True, basis) if basis else AGENT_MADE
     # 파일 도구: 경로 하나
     for key in ("path", "file", "target"):
         value = args.get(key)

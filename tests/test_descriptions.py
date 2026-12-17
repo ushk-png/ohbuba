@@ -60,6 +60,7 @@ def test_registry_has_the_registered_tools():
         "files_read", "files_search", "files_edit", "files_delete", "shell_run", "git_push", "git_status", "git_log", "git_diff", "git_show",
         "plan_set", "ledger_record", "web_fetch", "session_search", "memory_save", "memory_update",
         "memory_forget", "memory_search", "schedule_create", "ohbuba_command", "skill_load", "skill_draft_write",
+        "tool_draft_write",
     }
 
 

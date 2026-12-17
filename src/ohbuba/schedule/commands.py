@@ -52,7 +52,7 @@ EDIT_KEYS = {
     "max_cost_usd": "max_cost_usd", "단계": "max_steps", "max_steps": "max_steps", "범위": "approval_scope",
     "approval_scope": "approval_scope", "승인필요시": "on_approval_needed", "on_approval_needed": "on_approval_needed",
     "기억": "memory", "memory": "memory", "알림": "notify", "notify": "notify", "만료": "expires", "expires": "expires",
-    "스킬": "skills", "skills": "skills",
+    "스킬": "skills", "skills": "skills", "도구": "tools", "tools": "tools",
 }
 PROMPT_KEYS = ("지시문=", "prompt=")
 
@@ -240,6 +240,10 @@ def _history(store: ScheduleStore, sid: str, remote: bool) -> str:
             stamp = "?"
         manual = " (직접 실행)" if r.get("trigger") == "manual" else ""
         lines.append(f"- {stamp}{manual} " + one_line(name, r, STATUS_LABELS).split("] ", 1)[-1])
+        if r.get("tools") or r.get("tools_skipped"):  # 도구: 목록에 넣은 것(버전)과 넣지 못한 것(이유)
+            used_t = ", ".join(r.get("tools") or []) or "없음"
+            skipped_t = ", ".join(r.get("tools_skipped") or [])
+            lines.append(f"  도구: {used_t}" + (f" · 쓰지 않음: {skipped_t}" if skipped_t else ""))
         if r.get("skills") or r.get("skills_skipped"):  # 2-E: 이 실행에서 쓴 스킬과 쓰지 않은 스킬(이유)
             used = ", ".join(r.get("skills") or []) or "없음"
             skipped = ", ".join(r.get("skills_skipped") or [])
@@ -295,6 +299,8 @@ def _apply(sched: Any, edits: dict[str, str]) -> Any:
             fields["approval_scope"] = [v.strip() for v in re.split(r"[,\s]+", value) if v.strip()]
         elif key == "skills":  # 예약에서 쓸 승인된 스킬(쉼표로 여럿). 없음이면 스킬 없이 실행
             fields["skills"] = [] if value in ("", "없음", "none") else [v.strip() for v in re.split(r"[,\s]+", value) if v.strip()]
+        elif key == "tools":  # 예약에서 쓸 승인된 도구(쉼표로 여럿). 없음이면 도구 없이 실행
+            fields["tools"] = [] if value in ("", "없음", "none") else [v.strip() for v in re.split(r"[,\s]+", value) if v.strip()]
         elif key == "expires":
             fields["expires"] = None if value in ("", "없음", "none") else value
         else:

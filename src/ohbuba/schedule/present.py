@@ -132,6 +132,22 @@ def _skill_label(name: str) -> str:
     return f"{name} v{item.get('version')}{state}"
 
 
+def _tool_label(name: str) -> str:
+    """예약 카드용: 도구 이름과 지금 승인된 버전·실효 위험(없거나 꺼졌으면 그렇게 적는다)."""
+    try:
+        from ohbuba.config import ohbuba_home
+        from ohbuba.skills.toolstore import ToolStore
+
+        item = ToolStore(ohbuba_home()).entry(name)
+    except Exception:
+        item = None
+    if item is None:
+        return f"{name}(승인된 도구 없음)"
+    state = "" if item.get("enabled") and item.get("status") != "mismatch" else ", 꺼짐"
+    risk = item.get("risk")
+    return f"{name} v{item.get('version')}" + (f", 위험 {risk}" if risk else "") + state
+
+
 def render_card(sched: Any, cfg: dict[str, Any], now: datetime, *, created_by: str | None = None,
                 notes: list[str] | None = None) -> str:
     """확인 카드 본문(카드의 명령 전문 자리에 그대로 들어간다)."""
@@ -158,6 +174,10 @@ def render_card(sched: Any, cfg: dict[str, Any], now: datetime, *, created_by: s
     skills = list(getattr(sched, "skills", None) or [])
     if skills:
         lines.append("스킬(이 예약에서만 씀): " + ", ".join(_skill_label(n) for n in skills))
+    tools = list(getattr(sched, "tools", None) or [])
+    if tools:
+        lines.append("도구(이 예약에서만 씀, schedule_ok이고 승인 범위 안의 것만 실행): "
+                     + ", ".join(_tool_label(n) for n in tools))
     if sched.expires:
         lines.append(f"만료: {sched.expires}")
     if created_by:

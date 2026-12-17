@@ -65,6 +65,7 @@ from ohbuba.skills.review import outcome_of as skill_outcome
 from ohbuba.skills.runtime import PICKED_LEAD as PICKED_SKILL_LEAD
 from ohbuba.skills.runtime import SkillContext
 from ohbuba.skills.store import SkillSettings, SkillStore
+from ohbuba.skills.toolstore import ToolStore
 from ohbuba.tools.base import (
     Prepared,
     ToolEnv,
@@ -75,6 +76,7 @@ from ohbuba.tools.base import (
     tool_error_text,
 )
 from ohbuba.tools.files_read import mark_prefetched_full
+from ohbuba.tools.user_tool import ToolContext, build_user_tools
 from ohbuba.tools.web_fetch import normalize_url
 
 # 완료 검사: 통과하면 None, 실패하면 모델에게 줄 실패 설명(문자열). 1~3단계의 목록은 비어 있다.
@@ -275,6 +277,7 @@ class Kernel:
         sleep: Callable[[float], None] | None = None,
         unattended: Any = None,
         skills_allowed: Any = None,
+        tools_allowed: Any = None,
     ) -> None:
         self._config = config
         # 예약 실행(2B-2)의 무인 실행 정책(schedule.unattended.UnattendedApprover). None이면 사용자가 보는 대화 실행
@@ -284,7 +287,9 @@ class Kernel:
             model, RetryPolicy.from_raw(config.raw), sleep=sleep or time.sleep,
             notice=self._notice, on_failed_attempt=self._record_failed, compact=self._compact_request,
         )
+        self._base_tools = tools  # 내장 도구(바뀌지 않는다). 사용자 도구는 대화마다 더해 self._tools를 만든다
         self._tools = tools
+        self._hidden_tools: frozenset[str] = frozenset()
         self._observer = observer
         self._ledger = ledger
         self._audit = audit
@@ -367,12 +372,25 @@ class Kernel:
             previous_answer=self._previous_answer,
         )
         self._env.skills = self._skills
+        # 사용자 도구(2-E 도구): 예약 실행은 지정한 도구만(schedule_ok인 것만), 해시가 바뀌면 그 도구의 허용 규칙을 지운다
+        tool_allowed = frozenset(tools_allowed or ()) if (unattended is not None or tools_allowed is not None) else None
+        self._user_tools = ToolContext(
+            ToolStore(ohbuba_home(), SkillSettings.from_raw(config.raw), log=approval_log, builtin=frozenset(tools.names),
+                      on_hash_change=lambda name: self._rules.drop_tool("user_" + name)),
+            allowed=tool_allowed,
+            unattended=unattended is not None,
+            log=approval_log,
+            remote=lambda: self._turn_remote(),
+            review=None if unattended is not None else self._review_tool,
+            message=lambda: session.turn_message,
+        )
+        self._env.user_tools = self._user_tools
         self._refresh_skill_block()
         self._load_memory_prefix()
         self._prefix_notes = [*self._history_notes, *self._prefix_notes]  # 보관 기간 정리 알림도 첫 응답에 한 번 붙는다
         self._env.user_texts = session.user_texts
-        self._tool_defs = tools.definitions()
-        session.tools_hash = definitions_hash(self._tool_defs)  # 세션 중에 바뀌면 오류로 처리한다
+        self._tool_defs: list[dict[str, Any]] = []
+        self._rebuild_tools()  # 세션(대화) 중에 바뀌면 오류로 처리한다
         self._context_cap = config.context_max_tokens  # 세션 중 사용자가 확인하면 올라간다
         self._last_patch_hash: str | None = None
         self._last_run_warnings: tuple[str, ...] = ()
@@ -383,9 +401,6 @@ class Kernel:
         command_tool = tools.get("ohbuba_command")
         if command_tool is not None and hasattr(command_tool, "bind"):
             command_tool.bind(self)
-            if not bool(self._config.raw.get("commands", {}).get("natural_language", True)):  # 처음부터 꺼져 있으면 정의도 뺀다
-                self._tool_defs = [d for d in self._tool_defs if d["function"]["name"] != "ohbuba_command"]
-                session.tools_hash = definitions_hash(self._tool_defs)
 
     @property
     def paused_kind(self) -> str | None:
@@ -553,6 +568,123 @@ class Kernel:
         self._model_name, self._reasoning, self._pending_model = model, effort, None
         self._session.model_name = model  # 사용자가 직접 고른 전환이라 bind_model의 고정을 거치지 않는다
 
+    def _rebuild_tools(self) -> None:
+        """대화를 시작할 때 모델에게 갈 도구 목록을 고정한다: 내장 도구 + 켜져 있고 해시가 맞는 사용자 도구.
+
+        `skills.tools_enabled`가 꺼져 있으면 사용자 도구와 도구 초안 도구를 넣지 않는다. 말 명령이 처음부터 꺼져 있으면
+        ohbuba_command도 뺀다. 대화 중에 끄거나 해시가 바뀐 도구는 목록에 남아도 호출할 때 실행하지 않는다."""
+        user = build_user_tools(self._user_tools)
+        self._tools = self._base_tools.with_extra(user) if user else self._base_tools
+        hidden: set[str] = set()
+        if not bool(self._config.raw.get("commands", {}).get("natural_language", True)):
+            hidden.add("ohbuba_command")
+        if not self._user_tools.enabled() or self._user_tools.review is None:
+            hidden.add("tool_draft_write")
+        self._hidden_tools = frozenset(hidden)
+        self._tool_defs = self._visible_defs()
+        self._session.tools_hash = definitions_hash(self._tool_defs)
+
+    def _visible_defs(self) -> list[dict[str, Any]]:
+        return [d for d in self._tools.definitions() if d["function"]["name"] not in self._hidden_tools]
+
+    def user_tools(self) -> ToolContext:
+        return self._user_tools
+
+    def schedule_tool_info(self, names: list[str]) -> dict[str, Any]:
+        """예약 실행 기록용: 지정한 도구 중 목록에 넣은 것과 버전, 못 넣은 것과 이유."""
+        if not names:
+            return {}
+        ctx = self._user_tools
+        used, skipped = [], []
+        for name in names:
+            item = ctx.store.entry(name)
+            meta = ctx.store.read_meta(name) if item is not None else None
+            if name in ctx.listed and item is not None:
+                used.append(f"{name} v{item.get('version')}")
+            elif not ctx.enabled():
+                skipped.append(f"{name}(도구 꺼짐)")
+            elif item is None:
+                skipped.append(f"{name}(없음)")
+            elif item.get("status") == "mismatch":
+                skipped.append(f"{name}(승인 내용과 다름)")
+            elif not item.get("enabled"):
+                skipped.append(f"{name}(꺼짐)")
+            elif meta is not None and not meta.schedule_ok and not ctx.store.settings.tools_schedule_any:
+                skipped.append(f"{name}(예약 허용 아님)")
+            else:
+                skipped.append(f"{name}(목록에 넣지 못함)")
+        out: dict[str, Any] = {"tools": used}
+        if skipped:
+            out["tools_skipped"] = skipped
+        return out
+
+    def start_tool_create(self, description: str) -> str:
+        """`/도구 만들기 <설명>`: 사용자가 요청한 만들기. 모델이 tool_draft_write로 초안을 쓰고 이 컴퓨터에 검토 카드가 뜬다."""
+        self.handle(f"도구를 만들어 주세요. tool_draft_write로 초안을 쓰세요. 설명: {description}")
+        return ""
+
+    def review_tool(self, target: str = "") -> str:
+        """`/도구 검토 [초안ID|이름]`: 검토 대기 초안이나 승인 뒤 바뀐 도구를 로컬 검토 카드로 연다."""
+        from ohbuba.skills.review import build_tool_card
+
+        store = self._user_tools.store
+        target = target.strip()
+        draft = store.draft(target) if target else None
+        if draft is None and target and store.entry(target) is not None:
+            draft = store.rereview_draft(target)
+        if draft is None and not target:
+            drafts = store.drafts()
+            if len(drafts) == 1:
+                draft = drafts[0]
+            elif drafts:
+                return "검토할 초안을 고르세요: " + ", ".join(f"{d.id}({d.meta.get('name') or '?'})" for d in drafts)
+            else:
+                return "검토 대기 도구 초안이 없습니다."
+        if draft is None:
+            return f"`{target}`이라는 도구 초안이나 도구가 없습니다."
+        checked = store.check(draft)
+        if checked["problems"]:
+            store.remove_draft(draft.id)
+            return "초안이 코드 검사를 통과하지 못해 지웠습니다: " + "; ".join(checked["problems"])
+        card = build_tool_card(draft, checked, requested=bool(draft.meta.get("requested")), settings=store.settings)
+        outcome, reason = self._review_tool(card, draft)
+        name = checked["meta"].name
+        return {
+            "approved": f"도구 `{name}`을(를) 승인했습니다. 모델의 도구 목록에는 다음 새 대화부터 보입니다.",
+            "unchecked": f"'코드를 확인했습니다'를 체크하지 않아 도구 `{name}`을(를) 켜지 않았습니다. 초안은 검토 대기로 남아 있습니다.",
+            "changes": f"수정 요청을 남기고 초안을 지웠습니다. 이유: {reason}",
+            "rejected": f"도구 `{name}` 초안을 거절해 지웠습니다.",
+        }.get(outcome, f"도구 `{name}` 초안은 검토 대기로 남아 있습니다.")
+
+    def drop_tool_rules(self, name: str) -> None:
+        """도구를 지우거나 버전이 바뀌면 그 도구의 허용 규칙을 지운다."""
+        self._rules.drop_tool(f"user_{name}")
+
+    def _review_tool(self, card: Card, draft: Any) -> tuple[str, str]:
+        """도구 검토 카드를 이 컴퓨터에 띄운다. '코드를 확인했습니다'가 체크된 승인만 활성화한다(자동 모드도 대신 못 한다)."""
+        store = self._user_tools.store
+        approved = bool(self._approver.ask(card))
+        outcome, reason = skill_outcome(self._approver, approved)
+        channel = getattr(self._approver, "last_channel", "") or "local"
+        take = getattr(self._approver, "take_choice", None)
+        choice = take(getattr(self._approver, "last_card_id", "")) if callable(take) else None
+        checks = set((choice or {}).get("checks") or ()) | set(getattr(self._approver, "last_checks", ()) or ())
+        if outcome == "approved":
+            if "code" not in checks:
+                store._log("approve", draft.meta.get("name", "?"), "-", card.args.get("hash", ""), "확인 상자 없음", channel)
+                return "unchecked", ""
+            try:
+                store.approve(draft.id, channel=channel, read_confirmed="read" in checks)
+            except ToolError as exc:
+                return "pending", exc.why
+        elif outcome in ("changes", "rejected"):
+            if outcome == "changes":
+                store._log("changes", draft.meta.get("name", "?"), "-", card.args.get("hash", ""), "수정 요청", channel)
+                store.remove_draft(draft.id)
+            else:
+                store.reject(draft.id, channel=channel)
+        return outcome, reason
+
     def _switch_conversation(self, cid: str, reason: str) -> None:
         session = self._session
         session.conversation.clear()
@@ -564,6 +696,7 @@ class Kernel:
         session.conversation_id = cid
         self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
         self._refresh_skill_block()
+        self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
         self._compose_prompt()
         self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
         for listener in list(self.conversation_listeners):
@@ -785,7 +918,10 @@ class Kernel:
         return "\n\n".join([PICKED_SKILL_LEAD, *texts])
 
     def drain_skill_notices(self) -> list[str]:
+        """스킬과 사용자 도구 저장소가 모아 둔 알림(승인 뒤 바뀌어 꺼짐 등). 이 턴의 응답에 한 번 붙는다."""
         notes, self._skills.store.notices = list(self._skills.store.notices), []
+        notes += self._user_tools.store.notices
+        self._user_tools.store.notices = []
         return notes
 
     def memory_refresh(self) -> str:
@@ -1096,7 +1232,7 @@ class Kernel:
                 "요청을 더 작게 나누거나, 컴퓨터에서 바로 승인하며 다시 요청하세요. "
                 "같은 폴더의 같은 종류 요청은 한 번에 묶어 요청하면 카드 한 장으로 셉니다.",
             )
-        if definitions_hash(self._tools.definitions()) != session.tools_hash:
+        if definitions_hash(self._visible_defs()) != session.tools_hash:
             return self._stop(
                 run, "tools_changed", "도구 목록이 세션 중에 바뀜",
                 "시작할 때의 도구 목록 해시와 지금이 다릅니다(바뀌면 프롬프트 캐시가 깨집니다).",

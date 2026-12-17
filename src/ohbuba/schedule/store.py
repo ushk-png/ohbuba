@@ -37,7 +37,7 @@ NOTICE_KEEP = 500
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 FIELDS = ("id", "name", "schedule", "timezone", "prompt", "workdir", "limits", "approval_scope",
           "on_approval_needed", "memory", "notify", "enabled", "expires", "created_by", "nongit_edit_confirmed", "grace_level",
-          "skills")
+          "skills", "tools")
 ON_APPROVAL = ("stop", "skip", "wait")
 MEMORY = ("read", "off")  # 저장을 허용하는 선택지는 두지 않는다
 NOTIFY = ("always", "on_issue", "digest")
@@ -89,6 +89,7 @@ class Schedule:
     nongit_edit_confirmed: bool = False  # 비git 폴더에서 파일 수정을 허용한다고 사용자가 확인함(2-B 후속 #5)
     grace_level: int | None = None  # 한도 재검토 유예 수준(0~3)을 이 예약만 덮어씀(Rev 2.3). 없으면 설정의 level_scheduled
     skills: list[str] = field(default_factory=list)  # 이 예약에서 쓸 승인된 스킬(2-E). 없으면 스킬 목록 없이 실행
+    tools: list[str] = field(default_factory=list)  # 이 예약에서 쓸 승인된 도구(2-E 도구). 없으면 도구 없이 실행
     spec: Spec | None = None  # 읽을 때 계산(파일에는 쓰지 않음)
     warnings: list[str] = field(default_factory=list)
     error: str | None = None  # 파일이 깨졌으면 사유. 이때 예약은 꺼진 것으로 본다
@@ -120,7 +121,26 @@ class Schedule:
             data.pop("grace_level")
         if not data["skills"]:
             data.pop("skills")
+        if not data["tools"]:
+            data.pop("tools")
         return yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
+
+
+def _name_list(raw: Any, key: str, label: str, warnings: list[str]) -> list[str]:
+    """예약 파일의 이름 목록(스킬·도구). 이름 규칙에 맞지 않는 항목은 빼고 경고를 남긴다."""
+    items = raw or []
+    if isinstance(items, str):
+        items = [items]
+    out: list[str] = []
+    if not isinstance(items, list):
+        warnings.append(f"{key} 형식이 올바르지 않아 {label} 없이 실행합니다: {items!r}")
+        return out
+    for item in items:
+        if isinstance(item, str) and SKILL_NAME_RE.match(item) and item not in out:
+            out.append(item)
+        else:
+            warnings.append(f"{key}의 {item!r}은(는) {label} 이름이 아니라 뺍니다")
+    return out
 
 
 def _defaults(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -217,6 +237,7 @@ def from_dict(raw: Any, cfg: dict[str, Any], *, file_id: str | None = None) -> S
             warnings.append(f"skills의 {item!r}은(는) 스킬 이름이 아니라 뺍니다")
     if not isinstance(skills_raw, list):
         warnings.append(f"skills 형식이 올바르지 않아 스킬 없이 실행합니다: {skills_raw!r}")
+    tools = _name_list(raw.get("tools"), "tools", "도구", warnings)
     name = raw.get("name") or sid
     sched = Schedule(
         id=sid, name=str(name), schedule=raw["schedule"], prompt=prompt, workdir=workdir, timezone=str(tz_name),
@@ -227,7 +248,7 @@ def from_dict(raw: Any, cfg: dict[str, Any], *, file_id: str | None = None) -> S
         memory=_choice(raw, "memory", MEMORY, d.get("default_memory", "read"), warnings),
         notify=_choice(raw, "notify", NOTIFY, d.get("default_notify", "always"), warnings),
         enabled=enabled, expires=expires, created_by=created_by, nongit_edit_confirmed=nongit_ok, grace_level=grace,
-        skills=skills, spec=spec,
+        skills=skills, tools=tools, spec=spec,
         warnings=warnings)
     if expires is not None:
         try:

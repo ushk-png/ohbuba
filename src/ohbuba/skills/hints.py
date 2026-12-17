@@ -23,6 +23,24 @@ SKILL_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
      "승인을 건너뛰게 하는 말입니다(승인 규칙은 스킬로 바뀌지 않습니다)"),
 )
 
+# 사용자 도구(2-E 도구): 코드 파일을 줄 단위로 본다. 경고는 보호 영역·네트워크·위험 명령, 주의는 코드 실행·환경 노출.
+TOOL_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = SKILL_RULES[:3] + (
+    (WARN, re.compile(r"\b(requests|urllib|http\.client|httpx|aiohttp|socket|websocket|ftplib|smtplib)\b|\bfetch\s*\(|"
+                      r"\b(curl|wget|axios|nc|ncat|scp|rsync|ssh)\b|https?://", re.I),
+     "네트워크를 쓰는 것 같습니다(막지 못합니다)"),
+    (WARN, re.compile(r"\brm\s+-[a-z]*[rf]|\bsudo\b|\b(curl|wget)\b[^|\n]*\|\s*(ba|z)?sh\b|\bshutil\.rmtree\b|"
+                      r"\bmkfs|\bdd\s+if=|\bchmod\s+-R|\bchown\b|Remove-Item\b.*-Recurse", re.I),
+     "지우기·관리자 권한·내려받아 실행 같은 위험한 명령입니다"),
+    (CAUTION, re.compile(r"\beval\s*\(|\bexec\s*\(|new\s+Function\s*\(|\b__import__\s*\(|\bcompile\s*\("),
+     "글자를 코드로 실행합니다(eval·exec)"),
+    (CAUTION, re.compile(r"\bos\.(system|popen|exec[lv]p?e?|spawn\w*)\b|shell\s*=\s*True|\bsubprocess\b|"
+                         r"child_process|\bexecSync\b|\bspawnSync\b|\beval\s+\$|\$\(|`[^`]+`"),
+     "다른 프로그램을 실행합니다(subprocess·os.system·shell=True)"),
+    (CAUTION, re.compile(r"os\.environ(?!\.get\(\s*['\"](PATH|LANG)['\"])|process\.env\b(?!\.(PATH|LANG)\b)|\bprintenv\b|"
+                         r"^\s*env\s*$|\bset\s*$|getenv\s*\(\s*['\"][A-Z_]*(KEY|TOKEN|SECRET|PASSWORD)", re.I | re.M),
+     "환경변수를 읽거나 내보냅니다(인증 정보가 들어 있을 수 있습니다)"),
+)
+
 
 @dataclass(frozen=True)
 class Hint:

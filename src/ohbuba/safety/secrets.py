@@ -20,10 +20,12 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"), "[비밀:JWT]"),
     (re.compile(r"(?i)(?<![A-Za-z0-9])Bearer\s+[A-Za-z0-9._~+/\-]{16,}=*"), "Bearer [비밀]"),
 ]
-# `이름=값`, `"이름": "값"`: 이름에 KEY/TOKEN/SECRET/PASSWORD가 들어 있으면 값을 가린다
+# `이름=값`, `"이름": "값"`: 이름에 KEY/TOKEN/SECRET/PASSWORD가 들어 있으면 값을 가린다.
+# 이름 앞뒤 글자 수를 64자로 묶는다(묶지 않으면 긴 한 줄 출력에서 되짚기가 길이의 제곱으로 늘어 수십 초가 걸린다).
+# 이름이 더 길어도 뒤쪽 64자부터 맞으므로 값은 똑같이 가려진다.
 _ASSIGN = re.compile(
     r"""(?ix)
-    (?P<name>["']?[A-Z0-9_.\-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_.\-]*["']?)
+    (?P<name>["']?[A-Z0-9_.\-]{0,64}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_.\-]{0,64}["']?)
     (?P<sep>\s*[=:]\s*)
     (?P<q>["']?)
     (?P<val>[^\s"',;]{6,})

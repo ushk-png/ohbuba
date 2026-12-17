@@ -37,13 +37,17 @@ SIMILAR_MIN = 0.35
 @dataclass(frozen=True)
 class SkillSettings:
     enabled: bool = True
-    tools_enabled: bool = False
+    tools_enabled: bool = True  # 사용자 결정(2-E): 처음부터 켜짐
     max_skills: int = 50
     max_loaded_per_conversation: int = 5
     propose_after_task: bool = True
     folder_skills: bool = False
     versions_kept: int = 5
     trash_days: int = 7
+    max_tools: int = 0  # 한 번에 켜 둘 수 있는 사용자 도구(0=제한 없음, 사용자 결정)
+    tool_output_max_kb: int = 64  # 사용자 도구 출력 한도
+    tools_schedule_any: bool = True  # 예약에 지정한 사용자 도구는 schedule_ok가 없어도 쓴다(사용자 결정)
+    tools_remote_any: bool = True  # 원격(Telegram·LAN 웹)에서 모든 사용자 도구를 쓰고 그 카드를 원격에서 승인한다(사용자 결정)
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> SkillSettings:
@@ -57,9 +61,11 @@ class SkillSettings:
             v = block.get(key, default)
             return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else default
 
-        return cls(flag("enabled", True), flag("tools_enabled", False), num("max_skills", 50, 1, 500),
+        return cls(flag("enabled", True), flag("tools_enabled", True), num("max_skills", 50, 1, 500),
                    num("max_loaded_per_conversation", 5, 1, 50), flag("propose_after_task", True),
-                   flag("folder_skills", False), num("versions_kept", 5, 1, 50), num("trash_days", 7, 1, 365))
+                   flag("folder_skills", False), num("versions_kept", 5, 1, 50), num("trash_days", 7, 1, 365),
+                   num("max_tools", 0, 0, 1000), num("tool_output_max_kb", 64, 1, 1024),
+                   flag("tools_schedule_any", True), flag("tools_remote_any", True))
 
 
 @dataclass
@@ -112,8 +118,8 @@ def safe_rel(rel: str) -> str:
     return "/".join(parts)
 
 
-def read_tree(root: Path, *, skip: tuple[str, ...] = (VERSIONS_DIR,)) -> dict[str, str]:
-    """폴더 안 파일(링크 제외)을 상대 경로 → 글자로. versions/는 뺀다."""
+def read_tree(root: Path, *, skip: tuple[str, ...] = (VERSIONS_DIR,), hidden: bool = False) -> dict[str, str]:
+    """폴더 안 파일(링크 제외)을 상대 경로 → 글자로. versions/는 뺀다. hidden=True면 숨김 파일도 넣는다(도구의 해시)."""
     out: dict[str, str] = {}
     if not root.is_dir():
         return out
@@ -121,7 +127,7 @@ def read_tree(root: Path, *, skip: tuple[str, ...] = (VERSIONS_DIR,)) -> dict[st
         rel = path.relative_to(root).as_posix()
         if rel.split("/")[0] in skip or path.is_symlink() or not path.is_file():
             continue
-        if any(p.startswith(".") for p in rel.split("/")):
+        if not hidden and any(p.startswith(".") for p in rel.split("/")):
             continue
         out[rel] = path.read_bytes().decode("utf-8", errors="replace")
     return out
@@ -141,7 +147,16 @@ def _has_link(root: Path) -> bool:
 
 
 class SkillStore:
-    """kind=skill 항목을 다룬다. 레지스트리 파일은 나중의 도구(kind=tool)와 함께 쓴다."""
+    """kind=skill 항목을 다룬다. 레지스트리 파일은 도구(kind=tool, skills.toolstore.ToolStore)와 함께 쓴다.
+
+    도구 저장소는 이 클래스를 이어받아 아래 클래스 값과 훅(_clean_files, _parse_meta, _extra_problems, _stamp)만 바꾼다."""
+
+    KIND = "skill"
+    DIR = SKILLS_DIR
+    MAIN = SKILL_FILE
+    LABEL = "스킬"
+    CMD = "/스킬"
+    HIDDEN = False  # 해시에 숨김 파일을 넣는가(도구는 넣는다)
 
     def __init__(self, home: Path, settings: SkillSettings | None = None, *, log: Any = None,
                  clock: Callable[[], float] | None = None, builtin: frozenset[str] = frozenset()) -> None:
@@ -155,7 +170,7 @@ class SkillStore:
     # ------------------------------------------------------------ 경로
     @property
     def skills_dir(self) -> Path:
-        return self.home / SKILLS_DIR
+        return self.home / self.DIR
 
     @property
     def drafts_dir(self) -> Path:
@@ -189,27 +204,36 @@ class SkillStore:
         data = {k: v for k, v in data.items() if k != "broken"}
         write_private_text(self.registry_path, json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
 
-    def entries(self, kind: str = "skill") -> list[dict[str, Any]]:
+    def entries(self, kind: str | None = None) -> list[dict[str, Any]]:
+        kind = kind or self.KIND
         return sorted((i for i in self.registry()["items"] if i.get("kind") == kind), key=lambda i: i["name"])
 
-    def entry(self, name: str, kind: str = "skill") -> dict[str, Any] | None:
+    def entry(self, name: str, kind: str | None = None) -> dict[str, Any] | None:
         return next((i for i in self.entries(kind) if i["name"] == name), None)
 
-    def _update_entry(self, name: str, fn: Callable[[dict[str, Any]], None], kind: str = "skill") -> dict[str, Any]:
+    def _update_entry(self, name: str, fn: Callable[[dict[str, Any]], None], kind: str | None = None) -> dict[str, Any]:
+        kind = kind or self.KIND
         data = self.registry()
         for item in data["items"]:
             if item.get("kind") == kind and item["name"] == name:
                 fn(item)
                 self._save_registry(data)
                 return item
-        raise ToolError("스킬이 없음", f"`{name}`이라는 스킬이 없습니다.", "/스킬 로 목록을 보세요.")
+        raise self._missing(name)
+
+    def _missing(self, name: str) -> ToolError:
+        noun = f"{self.LABEL}이" if self.LABEL == "스킬" else f"{self.LABEL}가"
+        return ToolError(f"{noun} 없음", f"`{name}`이라는 {noun} 없습니다.", f"{self.CMD} 로 목록을 보세요.")
+
+    def _read(self, root: Path, *, skip: tuple[str, ...] = (VERSIONS_DIR,)) -> dict[str, str]:
+        return read_tree(root, skip=skip, hidden=self.HIDDEN)
 
     def _log(self, action: str, name: str, version: Any, digest: str, result: str, channel: str = "") -> None:
         """승인 기록: 이름, 버전, 해시, 결과만 남긴다(본문은 남기지 않는다)."""
         if self.log is None:
             return
         try:
-            self.log.write(tool=f"skill.{action}", target=f"{name} v{version} {str(digest)[:12]}", tier="protected",
+            self.log.write(tool=f"{self.KIND}.{action}", target=f"{name} v{version} {str(digest)[:12]}", tier="protected",
                            source="user" if action not in ("mismatch", "off_model") else "system", result=result,
                            channel=channel)
         except Exception:  # noqa: BLE001 - 기록 실패가 동작을 막지 않는다
@@ -217,14 +241,14 @@ class SkillStore:
 
     # ------------------------------------------------------------ 승인된 스킬 읽기
     def active_files(self, name: str) -> dict[str, str]:
-        return read_tree(self.active_dir(name))
+        return self._read(self.active_dir(name))
 
     def approved_files(self, name: str) -> dict[str, str]:
         """승인한 그대로의 파일(사본의 해시가 맞을 때). 사본이 없거나 다르면 지금 파일."""
         item = self.entry(name) or {}
         copy = self.active_dir(name) / VERSIONS_DIR / str(item.get("version"))
         if copy.is_dir() and not _has_link(copy):
-            files = read_tree(copy, skip=())
+            files = self._read(copy, skip=())
             if tree_hash(files) == item.get("hash"):
                 return files
         return self.active_files(name)
@@ -244,16 +268,16 @@ class SkillStore:
                 i["enabled"] = False
                 i["status"] = "mismatch"
             self._update_entry(name, mark)
-            self.notices.append(f"스킬 `{name}`이(가) 승인한 내용과 달라져 꺼 두었습니다. "
-                                "이 컴퓨터의 설정 화면에서 [다시 검토]하거나 /스킬 되돌리기 로 이전 버전을 쓰세요.")
+            self.notices.append(f"{self.LABEL} `{name}`이(가) 승인한 내용과 달라져 꺼 두었습니다. "
+                                f"이 컴퓨터의 설정 화면에서 [다시 검토]하거나 {self.CMD} 되돌리기 로 이전 버전을 쓰세요.")
             self._log("mismatch", name, item.get("version"), item.get("hash", ""), "꺼짐")
         return ok
 
     def read_meta(self, name: str) -> SkillMeta | None:
-        text = self.active_files(name).get(SKILL_FILE)
+        text = self.active_files(name).get(self.MAIN)
         if text is None:
             return None
-        meta, _ = parse(text)
+        meta, _ = self._parse_meta(text, builtin=False)
         return meta
 
     def listed(self) -> list[tuple[dict[str, Any], SkillMeta]]:
@@ -285,7 +309,7 @@ class SkillStore:
             return out
         for meta_path in sorted(self.drafts_dir.glob("*.meta.json")):
             draft = self.draft(meta_path.name[: -len(".meta.json")])
-            if draft is not None and draft.meta.get("kind", "skill") == "skill":
+            if draft is not None and draft.meta.get("kind", "skill") == self.KIND:
                 out.append(draft)
         return out
 
@@ -305,6 +329,12 @@ class SkillStore:
     def write_draft(self, files: dict[str, str], *, mode: str, requested: bool, source: str = "",
                     source_hash: str = "") -> Draft:
         """초안 하나를 새로 쓴다. 파일 종류·크기·경로를 여기서 검사한다(모델의 인자를 믿지 않는다)."""
+        clean = self._clean_files(files)
+        draft_id = time.strftime("%Y%m%d%H%M%S", time.gmtime(self.clock())) + "-" + secrets.token_hex(3)
+        return self._store_draft(draft_id, clean, mode=mode, requested=requested, source=source, source_hash=source_hash)
+
+    def _clean_files(self, files: dict[str, str]) -> dict[str, str]:
+        """초안 파일의 종류·위치·크기 검사(스킬: SKILL.md와 references/*.md)."""
         clean: dict[str, str] = {}
         for rel, text in files.items():
             rel = safe_rel(rel)
@@ -319,7 +349,10 @@ class SkillStore:
             clean[rel] = text
         if SKILL_FILE not in clean:
             raise ToolError("SKILL.md가 없음", "초안에는 SKILL.md가 있어야 합니다.", "content에 SKILL.md 전체를 넣으세요.")
-        draft_id = time.strftime("%Y%m%d%H%M%S", time.gmtime(self.clock())) + "-" + secrets.token_hex(3)
+        return clean
+
+    def _store_draft(self, draft_id: str, clean: dict[str, str], *, mode: str, requested: bool, source: str,
+                     source_hash: str) -> Draft:
         root = self.drafts_dir / draft_id
         root.mkdir(parents=True, exist_ok=False)
         private(self.drafts_dir)
@@ -330,8 +363,8 @@ class SkillStore:
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
             with os.fdopen(fd, "wb") as fh:
                 fh.write(text.encode("utf-8"))
-        meta, _ = parse(clean[SKILL_FILE], self.builtin)
-        info = {"kind": "skill", "mode": mode, "name": meta.name if meta else "", "created": _now_iso(self.clock),
+        meta, _ = self._parse_meta(clean[self.MAIN])
+        info = {"kind": self.KIND, "mode": mode, "name": meta.name if meta else "", "created": _now_iso(self.clock),
                 "requested": bool(requested), "source": source, "source_hash": source_hash}
         write_private_text(self.drafts_dir / f"{draft_id}.meta.json", json.dumps(info, ensure_ascii=False))
         return Draft(draft_id, root, info)
@@ -355,30 +388,25 @@ class SkillStore:
         for f in sorted(draft.path.rglob("*")):  # 승인 단계에서도 실행 파일을 다시 본다
             rel = str(f.relative_to(draft.path)).replace("\\", "/")
             if f.is_file() and not f.is_symlink():
-                if not f.name.endswith(".md"):
-                    problems.append(f"`{rel}`: 스킬에는 .md 파일만 넣을 수 있습니다")
+                why = self._file_problem(rel)
+                if why:
+                    problems.append(why)
                 elif os.name != "nt" and f.stat().st_mode & 0o111:
-                    problems.append(f"`{rel}`: 실행 권한이 있는 파일은 스킬에 넣을 수 없습니다")
-        text = files.get(SKILL_FILE, "")
-        meta, meta_problems = parse(text, self.builtin)
+                    problems.append(f"`{rel}`: 실행 권한이 있는 파일은 {self.LABEL}에 넣을 수 없습니다")
+        text = files.get(self.MAIN, "")
+        meta, meta_problems = self._parse_meta(text)
         problems += meta_problems
-        if len(text.encode("utf-8")) > BODY_MAX:
-            problems.append("SKILL.md는 20KB 이하여야 합니다")
-        refs = {r: t for r, t in files.items() if r != SKILL_FILE}
-        if len(refs) > REF_COUNT:
-            problems.append(f"참고 파일은 {REF_COUNT}개까지입니다")
-        for rel, body in refs.items():
-            if len(body.encode("utf-8")) > REF_MAX:
-                problems.append(f"{rel}은(는) 20KB 이하여야 합니다")
+        problems += self._extra_problems(files, meta)
         name = meta.name if meta else ""
         existing = self.entry(name) if name else None
         mode = draft.meta.get("mode", "new")
         if mode == "new" and existing is not None:
             problems.append(f"`{name}`은(는) 이미 있습니다. 같은 이름은 새로 만들 수 없고 수정으로만 고칩니다")
         if mode == "edit" and existing is None:
-            problems.append(f"`{name}`이라는 스킬이 없어 수정할 수 없습니다")
-        if mode == "new" and len(self.entries()) >= self.settings.max_skills:
-            problems.append(f"스킬은 {self.settings.max_skills}개까지입니다")
+            problems.append(f"`{name}`이라는 {self.LABEL}{'이' if self.LABEL == '스킬' else '가'} 없어 수정할 수 없습니다")
+        if mode == "new" and self._max_items() and self._item_count() >= self._max_items():  # 0이면 제한 없음
+            problems.append(f"{self.LABEL}은(는) {self._max_items()}개까지입니다" if self.LABEL != "스킬"
+                            else f"스킬은 {self._max_items()}개까지입니다")
         similar = []
         if meta is not None:
             for item in self.entries():
@@ -387,14 +415,13 @@ class SkillStore:
                 other = self.read_meta(item["name"])
                 if other is None:
                     continue
-                score = hints_mod.overlap(meta.description + " " + meta.body[:2000],
-                                          other.description + " " + other.body[:2000])
+                score = hints_mod.overlap(self._similar_text(meta), self._similar_text(other))
                 if score >= SIMILAR_MIN:
                     similar.append({"name": item["name"], "score": round(score, 2)})
         diff = ""
         if mode == "edit" and existing is not None:
             diff = tree_diff(self.approved_files(name), files)
-        return {"meta": meta, "problems": problems, "files": files, "hints": hints_mod.scan(files),
+        return {"meta": meta, "problems": problems, "files": files, "hints": self._hints(files),
                 "similar": similar, "mode": mode, "diff": diff, "hash": tree_hash(files)}
 
     # ------------------------------------------------------------ 승인(한 번에 바꿔 끼우기)
@@ -411,7 +438,7 @@ class SkillStore:
         history = list(old.get("history") or []) if old else []
         version = max([int(h.get("version", 0)) for h in history] + [int(old.get("version", 0)) if old else 0]) + 1
         files = dict(result["files"])
-        files[SKILL_FILE] = with_version(files[SKILL_FILE], version)
+        files = self._stamp(files, version)
         digest = tree_hash(files)
         now = _now_iso(self.clock)
         self.skills_dir.mkdir(parents=True, exist_ok=True)
@@ -425,10 +452,10 @@ class SkillStore:
                 prev = target / VERSIONS_DIR
                 if prev.is_dir():
                     shutil.copytree(prev, tmp / VERSIONS_DIR, symlinks=True)
-                current = read_tree(target)
+                current = self._read(target)
                 kept = tmp / VERSIONS_DIR / str(old.get("version"))
                 if tree_hash(current) != old.get("hash"):  # 승인 뒤 바뀐 파일은 보관하지 않고, 승인 때 사본이 맞으면 그것을 보관한다
-                    current = read_tree(kept, skip=()) if kept.is_dir() else {}
+                    current = self._read(kept, skip=()) if kept.is_dir() else {}
                 if current and tree_hash(current) == old.get("hash"):
                     shutil.rmtree(kept, ignore_errors=True)
                     _write_files(kept, current)
@@ -440,13 +467,14 @@ class SkillStore:
             history = self._trim_versions(tmp, history)
             _write_files(tmp / VERSIONS_DIR / str(version), files)  # 승인한 그대로의 사본(다시 검토의 차이, 바뀐 뒤 되돌리기에 쓴다)
             data = self.registry()
-            items = [i for i in data["items"] if not (i.get("kind") == "skill" and i["name"] == name)]
-            entry = {"name": name, "kind": "skill", "version": version, "hash": digest, "approved_at": now,
+            items = [i for i in data["items"] if not (i.get("kind") == self.KIND and i["name"] == name)]
+            entry = {"name": name, "kind": self.KIND, "version": version, "hash": digest, "approved_at": now,
                      "enabled": True, "status": "ok", "scope": "user", "history": history,
                      "use_count": int(old.get("use_count") or 0) if old else 0,
                      "last_used": old.get("last_used", "") if old else ""}
             if draft.meta.get("source"):
                 entry["source_hash"] = draft.meta.get("source_hash", "")
+            entry.update(self._entry_extra(draft, result, old))
             items.append(entry)
             if target.exists():
                 os.replace(target, backup)
@@ -463,10 +491,11 @@ class SkillStore:
             if backup.exists() and not target.exists():
                 os.replace(backup, target)
             self._log("approve", name, version, digest, "실패")
-            raise ToolError("스킬을 활성화하지 못함", type(exc).__name__, "이전 상태는 그대로입니다. 다시 시도하세요.") from exc
+            raise ToolError(f"{self.LABEL}을(를) 활성화하지 못함" if self.LABEL != "스킬" else "스킬을 활성화하지 못함", type(exc).__name__, "이전 상태는 그대로입니다. 다시 시도하세요.") from exc
         shutil.rmtree(backup, ignore_errors=True)
         self.remove_draft(draft_id)
         self._log("approve" if old is None else "edit", name, version, digest, "승인", channel)
+        self._hash_changed(name)
         return entry
 
     def _trim_versions(self, folder: Path, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -487,7 +516,7 @@ class SkillStore:
     def rollback(self, name: str, version: int | None = None, *, channel: str = "local") -> dict[str, Any]:
         item = self.entry(name)
         if item is None:
-            raise ToolError("스킬이 없음", f"`{name}`이라는 스킬이 없습니다.", "/스킬 로 목록을 보세요.")
+            raise self._missing(name)
         history = sorted(item.get("history") or [], key=lambda h: int(h.get("version") or 0))
         candidates = list(history)
         if item.get("status") == "mismatch":  # 바뀐 스킬: 승인한 그대로의 사본으로 되돌릴 수 있다(기본값)
@@ -500,7 +529,7 @@ class SkillStore:
             raise ToolError("그 버전이 없음", f"보관된 버전: {', '.join(str(h['version']) for h in candidates)}", "")
         target = self.active_dir(name)
         source = target / VERSIONS_DIR / str(pick["version"])
-        files = read_tree(source, skip=()) if source.is_dir() and not _has_link(source) else {}
+        files = self._read(source, skip=()) if source.is_dir() and not _has_link(source) else {}
         if tree_hash(files) != pick.get("hash"):  # 되돌릴 때도 해시를 다시 대조한다
             self._log("rollback", name, pick["version"], pick.get("hash", ""), "해시 불일치")
             raise ToolError("이전 버전이 승인한 내용과 다름", f"v{pick['version']}의 내용이 보관할 때와 다릅니다.",
@@ -510,12 +539,12 @@ class SkillStore:
         try:
             _write_files(tmp, files)
             shutil.copytree(target / VERSIONS_DIR, tmp / VERSIONS_DIR, symlinks=True)
-            current = read_tree(target)
+            current = self._read(target)
             rest = [h for h in history if h.get("version") != pick["version"]]
             if pick["version"] != item["version"]:  # 지금 버전도 보관(바뀌었으면 승인 때 사본이 맞을 때만)
                 kept = tmp / VERSIONS_DIR / str(item["version"])
                 if tree_hash(current) != item.get("hash"):
-                    current = read_tree(kept, skip=()) if kept.is_dir() else {}
+                    current = self._read(kept, skip=()) if kept.is_dir() else {}
                 shutil.rmtree(kept, ignore_errors=True)
                 if current and tree_hash(current) == item.get("hash"):
                     _write_files(kept, current)
@@ -523,7 +552,7 @@ class SkillStore:
             rest = self._trim_versions(tmp, rest)
             data = self.registry()
             for i in data["items"]:
-                if i.get("kind") == "skill" and i["name"] == name:
+                if i.get("kind") == self.KIND and i["name"] == name:
                     i.update(version=pick["version"], hash=pick["hash"], approved_at=pick.get("approved_at"),
                              history=rest, enabled=True, status="ok")
                     new_item = dict(i)
@@ -542,18 +571,20 @@ class SkillStore:
             raise ToolError("되돌리지 못함", type(exc).__name__, "이전 상태는 그대로입니다.") from exc
         shutil.rmtree(backup, ignore_errors=True)
         self._log("rollback", name, pick["version"], pick["hash"], "되돌림", channel)
+        self._hash_changed(name)
         return new_item
 
     def set_enabled(self, name: str, enabled: bool, *, by: str = "user", channel: str = "local") -> dict[str, Any]:
         """켜기는 사용자만(by=user), 끄기는 모델도 된다. 켤 때 해시를 대조한다."""
         if enabled and by != "user":
-            raise ToolError("스킬을 켤 수 없음", "스킬 켜기는 사용자가 직접 해야 합니다.", "사용자에게 /스킬 켜기 를 안내하세요.")
+            raise ToolError(f"{self.LABEL}을(를) 켤 수 없음" if self.LABEL != "스킬" else "스킬을 켤 수 없음",
+                            f"{self.LABEL} 켜기는 사용자가 직접 해야 합니다.", f"사용자에게 {self.CMD} 켜기 를 안내하세요.")
         item = self.entry(name)
         if item is None:
-            raise ToolError("스킬이 없음", f"`{name}`이라는 스킬이 없습니다.", "/스킬 로 목록을 보세요.")
+            raise self._missing(name)
         if enabled and (item.get("status") == "mismatch" or self.current_hash(name) != item.get("hash")):
             raise ToolError("승인 내용과 달라 켤 수 없음", f"`{name}`의 내용이 승인 때와 다릅니다.",
-                            "설정 화면에서 [다시 검토]하거나 /스킬 되돌리기 를 쓰세요.")
+                            f"설정 화면에서 [다시 검토]하거나 {self.CMD} 되돌리기 를 쓰세요.")
 
         def mark(i: dict[str, Any]) -> None:
             i["enabled"] = enabled
@@ -565,7 +596,7 @@ class SkillStore:
     def delete(self, name: str, *, channel: str = "local") -> None:
         item = self.entry(name)
         if item is None:
-            raise ToolError("스킬이 없음", f"`{name}`이라는 스킬이 없습니다.", "/스킬 로 목록을 보세요.")
+            raise self._missing(name)
         self.trash_dir.mkdir(parents=True, exist_ok=True)
         private(self.trash_dir)
         stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime(self.clock()))
@@ -576,8 +607,9 @@ class SkillStore:
             dest.mkdir()
         write_private_text(dest.with_name(dest.name + ".json"), json.dumps(item, ensure_ascii=False))
         data = self.registry()
-        data["items"] = [i for i in data["items"] if not (i.get("kind") == "skill" and i["name"] == name)]
+        data["items"] = [i for i in data["items"] if not (i.get("kind") == self.KIND and i["name"] == name)]
         self._save_registry(data)
+        self._hash_changed(name)
         self._log("delete", name, item.get("version"), item.get("hash", ""), "휴지통", channel)
 
     def purge_trash(self) -> int:
@@ -595,15 +627,57 @@ class SkillStore:
                 continue
         return gone
 
+    # ------------------------------------------------------------ 종류별 훅(도구 저장소가 바꾼다)
+    def _max_items(self) -> int:
+        return self.settings.max_skills
+
+    def _item_count(self) -> int:
+        return len(self.entries())
+
+    def _parse_meta(self, text: str, *, builtin: bool = True) -> tuple[Any, list[str]]:
+        return parse(text, self.builtin if builtin else frozenset())
+
+    def _file_problem(self, rel: str) -> str | None:
+        return None if rel.endswith(".md") else f"`{rel}`: 스킬에는 .md 파일만 넣을 수 있습니다"
+
+    def _extra_problems(self, files: dict[str, str], meta: Any) -> list[str]:
+        problems = []
+        if len(files.get(SKILL_FILE, "").encode("utf-8")) > BODY_MAX:
+            problems.append("SKILL.md는 20KB 이하여야 합니다")
+        refs = {r: t for r, t in files.items() if r != SKILL_FILE}
+        if len(refs) > REF_COUNT:
+            problems.append(f"참고 파일은 {REF_COUNT}개까지입니다")
+        for rel, body in refs.items():
+            if len(body.encode("utf-8")) > REF_MAX:
+                problems.append(f"{rel}은(는) 20KB 이하여야 합니다")
+        return problems
+
+    def _similar_text(self, meta: Any) -> str:
+        return meta.description + " " + meta.body[:2000]
+
+    def _hints(self, files: dict[str, str]) -> list[Any]:
+        return hints_mod.scan(files)
+
+    def _stamp(self, files: dict[str, str], version: int) -> dict[str, str]:
+        out = dict(files)
+        out[SKILL_FILE] = with_version(out[SKILL_FILE], version)
+        return out
+
+    def _entry_extra(self, draft: Draft, checked: dict[str, Any], old: dict[str, Any] | None) -> dict[str, Any]:
+        return {}
+
+    def _hash_changed(self, name: str) -> None:
+        """승인·되돌리기·삭제로 그 항목의 승인 해시가 바뀌었다(도구는 허용 규칙을 무효로 한다)."""
+
     def rereview_draft(self, name: str) -> Draft:
         """승인 뒤 바뀐 스킬의 지금 파일을 초안으로 만든다. 검토 카드에서 승인하면 새 버전으로 다시 켜진다."""
         item = self.entry(name)
         if item is None:
-            raise ToolError("스킬이 없음", f"`{name}`이라는 스킬이 없습니다.", "/스킬 로 목록을 보세요.")
+            raise self._missing(name)
         target = self.active_dir(name)
         if _has_link(target):
-            raise ToolError("링크가 든 스킬", "스킬 폴더에 링크가 있어 검토하지 않습니다.", "링크를 지우거나 이전 버전으로 되돌리세요.")
-        files = read_tree(target)
+            raise ToolError(f"링크가 든 {self.LABEL}", f"{self.LABEL} 폴더에 링크가 있어 검토하지 않습니다.", "링크를 지우거나 이전 버전으로 되돌리세요.")
+        files = self._read(target)
         return self.write_draft(files, mode="edit", requested=True, source="승인 뒤 바뀐 파일", source_hash=tree_hash(files))
 
     # ------------------------------------------------------------ 가져오기

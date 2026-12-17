@@ -203,7 +203,7 @@ def test_tool_list_change_mid_session_is_an_error(rig_factory):
 
 def test_tool_hash_is_stable_without_changes(rig_factory):
     rig = rig_factory([text_response("끝")])
-    assert rig.session.tools_hash and rig.session.tools_hash == __import__("ohbuba.tools.base", fromlist=["x"]).definitions_hash(rig.kernel._tools.definitions())
+    assert rig.session.tools_hash and rig.session.tools_hash == __import__("ohbuba.tools.base", fromlist=["x"]).definitions_hash(rig.kernel._visible_defs())
 
 
 # ---- 일일 상한(가격표가 있을 때만)

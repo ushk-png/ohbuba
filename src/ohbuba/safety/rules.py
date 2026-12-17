@@ -28,7 +28,7 @@ RULES_NAME = "rules.yaml"
 SCOPES = ("session", "folder", "global")
 SCOPE_LABELS = {"session": "이번 세션", "folder": "이 폴더", "global": "모든 폴더"}
 TIERS = ("read", "medium")  # 규칙으로 허용할 수 있는 단계(고위험은 규칙을 만들 수도, 따를 수도 없다)
-KINDS = ("shell", "folder_edit", "tool")
+KINDS = ("shell", "folder_edit", "tool", "exact")  # exact: 사용자 도구의 정확히 같은 인자(도구 해시 포함)
 DAY = 86400.0
 _OPAQUE = re.compile(r"\|\||&&|[|;&<>]|\$\(|`|\$\{|\$[A-Za-z_]|\n|\*|\?|\[")
 
@@ -38,7 +38,7 @@ class Rule:
     id: int
     scope: str  # session | folder | global
     tool: str
-    kind: str  # shell: 명령 문자열 전체 일치 · folder_edit: 그 폴더 안의 수정 · tool: 도구 이름만
+    kind: str  # shell: 명령 문자열 전체 일치 · folder_edit: 그 폴더 안의 수정 · tool: 도구 이름만 · exact: 같은 인자와 도구 해시
     match: str  # shell이면 명령 문자열, 그 밖에는 사람이 읽는 설명
     tier: str  # read | medium
     folder: str  # 폴더 규칙의 폴더(전체 규칙은 빈 글자)
@@ -54,7 +54,8 @@ class Rule:
     def describe(self, now: float) -> str:
         where = SCOPE_LABELS[self.scope] + (f"({self.folder})" if self.folder else "")
         left = "" if self.expires is None else f" · 남은 기간 {max(0, int((self.expires - now) // DAY))}일"
-        what = {"shell": f"명령 `{self.match}`", "folder_edit": "폴더 안 파일 수정", "tool": "도구 호출"}[self.kind]
+        what = {"shell": f"명령 `{self.match}`", "folder_edit": "폴더 안 파일 수정", "tool": "도구 호출",
+                "exact": f"같은 인자일 때만 `{self.match.rsplit('#', 1)[0][:80]}`"}[self.kind]
         return f"#{self.id} [{where}] {self.tool}: {what}{left}"
 
 
@@ -140,7 +141,7 @@ class RuleStore:
             return None
         if rule.scope not in ("folder", "global") or rule.kind not in KINDS or rule.tier not in TIERS or rule.expires is None:
             return None  # 세션 규칙은 파일에 없다. 고위험 단계로 적힌 규칙은 버린다
-        if rule.kind == "shell" and (not rule.match or opaque_command(rule.match)):
+        if rule.kind in ("shell", "exact") and (not rule.match or (rule.kind == "shell" and opaque_command(rule.match))):
             return None
         if rule.scope == "folder" and not rule.folder:
             return None
@@ -170,8 +171,10 @@ class RuleStore:
         return len(self.all())
 
     def match(self, tool: str, args: dict[str, Any], *, tier: str, workspace: str, command: str | None = None,
-              target: str | None = None) -> Rule | None:
-        """이 호출에 맞는 규칙. 읽기·중위험이 아니면 None. 맞으면 마지막 사용 시각을 갱신한다."""
+              target: str | None = None, exact: str | None = None) -> Rule | None:
+        """이 호출에 맞는 규칙. 읽기·중위험이 아니면 None. 맞으면 마지막 사용 시각을 갱신한다.
+
+        `exact`는 사용자 도구의 (인자 + 도구 해시) 글자다. 주어지면 같은 글자의 exact 규칙만 맞는다(다른 종류는 무시)."""
         if not self.cfg.enabled or self.corrupt or tier not in TIERS:
             return None
         ws = real_path(workspace)
@@ -180,7 +183,10 @@ class RuleStore:
                 continue
             if rule.scope == "folder" and real_path(rule.folder) != ws:
                 continue
-            if rule.kind == "shell":
+            if exact is not None or rule.kind == "exact":
+                if exact is None or rule.kind != "exact" or rule.match != exact:
+                    continue
+            elif rule.kind == "shell":
                 if command is None or opaque_command(command) or command != rule.match:
                     continue
             elif rule.kind == "folder_edit":
@@ -194,8 +200,10 @@ class RuleStore:
         return None
 
     # ------------------------------------------------------------ 만들기·지우기
-    def key_for(self, tool: str, args: dict[str, Any], command: str | None) -> tuple[str, str] | None:
+    def key_for(self, tool: str, args: dict[str, Any], command: str | None, exact: str | None = None) -> tuple[str, str] | None:
         """이 호출로 만들 수 있는 규칙의 (종류, 설명). 만들 수 없는 호출이면 None."""
+        if exact is not None:
+            return ("exact", exact) if exact else None
         if command is not None:
             return None if (not command.strip() or opaque_command(command)) else ("shell", command)
         if tool == "files_edit":
@@ -236,6 +244,18 @@ class RuleStore:
                             self._save()
                         return True
         return False
+
+    def drop_tool(self, tool: str) -> int:
+        """그 도구의 규칙을 모두 지운다(사용자 도구의 해시가 바뀌면 부른다). 지운 개수."""
+        with self._lock:
+            before = len(self._session) + len(self._file)
+            self._session = [r for r in self._session if r.tool != tool]
+            kept = [r for r in self._file if r.tool != tool]
+            changed = len(kept) != len(self._file)
+            self._file = kept
+            if changed:
+                self._save()
+            return before - len(self._session) - len(self._file)
 
     def clear(self) -> int:
         with self._lock:

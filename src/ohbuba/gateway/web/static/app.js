@@ -7,7 +7,7 @@
   var csrf = "", pairTimer = null, lanTimer = null, connectLocal = true;
   var COMMANDS = [["/정리", "대화 원문을 비웁니다"], ["/검토", "검토합니다"], ["/상태", "현재 상태"],
                   ["/프로필", "프로필을 보거나 바꿉니다"], ["/지시", "지시를 추가합니다"], ["/예약", "예약을 보거나 만듭니다"],
-                  ["/계속", "한도로 멈춘 작업을 이어 갑니다"], ["/설정", "승인 수준 등을 바꿉니다"], ["/스킬", "승인된 스킬을 보거나 관리합니다"]];
+                  ["/계속", "한도로 멈춘 작업을 이어 갑니다"], ["/설정", "승인 수준 등을 바꿉니다"], ["/스킬", "승인된 스킬을 보거나 관리합니다"], ["/도구", "승인된 사용자 도구를 보거나 관리합니다"]];
 
   function loadPrefs() {
     try { var raw = localStorage.getItem("ohbuba.prefs"); if (raw) Object.assign(prefs, JSON.parse(raw)); } catch (e) { /* 저장이 막히면 기본값 */ }
@@ -96,11 +96,20 @@
   function renderSkillCard(c) {
     var r = c.skill_review, node = el("div", "card skill-card");
     node.appendChild(hintBand(r, "sticky"));
-    node.appendChild(el("h3", "", "스킬 검토 · " + r.name + " (" + r.mode_label + ")"));
+    var isTool = r.kind === "도구";
+    node.appendChild(el("h3", "", (isTool ? "도구 검토 · " : "스킬 검토 · ") + r.name + " (" + r.mode_label + ")"));
     if (!r.requested) node.appendChild(el("div", "warn strong", "⚠ " + r.request_text));
+    if (isTool && r.no_sandbox) node.appendChild(el("div", "warn strong", "⚠ " + r.no_sandbox));
     var dl = el("dl", "skill-meta");
-    [["종류", r.kind], ["설명", r.description], ["쓰지 말 상황", r.not_for], ["신규·수정", r.mode_label],
-     ["비슷한 스킬", r.similar_text], ["이번 메시지의 만들기 요청", r.requested ? "있음" : "없음"]].concat(
+    var rows = isTool ?
+      [["종류", r.kind], ["모델에게 보이는 이름", r.model_name], ["설명", r.description], ["쓰지 말 상황", r.not_for],
+       ["실효 위험", r.effective_risk], ["선언한 위험", r.declared_risk], ["입력", r.inputs], ["경로 인자", r.path_params],
+       ["실행 명령", r.command], ["넘기는 환경 변수", r.env], ["네트워크", r.network], ["예약·원격", r.schedule_remote],
+       ["시간 제한", r.timeout], ["신규·수정", r.mode_label], ["비슷한 도구", r.similar_text],
+       ["이번 메시지의 만들기 요청", r.requested ? "있음" : "없음"]] :
+      [["종류", r.kind], ["설명", r.description], ["쓰지 말 상황", r.not_for], ["신규·수정", r.mode_label],
+       ["비슷한 스킬", r.similar_text], ["이번 메시지의 만들기 요청", r.requested ? "있음" : "없음"]];
+    rows.concat(
       r.source ? [["가져온 곳", r.source + " · 해시 " + String(r.source_hash || "").slice(0, 12)]] : []).forEach(function (kv) {
       dl.appendChild(el("dt", "", kv[0])); dl.appendChild(el("dd", "", kv[1] || ""));
     });
@@ -129,6 +138,12 @@
     });
     node.appendChild(full);
     if (hints.length) full.open = true;  // 힌트를 누르면 그 줄로 가야 하므로 힌트가 있으면 펼쳐 둔다
+    if (isTool) {
+      var risks = el("div", "warn"); risks.appendChild(el("div", "", "남은 위험"));
+      var ul = el("ul"); (r.remaining_risks || []).forEach(function (t) { ul.appendChild(el("li", "", t)); }); risks.appendChild(ul);
+      node.appendChild(risks);
+      if (r.new_conversation) node.appendChild(el("div", "meta", r.new_conversation));
+    }
     node.appendChild(el("div", "meta", "확인 코드(해시) " + c.hash_prefix));
     var slot = el("div", "slot"); node.appendChild(slot); fillSkillCard(node, c); return node;
   }
@@ -147,9 +162,19 @@
     slot.appendChild(hintBand(r, "again"));
     var actions = el("div", "actions");
     var rej = el("button", "", "거절"), chg = el("button", "", "수정 요청"), yes = el("button", "ok", "승인");
+    // 도구: '코드를 확인했습니다'를 체크해야 승인 버튼이 눌린다. 읽기 확인은 선택(실효 위험을 읽기로 낮춘다)
+    var boxes = {};
+    (r.checks_required || []).concat(r.checks_optional || []).forEach(function (key) {
+      var row = el("label", "row small"), cb = el("input"); cb.type = "checkbox"; boxes[key] = cb;
+      row.appendChild(cb); row.appendChild(el("span", "", key === "code" ? r.code_check_text : r.read_check_text));
+      slot.insertBefore(row, slot.querySelector(".hint-band.again"));
+    });
+    function gate() { yes.disabled = (r.checks_required || []).some(function (k) { return !boxes[k].checked; }); }
+    Object.keys(boxes).forEach(function (k) { boxes[k].onchange = gate; }); gate();
+    function picked() { return Object.keys(boxes).filter(function (k) { return boxes[k].checked; }); }
     rej.onclick = function () { decide(c, false, "", false, "alt"); };
     chg.onclick = function () { if (!reasonIn.value.trim()) { reasonIn.focus(); reasonIn.placeholder = "이유를 적어 주세요"; return; } decide(c, false, "", false, "", reasonIn.value); };
-    yes.onclick = function () { decide(c, true, "", "", "", ""); };
+    yes.onclick = function () { if (yes.disabled) return; decide(c, true, "", "", "", "", [], picked()); };
     actions.appendChild(rej); actions.appendChild(chg); actions.appendChild(yes); slot.appendChild(actions);
   }
 
@@ -206,8 +231,8 @@
   }
 
   function excludedOf(checks) { var out = []; checks.forEach(function (cb, i) { if (!cb.checked) out.push(i); }); return out; }
-  function decide(c, approved, confirm, remember, choice, reason, excluded) {
-    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, remember: remember || "", excluded: excluded || [], choice: choice || "", reason: reason || "" }).then(function (r) {
+  function decide(c, approved, confirm, remember, choice, reason, excluded, checks) {
+    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, remember: remember || "", excluded: excluded || [], choice: choice || "", reason: reason || "", checks: checks || [] }).then(function (r) {
       if (r.result === "approved" || r.result === "denied" || r.result === "expired" || r.result === "used") return;
       var entry = items[c.seq]; if (entry) { var s = entry.node.querySelector(".slot"); s.appendChild(el("div", "blocked", r.message || r.error || r.result)); }
     });
@@ -688,7 +713,7 @@
     ["승인과 안전", ["approvals.", "tools.", "safety.", "commands."]],
     ["대화 기록", ["history."]],
     ["기억", ["memory."]],
-    ["스킬", ["skills."]],
+    ["스킬과 도구", ["skills."]],
     ["예산과 한도", ["limits."]],
     ["예산과 모델", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],
     ["화면", ["ui.", "attachments."]],
@@ -698,6 +723,9 @@
   var GRACE = { 0: "끔", 1: "보수적", 2: "보통", 3: "여유" };
   var GRACE_HELP = "한도에 닿았을 때 거의 끝났다면 한도를 조금 늘려 줄지 정합니다. 늘리는 여부는 코드가 정하고, 모델은 근거만 냅니다. 0 끔: 닿으면 바로 멈춤 · 1 보수적: 1회, 1.5배까지 · 2 보통: 2회, 2배까지 · 3 여유: 3회, 비용 3배까지(최악의 경우 비용이 크게 늘 수 있습니다).";
   var NAMES = {
+    "skills.tools_enabled": ["사용자 도구", "켜면 승인한 도구를 모델이 쓸 수 있습니다. 도구는 사용자 계정 권한으로 코드를 실행하며 샌드박스가 없어 파일·네트워크를 실제로 막지 못합니다. 켤 때 경고를 한 번 더 보여 줍니다."],
+    "skills.max_tools": ["켜 둘 수 있는 도구 수", "한 번에 켜 둘 수 있는 사용자 도구의 수입니다."],
+    "skills.tool_output_max_kb": ["도구 출력 상한(KB)", "도구 출력이 이보다 길면 잘라서 모델에게 넘기고 잘렸다고 표시합니다."],
     "history.enabled": ["대화 기록 남기기", "끄면 이후 대화는 목록과 검색에 남지 않습니다. 이미 있는 기록은 그대로 있고, 기억과 감사 기록은 따로입니다."],
     "history.title_chars": ["대화 제목 글자 수", "대화 제목은 첫 사용자 메시지의 앞부분으로 코드가 만듭니다(모델을 부르지 않습니다)."],
     "history.trash_days": ["휴지통 보관 일수", "삭제한 대화를 이 일수 동안 휴지통에 두었다가 영구 삭제합니다."],
@@ -834,7 +862,9 @@
       loadSettings();
     });
   }
-  var HIDDEN_KEYS = { "skills.tools_enabled": true };  // 도구 단계에서 쓰는 자리(이번에는 화면에 두지 않는다)
+  var HIDDEN_KEYS = {};
+  var TOOLS_WARNING = "도구는 사용자 계정 권한으로 코드를 실행하며 샌드박스가 없어 파일·네트워크를 실제로 막지 못합니다. " +
+    "승인한 도구는 파일을 읽고 쓰고 네트워크로 보낼 수 있습니다. 사용자 도구를 켤까요?";
   function appendSkillTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "승인된 스킬"));
     box.appendChild(el("div", "hint", "스킬은 사용자가 이 컴퓨터의 검토 카드에서 승인한 것만 쓰입니다. 목록은 새 대화부터 바뀝니다. 켜기는 사용자만 할 수 있습니다."));
@@ -877,6 +907,55 @@
           }
           var del = el("button", "small", "삭제");
           del.onclick = function () { if (window.confirm("스킬 " + sk.name + "을(를) 지웁니다. 휴지통에 7일 보관한 뒤 영구 삭제합니다. 계속할까요?")) act({ op: "delete", name: sk.name }); };
+          acts.appendChild(del); item.appendChild(acts); list.appendChild(item);
+        });
+      });
+    }
+    load();
+  }
+  function appendUserTools(body) {  // 2-E 도구: 이름·설명·버전·상태·실효 위험·마지막 사용·사용/실패 횟수·승인 시각
+    var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "승인된 도구"));
+    box.appendChild(el("div", "hint", "도구는 이 컴퓨터의 검토 카드에서 '코드를 확인했습니다'를 체크하고 승인한 것만 쓰입니다. " +
+      "목록은 새 대화부터 바뀝니다. 샌드박스가 없어 승인한 도구는 사용자 권한으로 실행됩니다."));
+    var list = el("div", "skill-list", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    function act(data) { connectPost("/api/tools", data).then(function (x) { if (x.error) setProgress(x.error); else setProgress("요청을 보냈습니다. 결과는 대화에 나옵니다."); setTimeout(load, 800); }); }
+    function load() {
+      api("/api/tools").then(function (r) {
+        list.textContent = "";
+        if (r.enabled === false) { list.appendChild(el("div", "blocked", "사용자 도구가 꺼져 있습니다. 위의 '사용자 도구' 상자를 켜면 경고를 보여 준 뒤 켭니다.")); }
+        (r.drafts || []).forEach(function (d) {
+          var line = el("div", "row"); line.appendChild(el("span", "", "검토 대기: " + (d.name || "?") + " (" + (d.mode === "edit" ? "수정" : "새로 만들기") + ")"));
+          var b = el("button", "small", "검토"); b.onclick = function () { act({ op: "review", id: d.id }); }; line.appendChild(b); list.appendChild(line);
+        });
+        var rows = r.tools || [];
+        if (!rows.length) { list.appendChild(el("div", "", "승인된 도구가 없습니다. 대화에서 /도구 만들기 <설명>으로 시작합니다.")); return; }
+        rows.forEach(function (t) {
+          var item = el("div", "skill-row");
+          item.appendChild(el("div", "set-name", t.name + " v" + t.version + " · " + (t.mismatch ? "⚠ " : "") + t.state + " · 위험 " + (t.risk || "")));
+          if (t.description) item.appendChild(el("div", "hint", t.description));
+          item.appendChild(el("div", "hint", "사용 " + t.use_count + "회 · 실패 " + t.fail_count + "회" + (t.last_used ? " · 마지막 " + t.last_used : "") + " · 승인 " + (t.approved_at || "")));
+          if (!r.local) { list.appendChild(item); return; }
+          var acts = el("div", "row");
+          var view = el("button", "small", "보기");
+          view.onclick = function () {
+            api("/api/tools?op=view&name=" + encodeURIComponent(t.name)).then(function (v) {
+              var pre = item.querySelector("pre") || item.appendChild(el("pre"));
+              pre.textContent = Object.keys(v.files || {}).sort().map(function (k) { return "--- " + k + " ---\n" + v.files[k]; }).join("\n\n") || (v.error || "");
+            });
+          };
+          acts.appendChild(view);
+          if (t.mismatch) {
+            var rv = el("button", "small", "다시 검토"); rv.onclick = function () { act({ op: "review", name: t.name }); }; acts.appendChild(rv);
+          } else {
+            var tg = el("button", "small", t.enabled ? "끄기" : "켜기"); tg.onclick = function () { act({ op: t.enabled ? "off" : "on", name: t.name }); }; acts.appendChild(tg);
+          }
+          if ((t.versions || []).length) {
+            var rb = el("button", "small", "되돌리기");
+            rb.onclick = function () { var v = window.prompt("되돌릴 버전(보관: " + t.versions.join(", ") + ")", String(t.versions[t.versions.length - 1])); if (v) act({ op: "rollback", name: t.name, version: Number(v) }); };
+            acts.appendChild(rb);
+          }
+          var del = el("button", "small", "삭제");
+          del.onclick = function () { if (window.confirm("도구 " + t.name + "을(를) 지웁니다. 휴지통에 보관한 뒤 영구 삭제하고 이 도구의 허용 규칙도 지웁니다. 계속할까요?")) act({ op: "delete", name: t.name }); };
           acts.appendChild(del); item.appendChild(acts); list.appendChild(item);
         });
       });
@@ -928,6 +1007,7 @@
     if (typeof value === "boolean") {
       ctl = el("input"); ctl.type = "checkbox"; ctl.checked = value;
       ctl.onchange = function () {
+        if (key === "skills.tools_enabled" && ctl.checked && !window.confirm(TOOLS_WARNING)) { ctl.checked = false; return; }
         if (key === "approvals.rules.global_rules" && ctl.checked &&
             !window.confirm("모든 폴더에서 같은 요청을 묻지 않게 됩니다. 켤까요?")) { ctl.checked = false; return; }  // 경고만 하고 막지는 않는다
         saveChange(key, ctl.checked);
@@ -991,7 +1071,7 @@
     });
     if (currentGroup === "예산과 한도") { appendLimitLog(body); }
     if (currentGroup === "승인과 안전") { appendApprovalTools(body); }
-    if (currentGroup === "스킬") { appendSkillTools(body); }
+    if (currentGroup === "스킬과 도구") { appendSkillTools(body); appendUserTools(body); }
     if (currentGroup === "대화 기록" && window.OhbubaHistory) { window.OhbubaHistory.appendSettingsTools(body); }
     if (currentGroup === "화면") {
       ["ui.theme", "ui.font_size", "ui.enter_to_send"].forEach(function (k) { if (shown.indexOf(k) < 0) body.appendChild(settingRow(k, prefs[LOCAL_PREFS[k]])); });

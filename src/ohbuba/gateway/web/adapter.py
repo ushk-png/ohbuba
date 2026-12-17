@@ -42,6 +42,7 @@ class WebAdapter(ChannelAdapter):
         self.memory_fn: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None  # 웹 '기억' 탭(run.py가 연결)
         self.history_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 대화 기록 사이드바(Rev 2.12)
         self.skills_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 '스킬' 묶음(2-E)
+        self.tools_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # '스킬과 도구'의 도구 목록
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
         self.attach_limits = Limits()
         self._staged: dict[str, Attachment] = {}
@@ -116,7 +117,8 @@ class WebAdapter(ChannelAdapter):
         """연결한 쪽(로컬/원격)에 맞는 승인 가능 여부를 붙인다."""
         if item.get("type") != "card":
             return item
-        can, chars, why = self.policy.decide(risk_of(item.get("risk")), "high" if local else "medium")
+        can, chars, why = self.policy.decide(risk_of(item.get("risk")), "high" if local else "medium",
+                                             user_tool=bool(item.get("user_tool")))
         return {**item, "can_approve": can, "confirm_chars": chars, "blocked_reason": why}
 
     def pending_cards(self) -> list[dict[str, Any]]:
@@ -171,6 +173,7 @@ class WebAdapter(ChannelAdapter):
             "reversible": redact(card.reversible), "reasons": [redact(r) for r in card.reasons],
             "dry_run": redact(card.dry_run) if card.dry_run else None, "hash_prefix": view.hash_prefix,
             "risk": view.risk, "expires_at": view.expires_at, "state": "pending",
+            "user_tool": bool(getattr(card, "user_tool", False)),
             "alt": redact(card.alt) if getattr(card, "alt", None) else None,
             "risk_text": redact(card.risk_text), "model_note": redact(card.model_note) if card.model_note else None,
             "mismatch": redact(card.mismatch) if card.mismatch else None, "diff": [redact(d) for d in card.diff],
@@ -289,18 +292,16 @@ def split_memory_notes(text: str) -> tuple[str, list[dict[str, str]]]:
     return "\n".join(lines).rstrip(), notes
 
 
+def _redact_tree(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {redact(str(k)): _redact_tree(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_tree(v) for v in value]
+    return value
+
+
 def _skill_review_payload(review: dict[str, Any]) -> dict[str, Any]:
-    """스킬 검토 카드(2-E): 화면이 그리는 요약·힌트 띠·전문. 글은 모두 비밀 가리기를 거친다."""
-    out: dict[str, Any] = {}
-    for key, value in review.items():
-        if isinstance(value, str):
-            out[key] = redact(value)
-        elif key == "files" and isinstance(value, dict):
-            out[key] = {redact(str(k)): redact(str(v)) for k, v in value.items()}
-        elif key == "hints" and isinstance(value, list):
-            out[key] = [{k: redact(v) if isinstance(v, str) else v for k, v in h.items()} for h in value if isinstance(h, dict)]
-        elif isinstance(value, list):
-            out[key] = [redact(v) if isinstance(v, str) else v for v in value]
-        else:
-            out[key] = value
-    return out
+    """스킬·도구 검토 카드(2-E): 화면이 그리는 요약·힌트 띠·전문. 글은 모두(안쪽 목록·사전까지) 비밀 가리기를 거친다."""
+    return {key: _redact_tree(value) for key, value in review.items()}

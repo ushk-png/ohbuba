@@ -522,6 +522,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     q = {k: v[0] for k, v in query.items()}
                     status, body = fn(q.get("op", "list") if q.get("op") in ("list", "view") else "list", q, self._local())
                     self._json(status, body)
+            elif path == "/api/tools":
+                fn = adapter.tools_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "도구 화면을 쓸 수 없습니다"})
+                else:
+                    q = {k: v[0] for k, v in query.items()}
+                    status, body = fn(q.get("op", "list") if q.get("op") in ("list", "view") else "list", q, self._local())
+                    self._json(status, body)
             elif path in ("/api/schedules", "/api/schedules/history"):
                 q = {k: v[0] for k, v in query.items()}
                 self._schedules({"op": "history" if path.endswith("history") else "list", "id": q.get("id", "")},
@@ -786,9 +794,11 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 card_id = str(data.get("card_id", ""))
                 if data.get("approved") and adapter.gateway is not None:  # 규칙 버튼·묶음 제외는 승인 답보다 먼저 적어 둔다
                     excluded = data.get("excluded")
+                    checks = data.get("checks")
                     adapter.gateway.note_choice(card_id, remember=str(data.get("remember", "")),
                                                 excluded=excluded if isinstance(excluded, list) else None, local=local,
-                                                allow_remote_rules=server.allow_remote_rules())
+                                                allow_remote_rules=server.allow_remote_rules(),
+                                                checks=checks if isinstance(checks, list) else None)
                 result = adapter.respond(card_id, bool(data.get("approved")), str(data.get("confirm", "")),
                                          local=local, choice=str(data.get("choice", "")),
                                          reason=str(data.get("reason", ""))[:300])
@@ -834,6 +844,17 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 fn = adapter.skills_fn
                 if fn is None or not local:
                     self._deny(HTTPStatus.FORBIDDEN, "스킬은 이 컴퓨터에서 관리합니다")
+                elif not server.csrf_ok(self._cookie(), data.get("csrf")):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    status, body = fn(str(data.get("op", "")), data, True)
+                    if status == 200 and body.get("line"):
+                        body["result"] = adapter.post_message(body.pop("line"), local=True, session_id=server.session_id)
+                    self._json(status, body)
+            elif path == "/api/tools":  # 도구 켜기·끄기·되돌리기·삭제·검토(이 컴퓨터에서만). 슬래시 명령으로 작업 순서에 넣는다
+                fn = adapter.tools_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "도구는 이 컴퓨터에서 관리합니다")
                 elif not server.csrf_ok(self._cookie(), data.get("csrf")):
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 else:

@@ -16,11 +16,11 @@ from ohbuba.tools.plan_set import PlanSet
 from ohbuba.tools.schedule_create import ScheduleCreate
 from ohbuba.tools.session_search import SessionSearch
 from ohbuba.tools.shell_run import ShellRun
-from ohbuba.tools.skill_tools import SkillDraftWrite, SkillLoad
+from ohbuba.tools.skill_tools import SkillDraftWrite, SkillLoad, ToolDraftWrite
 from ohbuba.tools.web_fetch import WebFetch
 
 
 def default_registry() -> ToolRegistry:
     return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), ShellRun(), GitStatus(), GitLog(), GitDiff(), GitShow(), GitPush(), PlanSet(), LedgerRecord(), WebFetch(),
                           SessionSearch(), MemorySave(), MemoryUpdate(), MemoryForget(), MemorySearch(),
-                          ScheduleCreate(), OhbubaCommand(), SkillLoad(), SkillDraftWrite()])
+                          ScheduleCreate(), OhbubaCommand(), SkillLoad(), SkillDraftWrite(), ToolDraftWrite()])
