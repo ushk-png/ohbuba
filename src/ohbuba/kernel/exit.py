@@ -127,6 +127,8 @@ class Receipt:
     commands_ok: int = 0  # 셸 명령(shell_run)
     commands_failed: int = 0
     commands_timed_out: int = 0  # commands_failed 가운데 시간 초과(실제 변경 여부는 알 수 없음)
+    others_ok: int = 0  # 그 밖의 도구(2F-8 R1): 읽기·내부·쓰기·명령이 아닌 모든 도구(기억, 예약, 밖으로 나가는 도구, 사용자 도구 등)
+    others_failed: int = 0
     promised_only: bool = False  # 재촉 뒤에도 도구 없이 끝난 턴(D2)
 
 
@@ -137,13 +139,16 @@ def format_receipt(receipt: Receipt) -> str:
     parts = []
     writes = receipt.writes_ok + receipt.writes_failed
     commands = receipt.commands_ok + receipt.commands_failed
+    others = receipt.others_ok + receipt.others_failed
     if writes:
         parts.append(f"파일 수정 {writes}회(성공 {receipt.writes_ok}, 실패 {receipt.writes_failed})")
     if commands:
         parts.append(f"명령 {commands}회(성공 {receipt.commands_ok}, 실패 {receipt.commands_failed})")
-        if receipt.commands_timed_out:
-            parts.append(f"시간 초과 {receipt.commands_timed_out}회(실제 변경 여부는 알 수 없음)")
-    if not writes and not commands:  # 셸도 파일을 바꿀 수 있어 명령이 돌았으면 "변경 없음"이라 하지 않는다
+    if others:
+        parts.append(f"그 밖의 도구 {others}회(성공 {receipt.others_ok}, 실패 {receipt.others_failed})")
+    if commands and receipt.commands_timed_out:
+        parts.append(f"시간 초과 {receipt.commands_timed_out}회(실제 변경 여부는 알 수 없음)")
+    if not parts:  # 읽기·내부 도구만 돌았을 때만. 셸도 파일을 바꿀 수 있어 명령이 돌았으면 "변경 없음"이라 하지 않는다
         parts.append("파일 변경 없음")
     return RECEIPT_LEAD + ", ".join(parts)
 

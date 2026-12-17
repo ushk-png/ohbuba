@@ -1136,7 +1136,9 @@ class Kernel:
 
     @staticmethod
     def _count_receipt(run: _RunState, name: str, tool: Any, result: ToolResult) -> None:
-        """실제로 실행된 도구의 결과를 영수증에 센다. 셸은 명령 칸, 나머지 파일 쓰기 도구(writes_files)는 쓰기 칸."""
+        """실제로 실행된 도구의 결과를 영수증에 센다. 셸은 명령 칸, 파일 쓰기 도구(writes_files)는 쓰기 칸,
+        읽기(READ)·내부 도구는 세지 않고, 나머지는 모두 "그 밖의 도구"(2F-8 R1: 모르는 새 도구도 안전한 쪽으로 센다).
+        사용자 도구(user_)는 셸이 아니어서 하는 일을 알 수 없으므로 명령 칸이 아니라 그 밖의 도구로 센다."""
         receipt = run.receipt
         if name == "shell_run":
             if result.ok:
@@ -1145,11 +1147,17 @@ class Kernel:
                 receipt.commands_failed += 1
                 if result.meta.get("timed_out"):
                     receipt.commands_timed_out += 1
-        elif getattr(tool, "writes_files", False):
+        elif getattr(tool, "writes_files", False) and not getattr(tool, "user_tool", False):
             if result.ok:
                 receipt.writes_ok += 1
             else:
                 receipt.writes_failed += 1
+        elif getattr(tool, "action_class", None) is ActionClass.READ or _internal_tool(name, tool):
+            return
+        elif result.ok:
+            receipt.others_ok += 1
+        else:
+            receipt.others_failed += 1
 
     def defer_command(self, line: str) -> None:
         """말 명령 도구가 호출 도중에 돌 수 없는 명령을 맡긴다. 이 턴의 응답이 나간 뒤 슬래시 처리기로 실행된다."""
