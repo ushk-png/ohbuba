@@ -16,7 +16,12 @@ SENSITIVE = [
     re.compile(_B + r"\.ssh(?:/|$)"),
     re.compile(_B + r"\.aws(?:/|$)"),
     re.compile(_B + r"\.gnupg(?:/|$)"),
-    re.compile(_B + r"\.kube/config$"),
+    re.compile(_B + r"\.kube(?!/(?:http-)?cache(?:/|$))(?:/|$)"),  # 캐시 폴더만 뺀다
+    re.compile(_B + r"\.azure(?:/|$)"),
+    re.compile(_B + r"oauth\.json$"),  # 파일 이름 전체가 같을 때만(어느 폴더든)
+    re.compile(_B + r"credentials(?:\.json)?$"),
+    re.compile(_B + r"\.local/share/keyrings(?:/|$)"),
+    re.compile(_B + r"appdata/(?:roaming|local)/microsoft/credentials(?:/|$)"),
     re.compile(_B + r"\.docker/config\.json$"),
     re.compile(_B + r"\.config/gcloud(?:/|$)"),
     re.compile(r"application_default_credentials\.json$"),
