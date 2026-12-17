@@ -38,7 +38,6 @@ from ohbuba.memory.prefix import build_block
 from ohbuba.models.base import Model, ModelRequest, SearchCall, Usage
 from ohbuba.models.recovery import (
     BILLED_KINDS,
-    ProviderError,
     ProviderPause,
     RecoveringModel,
     RetryPolicy,
@@ -470,10 +469,21 @@ class Kernel:
         if self._run is not None:
             self._run.warn(text)
 
-    def _record_failed(self, request: ModelRequest, exc: ProviderError) -> None:
-        """실패한 호출도 일일 예산에 합산한다. 서버가 처리했을 수 있는 실패(5xx, 시간 초과)는 입력 토큰을 추정해 잡는다."""
+    def _record_failed(self, request: ModelRequest, exc: ModelError, attempt: int) -> None:
+        """실패한 시도를 장부에 한 줄 남긴다(상태와 시도 번호만, 오류 원문은 남기지 않는다).
+        서버가 처리했을 수 있는 실패(5xx, 시간 초과)는 이전처럼 입력 토큰을 추정해 일일 예산에 합산한다."""
         run = self._run
-        if run is None or exc.kind not in BILLED_KINDS:
+        if run is None:
+            return
+        kind = getattr(exc, "kind", "error")
+        http = getattr(exc, "status", None)
+        status = kind if http is None else f"{kind}:{http}"
+        if kind not in BILLED_KINDS:
+            self._observer.record_call(
+                run_id=run.run_id, session_id=self._session.session_id, conv_id=request.conv_id,
+                purpose="failed_unbilled", model=request.model, started_at=self._clock.time(), latency_sec=0.0,
+                usage=Usage(), tool_calls=0, slow=False, status=status, attempt=attempt,
+            )
             return
         tokens = estimate_messages_tokens(request.messages)
         table = self._config.price_table()
@@ -482,7 +492,7 @@ class Kernel:
             run_id=run.run_id, session_id=self._session.session_id, conv_id=request.conv_id, purpose="failed",
             model=request.model, started_at=self._clock.time(), latency_sec=0.0,
             usage=Usage(input_tokens=tokens, output_tokens=0, cached_tokens=0), tool_calls=0, slow=False,
-            cost_usd=cost,
+            cost_usd=cost, status=status, attempt=attempt,
         )
 
     @staticmethod
@@ -1085,6 +1095,8 @@ class Kernel:
             spend_usd=None if unenforced else spent,
             daily_cap_usd=None if unenforced else self._config.daily_usd,
             cap_unenforced=unenforced,
+            uncounted=self._uncounted_today(),
+            failed_attempts=self._observer.failed_attempts_since(self._today_start()),
         )
         if run is None:
             return StatusInfo(
@@ -1330,6 +1342,14 @@ class Kernel:
         if self._config.price_table() is None:
             return None
         return self._observer.spend_usd_since(midnight.timestamp())
+
+    def _today_start(self) -> float:
+        return datetime.fromtimestamp(self._clock.time()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+    def _uncounted_today(self) -> int:
+        """오늘 합계에 들어가지 못한 호출 수(표시 전용, 한도 판정에는 쓰지 않는다).
+        기록 실패 횟수는 이 프로세스 안에서만 센다(재시작하면 0)."""
+        return self._observer.unknown_usage_since(self._today_start()) + self._observer.record_failures
 
     def _loop(self, run: _RunState) -> _Ending:
         session = self._session

@@ -33,7 +33,10 @@ CREATE TABLE IF NOT EXISTS calls (
     tool_calls INTEGER NOT NULL DEFAULT 0,
     slow INTEGER NOT NULL DEFAULT 0,
     cost_usd REAL,
-    search_calls INTEGER
+    search_calls INTEGER,
+    usage_known INTEGER NOT NULL DEFAULT 1,  -- 0: 공급자가 사용량을 보고하지 않음(토큰·비용 칸은 비워 둔다)
+    status TEXT NOT NULL DEFAULT 'ok',  -- ok 또는 실패 종류(rate_limit:429 등). 오류 원문은 저장하지 않는다
+    attempt INTEGER                     -- 실패한 시도의 시도 번호(1부터)
 );
 CREATE TABLE IF NOT EXISTS tool_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,6 +94,12 @@ class Observer:
                 self._db.execute("ALTER TABLE calls ADD COLUMN cost_usd REAL")
             if "search_calls" not in calls:
                 self._db.execute("ALTER TABLE calls ADD COLUMN search_calls INTEGER")
+            if "usage_known" not in calls:  # 2F-3: 이전 줄은 사용량이 알려진 것으로 둔다(기본값 1)
+                self._db.execute("ALTER TABLE calls ADD COLUMN usage_known INTEGER NOT NULL DEFAULT 1")
+            if "status" not in calls:  # 2F-3: 이전 줄은 성공으로 둔다
+                self._db.execute("ALTER TABLE calls ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'")
+            if "attempt" not in calls:
+                self._db.execute("ALTER TABLE calls ADD COLUMN attempt INTEGER")
 
     def close(self) -> None:
         self._db.close()
@@ -124,22 +133,30 @@ class Observer:
         tool_calls: int,
         slow: bool,
         cost_usd: float | None = None,
+        status: str = "ok",
+        attempt: int | None = None,
     ) -> None:
-        """호출 하나를 기록한다. 기록에 실패해도 요청 처리는 계속한다(그 호출은 사용량 합계에서 빠진다)."""
+        """호출 하나를 기록한다. 기록에 실패해도 요청 처리는 계속한다(그 호출은 사용량 합계에서 빠진다).
+
+        status가 ok가 아니면 실패한 시도다. 그 줄에는 시각, 모델, 상태, 시도 번호만 의미가 있다."""
         try:
             with self._db:
                 self._db.execute(
                     "INSERT INTO calls (run_id, session_id, conv_id, purpose, model, started_at,"
                     " latency_sec, input_tokens, output_tokens, cached_tokens, tool_calls, slow,"
-                    " cost_usd, search_calls) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " cost_usd, search_calls, usage_known, status, attempt)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         run_id, session_id, conv_id, purpose, model, started_at, latency_sec,
                         usage.input_tokens, usage.output_tokens, usage.cached_tokens,
                         tool_calls, int(slow), cost_usd, usage.search_calls,
+                        # 입력 토큰이 없으면 환산 비용을 계산할 수 없다. 실패한 시도의 토큰은 보고값이 아니다
+                        int(status == "ok" and usage.input_tokens is not None), status, attempt,
                     ),
                 )
         except Exception as exc:
-            self.record_failures += 1
+            if status == "ok" or cost_usd is not None:  # 비용이 없는 실패한 시도는 합계에서 빠지는 것이 없다
+                self.record_failures += 1
             self._log(f"사용량 기록 실패 {self.record_failures}회: {type(exc).__name__}: {exc}")
 
     def _log(self, line: str) -> None:
@@ -220,6 +237,19 @@ class Observer:
             (since_ts,),
         ).fetchone()
         return float(row["s"])
+
+    def unknown_usage_since(self, since_ts: float) -> int:
+        """since_ts 이후 사용량을 알 수 없는 호출 수(합계에 들어가지 못함, 2F-3 '미집계')."""
+        row = self._db.execute(
+            "SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND usage_known = 0 AND status = 'ok'",
+            (since_ts,)).fetchone()
+        return int(row["n"])
+
+    def failed_attempts_since(self, since_ts: float) -> int:
+        """since_ts 이후 실패한 시도 수(429, 서버 오류, 시간 초과 등). 미집계와 따로 센다."""
+        row = self._db.execute(
+            "SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND status != 'ok'", (since_ts,)).fetchone()
+        return int(row["n"])
 
     def spend_usd_for_run(self, run_id: int) -> float:
         """실행(run) 하나의 환산 비용 합(실패한 호출 포함). 예약 실행의 1회 비용 상한이 쓴다."""

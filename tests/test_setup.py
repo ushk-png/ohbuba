@@ -350,7 +350,7 @@ class FakeKernel:
 
 
 def test_channel_commands_registered_with_declared_security(monkeypatch):
-    monkeypatch.setattr("ohbuba.channel_commands.format_status", lambda info: f"상태:{info}")
+    monkeypatch.setattr("ohbuba.channel_commands.format_status_command", lambda info: f"상태:{info}")
     gw = Gateway(clock=FakeClock())
     register_channel_commands(gw, FakeKernel())
     assert set(gw.commands.names()) == {"정리", "검토", "프로필", "기억", "재개", "예약", "스킬", "도구", "상태", "중지"}
