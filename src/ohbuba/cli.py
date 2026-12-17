@@ -155,6 +155,7 @@ def main(
         workspace = Workspace([root])
         model = (model_factory or default_model_factory)(config)
         observer = Observer(ohbuba_home() / "state.db", clock)
+        observer.log = err  # 사용량 기록 실패는 가려서 이 출력에 남긴다(2F-1 A6)
     except OhbubaError as exc:
         err.write(exc.format() + "\n")
         return 2

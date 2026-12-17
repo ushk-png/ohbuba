@@ -9,6 +9,7 @@ import json
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -27,6 +28,7 @@ from ohbuba.gateway.registry import Capabilities, SecurityDecl
 from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.gateway.web.run import run_web
 from ohbuba.gateway.web.server import COOKIE, WebServer
+from ohbuba.models.fake import text_response
 from ohbuba.safety import secrets as secrets_mod
 from ohbuba.tools import shell_run as shell_mod
 from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry
@@ -285,3 +287,27 @@ def test_a5_event_numbers_continue_after_server_restart(tmp_path):
     browser.feed(backlog)
     assert "재시작 뒤 새 메시지" in browser.texts()  # 새로 고치지 않은 탭에도 새 항목이 보인다
     assert browser.texts()[:5] == [f"이전 메시지 {i}" for i in range(5)]  # 같은 서버가 돌던 동안의 항목은 그대로
+
+
+# ------------------------------------------------------------------ A6 사용량 기록 실패가 요청을 죽이지 않는다
+def test_a6_usage_record_failure_does_not_kill_the_request(tmp_path):
+    secrets_mod.add_known(SECRET)
+    try:
+        rig = make_rig(tmp_path, [text_response("답입니다")])
+        db = rig.observer._db
+        real = db.execute
+
+        def broken(sql, params=()):  # 호출 기록(calls)만 DB 쓰기 오류를 낸다
+            if sql.lstrip().startswith("INSERT INTO calls"):
+                raise sqlite3.OperationalError(f"disk I/O error {SECRET}")
+            return real(sql, params)
+
+        db.execute = broken
+        log = io.StringIO()
+        rig.observer.log = log
+        rig.kernel.handle("안녕")
+        assert rig.sink.responses and rig.sink.responses[-1].outcome == "answer"  # 요청이 끝까지 처리된다
+        assert "답입니다" in rig.sink.responses[-1].text
+        assert "사용량 기록 실패 1회" in log.getvalue() and SECRET not in log.getvalue()
+    finally:
+        secrets_mod.clear_known()
