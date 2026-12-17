@@ -1377,14 +1377,14 @@ class Kernel:
                 why = str(getattr(ua, "cost_reason", "1회 비용 상한"))
                 return self._stop(
                     run, "cost_limit", "비용 상한에 닿아 멈춤",
-                    f"이번 예약 실행의 환산 비용 $${spent:.4f}이(가) ${why} $${cap:.2f} 이상입니다(실패한 호출 포함, 공개 가격표 환산값).",
+                    f"이번 예약 실행의 환산 비용 ${spent:.4f}이(가) {why} ${cap:.2f} 이상입니다(실패한 호출 포함, 공개 가격표 환산값).",
                     "상한은 사용자가 예약의 limits나 설정 schedule.*에서 직접 바꿉니다.",
                 )
         steps = self._limits.limit(run, "steps")
         if steps is not None and run.tool_uses >= steps:
             return self._stop(
                 run, "step_limit", "단계 수 상한에 닿아 멈춤",
-                f"이번 예약 실행이 도구를 ${run.tool_uses}번 불러 단계 수 상한 ${int(steps)}에 닿았습니다.",
+                f"이번 예약 실행이 도구를 {run.tool_uses}번 불러 단계 수 상한 {int(steps)}에 닿았습니다.",
                 "상한은 사용자가 예약의 limits.max_steps에서 직접 바꿉니다.",
             )
         return None
