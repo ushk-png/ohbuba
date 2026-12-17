@@ -46,8 +46,8 @@ def build_card(draft: Draft, checked: dict[str, Any], *, requested: bool) -> Car
         "kind": "스킬",
         "name": meta.name,
         "description": meta.description,
-        "summary": meta.summary,
-        "summary_change": _summary_change(checked.get("previous"), meta.summary),
+        "summary": meta.summary or AUTO_SUMMARY,  # F0-a: summary 없는 예전 스킬의 다시 검토는 자동 요약 줄로 보인다
+        "summary_change": _summary_change(checked.get("previous"), meta.summary or AUTO_SUMMARY),
         "not_for": meta.not_for or NO_NOT_FOR,
         "mode": mode,
         "mode_label": "수정(새 버전)" if mode == "edit" else "새로 만들기",

@@ -13,6 +13,19 @@ from ohbuba.skills.store import REF_DIR, SKILL_FILE, SkillStore
 
 FIND_LIMIT = 3
 
+def _hangul(ch: str) -> bool:
+    return "\uac00" <= ch <= "\ud7a3"
+
+
+def particle_stripped(keyword: str) -> str:
+    """'보고서를' → '보고서'. 마지막 낱말이 두 글자 이상이고 한글로 끝날 때만. 아니면 빈 문자열(재시도 없음)."""
+    text = str(keyword).strip()
+    last = text.split()[-1] if text else ""
+    if len(last) < 2 or not _hangul(last[-1]):
+        return ""
+    return text[:-1]
+
+
 PICKED_LEAD = "사용자가 직접 고른 스킬입니다. 모델이 고른 스킬보다 이 스킬을 먼저 따르세요."
 
 
@@ -76,7 +89,14 @@ class SkillContext:
         """skill_find: 스냅샷의 이름·description·not_for·summary에서 키워드를 찾는다(모델 호출 없음).
 
         키워드를 공백으로 나눠 대소문자를 무시한 부분 문자열로 맞춘다. 맞은 낱말 수가 많은 순(이름에 맞으면 두 배),
-        같으면 이름순으로 최대 limit개."""
+        같으면 이름순으로 최대 limit개. 아무것도 못 찾았을 때만 한글 검색어의 마지막 한 글자(조사)를 떼고 한 번 더 찾는다(F0-b)."""
+        found = self._match(keyword, limit)
+        if found:
+            return found
+        retry = particle_stripped(keyword)
+        return self._match(retry, limit) if retry else []
+
+    def _match(self, keyword: str, limit: int) -> list[SkillMeta]:
         words = [w for w in str(keyword).lower().split() if w]
         scored = []
         for meta in self.snapshot:
