@@ -122,6 +122,19 @@ def _progress(approver: Any, kind: str, text: str) -> None:
 MAJOR_TOOLS = frozenset({"files_edit", "files_delete", "shell_run", "web_fetch", "git_push", "schedule_create"})  # 대화창에 보이는 주요 작업
 
 
+ACK_DEFAULT = "받았습니다. 작업을 시작합니다"  # 게이트웨이가 작업을 시작할 때 보이는 기본 줄과 같은 문구
+# "답변 먼저" 줄에서 아직 하지 않은 일을 했다고 보이게 하는 과거형 완료 표현(2F-4 D3). 띄어쓰기는 무시하고 본다.
+ACK_DONE_PHRASES = ("저장했습니다", "수정했습니다", "고쳤습니다", "만들었습니다", "생성했습니다", "삭제했습니다",
+                    "지웠습니다", "설치했습니다", "완료했습니다", "완료되었습니다", "실행했습니다", "옮겼습니다",
+                    "보냈습니다", "추가했습니다")
+
+
+def ack_line(text: str) -> str:
+    """모델이 첫 도구 앞에 쓴 "답변 먼저" 줄. 완료 표현이 있으면 기본 줄로 바꾼다(그 줄만 본다, 본문은 검사하지 않는다)."""
+    squeezed = re.sub(r"\s+", "", text)
+    return ACK_DEFAULT if any(p in squeezed for p in ACK_DONE_PHRASES) else text
+
+
 def _internal_tool(name: str, tool: Any) -> bool:
     """내부 도구(2F-4 D4): 사용자 작업의 결과가 아니라 모델이 자기 일을 정리하려고 쓰는 도구. 기존 등록 정보로 가른다:
     계획·장부 도구(NON_WORK_TOOLS)와 스킬 저장소의 읽기 도구(skill_store_tool이면서 READ: skill_load, skill_find).
@@ -1469,7 +1482,7 @@ class Kernel:
                 self._observer.record_event(run.run_id, "task_soft_limit", "")
 
             if run.calls == 1 and response.tool_calls and (response.text or "").strip():
-                _call(self._approver, "ack_event", response.text)  # 도구를 쓰기 전에 한 말을 대화창에 먼저 보인다
+                _call(self._approver, "ack_event", ack_line(response.text))  # 도구를 쓰기 전에 한 말을 대화창에 먼저 보인다
             assistant: dict[str, Any] = {"role": "assistant", "content": redact(response.text or "")}
             if response.reasoning_items:
                 assistant["x_reasoning"] = list(response.reasoning_items)

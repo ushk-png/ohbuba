@@ -185,3 +185,50 @@ def test_d4_internal_tools_are_hidden_from_progress_but_still_recorded(tmp_path)
     assert names == ["skill_load", "plan_set", "files_edit"]
     audited = {row["tool"] for row in rig.audit.rows("result")}
     assert {"skill_load", "plan_set", "files_edit"} <= audited
+
+
+# ------------------------------------------------------------------ D3 "답변 먼저" 줄의 완료 표현
+class AckRecorder(ScriptedApprover):
+    def __init__(self):
+        super().__init__(True)
+        self.acks = []
+
+    def ack_event(self, text):
+        self.acks.append(text)
+
+    def progress_event(self, kind, text):
+        pass
+
+
+def _ack_for(tmp_path, sentence):
+    from ohbuba.models.base import ModelResponse, ToolCall, Usage
+
+    rec = AckRecorder()
+    first = ModelResponse(text=sentence, tool_calls=(ToolCall("c0", "files_read", '{"path": "a.txt"}'),),
+                          usage=Usage(10, 5, 0, None), finish_reason="tool_calls")
+    rig = make_rig(tmp_path, [first, text_response("끝")], approver=rec)
+    (rig.session.workspace.primary / "a.txt").write_text("x\n", encoding="utf-8")
+    rig.kernel.handle("a.txt 보고 저장해줘")
+    return rec.acks, rig
+
+
+def test_d3_ack_with_a_completion_phrase_becomes_the_default_line(tmp_path):
+    acks, rig = _ack_for(tmp_path, "파일을 저장했습니다.")
+    assert acks == ["받았습니다. 작업을 시작합니다"]
+    # 바꾸는 것은 대화창의 그 한 줄뿐: 모델의 대화 기록은 그대로다
+    assert rig.session.conversation[1]["content"] == "파일을 저장했습니다."
+
+
+def test_d3_ack_without_a_completion_phrase_is_shown_as_is(tmp_path):
+    acks, _ = _ack_for(tmp_path, "작업을 시작하겠습니다.")
+    assert acks == ["작업을 시작하겠습니다."]
+
+
+def test_d3_phrase_list_catches_wrong_examples_and_passes_right_ones():
+    from ohbuba.kernel.loop import ACK_DEFAULT, ack_line
+
+    for wrong in ("파일을 저장했습니다", "설정을 수정 했습니다.", "폴더를 만들었습니다!", "패키지를 설치했습니다",
+                  "모두 완료했습니다", "오래된 파일을 삭제했습니다"):
+        assert ack_line(wrong) == ACK_DEFAULT, wrong
+    for right in ("작업을 시작하겠습니다.", "파일을 읽고 고치겠습니다.", "먼저 폴더를 확인할게요.", ACK_DEFAULT):
+        assert ack_line(right) == right, right
