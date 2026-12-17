@@ -36,6 +36,7 @@ MAX_FAILS = 1000  # 실패 횟수를 기억하는 접속 주소 수. 넘으면 �
 FAIL_TTL_SEC = 600  # 마지막 실패 뒤 이만큼 지나면 그 주소의 실패 횟수는 없던 것으로 한다
 BLOCK_AFTER = 5
 BLOCK_SEC = 60
+MAX_BLOCKED = 1000  # 차단 표에 두는 주소 수. 넘으면 가장 오래된 것을 버리되, 그 주소가 풀리지 않게 넘침 차단을 건다(2F-5 E8)
 PORT_TRIES = 20
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8")}
@@ -112,7 +113,8 @@ class WebServer:
         self._masked: set[str] = set()  # 가림 목록에 올려 둔 쿠키 값
         self._csrf: dict[str, str] = {}
         self._fails: dict[str, tuple[int, float]] = {}  # 주소 → (연속 실패 수, 마지막 실패 시각). 오래된 것이 앞
-        self._blocked: dict[str, float] = {}
+        self._blocked: dict[str, float] = {}  # 주소 → 차단이 풀리는 시각. 차단 시간이 모두 같아 앞쪽이 먼저 풀린다
+        self._overflow_until = 0.0  # 차단 표가 상한을 넘어 차단 중인 주소를 버렸을 때, 그 주소가 풀릴 시각까지 모든 주소를 막는다
         self._lock = threading.Lock()
         self._extra_hosts = extra_hosts
         self.lan_ips = lan_addresses() if lan else []
@@ -191,8 +193,11 @@ class WebServer:
 
     def blocked(self, client: str) -> bool:
         with self._lock:
+            now = self._clock.monotonic()
+            if now < self._overflow_until:  # 상한 때문에 버린 주소도 차단 시간 동안은 막혀 있어야 한다
+                return True
             until = self._blocked.get(client)
-            if until is not None and self._clock.monotonic() < until:
+            if until is not None and now < until:
                 return True
             if until is not None:
                 del self._blocked[client]
@@ -241,8 +246,21 @@ class WebServer:
                                or now - next(iter(self._fails.values()))[1] > FAIL_TTL_SEC):
             del self._fails[next(iter(self._fails))]
         if count >= BLOCK_AFTER:
-            self._blocked[client] = self._clock.monotonic() + BLOCK_SEC
+            self._blocked.pop(client, None)
+            self._blocked[client] = now + BLOCK_SEC  # 맨 뒤로: 앞쪽이 먼저 풀린다
             self._record(f"틀린 토큰·잘못된 값의 요청 {BLOCK_AFTER}번 연속: 그 주소를 {BLOCK_SEC}초 막음 ({client})")
+        self._trim_blocked(now)
+
+    def _trim_blocked(self, now: float) -> None:  # 잠금 안에서 부른다
+        """차단 시간이 지난 항목은 지운다. 그래도 상한을 넘으면 가장 오래된 항목을 버리고, 그 항목이 풀릴 시각까지
+        모든 주소를 막는다(넘침 차단). 그래서 상한이 작아도 차단 중인 주소가 상한 때문에 먼저 풀리지 않는다."""
+        while self._blocked and next(iter(self._blocked.values())) <= now:
+            del self._blocked[next(iter(self._blocked))]
+        while len(self._blocked) > MAX_BLOCKED:
+            oldest = next(iter(self._blocked))
+            if self._overflow_until <= now:
+                self._record(f"차단 표가 상한({MAX_BLOCKED})을 넘음: 가장 오래된 차단이 풀릴 때까지 모든 주소를 막음")
+            self._overflow_until = max(self._overflow_until, self._blocked.pop(oldest))
 
     def has_session(self, cookie_value: str | None) -> bool:
         with self._lock:
