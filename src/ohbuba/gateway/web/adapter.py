@@ -10,6 +10,7 @@ import queue
 import secrets
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ WEB_SECURITY = SecurityDecl(trust="high", risk="medium", remote_changeable=True,
 WEB_CAPABILITIES = Capabilities(approval_buttons=True, blocking_approval=False, file_receive=True,
                                 max_message_chars=None, extra={"sse": True, "markdown": True})
 MAX_LOG = 2000
+MAX_ITEMS = 2000  # 화면 항목 상한. 넘으면 가장 오래된 항목부터 버린다(기다리는 승인 카드는 남긴다)
 
 
 class WebAdapter(ChannelAdapter):
@@ -50,7 +52,9 @@ class WebAdapter(ChannelAdapter):
         self.inbox: Inbox | None = None
         self.gateway: Any = None  # 서버가 응답 전달과 중지에 쓴다(게이트웨이가 연결해 준다)
         self._lock = threading.RLock()
-        self._seq = 0
+        # 이벤트 번호는 시작 시각(마이크로초)에서 센다. 다시 시작한 서버의 번호가 이전 서버가 쓴 번호보다 항상 커서,
+        # 새로 고치지 않은 탭(번호가 이미 있는 항목은 다시 그리지 않는다)도 재시작 뒤의 새 항목을 받는다(2F-1 A5)
+        self._seq = int(time.time() * 1_000_000)
         self._items: dict[int, dict[str, Any]] = {}
         self._log: list[tuple[int, str, dict[str, Any]]] = []
         self._subs: list[queue.Queue[tuple[int, str, dict[str, Any]]]] = []
@@ -72,6 +76,11 @@ class WebAdapter(ChannelAdapter):
             data = {**data, "seq": seq}
             if store:
                 self._items[seq] = data
+                if len(self._items) > MAX_ITEMS:
+                    old = next((s for s, it in self._items.items()
+                                if not (it.get("type") == "card" and it.get("state") == "pending")), None)
+                    if old is not None:
+                        del self._items[old]
             self._log.append((seq, name, data))
             del self._log[:-MAX_LOG]
             for sub in self._subs:

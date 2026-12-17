@@ -42,6 +42,11 @@ def add_known(value: str | None) -> None:
         _known.add(value)
 
 
+def forget_known(value: str | None) -> None:
+    """더 쓰지 않는 값(밀려난 웹 쿠키 등)을 가림 대상에서 뺀다."""
+    _known.discard(value or "")
+
+
 def clear_known() -> None:
     _known.clear()
 

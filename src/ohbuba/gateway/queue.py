@@ -42,5 +42,12 @@ class TaskQueue:
             self.running = self._waiting.popleft() if self._waiting else None
             return self.running
 
+    def clear_waiting(self) -> list[QueuedTask]:
+        """대기 중인 작업을 모두 꺼내 버린다(/중지). 실행 중인 작업은 그대로 둔다. 버린 작업을 돌려준다."""
+        with self._lock:
+            dropped = list(self._waiting)
+            self._waiting.clear()
+            return dropped
+
     def waiting(self) -> int:
         return len(self._waiting)

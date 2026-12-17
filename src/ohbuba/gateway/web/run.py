@@ -18,6 +18,7 @@ from ohbuba.config import ohbuba_home
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.server import WebServer
 from ohbuba.portinfo import explain_busy
+from ohbuba.safety.secrets import redact
 
 REMOTE_CHARS = 80
 
@@ -404,13 +405,21 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         err.write(f"예약 실행을 켜지 못했습니다({type(exc).__name__}). 웹 화면은 계속 동작합니다.\n")
         schedules = None
 
+    gateway.log = err  # 작업 처리 중 내부 오류는 가려서 이 출력에 남긴다
     try:
         while until is None or not until.is_set():
-            if gateway.queue.running is not None:
-                gateway.run_pending(handler)
-            else:
-                if schedules is not None:  # 사용자 작업이 없을 때만 시작한다(사용자 작업 우선)
-                    schedules.step(user_busy=gateway.queue.running is not None)
+            current = gateway.queue.running
+            try:
+                if current is not None:
+                    gateway.run_pending(handler)
+                else:
+                    if schedules is not None:  # 사용자 작업이 없을 때만 시작한다(사용자 작업 우선)
+                        schedules.step(user_busy=gateway.queue.running is not None)
+                    time.sleep(0.1)
+            except Exception as exc:  # 웹 서버 전체를 끝내지 않는다. KeyboardInterrupt·SystemExit는 그대로 종료
+                err.write(redact(f"작업 처리 중 내부 오류: {type(exc).__name__}: {exc}") + "\n")
+                if current is not None and gateway.queue.running is current:
+                    gateway.queue.finish()  # 같은 작업을 다시 잡아 같은 오류를 되풀이하지 않게 그 작업은 한 번으로 끝낸다
                 time.sleep(0.1)
     except KeyboardInterrupt:
         out.write("\n웹 화면을 끕니다.\n")

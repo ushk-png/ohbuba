@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS events (
 class Observer:
     def __init__(self, db_path: Path, clock: Clock | None = None) -> None:
         self._clock = clock or SystemClock()
+        self.log: Any = None  # 운영 로그 출력(비밀 가림). CLI가 오류 출력을 넣는다
+        self.record_failures = 0  # 기록하지 못한 호출 수(사용량 합계에서 빠진 호출, 2F-3에서 '미집계'로 보인다)
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._db = SharedDb(db_path)
         self._db.executescript(SCHEMA)
@@ -123,17 +125,31 @@ class Observer:
         slow: bool,
         cost_usd: float | None = None,
     ) -> None:
-        with self._db:
-            self._db.execute(
-                "INSERT INTO calls (run_id, session_id, conv_id, purpose, model, started_at,"
-                " latency_sec, input_tokens, output_tokens, cached_tokens, tool_calls, slow,"
-                " cost_usd, search_calls) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    run_id, session_id, conv_id, purpose, model, started_at, latency_sec,
-                    usage.input_tokens, usage.output_tokens, usage.cached_tokens,
-                    tool_calls, int(slow), cost_usd, usage.search_calls,
-                ),
-            )
+        """호출 하나를 기록한다. 기록에 실패해도 요청 처리는 계속한다(그 호출은 사용량 합계에서 빠진다)."""
+        try:
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO calls (run_id, session_id, conv_id, purpose, model, started_at,"
+                    " latency_sec, input_tokens, output_tokens, cached_tokens, tool_calls, slow,"
+                    " cost_usd, search_calls) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        run_id, session_id, conv_id, purpose, model, started_at, latency_sec,
+                        usage.input_tokens, usage.output_tokens, usage.cached_tokens,
+                        tool_calls, int(slow), cost_usd, usage.search_calls,
+                    ),
+                )
+        except Exception as exc:
+            self.record_failures += 1
+            self._log(f"사용량 기록 실패 {self.record_failures}회: {type(exc).__name__}: {exc}")
+
+    def _log(self, line: str) -> None:
+        if self.log is None:
+            return
+        try:
+            self.log.write(redact(line) + "\n")
+            self.log.flush()
+        except Exception:
+            pass
 
     def record_event(self, run_id: int, kind: str, detail: str = "") -> None:
         """kind: 'slow_call'(느림, 계속 진행 중) 또는 'time_limit'(멈춤, 코드가 끊음)을 따로 적는다."""

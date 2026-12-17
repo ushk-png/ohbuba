@@ -43,6 +43,7 @@ from ohbuba.safety.secrets import redact
 
 BUSY_TEXT = "작업 중입니다. 대기열이 가득 차서 이 메시지는 받지 못했습니다. 잠시 뒤에 다시 보내세요."
 EXPIRED_TEXT = "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요."
+INTERNAL_ERROR_TEXT = "내부 오류로 이 작업을 끝냈습니다. 다음 작업은 계속합니다."
 POLL_SEC = 0.05
 
 
@@ -108,6 +109,8 @@ class Gateway:
         self.waited_sec = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다)
         self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
         self.stop_requested = False  # 사용자가 중지를 눌렀다(커널이 다음 호출 전에 작업을 멈춘다)
+        self._stop_task: QueuedTask | None = None  # 중지를 누른 때 실행 중이던 작업(begin_task가 중지를 지울지 정한다)
+        self.log: Any = None  # 운영 로그 출력(없으면 남기지 않음). CLI·웹 실행이 오류 출력을 넣는다
         self.schedule_running: str | None = None  # 지금 실행 중인 예약 이름(2B-5 상단 상태 '예약 실행 중')
         self._max_wait_sec = (max_total_wait_min if max_total_wait_min is not None
                               else self.policy.max_total_wait_min) * 60
@@ -190,18 +193,34 @@ class Gateway:
         while self.queue.running is not None:
             task = self.queue.running
             self._origin = task.channel
-            self.begin_task()
+            self.begin_task(task)
+            failed = False
             try:
                 handler(task)
+            except Exception as exc:  # 커널 밖(첨부 준비, 명령 처리 등)의 오류: 이 작업만 실패로 끝내고 다음 작업을 계속한다
+                failed = True
+                self._log(f"작업 처리 중 내부 오류({task.channel}): {type(exc).__name__}: {exc}")
+                self._send(task.channel, ERROR, {"code": "internal", "text": INTERNAL_ERROR_TEXT})
             finally:
-                stopped = self.stop_requested
+                stopped = self.stop_requested or failed
                 self.queue.finish()
                 n = len(self.progress_steps)
                 paused = bool(self.progress_steps) and self.progress_steps[-1].get("kind") == "paused"
                 if paused and not stopped:
                     self.progress_event("paused_end", str(self.progress_steps[-1].get("text")))
                 else:
-                    self.progress_event("stopped" if stopped else "done", "중단됨" if stopped else f"{n}단계 완료")
+                    self.progress_event("stopped" if stopped else "done",
+                                        ("내부 오류로 끝남" if failed else "중단됨") if stopped else f"{n}단계 완료")
+
+    def _log(self, line: str) -> None:
+        """운영 로그 한 줄(비밀 가림). CLI·웹 실행이 log에 오류 출력을 넣는다(서비스면 가려서 돌려 쓰는 로그 파일)."""
+        if self.log is None:
+            return
+        try:
+            self.log.write(redact(line) + "\n")
+            self.log.flush()
+        except Exception:
+            pass
 
     @property
     def origin(self) -> str:
@@ -209,19 +228,34 @@ class Gateway:
         running = self.queue.running
         return running.channel if running is not None else self._origin
 
-    def begin_task(self) -> None:
+    def begin_task(self, task: QueuedTask | None = None) -> None:
         self._task_wait = TaskWait()
         self._choices.clear()
         self._last_work = ""
         self.progress_event("start", "받았습니다. 작업을 시작합니다")
         self.limit_reached = None
-        self.stop_requested = False
+        with self._cond:
+            # 지난 작업(또는 쉬는 동안)의 중지는 지운다. 앞 작업이 끝나 이 작업이 실행 중으로 올라온 뒤에 들어온 중지는
+            # 이 작업을 겨냥한 것이므로 남긴다(그 사이에 온 중지가 사라져 작업이 그대로 도는 일을 막는다).
+            if task is None or self._stop_task is not task:
+                self.stop_requested = False
+            self._stop_task = None
 
-    def request_stop(self) -> None:
-        """중지 버튼: 대기 중인 승인 카드는 거절하고, 커널은 다음 호출 전에 작업을 멈춘다."""
+    def request_stop(self) -> int:
+        """중지 버튼: 대기 중인 승인 카드는 거절하고, 커널은 다음 호출 전에 작업을 멈춘다.
+
+        같은 시점에 사용자 메시지 대기열을 비우고(예약 작업은 건드리지 않는다) 비운 개수를 알린다. 중지 뒤에 온 메시지는
+        지우지 않는다. 비운 개수를 돌려준다."""
         with self._cond:
             self.stop_requested = True
+            self._stop_task = self.queue.running
+            dropped = self.queue.clear_waiting()
             self._cond.notify_all()
+        if dropped:
+            text = f"대기 중이던 {len(dropped)}개를 취소했습니다."
+            for channel in dict.fromkeys(t.channel for t in dropped):
+                self.notify(text, channel)
+        return len(dropped)
 
     def reachable_channels(self) -> list[tuple[str, bool]]:
         """지금 알림을 받을 수 있는 채널 (이름, 원격인가). 오류 상태, 잠긴 채널, 보는 사람이 없는 웹은 뺀다(2B-4 예약 알림)."""

@@ -155,6 +155,7 @@ def main(
         workspace = Workspace([root])
         model = (model_factory or default_model_factory)(config)
         observer = Observer(ohbuba_home() / "state.db", clock)
+        observer.log = err  # 사용량 기록 실패는 가려서 이 출력에 남긴다(2F-1 A6)
     except OhbubaError as exc:
         err.write(exc.format() + "\n")
         return 2
@@ -165,6 +166,7 @@ def main(
     session.bind_model(config.provider, config.model_name)
     gateway = Gateway(clock=clock, policy=config.approval_policy(), max_waiting=config.queue_max_waiting,
                       session_id=session.session_id)
+    gateway.log = err  # 작업 처리 중 내부 오류를 가려서 남기는 곳(2F-1 A2)
     from ohbuba.safety.modes import resolve_mode
     start_mode, moved = resolve_mode(config.raw)  # 옛 승인 수준은 읽기만 하고 지우지 않는다
     gateway.approval_default = gateway.approval_mode = start_mode
