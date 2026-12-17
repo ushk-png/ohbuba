@@ -11,6 +11,7 @@ from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
+from ohbuba.tools.suggest import similar_hint
 from ohbuba.tools.truncate import truncate_text
 
 
@@ -74,7 +75,7 @@ class FilesRead:
         if not ws.fs.is_file(path):
             raise ToolError(
                 f"파일을 찾을 수 없음: {shown}",
-                "작업 공간 안에 그 경로의 파일이 없습니다.",
+                "작업 공간 안에 그 경로의 파일이 없습니다." + similar_hint(path, ws),
                 "files_search로 파일 이름이나 내용을 찾아 경로를 확인하세요.",
             )
         if is_upload_path(path):  # 읽은 첨부는 산출물 장부에 이름, 해시, 시각으로 남긴다
