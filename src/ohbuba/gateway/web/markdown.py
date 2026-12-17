@@ -16,6 +16,8 @@ _CODE = re.compile(r"`([^`\n]+)`")
 _BOLD = re.compile(r"\*\*([^*\n]+)\*\*")
 _ITALIC = re.compile(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])")
 _SAFE_URL = re.compile(r"^https?://[^\s\"'<>`]+$", re.I)
+_PIPE = re.compile(r"(?<!\\)\|")  # \| 는 칸 안의 글자다
+_DIVIDER_CELL = re.compile(r"^:?-+:?$")
 
 
 def esc(text: str) -> str:
@@ -47,6 +49,31 @@ def _inline(text: str) -> str:
     out = _BOLD.sub(r"<strong>\1</strong>", out)
     out = _ITALIC.sub(r"<em>\1</em>", out)
     return re.sub("\x00(\\d+)\x00", lambda m: holders[int(m.group(1))], out)
+
+
+def _cells(line: str) -> list[str]:
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    return [c.strip().replace("\\|", "|") for c in _PIPE.split(body)]
+
+
+def _aligns(head: str, divider: str) -> list[str] | None:
+    """머리 줄 다음이 `---` 구분 줄이고 칸 수가 같으면 칸별 정렬 속성, 아니면 None(표가 아님)."""
+    if not _PIPE.search(head) or not _PIPE.search(divider):
+        return None
+    cells = _cells(divider)
+    if len(cells) != len(_cells(head)) or not all(_DIVIDER_CELL.match(c) for c in cells):
+        return None
+    # 인라인 스타일은 CSP가 막으므로 class로 둔다
+    return [' class="al-c"' if c[0] == c[-1] == ":" else ' class="al-r"' if c[-1] == ":" else "" for c in cells]
+
+
+def _row(tag: str, line: str, aligns: list[str]) -> str:
+    cells = (_cells(line) + [""] * len(aligns))[: len(aligns)]
+    return "<tr>" + "".join(f"<{tag}{a}>{_inline(c)}</{tag}>" for c, a in zip(cells, aligns, strict=True)) + "</tr>"
 
 
 def to_html(text: str) -> str:
@@ -84,6 +111,18 @@ def to_html(text: str) -> str:
             i += 1
             continue
         stripped = line.strip()
+        aligns = _aligns(stripped, lines[i + 1]) if i + 1 < len(lines) else None
+        if aligns is not None:
+            flush_para()
+            close_list()
+            head = _row("th", stripped, aligns)
+            rows: list[str] = []
+            i += 2
+            while i < len(lines) and _PIPE.search(lines[i]):
+                rows.append(_row("td", lines[i], aligns))
+                i += 1
+            out.append(f'<div class="table"><table><thead>{head}</thead><tbody>{"".join(rows)}</tbody></table></div>')
+            continue
         heading = re.match(r"^(#{1,4})\s+(.*)$", stripped)
         bullet = re.match(r"^[-*+]\s+(.*)$", stripped)
         number = re.match(r"^\d+[.)]\s+(.*)$", stripped)
