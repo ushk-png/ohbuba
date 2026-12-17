@@ -420,7 +420,7 @@
       var nav = { "panel-memory": "sb-memory", "panel-schedule": "sb-schedule" }[b.dataset.close];
       if (nav) $(nav).setAttribute("aria-expanded", "false");
     }; });
-    $("btn-stop-now").onclick = function () { api("/stop", {}); };
+    $("btn-stop-now").onclick = function () { api("/stop", {}).then(function (r) { if (r.notice) setProgress(r.notice); }); };  // 대기를 취소했으면 개수를 보인다(0이면 없음)
     $("btn-new").onclick = function () { api("/settings", { new: true }); };
     $("set-profile").onchange = function () { api("/settings", { profile: $("set-profile").value }); };
     $("set-theme").onchange = function () { prefs.theme = $("set-theme").value; savePrefs(); applyPrefs(); };

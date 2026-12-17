@@ -897,9 +897,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 adapter.unstage(str(data.get("id", "")))
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/stop":
-                if gw is not None:
-                    gw.request_stop()
-                self._json(HTTPStatus.OK, {"result": "stopping"})
+                cancelled = gw.request_stop() if gw is not None else 0  # 비운 대기 메시지 수(2F-1 A1이 센다)
+                self._json(HTTPStatus.OK, {"result": "stopping", "cancelled": cancelled,
+                                           "notice": f"대기 중이던 {cancelled}개를 취소했습니다." if cancelled else ""})
             elif path == "/command":
                 text = str(data.get("text", "")).strip()
                 if not text.startswith("/") or len(text) > 2000:

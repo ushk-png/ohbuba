@@ -57,3 +57,45 @@ def test_e8_blocked_table_stays_capped_expires_and_never_releases_a_blocked_addr
 
     block("10.3.0.1")  # 상한 안에서는 지금처럼 그 주소만 막는다
     assert server.blocked("10.3.0.1") and not server.blocked("10.3.0.2")
+
+
+# ------------------------------------------------------------------ E9 웹 중지 응답의 취소 개수
+def _web_gateway():
+    from ohbuba.gateway.cards import ApprovalPolicy
+    from ohbuba.gateway.hub import Gateway
+    from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY
+
+    gw = Gateway(clock=FakeClock(), policy=ApprovalPolicy())
+    adapter = WebAdapter()
+    gw.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
+    return gw, adapter
+
+
+def _user(text):
+    from ohbuba.gateway.events import USER_MESSAGE, Event
+
+    return Event(USER_MESSAGE, "s", "web", "u1", {"text": text})
+
+
+def test_e9_stop_response_carries_the_cancelled_count_and_the_screen_line():
+    from test_ui_rework import APP_JS
+
+    gw, adapter = _web_gateway()
+    server = WebServer(adapter, port=0, clock=FakeClock())
+    server.start()
+    try:
+        cookie = login(server.port)
+        assert gw.submit(_user("지금 작업")) == "run"
+        assert gw.submit(_user("둘")) == "queued" and gw.submit(_user("셋")) == "queued"
+        resp, raw = web_req(server.port, "POST", "/stop", cookie=cookie, body={})
+        body = json.loads(raw)
+        assert resp.status == 200 and body["result"] == "stopping"  # 중지 응답은 이전과 같다
+        assert body["cancelled"] == 2 and body["notice"] == "대기 중이던 2개를 취소했습니다."
+        assert gw.stop_requested is True and gw.queue.waiting() == 0  # 중지 동작도 이전과 같다
+        body = json.loads(web_req(server.port, "POST", "/stop", cookie=cookie, body={})[1])
+        assert body["cancelled"] == 0 and body["notice"] == ""  # 0이면 문구가 없다
+    finally:
+        server.stop()
+    stop_js = APP_JS[APP_JS.index('$("btn-stop-now").onclick'):]
+    stop_js = stop_js[:stop_js.index("\n")]
+    assert "r.notice" in stop_js and "setProgress(r.notice)" in stop_js  # 화면은 서버가 준 문구를 그대로(0이면 빈 문자열) 보인다
