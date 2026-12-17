@@ -135,6 +135,34 @@ def ack_line(text: str) -> str:
     return ACK_DEFAULT if any(p in squeezed for p in ACK_DONE_PHRASES) else text
 
 
+# 약속만 하고 끝난 턴(2F-4 D2): 좁은 휴리스틱이다. 차단하지 않고, 한 요청에 한 번만 코드가 재촉한다.
+NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 작업을 도구로 실제로 실행해 주세요."
+PROMISE_MAX_CHARS = 200
+# 끝맺음: "-겠습니다"(만들겠습니다, 진행하겠습니다, 드리겠습니다), "-ㄹ게요"(할게요, 만들게요, 드릴게요), "진행합니다", "시작합니다".
+# "-겠습니다" 가운데 일을 약속하지 않는 말(알겠습니다 등)은 뺀다.
+PROMISE_ENDINGS = ("겠습니다", "진행합니다", "시작합니다")
+NOT_PROMISES = ("알겠습니다", "모르겠습니다", "좋겠습니다", "감사하겠습니다", "고맙겠습니다", "되겠습니다")
+
+
+def _ends_with_l_ge_yo(text: str) -> bool:
+    """"-ㄹ게요": "게요" 앞 글자가 받침 ㄹ로 끝나는 한글 음절인가(할게요, 만들게요, 볼게요)."""
+    if not text.endswith("게요") or len(text) < 3:
+        return False
+    code = ord(text[-3]) - 0xAC00
+    return 0 <= code < 11172 and code % 28 == 8
+
+
+def is_promise_only(text: str) -> bool:
+    """짧고(200자 이하) 질문이 아니며 좁은 미래·의지 끝맺음으로 끝나는 답인가. 끝의 문장부호와 공백은 무시한다."""
+    body = text.strip()
+    if not body or len(body) > PROMISE_MAX_CHARS or "?" in body or "？" in body:
+        return False
+    tail = body.rstrip(" .!~…。\n\t")
+    if tail.endswith(NOT_PROMISES):
+        return False
+    return tail.endswith(PROMISE_ENDINGS) or _ends_with_l_ge_yo(tail)
+
+
 def _internal_tool(name: str, tool: Any) -> bool:
     """내부 도구(2F-4 D4): 사용자 작업의 결과가 아니라 모델이 자기 일을 정리하려고 쓰는 도구. 기존 등록 정보로 가른다:
     계획·장부 도구(NON_WORK_TOOLS)와 스킬 저장소의 읽기 도구(skill_store_tool이면서 READ: skill_load, skill_find).
@@ -208,6 +236,9 @@ class _RunState:
     max_passed: int = 0
     plan_done: int = 0
     receipt: Receipt = field(default_factory=Receipt)  # 실제로 실행된 쓰기·명령 도구의 결과(2F-4 D1)
+    nudge_allowed: bool = True  # 약속만 한 턴 재촉(D2): 슬래시 명령이 연 실행과 재개에는 쓰지 않는다
+    nudged: bool = False  # 이 요청에서 이미 한 번 재촉했다
+    nudge_next: bool = False  # 다음 모델 호출이 재촉 뒤의 호출이다(호출 기록의 용도 "nudge")
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -655,7 +686,7 @@ class Kernel:
 
     def start_tool_create(self, description: str) -> str:
         """`/도구 만들기 <설명>`: 사용자가 요청한 만들기. 모델이 tool_draft_write로 초안을 쓰고 이 컴퓨터에 검토 카드가 뜬다."""
-        self.handle(f"도구를 만들어 주세요. tool_draft_write로 초안을 쓰세요. 설명: {description}")
+        self.handle(f"도구를 만들어 주세요. tool_draft_write로 초안을 쓰세요. 설명: {description}", nudge=False)
         return ""
 
     def review_tool(self, target: str = "") -> str:
@@ -877,7 +908,7 @@ class Kernel:
 
     def start_skill_create(self, description: str) -> str:
         """`/스킬 만들기 <설명>`: 사용자가 요청한 만들기. 모델이 초안 전용 도구로 초안을 쓰고 검토 카드가 뜬다."""
-        self.handle(f"스킬을 만들어 주세요. skill_draft_write로 초안을 쓰세요. 설명: {description}")
+        self.handle(f"스킬을 만들어 주세요. skill_draft_write로 초안을 쓰세요. 설명: {description}", nudge=False)
         return ""
 
     def review_skill(self, target: str = "") -> str:
@@ -1006,7 +1037,8 @@ class Kernel:
         except Exception:  # noqa: BLE001
             run.warn("세션 검색 색인을 건너뜀: 색인 중 오류(본 작업은 계속함)")
 
-    def handle(self, user_message: str, images: tuple[str, ...] = (), *, resume: _Paused | None = None) -> None:
+    def handle(self, user_message: str, images: tuple[str, ...] = (), *, resume: _Paused | None = None,
+               nudge: bool = True) -> None:
         """메시지 하나를 처리한다. 응답은 출구(finish)로만 나간다. images는 함께 보낼 첨부 이미지 파일 경로."""
         self._paused = None
         if self._pending_model is not None:
@@ -1017,6 +1049,7 @@ class Kernel:
             run_id=self._observer.start_run(self._session.session_id),
             started=self._clock.monotonic() - (resume.elapsed if resume else 0.0),
             wait_base=self._approval_wait(),
+            nudge_allowed=nudge and resume is None,
         )
         if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
             run.granted, run.history = resume.granted, list(resume.history)
@@ -1422,11 +1455,11 @@ class Kernel:
                 conv_id=session.conv_id,
                 model=self._model_name,
                 reasoning_effort=self._reasoning,
-                purpose="retry" if run.retry_next else "chat",
+                purpose="retry" if run.retry_next else ("nudge" if run.nudge_next else "chat"),
                 timeout_sec=max(1.0, (self._limits.limit(run, "time") or 0.0) - self._elapsed(run)),
                 web_search=self._config.web_search_enabled,
             )
-            run.retry_next = False
+            run.retry_next = run.nudge_next = False
             wall_start = self._clock.time()
             mono_start = self._clock.monotonic()
             try:
@@ -1527,6 +1560,14 @@ class Kernel:
                     ),
                 )
             session.pending_answer = response.text
+            if self._should_nudge(run, response.text):
+                # 재촉은 대화에만 들어간다. turn_message·user_texts(요청 출처 판정과 지시 인용의 기준)와 세션 기록에는 넣지 않는다
+                run.nudged = run.nudge_next = True
+                session.conversation.append({"role": "user", "content": NUDGE_TEXT})
+                self._observer.record_event(run.run_id, "promise_nudge", "")
+                continue
+            if run.nudged and not run.tools_used:
+                run.receipt.promised_only = True  # 재촉 뒤에도 도구 없이 끝났다: 영수증에 "실행하지 않음"
             failure = self._first_check_failure()
             if failure is not None:
                 ending = self._retry_or_stop(run, failure)
@@ -1538,6 +1579,22 @@ class Kernel:
                 unverified=session.profile == "general" and not session.read_texts and not session.web_pages,
                 tools_used=run.tools_used,
             )
+
+    def _should_nudge(self, run: _RunState, text: str) -> bool:
+        """약속만 하고 끝난 턴을 한 번 재촉할지(D2). 도구를 쓸 수 있었고, 이번 요청에 도구가 없었고, 짧은 약속 문장일 때만.
+        예약 실행, 슬래시 명령이 연 실행, 재개, 사용자 중지, 승인 대기 상한, 한도·하루 예산에 닿았으면 하지 않는다."""
+        if not run.nudge_allowed or run.nudged or run.tools_used or not self._tool_defs:
+            return False
+        if self._unattended is not None or self._session.kind == "scheduled":
+            return False
+        if getattr(self._approver, "stop_requested", False) is True or getattr(self._approver, "limit_reached", None):
+            return False
+        if not is_promise_only(text):
+            return False
+        if self._limits.hit(run) is not None:
+            return False
+        spent = self._spent_today()
+        return spent is None or spent < self._config.daily_usd
 
     def _batch_verdicts(self, run: _RunState, calls: list[Any]) -> dict[str, Verdict]:
         """한 응답 안의 같은 도구·같은 폴더 개별 승인 호출을 카드 한 장으로 묶고 호출별 판정을 돌려준다."""
@@ -1978,7 +2035,7 @@ class Kernel:
         self._observer.end_run(run_id, "review_revise" if revise else "review_pass")
         if revise:
             self.handle(
-                "검토가 REVISE입니다. 아래에 지적된 부분만 고치세요. 다른 내용은 바꾸지 마세요.\n" + text
+                "검토가 REVISE입니다. 아래에 지적된 부분만 고치세요. 다른 내용은 바꾸지 마세요.\n" + text, nudge=False
             )
             if changed_paths(session):
                 self._observer.add_review_fix(run_id)

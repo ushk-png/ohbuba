@@ -232,3 +232,111 @@ def test_d3_phrase_list_catches_wrong_examples_and_passes_right_ones():
         assert ack_line(wrong) == ACK_DEFAULT, wrong
     for right in ("작업을 시작하겠습니다.", "파일을 읽고 고치겠습니다.", "먼저 폴더를 확인할게요.", ACK_DEFAULT):
         assert ack_line(right) == right, right
+
+
+# ------------------------------------------------------------------ D2 약속만 하고 끝난 턴은 한 번만 재촉
+NUDGE = "말한 작업을 도구로 실제로 실행해 주세요"
+
+
+def _nudges(rig) -> int:
+    return sum(1 for m in rig.session.conversation if m.get("role") == "user" and NUDGE in str(m.get("content")))
+
+
+def _purposes(rig) -> list[str]:
+    run_id = rig.kernel.last_run_id
+    return [row["purpose"] for row in rig.observer.rows("calls", run_id=run_id)]
+
+
+def test_d2_promise_only_turn_is_nudged_once_then_work_proceeds(tmp_path):
+    rig = make_rig(tmp_path, [text_response("네, 정리 파일을 만들겠습니다."), tool_response(_new_file("note.txt")),
+                              text_response("note.txt를 만들었습니다.")], approver=ScriptedApprover(True))
+    rig.kernel.handle("정리 파일 하나 만들어줘")
+    assert _nudges(rig) == 1
+    assert (rig.session.workspace.primary / "note.txt").exists()
+    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 수정 1회(성공 1, 실패 0)"]
+    assert rig.sink.responses[-1].text.startswith("note.txt를 만들었습니다.")
+    # 재촉으로 늘어난 호출도 이 요청의 호출로 기록되어 요청당 한도·하루 한도 집계에 들어간다
+    assert _purposes(rig) == ["chat", "nudge", "chat"]
+    assert rig.observer.spend_usd_for_run(rig.kernel.last_run_id) > 0
+
+
+def test_d2_nudge_is_not_a_user_request(tmp_path):
+    rig = make_rig(tmp_path, [text_response("파일을 지우겠습니다."), tool_response(("files_read", {"path": "a.txt"})),
+                              text_response("끝")], approver=ScriptedApprover(True))
+    (rig.session.workspace.primary / "a.txt").write_text("x\n", encoding="utf-8")
+    rig.kernel.handle("a.txt 좀 봐줘")
+    assert _nudges(rig) == 1
+    # 요청 출처 판정(2-C)과 지시 인용 검사는 turn_message와 user_texts만 본다. 재촉은 어디에도 들어가지 않는다
+    assert rig.session.turn_message == "a.txt 좀 봐줘"
+    assert rig.session.user_texts == ["a.txt 좀 봐줘"]
+    with sqlite3.connect(ohbuba_home() / "state.db") as conn:
+        users = [row[0] for row in conn.execute("SELECT text FROM messages WHERE role = 'user'")]
+    assert users == ["a.txt 좀 봐줘"]  # 세션 기록에도 사용자 글로 남지 않는다
+    assert "[코드가 보낸 재촉" in next(str(m["content"]) for m in rig.session.conversation if NUDGE in str(m["content"]))
+
+
+def test_d2_still_no_tools_after_the_nudge_ends_with_not_executed_receipt(tmp_path):
+    rig = make_rig(tmp_path, [text_response("바로 진행하겠습니다."), text_response("곧 진행할게요.")],
+                   approver=ScriptedApprover(True))
+    rig.kernel.handle("보고서 파일 만들어줘")
+    assert _nudges(rig) == 1  # 한 번뿐
+    assert len(rig.model.requests) == 2
+    assert _receipt_lines(rig) == [f"{RECEIPT} 실행하지 않음(약속만 하고 끝남)"]
+    assert rig.sink.responses[-1].text.startswith("곧 진행할게요.")
+
+
+def test_d2_questions_long_answers_and_plain_answers_are_not_nudged(tmp_path):
+    long_text = "설명입니다. " * 40 + "이렇게 하겠습니다."
+    assert len(long_text) > 200
+    for i, text in enumerate(("어떤 파일을 정리할까요? 알려 주시면 진행하겠습니다?", long_text, "안녕하세요. 반갑습니다.",
+                              "알겠습니다")):
+        (tmp_path / str(i)).mkdir()
+        rig = make_rig(tmp_path / str(i), [text_response(text)], approver=ScriptedApprover(True))
+        rig.kernel.handle("정리해줘")
+        assert _nudges(rig) == 0, text
+        assert len(rig.model.requests) == 1
+        assert _receipt_lines(rig) == []
+
+
+def test_d2_slash_command_runs_and_stopped_turns_are_not_nudged(tmp_path):
+    rig = make_rig(tmp_path, [text_response("스킬 초안을 쓰겠습니다.")], approver=ScriptedApprover(True))
+    rig.kernel.start_skill_create("요약 스킬")  # `/스킬 만들기`가 부르는 경로
+    assert _nudges(rig) == 0 and len(rig.model.requests) == 1
+
+    stopping = ScriptedApprover(True)
+    (tmp_path / "s").mkdir()
+    rig = make_rig(tmp_path / "s", [text_response("정리하겠습니다.")], approver=stopping)
+
+    def stop_after_answer(_req):
+        stopping.stop_requested = True  # 사용자가 중지 버튼을 눌렀다
+        return text_response("정리하겠습니다.")
+
+    rig.model._steps = [stop_after_answer]
+    rig.kernel.handle("정리해줘")
+    assert _nudges(rig) == 0 and len(rig.model.requests) == 1
+
+
+def test_d2_no_nudge_when_a_limit_is_reached(tmp_path):
+    from fakes import FakeClock
+
+    clock = FakeClock()
+
+    def slow_promise(_req):
+        clock.advance(26 * 60)  # 요청당 실행 시간 한도(25분)를 넘겼다
+        return text_response("이어서 진행하겠습니다.")
+
+    rig = make_rig(tmp_path, [slow_promise], clock=clock, approver=ScriptedApprover(True))
+    rig.kernel.handle("정리해줘")
+    assert _nudges(rig) == 0 and len(rig.model.requests) == 1
+    assert rig.sink.responses[-1].text.startswith("이어서 진행하겠습니다.")
+
+
+def test_d2_promise_ending_list_catches_wrong_examples_and_passes_right_ones():
+    from ohbuba.kernel.loop import is_promise_only
+
+    for promise in ("파일을 만들겠습니다.", "바로 진행할게요!", "이제 진행합니다", "정리해 드리겠습니다~",
+                    "확인해 보겠습니다.", "작업을 시작하겠습니다", "그 파일은 지울게요."):
+        assert is_promise_only(promise), promise
+    for other in ("어떻게 할까요?", "다 만들었습니다.", "알겠습니다", "파일은 세 개입니다.", "설명 " * 120 + "하겠습니다", "",
+                  "그러면 좋겠습니다.", "그렇게요"):
+        assert not is_promise_only(other), other
