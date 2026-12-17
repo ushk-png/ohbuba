@@ -5,7 +5,7 @@
 ## 1. 먼저 읽을 것
 
 - `docs/OhBuba-design-Rev3.0.md`: 설계서(무엇을 만드는가)
-- `docs/OhBuba-channels-Rev1.3.md`: 채널 세부 설계서(웹·Telegram·첨부)
+- `docs/OhBuba-channels-Rev1.4.md`: 채널 세부 설계서(웹·Telegram·첨부)
 - `docs/OhBuba-impl-Rev1.0.md`, `Rev1.1.md`: 1단계 지시서(어떤 순서와 기준으로 만드는가)
 - `docs/OhBuba-impl-Rev1.2.md`: 채널 작업 C1~C5 지시서
 - `reports/step{N}/report.md`: 끝난 단계의 결과와 "결정한 것". 이유를 알고 싶으면 여기를 본다.

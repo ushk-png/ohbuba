@@ -48,7 +48,7 @@
         node.appendChild(line);
       });
     } else if (item.type === "work") {  // 주요 진행 한 줄(파일 수정, 명령 실행 등). 호출 수·시간·금액은 보여 주지 않는다
-      node = el("div", "work", "▸ " + item.text);
+      node = el("div", "work", item.text);
     } else if (item.type === "notice") {
       node = el("div", "notice " + (item.level || "info"), item.text);
       if (item.undo) {  // 말로 바꾼 설정: 이전 값으로 되돌리는 한 번 클릭 버튼
@@ -60,7 +60,19 @@
     else if (item.type === "card") { node = renderCard(item); }
     else return;
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
-    chat.appendChild(node); scrollDown();
+    if (item.type === "work") workList().appendChild(node); else chat.appendChild(node);
+    scrollDown();
+    if (item.type === "card") updateSettingsAlert();
+  }
+  function workList() {  // 이어지는 작업 줄은 한 묶음(접을 수 있음)
+    var last = chat.lastElementChild;
+    if (last && last === progressNode) last = last.previousElementSibling;
+    if (!last || !last.classList.contains("steps-group")) {
+      last = el("details", "steps-group"); last.open = true;
+      last.appendChild(el("summary", "", "작업 과정")); last.appendChild(el("div", "steps-list"));
+      chat.appendChild(last);
+    }
+    return last.querySelector(".steps-list");
   }
 
   function renderCard(c) {
@@ -259,7 +271,7 @@
   function applyUpdate(u) {
     var entry = items[u.seq]; if (!entry) return;
     Object.assign(entry.item, u);
-    if (entry.item.type === "card") fillCard(entry.node, entry.item);
+    if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); }
   }
 
   function connect() {
@@ -361,12 +373,18 @@
     });
   }
 
+  function pendingCard() {
+    return Object.keys(items).map(function (k) { return items[k]; }).filter(function (e) { return e.item.type === "card" && e.item.state === "pending"; })[0];
+  }
+  function updateSettingsAlert() { $("set-alert").hidden = !pendingCard(); }
+  $("set-alert").onclick = function () { var c = pendingCard(); $("panel-settings").hidden = true; if (c) c.node.scrollIntoView({ block: "center" }); };
+
   function toggle(id) {
     var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; p.hidden = !open;
     $("sb-memory").setAttribute("aria-expanded", String(id === "panel-memory" && open));
     $("sb-schedule").setAttribute("aria-expanded", String(id === "panel-schedule" && open));
     if (open && id !== "panel-settings" && window.OhbubaHistory) { OhbubaHistory.closeView(); OhbubaHistory.closeDrawer(); }  // 가운데에 하나만, 좁은 화면은 서랍을 닫고 전체 화면으로
-    if (id === "panel-settings") { refreshStatus(); loadSettings(); }
+    if (id === "panel-settings") { $("set-q").value = ""; updateSettingsAlert(); refreshStatus(); loadSettings(); }
     if (id === "panel-memory") loadMemory();
     if (id === "panel-schedule" && open) loadSchedules();
   }
@@ -394,19 +412,20 @@
     });
   }
 
-  // ---------------------------------------------------------------- 홈 화면(E3): 대화가 비어 있을 때만 보인다
+  // ---------------------------------------------------------------- 홈 화면(E3): 주고받은 말이 없을 때만 보인다(안내 줄은 그 위에 남긴다)
   var homeState = { model: "", tools: null, skills: null };
   function updateHome() {
     var box = $("home"); if (!box || !window.OhbubaHome) return;
-    var empty = !chat.children.length;
-    box.hidden = !empty; chat.hidden = empty;
+    var empty = !chat.querySelector(".msg, .card, .steps-group");
+    box.hidden = !empty; chat.hidden = empty && !chat.children.length;
+    $("stage").classList.toggle("is-home", empty);
     if (empty) OhbubaHome.render(box, homeState, { fill: fillFromHome, open: openFromHome });
   }
   function fillFromHome(text) {  // 예시 문장: 입력창에 채우기만 한다(보내기는 사용자가 누른다)
     input.value = text; autosize(); input.focus();
   }
   function openFromHome(what) {  // 알약: 모델은 입력창 아래 모델 선택으로, 도구·스킬은 설정 '스킬과 도구'로
-    if (what === "model") { $("model-bar").scrollIntoView(); $("model-select").focus(); return; }
+    if (what === "model") { openPop("model-bar"); $("model-select").focus(); return; }
     currentGroup = "스킬과 도구";
     if ($("panel-settings").hidden) toggle("panel-settings"); else renderSettings();
   }
@@ -482,6 +501,7 @@
     }; });
     $("btn-stop-now").onclick = function () { api("/stop", {}).then(function (r) { if (r.notice) setProgress(r.notice); }); };  // 대기를 취소했으면 개수를 보인다(0이면 없음)
     $("btn-new").onclick = function () { api("/settings", { new: true }); };
+    $("set-q").oninput = renderSettings;
     $("set-profile").onchange = function () { api("/settings", { profile: $("set-profile").value }); };
     $("set-theme").onchange = function () { prefs.theme = $("set-theme").value; savePrefs(); applyPrefs(); };
     $("set-font").onchange = function () { prefs.font = $("set-font").value; savePrefs(); applyPrefs(); };
@@ -696,6 +716,7 @@
       btn.textContent = label;
     }
     btn.className = "progress-toggle" + (kind === "approval" ? " waiting" : "") + (String(step.text).indexOf("⚠") === 0 ? " danger-step" : "");
+    $("app").classList.toggle("awaiting", kind === "approval");
     if (progressTimer) clearInterval(progressTimer);
     if (running) progressTimer = setInterval(tickProgress, 1000);
     if (kind === "done" || kind === "stopped") setTimeout(function () { if (progressData === d) box.hidden = true; }, 8000);
@@ -708,6 +729,32 @@
     var label = String(step.text || "").split("|")[0];
     if (extra >= 30 && step.kind !== "approval") label = "아직 작업 중입니다";
     $("progress-toggle").textContent = label;
+  }
+
+  // ---------------------------------------------------------------- 입력창의 팝업(승인 방식, 모델). 한 번에 하나만 연다
+  var POPS = { "approval-bar": "approval-chip", "model-bar": "model-chip" };
+  function openPop(id) {  // id가 없으면 모두 닫는다
+    Object.keys(POPS).forEach(function (k) { $(k).hidden = k !== id; $(POPS[k]).setAttribute("aria-expanded", String(k === id)); });
+  }
+  Object.keys(POPS).forEach(function (k) { $(POPS[k]).onclick = function () { openPop($(k).hidden ? k : ""); }; });
+  document.addEventListener("pointerdown", function (e) { if (!(e.target.closest && e.target.closest(".pop-wrap, .home-pills"))) openPop(""); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    Object.keys(POPS).forEach(function (k) { if (!$(k).hidden) { openPop(""); $(POPS[k]).focus(); } });
+  });
+  function renderApproval() {  // 선택 상자(#approval-level)의 값을 버튼 목록과 입력창의 칩에 그대로 보인다
+    var select = $("approval-level"), list = $("approval-options"); list.textContent = "";
+    Array.prototype.forEach.call(select.options, function (o) {
+      var parts = o.textContent.split(" · "), on = o.value === select.value;
+      var b = el("button", "pick" + (o.value === "auto" ? " auto" : "")); b.type = "button";
+      b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on));
+      b.disabled = o.disabled; if (o.disabled) b.title = select.title;
+      var text = el("span"); text.appendChild(el("strong", "", parts[0])); text.appendChild(el("span", "", parts.slice(1).join(" · "))); b.appendChild(text);
+      b.onclick = function () { openPop(""); if (on) return; select.value = o.value; select.onchange(); renderApproval(); };
+      list.appendChild(b);
+      if (on) $("approval-chip-label").textContent = parts[0];
+    });
+    $("approval-chip").classList.toggle("auto-on", select.value === "auto");
   }
 
   var MODE_HINT = { high_only: "되돌릴 수 없는 일만 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다.", medium_up: "파일 수정과 명령 실행처럼 되돌릴 수 있는 일도 에이전트가 만든 것이면 승인을 받습니다." };
@@ -734,12 +781,14 @@
   var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
   var levelNow = "high_only";
   function showAuto(on) {  // 자동 모드가 켜져 있는 동안은 선택 상자 색과 배너가 계속 보인다
-    $("btn-auto-off").hidden = !on; $("approval-level").classList.toggle("auto-on", !!on);
+    $("btn-auto-off").hidden = !on; $("auto-banner").hidden = !on;
     if (on) $("approval-level").value = "auto";
+    renderApproval();
   }
   function describeLevel() {
     var v = $("approval-level").value;
     $("approval-desc").textContent = v === "auto" ? "자동 모드: 고위험 작업도 카드 없이 알림만 하고 실행합니다. 이 세션에서만 켜지고 다시 시작하면 꺼집니다." : (MODE_HINT[v] || "");
+    renderApproval();
   }
   $("btn-auto-off").onclick = function () {
     connectPost("/api/approvals/level", { mode: "off_auto" }).then(function () { loadSettings(); });
@@ -777,6 +826,7 @@
     $("model-scope").textContent = (r.scope_note || "") + " " + (r.context_note || "");
     $("model-apply").disabled = true;
     $("model-note").textContent = note || (r.pending ? "다음 작업부터 적용" : "");
+    $("model-chip-label").textContent = r.model + (r.pending ? " · 적용 대기" : "");
   }
   function fillEffort(value) {
     var es = $("effort-select"); es.textContent = "";
@@ -795,6 +845,7 @@
   }
   function markModelDirty() {
     modelDirty = true; $("model-apply").disabled = false;
+    $("model-chip-label").textContent = ((modelData && modelData.model) || "모델") + " · 적용 전";
     $("model-note").textContent = "[적용]을 누르면 반영됩니다(아직 바뀌지 않음).";
   }
   function applyModel() {  // [적용]: 바꾼 것만 보낸다. 서버가 목록 밖 모델과 범위 밖 컨텍스트 창을 거부한다(이 컴퓨터, CSRF)
@@ -925,7 +976,18 @@
   var TEXT_KEYS = { "schedule.default_timezone": true, "schedule.digest_time": true };
   var FREQ = ["approvals.mode", "memory.save_mode", "channels.telegram.enabled", "ui.details_always_open"];
   var LOCAL_PREFS = { "ui.theme": "theme", "ui.font_size": "font", "ui.enter_to_send": "enter" };
-  var settingsData = null, currentGroup = "자주 쓰는 설정";
+  var settingsData = null, currentGroup = "자주 쓰는 설정", advancedOpen = false;
+  var CATEGORIES = [  // 화면의 분류 5개. 안의 묶음 이름(GROUPS)은 그대로다
+    ["일반", "자주 쓰는 설정 · 화면", ["자주 쓰는 설정", "화면", "고급"]],
+    ["연결과 모델", "Telegram · 웹 · 모델", ["연결", "예산과 모델"]],
+    ["승인과 예산", "승인 방식 · 비용 한도", ["승인과 안전", "예산과 한도"]],
+    ["기억과 기록", "기억 · 대화 기록", ["기억", "대화 기록"]],
+    ["도구와 예약", "스킬 · 도구 · 예약 작업", ["스킬과 도구", "예약"]]
+  ];
+  function categoryOf(group) {
+    return CATEGORIES.filter(function (c) { return c[2].indexOf(group) >= 0; })[0] || CATEGORIES[0];
+  }
+  function metaOf(key) { return NAMES[key] || levelName(key) || [fallbackName(key), ""]; }
 
   function groupOf(key) {
     for (var i = 1; i < GROUPS.length; i++) {
@@ -1120,9 +1182,9 @@
       });
     });
   }
-  function settingRow(key, value) {
-    var meta = NAMES[key] || levelName(key) || [fallbackName(key), ""];
-    var row = el("div", "set-row");
+  function settingRow(key, value, group) {
+    var meta = metaOf(key);
+    var row = el("div", "set-row field");
     var name = el("div", "set-name", meta[0] === "기타 설정" ? key : meta[0]);
     row.appendChild(name);
     if (meta[1]) row.appendChild(el("div", "hint", meta[1]));
@@ -1158,63 +1220,98 @@
       var rh = el("div", "hint restart-hint", "저장됨, 재시작 후 적용. 재시작이 필요합니다.");
       addRestartButton(rh); row.appendChild(rh);
     }
-    if (currentGroup === "고급") row.appendChild(el("div", "key-name", key));
+    if (group === "고급") row.appendChild(el("div", "key-name", key));
     row.dataset.key = key;
     return row;
   }
   function renderSettings() {
+    var cat = categoryOf(currentGroup), query = $("set-q").value.trim();
     var nav = $("set-nav"); nav.textContent = "";
-    GROUPS.forEach(function (g) {
-      var b = el("button", "set-tab" + (g[0] === currentGroup ? " on" : ""), g[0]); b.type = "button";
-      b.onclick = function () { currentGroup = g[0]; renderSettings(); };
+    CATEGORIES.forEach(function (c) {
+      var on = !query && c === cat;
+      var b = el("button", "set-tab" + (on ? " on" : "")); b.type = "button";
+      b.appendChild(el("strong", "", c[0])); b.appendChild(el("span", "", c[1]));
+      if (on) b.setAttribute("aria-current", "page");
+      b.onclick = function () { $("set-q").value = ""; currentGroup = c[2][0]; renderSettings(); $("set-main").scrollTop = 0; };
       nav.appendChild(b);
     });
     var body = $("set-body");
     ["tg-block", "web-block", "adv-block"].forEach(function (id) { $(id).hidden = true; body.parentNode.appendChild($(id)); });
     body.textContent = "";
+    $("set-title").textContent = query ? "검색 결과" : cat[0];
+    $("attach-info").hidden = $("btn-new").hidden = !!query || cat !== CATEGORIES[0];
     if (!settingsData) return;
     var values = settingsData.values || {};
-    var keys = Object.keys(values).filter(function (k) { return k !== "config_version"; });
-    var shown = currentGroup === "자주 쓰는 설정" ? FREQ.filter(function (k) { return k in values; })
-      : keys.filter(function (k) { return groupOf(k) === currentGroup && k.indexOf("channels.telegram") !== 0 && k.indexOf("channels.web") !== 0; });
-    if (currentGroup === "자주 쓰는 설정" || currentGroup === "연결") {
-      var tg = settingsData.telegram || {};
-      var card = el("div", "set-row");
-      card.appendChild(el("div", "set-name", "Telegram 연결"));
-      card.appendChild(el("div", "tg-state s-" + String(tg.label || "off").toLowerCase(), (tg.label || "Off") + " · " + (tg.reason || "")));
-      var go = el("button", tg.label === "On" ? "" : "primary", tg.label === "On" ? "연결 관리" : "연결하기");
-      go.onclick = function () { currentGroup = "연결"; renderSettings(); };
-      card.appendChild(go);
-      if (currentGroup === "자주 쓰는 설정") body.appendChild(card);
+    var keys = Object.keys(values).filter(function (k) { return k !== "config_version" && !HIDDEN_KEYS[k] && k !== "channels.telegram.enabled"; });
+    function valueOf(k) { return LOCAL_PREFS[k] ? prefs[LOCAL_PREFS[k]] : values[k]; }
+    if (query) {  // 검색은 이름·설명·설정 키로 값 항목만 찾는다(연결 화면과 목록은 분류에서 연다)
+      var found = keys.concat(Object.keys(LOCAL_PREFS).filter(function (k) { return keys.indexOf(k) < 0; }))
+        .filter(function (k) { var m = metaOf(k); return window.OhbubaUI.matches(query, [m[0], m[1], k]); });
+      var hits = settingSection(body, "");
+      found.forEach(function (k) { hits.appendChild(settingRow(k, valueOf(k), groupOf(k))); });
+      if (!found.length) hits.appendChild(el("p", "hint", "찾는 설정이 없습니다."));
+      return;
     }
-    if (currentGroup === "자주 쓰는 설정") {  // E1: 첫 실행 안내를 언제든 다시 연다
-      var again = el("button", "", "처음 실행 안내 다시 보기"); again.type = "button";
-      again.onclick = function () { $("panel-settings").hidden = true; guideStep = 1; loadGuide(true); };
-      body.appendChild(again);
-    }
-    shown.forEach(function (k) {
-      if (k === "channels.telegram.enabled" || HIDDEN_KEYS[k]) return;
-      var v = LOCAL_PREFS[k] ? prefs[LOCAL_PREFS[k]] : values[k];
-      body.appendChild(settingRow(k, v));
+    var seen = {};  // 자주 쓰는 설정과 다른 묶음에 겹치는 항목은 한 번만
+    cat[2].forEach(function (group) {
+      var box = settingSection(body, group);
+      var shown = group === "자주 쓰는 설정" ? FREQ.filter(function (k) { return k in values; })
+        : keys.filter(function (k) { return groupOf(k) === group && k.indexOf("channels.telegram") !== 0 && k.indexOf("channels.web") !== 0; });
+      if (group === "화면") shown = shown.concat(Object.keys(LOCAL_PREFS).filter(function (k) { return shown.indexOf(k) < 0; }));
+      if (group === "자주 쓰는 설정") appendHomeCards(box);
+      shown.forEach(function (k) {
+        if (seen[k] || HIDDEN_KEYS[k] || k === "channels.telegram.enabled") return;
+        seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
+      });
+      if (group === "예산과 한도") { appendUsage(box); appendLimitLog(box); }
+      if (group === "승인과 안전") appendApprovalTools(box);
+      if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); }
+      if (group === "대화 기록" && window.OhbubaHistory) window.OhbubaHistory.appendSettingsTools(box);
+      if (group === "연결") {
+        box.parentNode.appendChild($("tg-block")); $("tg-block").hidden = false;
+        box.parentNode.appendChild($("web-block")); $("web-block").hidden = false;
+        loadConnections();
+      }
+      if (group === "고급") {
+        appendRunInfo(box);
+        box.parentNode.appendChild($("adv-block")); $("adv-block").hidden = false;
+        box.appendChild(el("div", "key-name", "설정 파일 버전: " + values.config_version));
+        refreshStatus();
+      }
     });
-    if (currentGroup === "예산과 한도") { appendLimitLog(body); }
-    if (currentGroup === "승인과 안전") { appendApprovalTools(body); }
-    if (currentGroup === "스킬과 도구") { appendSkillTools(body); appendUserTools(body); }
-    if (currentGroup === "대화 기록" && window.OhbubaHistory) { window.OhbubaHistory.appendSettingsTools(body); }
-    if (currentGroup === "화면") {
-      ["ui.theme", "ui.font_size", "ui.enter_to_send"].forEach(function (k) { if (shown.indexOf(k) < 0) body.appendChild(settingRow(k, prefs[LOCAL_PREFS[k]])); });
+  }
+  function settingSection(body, group) {  // 묶음 하나. 고급은 접어 둔다. 돌려주는 것은 항목을 담는 카드
+    var sec;
+    if (group === "고급") {
+      sec = el("details", "set-section"); sec.open = advancedOpen; sec.ontoggle = function () { advancedOpen = sec.open; };
+      sec.appendChild(el("summary", "", "고급 설정"));
+    } else {
+      sec = el("section", "set-section"); if (group) sec.appendChild(el("h4", "", group));
     }
-    if (currentGroup === "연결") {
-      body.appendChild($("tg-block")); $("tg-block").hidden = false;
-      body.appendChild($("web-block")); $("web-block").hidden = false;
-      loadConnections();
-    }
-    if (currentGroup === "고급") {
-      appendRunInfo(body);
-      body.appendChild($("adv-block")); $("adv-block").hidden = false;
-      body.appendChild(el("div", "key-name", "설정 파일 버전: " + values.config_version));
-      refreshStatus();
-    }
+    var card = el("div", "set-card"); sec.appendChild(card); body.appendChild(sec);
+    return card;
+  }
+  function appendHomeCards(box) {
+    var tg = settingsData.telegram || {};
+    var card = el("div", "set-row");
+    card.appendChild(el("div", "set-name", "Telegram 연결"));
+    card.appendChild(el("div", "tg-state s-" + String(tg.label || "off").toLowerCase(), (tg.label || "Off") + " · " + (tg.reason || "")));
+    var go = el("button", tg.label === "On" ? "" : "primary", tg.label === "On" ? "연결 관리" : "연결하기");
+    go.onclick = function () { currentGroup = "연결"; renderSettings(); $("set-main").scrollTop = 0; };
+    card.appendChild(go); box.appendChild(card);
+    var again = el("button", "", "처음 실행 안내 다시 보기"); again.type = "button";  // E1: 첫 실행 안내를 언제든 다시 연다
+    again.onclick = function () { $("panel-settings").hidden = true; guideStep = 1; loadGuide(true); };
+    box.appendChild(again);
+  }
+  function appendUsage(box) {  // 오늘 환산 비용(읽기 전용)
+    var row = el("div", "set-row field"); row.appendChild(el("div", "set-name", "오늘 사용")); row.appendChild(el("div", "hint", "환산 비용 기준입니다."));
+    var value = el("div", "usage", "불러오는 중…"); row.appendChild(value); box.appendChild(row);
+    api("/api/state").then(function (st) {
+      value.textContent = "";
+      if (st.spend_usd == null) { value.textContent = "상한 미적용"; return; }
+      var bar = el("progress"); bar.max = st.daily_cap_usd; bar.value = st.spend_usd; bar.setAttribute("aria-label", "오늘 사용량"); value.appendChild(bar);
+      value.appendChild(el("span", "", "$" + st.spend_usd.toFixed(2) + " / $" + st.daily_cap_usd.toFixed(2) + (st.uncounted_note ? " · " + st.uncounted_note : "")));
+    });
   }
   function appendRunInfo(body) {  // E4: 읽기 전용 실행 정보 카드(값을 바꾸는 단추가 없다). 글은 모두 textContent로 넣는다
     var card = el("div", "set-row run-info");
