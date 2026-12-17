@@ -219,3 +219,6 @@ span.ui-chip.off { opacity: 0.6; }
 .skill-why { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 span.ui-chip { padding: 2px 10px; font-size: 0.9em; }
 span.ui-chip.warn { border-color: var(--warn, #b26a00); color: var(--warn, #b26a00); }
+
+/* E6 예약 작업 목록 검색 */
+.sch-search { width: 100%; margin: 8px 0; box-sizing: border-box; }

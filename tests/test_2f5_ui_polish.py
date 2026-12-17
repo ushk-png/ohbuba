@@ -331,3 +331,33 @@ def test_e5_skill_reason_tags_are_plain_text_on_screen():
     """)
     assert html == [] and value["text"] == EVIL + " · 승인 전" and value["kids"] == 0
     assert value["tag"] == "SPAN" and value["cls"] == "ui-chip warn" and value["click"] is True  # 누르는 동작이 없는 표시
+
+
+# ------------------------------------------------------------------ E6 예약 작업 목록 검색(화면 쪽 거르기)
+def test_e6_schedule_search_filters_by_name_and_schedule_text_on_the_client():
+    items = [{"name": "아침 보고", "schedule_text": "평일 09:00"}, {"name": "주간 정리", "schedule_text": "매주 월 10:00"},
+             {"name": EVIL, "schedule_text": "2시간마다"}, {"name": "Backup Check", "schedule_text": "매일 21:30"}]
+    value, html = run_ui(f"""
+      const items = {json.dumps(items, ensure_ascii=False)};
+      function pick(q) {{ return items.filter(function (it) {{ return UI.matches(q, [it.name, it.schedule_text]); }}).map(function (it) {{ return it.name; }}); }}
+      done({{ all: pick(""), blank: pick("   "), name: pick("보고"), sched: pick("평일"), both: pick("주간 10:00"),
+              caseless: pick("backup"), evil: pick("<script>"), none: pick("없는말"), hours: pick("2시간") }});
+    """)
+    assert html == []
+    names = [i["name"] for i in items]
+    assert value["all"] == names and value["blank"] == names  # 빈 검색어는 모두 보인다
+    assert value["name"] == ["아침 보고"] and value["sched"] == ["아침 보고"]  # 이름과 일정 설명으로 거른다
+    assert value["both"] == ["주간 정리"]  # 낱말마다 모두 맞아야 한다(이름 + 일정)
+    assert value["caseless"] == ["Backup Check"] and value["evil"] == [EVIL] and value["none"] == []
+    assert value["hours"] == [EVIL]
+
+    from test_ui_rework import APP_JS
+
+    html_page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="sch-search"' in html_page and 'type="search"' in html_page
+    block = APP_JS.split("function renderSchedules", 1)[1].split("\n  function ", 1)[0]
+    assert "OhbubaUI.matches" in block and "it.name" in block and "it.schedule_text" in block
+    assert "innerHTML" not in block  # 검색어와 항목 글은 textContent로만
+    assert '$("sch-search").oninput' in APP_JS
+    server_src = (STATIC_DIR.parent / "server.py").read_text(encoding="utf-8")
+    assert "search" not in server_src.lower()  # 서버에 새 검색 엔드포인트가 없다

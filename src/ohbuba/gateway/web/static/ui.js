@@ -48,5 +48,12 @@
     return h;
   }
 
-  window.OhbubaUI = { node: node, chip: chip, tag: tag, optionCard: optionCard, pageHead: pageHead };
+  // 화면 쪽 검색(E6): 검색어를 공백으로 나눈 낱말이 모두 fields 중 어딘가에 들어 있으면 참(대소문자 무시). 빈 검색어는 모두 참
+  function matches(query, fields) {
+    var words = String(query || "").toLowerCase().split(/\s+/).filter(function (w) { return w; });
+    var hay = (fields || []).map(function (f) { return String(f === undefined || f === null ? "" : f).toLowerCase(); }).join("\n");
+    return words.every(function (w) { return hay.indexOf(w) >= 0; });
+  }
+
+  window.OhbubaUI = { node: node, chip: chip, tag: tag, optionCard: optionCard, pageHead: pageHead, matches: matches };
 })();

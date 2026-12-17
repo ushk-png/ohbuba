@@ -1224,7 +1224,10 @@
     $("sch-new").hidden = !!r.remote;
     var ul = $("sch-list"); ul.textContent = "";
     if (!r.items.length) ul.appendChild(el("li", "hint", "예약이 없습니다. [새 예약]으로 만들거나 채팅에서 /예약 만들기 <말>."));
-    r.items.forEach(function (it) {
+    var q = $("sch-search").value;  // E6: 이미 받아 온 목록을 이름과 일정 설명으로만 거른다(서버 요청 없음)
+    var shown = r.items.filter(function (it) { return window.OhbubaUI.matches(q, [it.name, it.schedule_text]); });
+    if (r.items.length && !shown.length) ul.appendChild(el("li", "hint", "찾는 예약이 없습니다."));
+    shown.forEach(function (it) {
       var li = el("li", "sch-item" + (it.enabled ? "" : " off")); li.dataset.id = it.id;
       var head = el("div", "sch-head");
       head.appendChild(el("strong", "", it.name));
@@ -1262,6 +1265,7 @@
       ul.appendChild(li);
     });
   }
+  $("sch-search").oninput = renderSchedules;
   function fillChoices(select, values, current, fmt) {
     select.textContent = "";
     var list = values.slice();
