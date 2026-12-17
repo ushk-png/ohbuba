@@ -10,6 +10,7 @@ import json
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from ohbuba.models.recovery import (
     classify_http,
     parse_retry_after,
 )
+from ohbuba.models.repeat import cut_repeats
 
 RESPONSES_URL = "https://cli-chat-proxy.grok.com/v1/responses"
 MODELS_URL = "https://cli-chat-proxy.grok.com/v1/models"
@@ -255,6 +257,9 @@ def _timeout_error() -> ProviderError:
     )
 
 
+ANSWER_PURPOSES = ("chat", "retry", "nudge", "review")  # 사람이 읽는 답. 코드가 읽는 JSON 답은 건드리지 않는다
+
+
 class XaiModel:
     def __init__(
         self,
@@ -321,7 +326,10 @@ class XaiModel:
                         response.read()
                         raise classify_http(response.status_code, response.text,
                                             parse_retry_after(response.headers.get("retry-after")))
-                    return parse_events(iter_sse(response.iter_lines()), deadline=deadline)
+                    answer = parse_events(iter_sse(response.iter_lines()), deadline=deadline)
+                    if request.purpose in ANSWER_PURPOSES and answer.text:  # 사용량과 도구 호출은 그대로 둔다
+                        answer = replace(answer, text=cut_repeats(answer.text))
+                    return answer
         except auth.AuthError as exc:  # 토큰 갱신이 거절됨: 다시 로그인해야 한다
             raise ProviderError(exc.what, exc.why, exc.next_step, kind=AUTH) from exc
         except httpx.TimeoutException as exc:
