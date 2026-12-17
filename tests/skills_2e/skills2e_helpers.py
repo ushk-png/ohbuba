@@ -32,8 +32,8 @@ BODY = "1. 제목을 먼저 쓴다.\n2. 요점을 세 줄로 정리한다.\n"
 
 
 def skill_md(name: str, desc: str = "회의 메모를 보고서로 정리하는 방법", body: str = BODY,
-             not_for: str = "코드 수정") -> str:
-    return f"---\nname: {name}\ndescription: {desc}\nnot_for: {not_for}\n---\n{body}"
+             not_for: str = "코드 수정", summary: str = "회의 메모를 보고서로 정리") -> str:
+    return f"---\nname: {name}\ndescription: {desc}\nsummary: {summary}\nnot_for: {not_for}\n---\n{body}"
 
 
 def store_now(config: Config | None = None) -> SkillStore:

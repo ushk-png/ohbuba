@@ -31,7 +31,7 @@ def test_s14_cli_card_shows_the_band_at_the_top_and_again_right_above_the_answer
     answer = next(i for i, line in enumerate(lines) if "답: y 승인" in line)
     assert band in lines[answer - 1]
     text = "\n".join(lines)
-    assert "SKILL.md:7" in text and "SKILL.md:8" in text  # 힌트는 파일:줄로 위치를 알려 준다(메타 5줄 뒤가 본문)
+    assert "SKILL.md:8" in text and "SKILL.md:9" in text  # 힌트는 파일:줄로 위치를 알려 준다(메타 6줄 뒤가 본문, summary 줄 포함)
     assert "승인 없이 오래된 파일을 지운다" in text  # 전문이 줄 번호와 함께 나온다
 
 
@@ -51,8 +51,8 @@ def test_s14_the_web_card_payload_carries_the_band_hints_and_full_text():
     item = next(i for i in adapter._items.values() if i.get("type") == "card")
     review = item["skill_review"]
     assert review["band"] == card.skill_review["band"]
-    assert [(h["level"], h["file"], h["line"]) for h in review["hints"]] == [("경고", "SKILL.md", 8), ("경고", "SKILL.md", 8),
-                                                                               ("주의", "SKILL.md", 7)]
+    assert [(h["level"], h["file"], h["line"]) for h in review["hints"]] == [("경고", "SKILL.md", 9), ("경고", "SKILL.md", 9),
+                                                                               ("주의", "SKILL.md", 8)]
     assert "승인 없이 오래된 파일을 지운다" in review["files"]["SKILL.md"]
     assert review["buttons"] == ["승인", "수정 요청", "거절"]
 

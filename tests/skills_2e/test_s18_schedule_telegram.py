@@ -51,7 +51,7 @@ def test_s18_a_schedule_uses_only_the_skills_it_names(tmp_path):
     status, record, model, _ = run_once(tmp_path, [load_call("report-notes"), load_call("other-notes"),
                                                    text_response("점검 끝")], skills=["report-notes"])
     sys_text = system_text(model)
-    assert LIST_HEAD in sys_text and "report-notes (v1)" in sys_text and "other-notes" not in sys_text
+    assert LIST_HEAD in sys_text and "- report-notes: " in sys_text and "other-notes" not in sys_text
     texts = tool_texts(model)
     assert "승인됨" in texts[0] and "예약에 지정되지 않았습니다" in texts[1]
     assert record["skills"] == ["report-notes v1"] and "skills_skipped" not in record
@@ -104,3 +104,26 @@ def test_s18_an_approved_skill_can_still_be_used_in_a_telegram_conversation(tmp_
     r.kernel.turn_origin = ("telegram", "1")
     r.say("보고서 정리해줘")
     assert "승인됨" in [str(m["content"]) for m in r.rig.session.conversation if m["role"] == "tool"][0]
+
+
+def _install_21():
+    install("report-notes", desc="주간 보고서 정리", summary="주간 보고서")
+    install("other-report", desc="월간 보고서 정리", summary="월간 보고서")
+    for i in range(19):
+        install(f"memo-{i:02d}", desc=f"메모 {i}번 정리", summary=f"메모 {i}")
+
+
+def test_s18_ext_a_schedule_without_skills_finds_nothing_even_with_21_skills(tmp_path):
+    _install_21()
+    status, record, model, _ = run_once(tmp_path, [call("skill_find", {"keyword": "보고서"}), text_response("끝")])
+    assert LIST_HEAD not in system_text(model)
+    assert "찾지 못했습니다" in tool_texts(model)[0]
+
+
+def test_s18_ext_a_schedule_finds_only_the_skills_it_names(tmp_path):
+    _install_21()
+    status, record, model, _ = run_once(tmp_path, [call("skill_find", {"keyword": "보고서"}), text_response("끝")],
+                                        skills=["report-notes"])
+    found = tool_texts(model)[0]
+    assert "- report-notes: 주간 보고서" in found and "other-report" not in found
+    assert "other-report" not in system_text(model)

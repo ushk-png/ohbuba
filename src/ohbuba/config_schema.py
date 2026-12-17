@@ -12,7 +12,7 @@ from typing import Any
 
 from ohbuba.errors import ConfigError
 
-CONFIG_VERSION = 12
+CONFIG_VERSION = 13
 
 
 @dataclass(frozen=True)
@@ -137,6 +137,9 @@ SETTINGS: tuple[Setting, ...] = (
     _s("skills.tool_output_max_kb", int, 64, "사용자 도구 출력 한도(KB). 넘으면 자르고 표시한다", min=1, max=1024),
     _s("skills.max_skills", int, 50, "승인해 둘 수 있는 스킬 개수", min=1, max=500),
     _s("skills.max_loaded_per_conversation", int, 5, "한 대화에서 불러올 수 있는 스킬 개수", min=1, max=50),
+    _s("skills.summary_max_chars", int, 60, "스킬·도구 목록에 들어가는 한 줄(summary)의 최대 글자 수", min=10, max=200),
+    _s("skills.find_threshold", int, 20,
+       "승인된 스킬이 이 개수를 넘으면 목록에는 이름만 넣고 모델이 skill_find로 찾게 함", min=0, max=500),
     _s("skills.propose_after_task", bool, True, "작업이 끝나면 모델이 '스킬로 저장할까요?'를 한 번 제안함"),
     _s("skills.folder_skills", bool, False, "폴더 범위 스킬(자리만 있고 아직 동작하지 않음)"),
     _s("skills.versions_kept", int, 5, "스킬마다 보관하는 이전 버전 수", min=1, max=50),

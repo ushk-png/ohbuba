@@ -48,6 +48,8 @@ class SkillSettings:
     tool_output_max_kb: int = 64  # 사용자 도구 출력 한도
     tools_schedule_any: bool = True  # 예약에 지정한 사용자 도구는 schedule_ok가 없어도 쓴다(사용자 결정)
     tools_remote_any: bool = True  # 원격(Telegram·LAN 웹)에서 모든 사용자 도구를 쓰고 그 카드를 원격에서 승인한다(사용자 결정)
+    summary_max_chars: int = 60  # 목록 한 줄(summary) 길이 상한
+    find_threshold: int = 20  # 승인된 스킬이 이 개수를 넘으면 목록은 이름만, skill_find를 보인다
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> SkillSettings:
@@ -65,7 +67,8 @@ class SkillSettings:
                    num("max_loaded_per_conversation", 5, 1, 50), flag("propose_after_task", True),
                    flag("folder_skills", False), num("versions_kept", 5, 1, 50), num("trash_days", 7, 1, 365),
                    num("max_tools", 0, 0, 1000), num("tool_output_max_kb", 64, 1, 1024),
-                   flag("tools_schedule_any", True), flag("tools_remote_any", True))
+                   flag("tools_schedule_any", True), flag("tools_remote_any", True),
+                   num("summary_max_chars", 60, 10, 200), num("find_threshold", 20, 0, 500))
 
 
 @dataclass
@@ -419,10 +422,12 @@ class SkillStore:
                 if score >= SIMILAR_MIN:
                     similar.append({"name": item["name"], "score": round(score, 2)})
         diff = ""
+        previous = None
         if mode == "edit" and existing is not None:
             diff = tree_diff(self.approved_files(name), files)
+            previous = self.read_meta(name)
         return {"meta": meta, "problems": problems, "files": files, "hints": self._hints(files),
-                "similar": similar, "mode": mode, "diff": diff, "hash": tree_hash(files)}
+                "similar": similar, "mode": mode, "diff": diff, "hash": tree_hash(files), "previous": previous}
 
     # ------------------------------------------------------------ 승인(한 번에 바꿔 끼우기)
     def approve(self, draft_id: str, *, channel: str = "local") -> dict[str, Any]:
@@ -635,7 +640,7 @@ class SkillStore:
         return len(self.entries())
 
     def _parse_meta(self, text: str, *, builtin: bool = True) -> tuple[Any, list[str]]:
-        return parse(text, self.builtin if builtin else frozenset())
+        return parse(text, self.builtin if builtin else frozenset(), self.settings.summary_max_chars)
 
     def _file_problem(self, rel: str) -> str | None:
         return None if rel.endswith(".md") else f"`{rel}`: 스킬에는 .md 파일만 넣을 수 있습니다"

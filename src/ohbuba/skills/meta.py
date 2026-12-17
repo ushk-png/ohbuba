@@ -13,8 +13,11 @@ from ohbuba.safety.secrets import redact
 NAME_MAX = 40
 DESC_MAX = 200
 NOT_FOR_MAX = 200
+SUMMARY_MAX = 60  # 프롬프트 목록에 들어가는 한 줄(skills.summary_max_chars 기본값)
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 NO_NOT_FOR = "쓰지 말 상황 없음"
+AUTO_SUMMARY = "한 줄 없음(자동 요약)"  # summary가 없는 예전 승인 스킬의 화면 표시
+NAMES_ONLY_NOTICE = "승인된 스킬이 {n}개를 넘어 모델에게는 목록에 이름만 전달됩니다(skill_find로 찾습니다)."
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,7 @@ class SkillMeta:
     not_for: str
     version: int | None
     body: str  # 앞부분을 뺀 본문
+    summary: str = ""  # 프롬프트 목록 한 줄. 예전에 승인한 스킬에는 없을 수 있다
 
 
 def split_front(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
@@ -58,7 +62,26 @@ def name_problem(name: Any, builtin: frozenset[str] | set[str] = frozenset()) ->
     return None
 
 
-def parse(text: str, builtin: frozenset[str] | set[str] = frozenset()) -> tuple[SkillMeta | None, list[str]]:
+def summary_problem(summary: Any, limit: int = SUMMARY_MAX) -> str | None:
+    """summary는 필수이고 limit자 이하인 한 줄이다(스킬과 도구가 같이 쓴다)."""
+    if not isinstance(summary, str) or not summary.strip():
+        return "summary(목록에 들어가는 한 줄)가 없습니다"
+    if "\n" in summary.strip():
+        return "summary는 한 줄이어야 합니다"
+    if len(summary.strip()) > limit:
+        return f"summary는 {limit}자 이하여야 합니다(지금 {len(summary.strip())}자)"
+    return None
+
+
+def list_line(meta: SkillMeta, limit: int = SUMMARY_MAX) -> tuple[str, bool]:
+    """(목록 한 줄, 자동인가). summary가 없는 예전 승인 스킬은 이미 승인한 description의 앞 limit자를 쓴다(재승인 없음)."""
+    if meta.summary:
+        return meta.summary, False
+    return " ".join(meta.description.split())[:limit].strip(), True
+
+
+def parse(text: str, builtin: frozenset[str] | set[str] = frozenset(),
+          summary_max: int = SUMMARY_MAX) -> tuple[SkillMeta | None, list[str]]:
     """SKILL.md를 읽어 (메타, 문제 목록). 문제가 있으면 승인할 수 없다."""
     data, body, problem = split_front(text)
     if data is None:
@@ -82,6 +105,11 @@ def parse(text: str, builtin: frozenset[str] | set[str] = frozenset()) -> tuple[
         not_for = ""
     elif len(not_for) > NOT_FOR_MAX:
         problems.append(f"not_for는 {NOT_FOR_MAX}자 이하여야 합니다")
+    summary = data.get("summary")
+    bad = summary_problem(summary, summary_max)
+    if bad:
+        problems.append(bad)
+    summary = summary.strip() if isinstance(summary, str) else ""
     version = data.get("version")
     if version is not None and (not isinstance(version, int) or isinstance(version, bool) or version < 1):
         problems.append("version은 1 이상의 정수여야 합니다(승인할 때 코드가 정합니다)")
@@ -89,7 +117,7 @@ def parse(text: str, builtin: frozenset[str] | set[str] = frozenset()) -> tuple[
     if not body.strip():
         problems.append("본문(지침)이 비어 있습니다")
     meta = SkillMeta(str(name or ""), redact(" ".join(str(desc).split())), redact(" ".join(not_for.split())),
-                     version, body)
+                     version, body, redact(" ".join(summary.split())))
     return meta, problems
 
 

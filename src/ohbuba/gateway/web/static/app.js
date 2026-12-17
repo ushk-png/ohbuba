@@ -107,8 +107,8 @@
        ["실행 명령", r.command], ["넘기는 환경 변수", r.env], ["네트워크", r.network], ["예약·원격", r.schedule_remote],
        ["시간 제한", r.timeout], ["신규·수정", r.mode_label], ["비슷한 도구", r.similar_text],
        ["이번 메시지의 만들기 요청", r.requested ? "있음" : "없음"]] :
-      [["종류", r.kind], ["설명", r.description], ["쓰지 말 상황", r.not_for], ["신규·수정", r.mode_label],
-       ["비슷한 스킬", r.similar_text], ["이번 메시지의 만들기 요청", r.requested ? "있음" : "없음"]];
+      [["종류", r.kind], ["설명", r.description], ["목록 한 줄", r.summary]].concat(r.summary_change ? [["목록 한 줄 바뀜", r.summary_change]] : []).concat([["쓰지 말 상황", r.not_for], ["신규·수정", r.mode_label],
+       ["비슷한 스킬", r.similar_text], ["이번 메시지의 만들기 요청", r.requested ? "있음" : "없음"]]);
     rows.concat(
       r.source ? [["가져온 곳", r.source + " · 해시 " + String(r.source_hash || "").slice(0, 12)]] : []).forEach(function (kv) {
       dl.appendChild(el("dt", "", kv[0])); dl.appendChild(el("dd", "", kv[1] || ""));
@@ -880,10 +880,12 @@
         });
         var rows = r.skills || [];
         if (!rows.length) { list.appendChild(el("div", "", "승인된 스킬이 없습니다. 대화에서 /스킬 만들기 <설명>으로 시작합니다.")); return; }
+        if (r.names_only) list.appendChild(el("div", "hint", r.names_only));
         rows.forEach(function (sk) {
           var item = el("div", "skill-row");
           item.appendChild(el("div", "set-name", sk.name + " v" + sk.version + " · " + (sk.mismatch ? "⚠ " : "") + sk.state));
           if (sk.description) item.appendChild(el("div", "hint", sk.description));
+          if (sk.summary) item.appendChild(el("div", "hint", "한 줄: " + sk.summary));
           item.appendChild(el("div", "hint", "사용 " + sk.use_count + "회" + (sk.last_used ? " · 마지막 " + sk.last_used : "") + " · 승인 " + (sk.approved_at || "")));
           if (!r.local) { list.appendChild(item); return; }
           var acts = el("div", "row");

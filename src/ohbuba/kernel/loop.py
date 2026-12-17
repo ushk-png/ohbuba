@@ -580,6 +580,8 @@ class Kernel:
             hidden.add("ohbuba_command")
         if not self._user_tools.enabled() or self._user_tools.review is None:
             hidden.add("tool_draft_write")
+        if not self._skills.find_on:  # skill_find는 대화 시작 때 스킬이 find_threshold를 넘을 때만 보인다(대화 중 고정)
+            hidden.add("skill_find")
         self._hidden_tools = frozenset(hidden)
         self._tool_defs = self._visible_defs()
         self._session.tools_hash = definitions_hash(self._tool_defs)
@@ -755,11 +757,13 @@ class Kernel:
     def _refresh_skill_block(self) -> None:
         try:
             self._skills.store.purge_trash()
-            block, notes = build_skill_block(self._skills.store, allowed=self._skills.allowed)
+            block, notes, snapshot, use_find = build_skill_block(self._skills.store, allowed=self._skills.allowed)
         except OSError:
-            block, notes = "", ["스킬 목록을 읽지 못해 이번 대화에서는 스킬 없이 진행합니다."]
+            block, notes, snapshot, use_find = "", ["스킬 목록을 읽지 못해 이번 대화에서는 스킬 없이 진행합니다."], (), False
         self._skills.block = block
-        self._skills.listed = tuple(line[2:].split(" ", 1)[0] for line in block.splitlines() if line.startswith("- "))
+        self._skills.listed = tuple(m.name for m in snapshot)
+        self._skills.snapshot = snapshot
+        self._skills.find_on = use_find
         self._skill_notes = notes
 
     def _previous_answer(self) -> str:

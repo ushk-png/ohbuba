@@ -100,7 +100,8 @@ def skill_review_lines(review: dict[str, Any]) -> list[str]:
     """스킬 검토 카드의 CLI 글자(웹은 같은 내용을 띠와 펼침으로 그린다)."""
     out = [f"  {h}" for h in review.get("hint_lines", [])]
     tool = review.get("kind") == "도구"
-    fields = (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("not_for", "쓰지 말 상황"),
+    fields = (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("summary", "목록 한 줄"),
+              ("summary_change", "목록 한 줄 바뀜"), ("not_for", "쓰지 말 상황"),
               ("mode_label", "새로 만들기·수정"), ("similar_text", "비슷한 도구" if tool else "비슷한 스킬"),
               ("request_text", "만들기 요청"))
     if tool:

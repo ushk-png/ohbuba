@@ -75,6 +75,7 @@ def approvals_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tu
 def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
     """설정 화면의 "스킬" 묶음(2-E). 목록은 읽기. 바꾸는 일은 서버가 슬래시 명령으로 바꿔 작업 순서에 넣는다(이 컴퓨터에서만)."""
     from ohbuba.skills.commands import state_of
+    from ohbuba.skills.meta import AUTO_SUMMARY, NAMES_ONLY_NOTICE
 
     store = kernel.skills_store()
     if op == "list":
@@ -82,6 +83,7 @@ def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
         for item in sorted(store.entries(), key=lambda i: i["name"]):
             meta = store.read_meta(item["name"])
             rows.append({"name": item["name"], "description": meta.description if meta and local else "",
+                         "summary": (meta.summary or AUTO_SUMMARY) if meta and local else "",
                          "version": item.get("version"), "state": state_of(item), "enabled": bool(item.get("enabled")),
                          "mismatch": item.get("status") == "mismatch", "last_used": item.get("last_used", ""),
                          "use_count": int(item.get("use_count") or 0), "approved_at": item.get("approved_at", ""),
@@ -90,7 +92,11 @@ def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
                   for d in store.drafts()] if local else []
         if not local:  # 원격은 이름 목록만
             rows = [{"name": r["name"], "state": r["state"]} for r in rows if r["enabled"] and not r["mismatch"]]
-        return 200, {"skills": rows, "drafts": drafts, "local": local, "enabled": store.settings.enabled}
+        usable = sum(1 for r in rows if r.get("enabled") and not r.get("mismatch"))
+        names_only = NAMES_ONLY_NOTICE.format(n=store.settings.find_threshold) \
+            if usable > store.settings.find_threshold else ""
+        return 200, {"skills": rows, "drafts": drafts, "local": local, "enabled": store.settings.enabled,
+                     "names_only": names_only}
     if not local:
         return 403, {"error": "스킬은 이 컴퓨터에서 관리합니다"}
     name = str(data.get("name") or "").strip()

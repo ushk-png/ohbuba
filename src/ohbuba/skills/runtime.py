@@ -7,8 +7,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ohbuba.errors import ToolError
+from ohbuba.skills.meta import SkillMeta
 from ohbuba.skills.prompt import load_text
 from ohbuba.skills.store import REF_DIR, SKILL_FILE, SkillStore
+
+FIND_LIMIT = 3
 
 PICKED_LEAD = "사용자가 직접 고른 스킬입니다. 모델이 고른 스킬보다 이 스킬을 먼저 따르세요."
 
@@ -23,6 +26,8 @@ class SkillContext:
     previous_answer: Callable[[], str] = lambda: ""
     loaded: list[str] = field(default_factory=list)  # 이번 대화에서 불러온 스킬
     listed: tuple[str, ...] = ()  # 이번 대화의 목록에 넣은 이름(고정)
+    snapshot: tuple[SkillMeta, ...] = ()  # 대화 시작 때 고정한 스킬 정보(skill_find 찾기 대상, 예약이면 지정한 것만)
+    find_on: bool = False  # 이번 대화에서 skill_find를 보이는가(대화 시작 때 정하고 바꾸지 않는다)
     block: str = ""
     mismatches: list[str] = field(default_factory=list)  # 예약 실행 기록에 남길 해시 불일치
     proposed: bool = False  # 이번 작업에서 저장 제안을 했나
@@ -66,6 +71,21 @@ class SkillContext:
         self.loaded.append(name)
         store.note_use(name)
         return load_text(name, item.get("version"), body, refs)
+
+    def find(self, keyword: str, limit: int = FIND_LIMIT) -> list[SkillMeta]:
+        """skill_find: 스냅샷의 이름·description·not_for·summary에서 키워드를 찾는다(모델 호출 없음).
+
+        키워드를 공백으로 나눠 대소문자를 무시한 부분 문자열로 맞춘다. 맞은 낱말 수가 많은 순(이름에 맞으면 두 배),
+        같으면 이름순으로 최대 limit개."""
+        words = [w for w in str(keyword).lower().split() if w]
+        scored = []
+        for meta in self.snapshot:
+            name = meta.name.lower()
+            text = f"{meta.description} {meta.not_for} {meta.summary}".lower()
+            score = sum(2 if w in name else 1 for w in words if w in name or w in text)
+            if score:
+                scored.append((-score, meta.name, meta))
+        return [meta for _, _, meta in sorted(scored, key=lambda x: (x[0], x[1]))[:limit]]
 
     def info(self) -> dict[str, Any]:
         return {"listed": list(self.listed), "loaded": list(self.loaded)}

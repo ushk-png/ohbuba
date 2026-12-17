@@ -426,7 +426,7 @@ def test_unknown_config_keys_warn_and_are_kept(tmp_path):
 
 def test_newer_config_version_warns_and_bad_values_fail(tmp_path):
     path = tmp_path / "c.yaml"
-    path.write_text("config_version: 13\n", encoding="utf-8")
+    path.write_text("config_version: 14\n", encoding="utf-8")
     assert any("새롭" in w for w in load_config(path).warnings)
     for bad in ("channels:\n  web:\n    port: 99999\n", "approvals:\n  card_ttl_min: yes\n",
                 "ui:\n  theme: neon\n", "queue:\n  max_waiting: -1\n"):
@@ -440,7 +440,7 @@ def test_config_defaults_feed_the_gateway_policy():
     p = cfg.approval_policy()
     assert (p.card_ttl_min, p.confirm_hash_chars, p.approve_high_risk_remote) == (10, 0, False)
     assert (p.max_total_wait_min, p.max_approvals_per_task, cfg.queue_max_waiting) == (30, 30, 3)  # 규칙 변경(2-C): 한 작업의 승인 요청 상한 기본값 5 → 30
-    assert cfg.raw["config_version"] == 12
+    assert cfg.raw["config_version"] == 13
 
 
 # ------------------------------------------------------------------ 커널과의 연결

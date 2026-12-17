@@ -7,7 +7,7 @@ from typing import Any
 
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.skills import hints as hints_mod
-from ohbuba.skills.meta import NO_NOT_FOR
+from ohbuba.skills.meta import AUTO_SUMMARY, NO_NOT_FOR
 from ohbuba.skills.store import Draft
 
 LOCAL_RISK = "local"
@@ -27,6 +27,14 @@ def was_requested(message: str, previous_answer: str = "") -> bool:
     return bool(YES_WORDS.match(text)) and PROPOSAL in (previous_answer or "")
 
 
+def _summary_change(previous: Any, summary: str) -> str:
+    """수정 카드: 이전 승인 버전과 summary가 다르면 '이전 → 새'(이전에 없었으면 자동 요약이라고 적는다)."""
+    if previous is None:
+        return ""
+    before = getattr(previous, "summary", "") or AUTO_SUMMARY
+    return "" if before == summary else f"{before} → {summary}"
+
+
 def build_card(draft: Draft, checked: dict[str, Any], *, requested: bool) -> Card:
     meta = checked["meta"]
     hints = checked["hints"]
@@ -38,6 +46,8 @@ def build_card(draft: Draft, checked: dict[str, Any], *, requested: bool) -> Car
         "kind": "스킬",
         "name": meta.name,
         "description": meta.description,
+        "summary": meta.summary,
+        "summary_change": _summary_change(checked.get("previous"), meta.summary),
         "not_for": meta.not_for or NO_NOT_FOR,
         "mode": mode,
         "mode_label": "수정(새 버전)" if mode == "edit" else "새로 만들기",
