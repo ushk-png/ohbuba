@@ -29,11 +29,15 @@ from ohbuba.safety.pathcheck import is_within, real_path
 from ohbuba.safety.paths import inside, is_sensitive_path, resolve_home, short_home, shown_sensitive
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.scope import (
+    PROTECTED_LINK_TEXT,
     SHELL_SCOPE,
     Scope,
     is_auth_file,
     local_api_hit,
+    protected_link_target,
     shell_protected,
+    shell_protected_links,
+    shown_target,
     strongest,
     tool_scope,
     under_ohbuba_home,
@@ -209,6 +213,13 @@ class SafetyGate:
                                  read_only=scope is Scope.READ and not getattr(tool, "shell_command_param", None)):
                 raise ToolError(f"{name}을 실행하지 않음: 스킬 보호 경로", skill_guard.DENY_TEXT,
                                 "재시도하지 말고 다른 방법으로 진행하세요. 스킬은 skill_load로 읽습니다.")
+            linked = self._protected_links(tool, args, ws_root=ws_root, home=home, oh_home=oh_home)
+            if linked:  # 링크로 보호 항목에 닿는다(2F-7 B4): 승인 모드와 요청 출처에 상관없이 카드 없이 거부
+                shown = ", ".join(f"{short_home(w, home=home)} → {shown_target(r, ohbuba_home=oh_home, home=home)}"
+                                  for w, r in linked)
+                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                                  detail=f"protected_link: 링크가 보호 항목을 가리켜 거부함: {shown}")
+                return Verdict(False, PROTECTED_LINK_TEXT.format(shown=shown), scope=scope.value, protected=True)
             pre = getattr(tool, "precheck", None)
             if callable(pre):  # 사용자 도구: 원격·예약에서 쓸 수 있는지, 인자 값 검사(카드 없이 거부)
                 pre(args, env, remote=bool(self._remote_fn()) if self._remote_fn is not None else False,
@@ -489,6 +500,22 @@ class SafetyGate:
             env.backup.prepare(target)
         return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags),
                        scope=scope.value, protected=bool(protected))
+
+    def _protected_links(self, tool: Any, args: dict[str, Any], *, ws_root: str, home: str,
+                         oh_home: str) -> list[tuple[str, str]]:
+        """경로 인자와 셸 명령의 단어 가운데 링크를 풀면 보호 항목에 닿는 것(2F-7 B4)."""
+        hits: list[tuple[str, str]] = []
+        for param in dict.fromkeys(("path", *getattr(tool, "path_params", ()))):
+            raw = args.get(param)
+            real = protected_link_target(raw, ohbuba_home=oh_home, home=home, base=ws_root) \
+                if isinstance(raw, str) else None
+            if real is not None:
+                hits.append((raw, real))
+        command_param = getattr(tool, "shell_command_param", None)
+        if command_param and isinstance(args.get(command_param), str):
+            hits += shell_protected_links(args[command_param], shell=self._shell, ohbuba_home=oh_home, home=home,
+                                          base=ws_root)
+        return hits
 
     # ------------------------------------------------------------ 2-C: 카드의 코드 사실과 승인 기록
     # ------------------------------------------------------------ 2-C: 요청 출처 판정과 동작표

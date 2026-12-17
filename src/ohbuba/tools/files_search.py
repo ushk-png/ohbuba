@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 import time
 from typing import Any
 
+from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.paths import is_sensitive_path
-from ohbuba.safety.scope import Scope
+from ohbuba.safety.scope import Scope, protected_link_target
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 MAX_FILE_BYTES = 2_000_000
@@ -69,7 +71,8 @@ class FilesSearch:
                 timed_out = True
                 break
             rel = ws.display(file)
-            if is_sensitive_path(rel) or is_sensitive_path(str(file), base=str(base)):  # 링크를 푼 경로도 본다. 비밀 파일의 내용은 검색 결과로 새지 않게 건너뛴다
+            if is_sensitive_path(rel) or is_sensitive_path(str(file), base=str(base)) or protected_link_target(
+                    str(file), ohbuba_home=str(ohbuba_home()), home=os.path.expanduser("~"), base=str(base)):  # 링크를 푼 경로도 본다. 비밀 파일의 내용은 검색 결과로 새지 않게 건너뛴다
                 skipped_sensitive += 1
                 continue
             if glob and not (
