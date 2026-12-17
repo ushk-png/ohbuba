@@ -195,3 +195,47 @@ header{gap:.5rem}header h1{flex:1;margin-left:.4rem}
 .skill-card pre.numbered .no{display:inline-block;min-width:2.5em;color:var(--muted);user-select:none}
 .skill-card pre.numbered .ln.flash{background:rgba(255,200,0,.35)}
 .skill-row{border-top:1px solid rgba(127,127,127,.25);padding:.4rem 0}
+
+/* 공용 부품(2F-5 E7): 칩, 옵션 카드, 페이지 머리말. 이번에 새로 만든 화면만 쓴다 */
+.ui-chip { border: 1px solid var(--line, #ccc); border-radius: 999px; padding: 4px 12px; background: transparent; cursor: pointer; font: inherit; color: inherit; }
+.ui-chip:hover, .ui-chip:focus-visible { border-color: currentColor; }
+.ui-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; padding: 10px 12px; margin: 6px 0; border: 1px solid var(--line, #ccc); border-radius: 10px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ui-option.on { border-width: 2px; border-color: currentColor; }
+.ui-option.off { opacity: .6; cursor: default; }
+.ui-option-title { font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.ui-option-desc { font-size: .9em; opacity: .8; }
+.ui-badge { font-size: .8em; font-weight: 400; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; }
+.ui-head h2 { margin: 2px 0; }
+.ui-step { font-size: .85em; opacity: .75; }
+
+/* E4 실행 정보 카드(읽기 전용) */
+.run-info-line { display: flex; gap: 8px; padding: 2px 0; }
+.run-info-line .set-name { min-width: 6em; }
+.run-features { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+span.ui-chip { cursor: default; }
+span.ui-chip.off { opacity: 0.6; }
+
+/* E5 스킬 출처와 사용할 수 없는 이유 */
+.skill-why { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+span.ui-chip { padding: 2px 10px; font-size: 0.9em; }
+span.ui-chip.warn { border-color: var(--warn, #b26a00); color: var(--warn, #b26a00); }
+
+/* E6 예약 작업 목록 검색 */
+.sch-search { width: 100%; margin: 8px 0; box-sizing: border-box; }
+
+/* E3 홈 화면: 대화가 비어 있을 때 대화 자리에 보인다 */
+.home { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: 1rem; }
+.home[hidden], #chat[hidden] { display: none; }
+.home-pills, .home-examples { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-examples .ui-chip { text-align: left; }
+
+/* E2 모델 선택: [적용]과 컨텍스트 창 */
+#ctx-size { width: 8em; }
+.model-scope { flex-basis: 100%; }
+
+/* E1 첫 실행 안내 */
+.guide { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.guide[hidden] { display: none; }
+.guide-box { background: var(--bg, #fff); color: var(--fg, inherit); border-radius: 12px; padding: 1.2rem; max-width: 32rem; width: 100%; max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.8rem; }
+.guide-modes { display: flex; flex-direction: column; gap: 0.5rem; }
+.guide-actions { justify-content: flex-end; gap: 0.5rem; }

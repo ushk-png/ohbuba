@@ -208,7 +208,7 @@ def load_config(path: Path | None = None) -> Config:
             "config.yaml을 `키: 값` 형식으로 고치세요.",
         )
     warnings = config_schema.validate(data, known_roots=frozenset(DEFAULTS),
-                                      known_keys={"limits": frozenset(DEFAULTS["limits"])})
+                                      known_keys={"limits": frozenset(DEFAULTS["limits"]), "context": frozenset(DEFAULTS["context"])})
     config = Config(_merge(DEFAULTS, data), tuple(warnings))
     # 값 검사를 시작할 때 한 번에 한다.
     _ = (config.run_time_limit_min, config.slow_call_sec)

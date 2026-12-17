@@ -269,7 +269,7 @@
       if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
     });
     es.addEventListener("reset", function () {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
-      chat.textContent = ""; items = {}; progressNode = null; loadModel();
+      chat.textContent = ""; items = {}; progressNode = null; modelDirty = false; loadModel(); loadHome();  // 새 대화는 기본 모델로 돌아가므로 [적용] 전의 고름은 버린다
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
     });
     es.addEventListener("update", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, +e.lastEventId || 0); applyUpdate(d); });
@@ -394,11 +394,71 @@
     });
   }
 
+  // ---------------------------------------------------------------- 홈 화면(E3): 대화가 비어 있을 때만 보인다
+  var homeState = { model: "", tools: null, skills: null };
+  function updateHome() {
+    var box = $("home"); if (!box || !window.OhbubaHome) return;
+    var empty = !chat.children.length;
+    box.hidden = !empty; chat.hidden = empty;
+    if (empty) OhbubaHome.render(box, homeState, { fill: fillFromHome, open: openFromHome });
+  }
+  function fillFromHome(text) {  // 예시 문장: 입력창에 채우기만 한다(보내기는 사용자가 누른다)
+    input.value = text; autosize(); input.focus();
+  }
+  function openFromHome(what) {  // 알약: 모델은 입력창 아래 모델 선택으로, 도구·스킬은 설정 '스킬과 도구'로
+    if (what === "model") { $("model-bar").scrollIntoView(); $("model-select").focus(); return; }
+    currentGroup = "스킬과 도구";
+    if ($("panel-settings").hidden) toggle("panel-settings"); else renderSettings();
+  }
+  function loadHome() {  // 이미 있는 읽기 엔드포인트에서 센다(새 엔드포인트 없음)
+    api("/api/model").then(function (r) { homeState.model = r.error ? "" : r.model; updateHome(); });
+    api("/api/tools").then(function (r) { homeState.tools = r.error ? null : OhbubaHome.count(r.tools, r.enabled); updateHome(); });
+    api("/api/skills").then(function (r) { homeState.skills = r.error ? null : OhbubaHome.count(r.skills, r.enabled); updateHome(); });
+  }
+
+  // ---------------------------------------------------------------- 첫 실행 안내(E1)
+  // 브라우저에 한 값("ohbuba.onboarding": "done" 또는 "open:단계")만 둔다. 서버 설정·모델이 읽고 쓰는 범위 밖이다
+  var guideState = null, guideStep = 0;
+  function guideStored() { try { return localStorage.getItem("ohbuba.onboarding"); } catch (e) { return null; } }
+  function guideStore(v) { try { localStorage.setItem("ohbuba.onboarding", v); } catch (e) { /* 저장이 막히면 이번 화면에서만 */ } }
+  function loadGuide(force) {  // force: 설정에서 다시 열기
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () {
+        return fetch("/api/onboarding", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
+      })
+      .then(function (r) {
+        if (r.error) return;
+        guideState = r;
+        var step = force ? (guideStep || 1) : window.OhbubaGuide.startStep(guideStored(), r.fresh);
+        if (step) showGuide(step);
+      }, function () { /* 안내를 못 받으면 띄우지 않는다 */ });
+  }
+  function showGuide(step) {
+    guideStep = step; guideStore(step > 0 ? "open:" + step : "done");
+    $("guide").hidden = false;
+    window.OhbubaGuide.render($("guide-box"), step, guideState, { go: showGuide, recheck: function () { loadGuide(true); },
+      openTelegram: guideTelegram, pickMode: guidePickMode, finish: closeGuide });
+  }
+  function closeGuide() { guideStore("done"); guideStep = 0; $("guide").hidden = true; }
+  function guideTelegram() {  // 기존 3단계 화면(설정 > 연결)으로만 연결한다. 돌아오면 2단계부터 이어진다
+    $("guide").hidden = true;
+    currentGroup = "연결";
+    if ($("panel-settings").hidden) toggle("panel-settings"); else renderSettings();
+  }
+  function guidePickMode(mode) {  // 기존 경로: 고위험만·중위험까지는 기본값으로 저장, 자동 모드는 기존 경고 화면을 그대로 거친다
+    if (mode === "auto") { $("approval-level").value = "auto"; $("approval-level").onchange(); }
+    else setLevel(mode, true);
+    setTimeout(function () { loadGuide(true); }, 600);
+  }
+
   function init() {
     loadPrefs();
     api("/api/history").then(function (h) {
       if (h.error) { chat.appendChild(el("div", "notice error", h.error)); return; }
       h.items.forEach(render); lastSeq = h.last_seq; connect();
+      if (window.MutationObserver) new MutationObserver(updateHome).observe(chat, { childList: true });
+      updateHome(); loadHome();
+      loadGuide(false);
       connectLocal = !!h.local;
       if (!connectLocal) { $("conn-remote").hidden = false; setConnectEnabled(false); }
     });
@@ -420,7 +480,7 @@
       var nav = { "panel-memory": "sb-memory", "panel-schedule": "sb-schedule" }[b.dataset.close];
       if (nav) $(nav).setAttribute("aria-expanded", "false");
     }; });
-    $("btn-stop-now").onclick = function () { api("/stop", {}); };
+    $("btn-stop-now").onclick = function () { api("/stop", {}).then(function (r) { if (r.notice) setProgress(r.notice); }); };  // 대기를 취소했으면 개수를 보인다(0이면 없음)
     $("btn-new").onclick = function () { api("/settings", { new: true }); };
     $("set-profile").onchange = function () { api("/settings", { profile: $("set-profile").value }); };
     $("set-theme").onchange = function () { prefs.theme = $("set-theme").value; savePrefs(); applyPrefs(); };
@@ -695,35 +755,69 @@
   };
 
   // ---------------------------------------------------------------- 모델과 추론 강도(입력창 오른쪽 아래)
-  var modelData = null;
-  function renderModel(r, note) {
-    modelData = r;
-    var ms = $("model-select"), es = $("effort-select"); ms.textContent = ""; es.textContent = "";
-    (r.models || []).forEach(function (m) { var o = el("option", "", m.name); o.value = m.name; ms.appendChild(o); });
+  var modelData = null, modelDirty = false;
+  function renderModel(r, note) {  // E2: 고르기만으로는 바뀌지 않는다. [적용]을 눌러야 서버에 보낸다
+    modelData = r; modelDirty = false;
+    var ms = $("model-select"); ms.textContent = "";
+    (r.models || []).forEach(function (m) {
+      var inUse = m.name === r.model;
+      var o = el("option", "", m.name + (inUse ? " (사용 중)" : "")); o.value = m.name;
+      if (inUse) o.disabled = true;  // 지금 쓰는 모델은 "사용 중"이고 다시 고를 수 없다
+      ms.appendChild(o);
+    });
     var shown = r.pending || { model: r.model, effort: r.effort };
     ms.value = shown.model;
-    var spec = (r.models || []).filter(function (m) { return m.name === ms.value; })[0] || { reasoning: [] };
+    fillEffort(shown.effort || "");
+    $("ctx-size").value = String(r.context || "");
+    var range = r.context_range || [4096, 2000000];
+    $("ctx-size").min = String(range[0]); $("ctx-size").max = String(range[1]);
+    var remote = !(settingsData ? settingsData.local !== false : true);
+    ms.disabled = remote; $("ctx-size").disabled = remote;
+    ms.title = remote ? "이 컴퓨터의 화면에서만 바꿀 수 있습니다" : "";
+    $("model-scope").textContent = (r.scope_note || "") + " " + (r.context_note || "");
+    $("model-apply").disabled = true;
+    $("model-note").textContent = note || (r.pending ? "다음 작업부터 적용" : "");
+  }
+  function fillEffort(value) {
+    var es = $("effort-select"); es.textContent = "";
+    var spec = ((modelData && modelData.models) || []).filter(function (m) { return m.name === $("model-select").value; })[0] || { reasoning: [] };
     var base = el("option", "", spec.reasoning.length ? "기본" : "지원 안 함"); base.value = ""; es.appendChild(base);
     spec.reasoning.forEach(function (x) { var o = el("option", "", x.label); o.value = x.value; es.appendChild(o); });
-    es.value = shown.effort || "";
+    es.value = value;
     var remote = !(settingsData ? settingsData.local !== false : true);
-    ms.disabled = remote; es.disabled = remote || !spec.reasoning.length;
+    es.disabled = remote || !spec.reasoning.length;
     es.title = !spec.reasoning.length ? (spec.reasoning_note || "이 모델은 추론 강도를 고를 수 없습니다") : "";
-    ms.title = remote ? "이 컴퓨터의 화면에서만 바꿀 수 있습니다" : "";
-    $("model-note").textContent = note || (r.pending ? "다음 작업부터 적용" : (!spec.reasoning.length ? es.title : ""));
   }
   function loadModel() {
-    if (document.activeElement === $("model-select") || document.activeElement === $("effort-select")) return;
+    if (modelDirty || document.activeElement === $("model-select") || document.activeElement === $("effort-select")
+        || document.activeElement === $("ctx-size")) return;  // 고르는 중이거나 [적용] 전이면 덮어쓰지 않는다
     api("/api/model").then(function (r) { if (!r.error) renderModel(r); });
   }
-  function sendModel(model, effort) {
-    connectPost("/api/model", { model: model, effort: effort }).then(function (r) {
-      if (r.error) { setProgress(r.error); loadModel(); return; }
-      renderModel(r, (r.result === "pending" || r.busy ? "다음 작업부터 적용. " : "") + (r.cache_note || ""));
-    });
+  function markModelDirty() {
+    modelDirty = true; $("model-apply").disabled = false;
+    $("model-note").textContent = "[적용]을 누르면 반영됩니다(아직 바뀌지 않음).";
   }
-  $("model-select").onchange = function () { sendModel($("model-select").value, ""); };  // 모델이 바뀌면 추론 강도는 기본으로
-  $("effort-select").onchange = function () { sendModel($("model-select").value, $("effort-select").value); };
+  function applyModel() {  // [적용]: 바꾼 것만 보낸다. 서버가 목록 밖 모델과 범위 밖 컨텍스트 창을 거부한다(이 컴퓨터, CSRF)
+    if (!modelData) return;
+    var body = {}, shown = modelData.pending || { model: modelData.model, effort: modelData.effort };
+    if ($("model-select").value !== shown.model || $("effort-select").value !== (shown.effort || "")) {
+      body.model = $("model-select").value; body.effort = $("effort-select").value;
+    }
+    var text = $("ctx-size").value.trim();
+    if (text !== String(modelData.context)) body.context = /^[0-9]+$/.test(text) ? Number(text) : text;  // 숫자가 아니면 그대로 보내 서버가 이유를 알린다
+    if (!Object.keys(body).length) { modelDirty = false; renderModel(modelData); return; }
+    $("model-apply").disabled = true;
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () { return connectPost("/api/model", body); })
+      .then(function (r) {
+        if (r.error) { $("model-note").textContent = r.error; $("model-apply").disabled = false; return; }
+        renderModel(r, (r.result === "pending" || r.busy ? "다음 작업부터 적용. " : "적용했습니다. ") + (body.model ? (r.cache_note || "") : ""));
+      });
+  }
+  $("model-select").onchange = function () { fillEffort(""); markModelDirty(); };  // 고르기만: 보내지 않는다(모델이 바뀌면 추론 강도는 기본으로)
+  $("effort-select").onchange = markModelDirty;
+  $("ctx-size").oninput = markModelDirty;
+  $("model-apply").onclick = applyModel;
 
   var GROUPS = [
     ["자주 쓰는 설정", []],
@@ -880,7 +974,7 @@
       loadSettings();
     });
   }
-  var HIDDEN_KEYS = {};
+  var HIDDEN_KEYS = { "context.working_set_max_tokens": true };  // 컨텍스트 창은 모델 선택 옆에서 [적용]으로만 바꾼다(E2, CSRF 확인)
   var TOOLS_WARNING = "도구는 사용자 계정 권한으로 코드를 실행하며 샌드박스가 없어 파일·네트워크를 실제로 막지 못합니다. " +
     "승인한 도구는 파일을 읽고 쓰고 네트워크로 보낼 수 있습니다. 사용자 도구를 켤까요?";
   function appendSkillTools(body) {
@@ -894,6 +988,8 @@
         if (r.enabled === false) list.appendChild(el("div", "blocked", "스킬 기능이 꺼져 있습니다(skills.enabled)."));
         (r.drafts || []).forEach(function (d) {
           var line = el("div", "row"); line.appendChild(el("span", "", "검토 대기: " + (d.name || "?") + " (" + (d.mode === "edit" ? "수정" : "새로 만들기") + ")"));
+          if (d.origin) line.appendChild(window.OhbubaUI.tag(d.origin));  // E5: 출처와 사용할 수 없는 이유(글자로만)
+          if (d.unusable) line.appendChild(window.OhbubaUI.tag(d.unusable, "warn"));
           var b = el("button", "small", "검토"); b.onclick = function () { act({ op: "review", id: d.id }); }; line.appendChild(b); list.appendChild(line);
         });
         var rows = r.skills || [];
@@ -902,6 +998,12 @@
         rows.forEach(function (sk) {
           var item = el("div", "skill-row");
           item.appendChild(el("div", "set-name", sk.name + " v" + sk.version + " · " + (sk.mismatch ? "⚠ " : "") + sk.state));
+          if (sk.origin || sk.unusable) {  // E5: 출처("직접 만듦"/"가져옴")와 사용할 수 없는 이유. 서버가 지금 상태에서 계산한 글
+            var why = el("div", "skill-why");
+            if (sk.origin) why.appendChild(window.OhbubaUI.tag(sk.origin));
+            if (sk.unusable) why.appendChild(window.OhbubaUI.tag("사용할 수 없음: " + sk.unusable, "warn"));
+            item.appendChild(why);
+          }
           if (sk.description) item.appendChild(el("div", "hint", sk.description));
           if (sk.summary) item.appendChild(el("div", "hint", "한 줄: " + sk.summary));
           var uses = el("div", "hint", "불러온 횟수 " + sk.use_count + "회" + (sk.last_used ? " · 마지막 " + sk.last_used : "") + " · 승인 " + (sk.approved_at || ""));
@@ -1085,6 +1187,11 @@
       card.appendChild(go);
       if (currentGroup === "자주 쓰는 설정") body.appendChild(card);
     }
+    if (currentGroup === "자주 쓰는 설정") {  // E1: 첫 실행 안내를 언제든 다시 연다
+      var again = el("button", "", "처음 실행 안내 다시 보기"); again.type = "button";
+      again.onclick = function () { $("panel-settings").hidden = true; guideStep = 1; loadGuide(true); };
+      body.appendChild(again);
+    }
     shown.forEach(function (k) {
       if (k === "channels.telegram.enabled" || HIDDEN_KEYS[k]) return;
       var v = LOCAL_PREFS[k] ? prefs[LOCAL_PREFS[k]] : values[k];
@@ -1103,10 +1210,33 @@
       loadConnections();
     }
     if (currentGroup === "고급") {
+      appendRunInfo(body);
       body.appendChild($("adv-block")); $("adv-block").hidden = false;
       body.appendChild(el("div", "key-name", "설정 파일 버전: " + values.config_version));
       refreshStatus();
     }
+  }
+  function appendRunInfo(body) {  // E4: 읽기 전용 실행 정보 카드(값을 바꾸는 단추가 없다). 글은 모두 textContent로 넣는다
+    var card = el("div", "set-row run-info");
+    card.appendChild(window.OhbubaUI.pageHead({ title: "실행 정보", hint: "읽기 전용입니다. 바꾸려면 아래 설정이나 터미널을 쓰세요." }));
+    var list = el("div", "run-info-list hint", "불러오는 중…"); card.appendChild(list); body.appendChild(card);
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () {
+        return fetch("/api/runinfo", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } })
+          .then(function (r) { return r.json(); });
+      })
+      .then(function (r) {
+        list.textContent = "";
+        if (r.error) { list.appendChild(el("div", "warn", r.error)); return; }
+        [["버전", r.version], ["시작 시각", r.started_at ? new Date(r.started_at * 1000).toLocaleString() : ""],
+         ["포트", String(r.port || "")], ["작업 폴더", r.workdir || ""]].forEach(function (p) {
+          var line = el("div", "run-info-line"); line.appendChild(el("span", "set-name", p[0])); line.appendChild(el("span", "", String(p[1] || "")));
+          list.appendChild(line);
+        });
+        var feats = el("div", "run-features");
+        (r.features || []).forEach(function (f) { feats.appendChild(window.OhbubaUI.tag(f.label + " " + (f.on ? "켜짐" : "꺼짐"), f.on ? "on" : "off")); });
+        list.appendChild(feats);
+      }, function () { list.textContent = "실행 정보를 받지 못했습니다."; });
   }
   function appendLimitLog(body) {
     var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "한도 재검토 기록"));
@@ -1193,7 +1323,10 @@
     $("sch-new").hidden = !!r.remote;
     var ul = $("sch-list"); ul.textContent = "";
     if (!r.items.length) ul.appendChild(el("li", "hint", "예약이 없습니다. [새 예약]으로 만들거나 채팅에서 /예약 만들기 <말>."));
-    r.items.forEach(function (it) {
+    var q = $("sch-search").value;  // E6: 이미 받아 온 목록을 이름과 일정 설명으로만 거른다(서버 요청 없음)
+    var shown = r.items.filter(function (it) { return window.OhbubaUI.matches(q, [it.name, it.schedule_text]); });
+    if (r.items.length && !shown.length) ul.appendChild(el("li", "hint", "찾는 예약이 없습니다."));
+    shown.forEach(function (it) {
       var li = el("li", "sch-item" + (it.enabled ? "" : " off")); li.dataset.id = it.id;
       var head = el("div", "sch-head");
       head.appendChild(el("strong", "", it.name));
@@ -1231,6 +1364,7 @@
       ul.appendChild(li);
     });
   }
+  $("sch-search").oninput = renderSchedules;
   function fillChoices(select, values, current, fmt) {
     select.textContent = "";
     var list = values.slice();

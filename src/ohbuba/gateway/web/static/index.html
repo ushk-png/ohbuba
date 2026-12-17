@@ -41,6 +41,7 @@
       <p class="hint">읽기 전용입니다. 사용자 발화와 답변만 보여 줍니다(도구 호출과 결과는 보여 주지 않습니다).</p>
       <div id="cv-body"></div>
     </section>
+    <section id="home" class="home" aria-label="홈" hidden></section>
     <div id="chat" role="log" aria-live="polite"></div>
     <aside id="panel-memory" class="panel main-panel" aria-label="기억" hidden>
       <div class="panel-head"><h2>기억</h2><button type="button" class="close" data-close="panel-memory">닫기</button></div>
@@ -58,6 +59,7 @@
       <div id="sch-status"></div>
       <p id="sch-note" class="hint" role="status"></p>
       <div class="row"><button type="button" id="sch-new" class="primary">새 예약</button><button type="button" id="sch-refresh">새로 고침</button></div>
+      <input type="search" id="sch-search" class="sch-search" placeholder="이름이나 일정으로 찾기" aria-label="예약 작업 찾기" autocomplete="off">
       <ul id="sch-list" class="sch-list"></ul>
       <form id="sch-form" class="sch-form" hidden>
         <h3 id="sch-form-title">새 예약</h3>
@@ -149,6 +151,7 @@
       <input type="checkbox" id="set-enter" hidden>
     </aside>
   </main>
+  <section id="guide" class="guide" role="dialog" aria-modal="true" aria-label="처음 실행 안내" hidden><div id="guide-box" class="guide-box"></div></section>
   <div id="slash" hidden></div>
   <footer>
     <div id="progress-line" hidden><span id="progress-toggle" class="progress-toggle" role="status"></span></div>
@@ -178,9 +181,15 @@
       <span id="model-note" class="hint" role="status"></span>
       <label>모델 <select id="model-select"></select></label>
       <label>추론 강도 <select id="effort-select"></select></label>
+      <label>컨텍스트 창 <input id="ctx-size" type="number" min="4096" max="2000000" step="1" inputmode="numeric" aria-describedby="model-scope"></label>
+      <button type="button" id="model-apply" class="primary" disabled>적용</button>
+      <span id="model-scope" class="hint model-scope"></span>
     </div>
   </footer>
 </div>
+<script src="/ui.js"></script>
+<script src="/home.js"></script>
+<script src="/guide.js"></script>
 <script src="/history.js"></script>
 <script src="/app.js"></script>
 </body>

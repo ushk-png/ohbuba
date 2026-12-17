@@ -89,8 +89,12 @@ def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
                          "version": item.get("version"), "state": state_of(item), "enabled": bool(item.get("enabled")),
                          "mismatch": item.get("status") == "mismatch", "last_used": item.get("last_used", ""),
                          "use_count": int(item.get("use_count") or 0), "approved_at": item.get("approved_at", ""),
-                         "versions": [h.get("version") for h in item.get("history") or []]})
-        drafts = [{"id": d.id, "name": d.meta.get("name", ""), "mode": d.meta.get("mode", ""), "created": d.meta.get("created", "")}
+                         "versions": [h.get("version") for h in item.get("history") or []],
+                         "origin": "가져옴" if item.get("source_hash") else "직접 만듦",
+                         "unusable": _skill_unusable(item, store.settings.enabled)})
+        drafts = [{"id": d.id, "name": d.meta.get("name", ""), "mode": d.meta.get("mode", ""), "created": d.meta.get("created", ""),
+                   "origin": "가져옴" if d.meta.get("source") and not d.meta.get("rereview") else "직접 만듦",
+                   "unusable": "승인 전"}
                   for d in store.drafts()] if local else []
         if not local:  # 원격은 이름 목록만
             rows = [{"name": r["name"], "state": r["state"]} for r in rows if r["enabled"] and not r["mismatch"]]
@@ -120,6 +124,19 @@ def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
     if line is None or not target or any(ch.isspace() for ch in target):
         return 400, {"error": "알 수 없는 요청입니다"}
     return 200, {"line": line}
+
+
+def _skill_unusable(item: dict[str, Any], feature_on: bool) -> str:
+    """스킬 줄의 '사용할 수 없는 이유'(E5). 이미 있는 상태(켜짐, 해시 일치, 스킬 기능)에서 계산한 글이다. 쓸 수 있으면 빈 글."""
+    if item.get("status") == "mismatch":
+        why = "승인한 내용과 다름(다시 검토 필요)"
+    elif not item.get("enabled"):
+        why = "꺼져 있음"
+    else:
+        why = ""
+    if not feature_on:
+        why = "스킬 기능이 꺼져 있음" + (" · " + why if why else "")
+    return why
 
 
 def tools_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
@@ -164,23 +181,70 @@ def tools_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[
 
 
 CACHE_COST_NOTE = "모델이나 추론 강도를 바꾸면 프롬프트 캐시가 새로 쓰여 한 번 비용이 더 들 수 있습니다."
+CONTEXT_RANGE = (4096, 2_000_000)  # 컨텍스트 창(작업 세트 상한) 입력 범위. 설정 스키마의 범위와 같다(E2)
+# 실제 동작(kernel.choose_model, _switch_conversation, 예약 실행기)에 맞춘 적용 범위 문구
+MODEL_SCOPE_NOTE = ("[적용]을 누르면 지금 대화의 다음 메시지부터 이 모델을 씁니다(웹과 Telegram이 같은 대화를 씁니다). "
+                    "작업 중이면 그 작업이 끝난 뒤 적용됩니다. 새 대화를 시작하면 설정의 기본 모델로 돌아가고, 예약 실행은 기본 모델을 씁니다.")
+CONTEXT_SCOPE_NOTE = ("컨텍스트 창은 설정 파일에 저장되어 다시 켜도 유지되고, 지금 대화에는 다음 모델 호출부터 적용됩니다. "
+                      "예산과 한도 설정은 바뀌지 않습니다.")
+
+
+def _context_value(raw: Any) -> tuple[int | None, str]:
+    """컨텍스트 창 입력을 서버에서 검사한다(화면 검사만으로 끝내지 않는다). 숫자가 아니거나 범위 밖이면 이유를 돌려준다."""
+    low, high = CONTEXT_RANGE
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None, f"컨텍스트 창은 숫자(정수)로 적어야 합니다({low:,}~{high:,} 토큰)"
+    if not low <= raw <= high:
+        return None, f"컨텍스트 창은 {low:,}~{high:,} 토큰 사이여야 합니다(받은 값 {raw:,})"
+    return raw, ""
+
+
+def apply_context(kernel: Any, value: int) -> bool:
+    """저장한 컨텍스트 창을 실행 중인 커널에 넣는다(다음 모델 호출부터). 넣은 뒤 다시 읽어 맞을 때만 True."""
+    kernel.config.raw.setdefault("context", {})["working_set_max_tokens"] = value
+    kernel._context_cap = value  # 세션 안에서 올린 상한도 사용자가 고른 값으로 바뀐다
+    return kernel.config.context_max_tokens == value and kernel._context_cap == value
 
 
 def model_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
-    """입력창 옆 모델·추론 강도 선택. 보기는 어디서나, 바꾸기는 이 컴퓨터에서만(서버가 목록 밖 값을 거부한다)."""
-    from ohbuba.models.provider import REASONING_LABELS, model_catalog
+    """입력창 옆 모델·추론 강도·컨텍스트 창. 보기는 어디서나, 바꾸기는 이 컴퓨터에서 [적용]을 눌렀을 때만(E2).
+
+    서버가 목록 밖 모델(연결되지 않은 공급자의 모델 포함)과 범위 밖 컨텍스트 창을 거부한다. 하나라도 틀리면 아무것도 바꾸지 않는다."""
+    from ohbuba.models.provider import REASONING_LABELS, check_model_choice, model_catalog
 
     provider = kernel._config.provider
     if op == "set":
         if not local:
             return 403, {"error": "이 컴퓨터에서 변경하세요"}
+        has_model, has_context = "model" in data, "context" in data
+        if not has_model and not has_context:
+            return 400, {"error": "바꿀 항목이 없습니다"}
         model, effort = data.get("model"), data.get("effort", "")
-        if not isinstance(model, str) or not isinstance(effort, str):
-            return 400, {"error": "모델과 추론 강도가 필요합니다"}
-        try:
-            result = kernel.choose_model(model, effort)
-        except ValueError as exc:
-            return 400, {"error": str(exc)}
+        if has_model:
+            if not isinstance(model, str) or not isinstance(effort, str):
+                return 400, {"error": "모델과 추론 강도가 필요합니다"}
+            problem = check_model_choice(provider, model, effort)
+            if problem is not None:
+                return 400, {"error": problem}
+        context = None
+        if has_context:
+            context, problem = _context_value(data.get("context"))
+            if context is None:
+                return 400, {"error": problem}
+            from ohbuba import config_store
+            from ohbuba.errors import ConfigError
+
+            try:  # 설정 화면과 같은 저장 경로(스키마 범위 검사 포함)
+                config_store.update({"context.working_set_max_tokens": context}, path=getattr(kernel, "config_path", None))
+            except ConfigError as exc:
+                return 400, {"error": exc.format().splitlines()[0]}
+            apply_context(kernel, context)
+        result = "saved"
+        if has_model:
+            try:
+                result = kernel.choose_model(model, effort)
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
         return 200, {"result": result, **_model_view(kernel, provider, model_catalog, REASONING_LABELS)}
     return 200, _model_view(kernel, provider, model_catalog, REASONING_LABELS)
 
@@ -190,10 +254,27 @@ def _model_view(kernel: Any, provider: str, model_catalog: Any, labels: dict[str
     return {
         "models": [{"name": m.name, "reasoning": [{"value": v, "label": labels.get(v, v)} for v in m.reasoning],
                     "reasoning_note": m.reasoning_note if not m.reasoning else ""} for m in model_catalog(provider)],
-        "model": kernel.model_name, "effort": kernel.reasoning_effort,
+        "model": kernel.model_name, "effort": kernel.reasoning_effort, "provider": provider,
         "pending": {"model": pending[0], "effort": pending[1]} if pending else None,
-        "busy": kernel.is_busy(), "cache_note": CACHE_COST_NOTE,
+        "busy": kernel.is_busy(), "cache_note": CACHE_COST_NOTE, "scope_note": MODEL_SCOPE_NOTE,
+        "context": kernel.config.context_max_tokens, "context_range": list(CONTEXT_RANGE), "context_note": CONTEXT_SCOPE_NOTE,
     }
+
+
+def short_path(path: str) -> str:
+    """화면에 보이는 경로를 홈 아래면 `~/…`로 줄인다(계정 이름이 든 홈 경로를 보이지 않는다)."""
+    home = str(Path.home())
+    if path == home or path.startswith(home + os.sep):
+        return "~" + path[len(home):]
+    return path
+
+
+def run_info(kernel: Any, gateway: Any, workdir: str, schedule_on: bool) -> dict[str, Any]:
+    """설정의 읽기 전용 '실행 정보'(E4). 켜짐 여부와 줄인 작업 폴더만 담는다(토큰·쿠키·환경변수·인증 값·계정 이름은 넣지 않는다)."""
+    features = [("웹", True), ("Telegram", gateway.status.get("telegram") == "connected"), ("예약", schedule_on),
+                ("도구", bool(kernel.user_tools().store.settings.tools_enabled)),
+                ("스킬", bool(kernel.skills_store().settings.enabled))]
+    return {"workdir": short_path(workdir), "features": [{"label": k, "on": v} for k, v in features]}
 
 
 def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
@@ -247,7 +328,10 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
             kernel._session_log.title_chars = kernel.history_settings.title_chars
         return done
 
-    return {"approvals.mode": default_mode, "memory.save_mode": save_mode, "ui.": browser,
+    def context(key: str, value: Any) -> bool:
+        return key == "context.working_set_max_tokens" and _context_value(value)[0] is not None and apply_context(kernel, value)
+
+    return {"context.": context, "approvals.mode": default_mode, "memory.save_mode": save_mode, "ui.": browser,
             "limits.": limits, "commands.": commands, "history.": history}
 
 
@@ -305,6 +389,9 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
 
     adapter.schedule_fn = ScheduleWeb(lambda: config.raw, workdir=lambda: str(session.workspace.original_root),
                                       clock=clock)
+    running: dict[str, Any] = {"schedules": None}
+    adapter.runinfo_fn = lambda: run_info(kernel, gateway, str(session.workspace.original_root),
+                                          running["schedules"] is not None)
     gateway.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
     persist = bool(os.environ.get("OHBUBA_PERSIST_SESSIONS"))  # 개발 실행·서비스: 재시작해도 로그인한 브라우저가 이어진다
     login_path = Path(os.environ["OHBUBA_LOGIN_FILE"]) if os.environ.get("OHBUBA_LOGIN_FILE") else None
@@ -407,6 +494,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                                         web_base=lambda: f"http://127.0.0.1:{server.port}")
         if schedules is not None:
             schedules.start()
+            running["schedules"] = schedules
     except Exception as exc:
         err.write(f"예약 실행을 켜지 못했습니다({type(exc).__name__}). 웹 화면은 계속 동작합니다.\n")
         schedules = None

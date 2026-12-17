@@ -46,6 +46,7 @@ class WebAdapter(ChannelAdapter):
         self.skills_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 '스킬' 묶음(2-E)
         self.tools_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # '스킬과 도구'의 도구 목록
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
+        self.runinfo_fn: Callable[[], dict[str, Any]] | None = None  # 설정의 읽기 전용 '실행 정보' 카드(2F-5 E4)
         self.attach_limits = Limits()
         self._staged: dict[str, Attachment] = {}
         self._stage_dir: Path | None = None

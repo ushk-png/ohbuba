@@ -36,9 +36,13 @@ MAX_FAILS = 1000  # 실패 횟수를 기억하는 접속 주소 수. 넘으면 �
 FAIL_TTL_SEC = 600  # 마지막 실패 뒤 이만큼 지나면 그 주소의 실패 횟수는 없던 것으로 한다
 BLOCK_AFTER = 5
 BLOCK_SEC = 60
+MAX_BLOCKED = 1000  # 차단 표에 두는 주소 수. 넘으면 가장 오래된 것을 버리되, 그 주소가 풀리지 않게 넘침 차단을 건다(2F-5 E8)
 PORT_TRIES = 20
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8")}
+          "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8"),
+          "/home.js": ("home.js", "text/javascript; charset=utf-8"),
+          "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
+          "/ui.js": ("ui.js", "text/javascript; charset=utf-8")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
@@ -112,7 +116,8 @@ class WebServer:
         self._masked: set[str] = set()  # 가림 목록에 올려 둔 쿠키 값
         self._csrf: dict[str, str] = {}
         self._fails: dict[str, tuple[int, float]] = {}  # 주소 → (연속 실패 수, 마지막 실패 시각). 오래된 것이 앞
-        self._blocked: dict[str, float] = {}
+        self._blocked: dict[str, float] = {}  # 주소 → 차단이 풀리는 시각. 차단 시간이 모두 같아 앞쪽이 먼저 풀린다
+        self._overflow_until = 0.0  # 차단 표가 상한을 넘어 차단 중인 주소를 버렸을 때, 그 주소가 풀릴 시각까지 모든 주소를 막는다
         self._lock = threading.Lock()
         self._extra_hosts = extra_hosts
         self.lan_ips = lan_addresses() if lan else []
@@ -125,6 +130,7 @@ class WebServer:
         self.live_appliers: dict[str, Any] = {}  # 설정 저장 뒤 실행 중인 서버에 바로 넣는 함수(config_apply)
         self.config_path: Any = None
         self.model_problem: str | None = None
+        self.started_at = 0.0
         self.connect_flow.on_change = self._telegram_changed
 
     def allow_remote_rules(self) -> bool:
@@ -149,6 +155,7 @@ class WebServer:
             raise last or OSError("포트를 열 수 없습니다")
         self._httpd.daemon_threads = True
         self.port = self._httpd.server_address[1]
+        self.started_at = self._clock.time()  # 실행 정보 카드(E4)의 시작 시각
         self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.1},
                                         daemon=True, name="ohbuba-web")
         self._thread.start()
@@ -191,8 +198,11 @@ class WebServer:
 
     def blocked(self, client: str) -> bool:
         with self._lock:
+            now = self._clock.monotonic()
+            if now < self._overflow_until:  # 상한 때문에 버린 주소도 차단 시간 동안은 막혀 있어야 한다
+                return True
             until = self._blocked.get(client)
-            if until is not None and self._clock.monotonic() < until:
+            if until is not None and now < until:
                 return True
             if until is not None:
                 del self._blocked[client]
@@ -241,8 +251,21 @@ class WebServer:
                                or now - next(iter(self._fails.values()))[1] > FAIL_TTL_SEC):
             del self._fails[next(iter(self._fails))]
         if count >= BLOCK_AFTER:
-            self._blocked[client] = self._clock.monotonic() + BLOCK_SEC
+            self._blocked.pop(client, None)
+            self._blocked[client] = now + BLOCK_SEC  # 맨 뒤로: 앞쪽이 먼저 풀린다
             self._record(f"틀린 토큰·잘못된 값의 요청 {BLOCK_AFTER}번 연속: 그 주소를 {BLOCK_SEC}초 막음 ({client})")
+        self._trim_blocked(now)
+
+    def _trim_blocked(self, now: float) -> None:  # 잠금 안에서 부른다
+        """차단 시간이 지난 항목은 지운다. 그래도 상한을 넘으면 가장 오래된 항목을 버리고, 그 항목이 풀릴 시각까지
+        모든 주소를 막는다(넘침 차단). 그래서 상한이 작아도 차단 중인 주소가 상한 때문에 먼저 풀리지 않는다."""
+        while self._blocked and next(iter(self._blocked.values())) <= now:
+            del self._blocked[next(iter(self._blocked))]
+        while len(self._blocked) > MAX_BLOCKED:
+            oldest = next(iter(self._blocked))
+            if self._overflow_until <= now:
+                self._record(f"차단 표가 상한({MAX_BLOCKED})을 넘음: 가장 오래된 차단이 풀릴 때까지 모든 주소를 막음")
+            self._overflow_until = max(self._overflow_until, self._blocked.pop(oldest))
 
     def has_session(self, cookie_value: str | None) -> bool:
         with self._lock:
@@ -357,6 +380,32 @@ class WebServer:
         running = rt.adapter is not None and getattr(rt.adapter, "status", "") == "connected"
         return {**rt.state(), "running": running}
 
+    def onboarding_state(self) -> dict[str, Any]:
+        """첫 실행 안내(E1)가 쓰는 상태. 이미 있는 상태(로그인 파일, 설정 파일, Telegram 상태, 저장한 승인 모드)에서만 계산한다.
+
+        fresh: 설정 파일도 모델 로그인도 없는 새 설치. 둘 중 하나라도 있으면 기존 설치로 보고 안내를 저절로 띄우지 않는다.
+        토큰·계정·파일 위치는 넣지 않고 참·거짓과 승인 모드 이름만 돌려준다."""
+        from ohbuba import auth, config_store
+        from ohbuba.config import load_config
+        from ohbuba.safety.modes import resolve_mode
+
+        has_config = config_store.config_file(self.config_path).is_file()
+        has_login = auth.load_token() is not None
+        mode, saved = "high_only", False
+        try:
+            raw = load_config(self.config_path).raw
+            mode = resolve_mode(raw)[0]
+            saved = bool(str(raw.get("approvals", {}).get("mode") or ""))
+        except OhbubaError:
+            pass
+        gw = self.adapter.gateway
+        if gw is not None:
+            mode = getattr(gw, "approval_default", mode)
+        rt = self.telegram_runtime
+        telegram = bool(rt is not None and rt.state().get("label") == "On") or bool(gw is not None and gw.status.get("telegram") == "connected")
+        return {"fresh": not has_config and not has_login, "mode": mode,
+                "steps": {"model": has_login, "telegram": telegram, "approval": saved}}
+
     def csrf_for(self, session: str) -> str:
         """세션에 묶인 CSRF. 응답 본문에만 주고 로그에는 남기지 않는다."""
         with self._lock:
@@ -387,6 +436,9 @@ class WebServer:
 
 def _static(name: str) -> bytes:
     return resources.files("ohbuba.gateway.web").joinpath("static").joinpath(name).read_bytes()
+
+
+CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(E4·E1)
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -614,6 +666,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     from ohbuba.kernel.limitctl import read_log
                     self._json(HTTPStatus.OK, {"items": read_log(50)})
+            elif path == "/api/onboarding":  # 첫 실행 안내(E1): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인. 참·거짓만 준다
+                self._onboarding()
+            elif path == "/api/runinfo":  # 설정의 읽기 전용 실행 정보(E4): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                self._run_info()
             elif path == "/api/config":
                 self._config_get()
             elif path == "/api/connections":
@@ -629,6 +685,27 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._connect_get(doctor=True)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
+
+        def _onboarding(self) -> None:
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                return
+            if not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                return
+            self._json(HTTPStatus.OK, server.onboarding_state())
+
+        def _run_info(self) -> None:
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                return
+            if not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                return
+            from ohbuba import __version__
+
+            info = dict(adapter.runinfo_fn() if adapter.runinfo_fn else {})
+            self._json(HTTPStatus.OK, {**info, "version": __version__, "started_at": server.started_at, "port": server.port})
 
         def _auto_login(self) -> None:
             self._redirect_with_cookie(server.new_session())
@@ -879,9 +956,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 adapter.unstage(str(data.get("id", "")))
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/stop":
-                if gw is not None:
-                    gw.request_stop()
-                self._json(HTTPStatus.OK, {"result": "stopping"})
+                cancelled = gw.request_stop() if gw is not None else 0  # 비운 대기 메시지 수(2F-1 A1이 센다)
+                self._json(HTTPStatus.OK, {"result": "stopping", "cancelled": cancelled,
+                                           "notice": f"대기 중이던 {cancelled}개를 취소했습니다." if cancelled else ""})
             elif path == "/command":
                 text = str(data.get("text", "")).strip()
                 if not text.startswith("/") or len(text) > 2000:
@@ -945,6 +1022,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 fn = adapter.model_fn
                 if fn is None or not local:
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                elif not self._csrf_ok(data):  # [적용](E2): 세션에 묶인 CSRF 확인
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
                 else:
                     status, body = fn("set", data, True)
                     self._json(status, body)

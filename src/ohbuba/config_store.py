@@ -80,7 +80,7 @@ def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = 
         node[leaf] = copy.deepcopy(value)
     new.setdefault("config_version", config_schema.CONFIG_VERSION)
     config_schema.validate(new, known_roots=frozenset(DEFAULTS),
-                           known_keys={"limits": frozenset(DEFAULTS["limits"])})  # 틀린 값이면 저장하지 않고 ConfigError
+                           known_keys={"limits": frozenset(DEFAULTS["limits"]), "context": frozenset(DEFAULTS["context"])})  # 틀린 값이면 저장하지 않고 ConfigError
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_file():
         target.with_name(target.name + ".bak").write_bytes(target.read_bytes())
