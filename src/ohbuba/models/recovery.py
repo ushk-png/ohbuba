@@ -126,7 +126,7 @@ class RecoveringModel:
         sleep: Callable[[float], None] = time.sleep,
         jitter: Callable[[], float] = lambda: random.uniform(0.0, 0.25),
         notice: Callable[[str], None] = lambda text: None,
-        on_failed_attempt: Callable[[ModelRequest, ProviderError], None] = lambda req, err: None,
+        on_failed_attempt: Callable[[ModelRequest, ModelError, int], None] = lambda req, err, attempt: None,
         compact: Callable[[ModelRequest], ModelRequest | None] = lambda req: None,
     ) -> None:
         self._inner, self._policy = inner, policy
@@ -137,11 +137,13 @@ class RecoveringModel:
         counts: dict[str, int] = {}
         waited = 0.0
         compacted = False
+        attempt = 0
         while True:
+            attempt += 1
             try:
                 return self._inner.complete(request)
             except ProviderError as exc:
-                self._on_failed(request, exc)
+                self._on_failed(request, exc, attempt)
                 kind = exc.kind
                 if kind == QUOTA:
                     if self._policy.on_quota_exhausted == "stop":
@@ -176,6 +178,9 @@ class RecoveringModel:
                     self._notice(f"잠시 기다리는 중({exc.what}, {counts[kind]}번째 재시도, {delay:.0f}초)")
                 self._sleep(delay)
                 waited += delay
+            except ModelError as exc:  # 분류되지 않은 모델 오류(스트림이 실패로 끝남 등): 기록만 하고 그대로 올린다
+                self._on_failed(request, exc, attempt)
+                raise
 
 
 def pause_text(exc: ProviderPause) -> str:

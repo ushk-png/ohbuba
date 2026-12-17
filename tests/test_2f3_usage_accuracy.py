@@ -17,10 +17,12 @@ from fakes import FakeClock, make_rig
 from ohbuba.channel_commands import channel_commands
 from ohbuba.commands import handle_command
 from ohbuba.config import load_config
+from ohbuba.errors import ModelError
 from ohbuba.gateway.hub import Gateway
 from ohbuba.gateway.web.run import run_web
 from ohbuba.models.base import ModelResponse, Usage
 from ohbuba.models.fake import text_response
+from ohbuba.models.recovery import RATE, SERVER, ProviderError
 from ohbuba.pricing import call_cost_usd
 
 NOTE = "미집계 3회(한도 집계가 적게 나올 수 있음)"
@@ -133,3 +135,111 @@ def test_c1_daily_limit_still_uses_only_the_known_total(tmp_path):
     assert rig.sink.responses[-1].outcome == "answer"
     rig.kernel.handle("f")  # 알려진 합계(2번)가 한도 이상이라 이전처럼 멈춘다
     assert "하루 상한에 닿음" in rig.sink.responses[-1].text and len(rig.model.requests) == 5
+
+
+# ------------------------------------------------------------------ C2 상태 열과 실패한 시도 기록
+MARK_IN = "요청본문표식-" + "Kx7Qp2" * 3  # 사용자 요청 내용(장부에 들어가면 안 됨)
+MARK_OUT = "응답본문표식-" + "Vb4Lm9" * 3  # 모델 응답 내용
+MARK_ERR = "오류원문표식-" + "Jd3Rt8" * 3  # 공급자 오류 메시지 원문(비밀이 섞일 수 있음)
+
+OLD_CALLS = """
+CREATE TABLE runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, started_at REAL NOT NULL, ended_at REAL,
+    status TEXT NOT NULL DEFAULT 'running');
+CREATE TABLE calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id), session_id TEXT NOT NULL,
+    conv_id TEXT NOT NULL, purpose TEXT NOT NULL, model TEXT NOT NULL, started_at REAL NOT NULL,
+    latency_sec REAL NOT NULL, input_tokens INTEGER, output_tokens INTEGER, cached_tokens INTEGER,
+    tool_calls INTEGER NOT NULL DEFAULT 0, slow INTEGER NOT NULL DEFAULT 0, cost_usd REAL, search_calls INTEGER);
+"""
+
+
+def make_old_ledger(path: Path, t: float) -> list[tuple]:
+    """2F-3 이전 구조의 장부(usage_known·status 열 없음)를 만들고 넣은 줄을 돌려준다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.executescript(OLD_CALLS)
+    con.execute("INSERT INTO runs (session_id, started_at) VALUES ('old', ?)", (t,))
+    old = [
+        (1, "old", "c0", "chat", "grok-4.7", t, 1.0, 1000, 50, 0, 0, 0, 0.002, None),
+        (1, "old", "c0", "chat", "grok-4.7", t, 1.0, None, None, None, 0, 0, None, None),  # 예전 사용량 없음 줄
+        (1, "old", "c0", "failed", "grok-4.7", t, 0.0, 300, 0, 0, 0, 0, 0.0006, None),
+    ]
+    con.executemany("INSERT INTO calls (run_id, session_id, conv_id, purpose, model, started_at, latency_sec,"
+                    " input_tokens, output_tokens, cached_tokens, tool_calls, slow, cost_usd, search_calls)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", old)
+    con.commit()
+    con.close()
+    return old
+
+
+def rate_limited_then_ok(request):
+    raise ProviderError(f"요청이 너무 많음(HTTP 429) {MARK_ERR}", MARK_ERR, "잠시 기다렸다가 다시 시도합니다.",
+                        kind=RATE, status=429)
+
+
+def run_429_then_success(tmp_path, clock):
+    config = load_config()
+    gw = Gateway(policy=config.approval_policy())
+    rig = make_rig(tmp_path, [rate_limited_then_ok, text_response(MARK_OUT)], config=config, approver=gw,
+                   clock=clock)
+    rig.kernel.handle(f"알려 줘 {MARK_IN}")
+    assert rig.sink.responses[-1].outcome == "answer" and MARK_OUT in rig.sink.responses[-1].text
+    return config, gw, rig
+
+
+def assert_failed_attempt_recorded(config, gw, rig, new_rows):
+    failed, ok = new_rows
+    assert failed["status"] == "rate_limit:429" and failed["attempt"] == 1  # 상태와 시도 번호
+    assert failed["input_tokens"] is None and failed["cost_usd"] is None  # 비용을 알 수 없다(0을 넣지 않음)
+    assert ok["status"] == "ok" and ok["usage_known"] == 1
+    for row in rig.observer.rows("calls") + rig.observer.rows("events"):  # 요청·응답·오류 원문이 장부에 없다
+        flat = " ".join(str(v) for v in row.values())
+        assert MARK_IN not in flat and MARK_OUT not in flat and MARK_ERR not in flat
+
+    status_line = rig.sink.responses[-1].status
+    assert "실패한 시도" not in status_line and "미집계" not in status_line  # 상태 줄에는 없다, 미집계로 세지 않는다
+    for text in status_command_texts(rig, gw):
+        assert "실패한 시도 1회(오늘)" in text and "미집계" not in text  # /상태에만 보인다
+    state = web_state(config, gw, rig)
+    assert "실패한 시도" not in str(state) and not state["uncounted_note"]  # 설정 패널에는 없다
+
+
+def test_c2_failed_attempt_leaves_one_row_without_content(tmp_path):
+    config, gw, rig = run_429_then_success(tmp_path, FakeClock())
+    rows = rig.observer.rows("calls")
+    assert len(rows) == 2
+    assert_failed_attempt_recorded(config, gw, rig, rows)
+
+
+def test_c2_old_ledger_rows_stay_and_count_as_success(tmp_path, ohbuba_home):
+    clock = FakeClock()
+    old = make_old_ledger(ohbuba_home / "state.db", clock.time())
+    config, gw, rig = run_429_then_success(tmp_path, clock)
+    rows = rig.observer.rows("calls")
+    assert len(rows) == 5
+    for row, before in zip(rows[:3], old, strict=True):  # 이전 줄은 그대로이고 성공·알려짐으로 간주된다
+        assert tuple(row[k] for k in ("run_id", "session_id", "conv_id", "purpose", "model", "started_at",
+                                      "latency_sec", "input_tokens", "output_tokens", "cached_tokens",
+                                      "tool_calls", "slow", "cost_usd", "search_calls")) == before
+        assert row["status"] == "ok" and row["usage_known"] == 1
+    assert_failed_attempt_recorded(config, gw, rig, rows[3:])
+
+
+def test_c2_server_and_unclassified_failures_get_their_own_status(tmp_path):
+    def server_error(request):
+        raise ProviderError("모델 서버 오류(HTTP 503)", MARK_ERR, "잠시 뒤 다시 시도합니다.", kind=SERVER, status=503)
+
+    def stream_failed(request):
+        raise ModelError("모델 응답이 실패로 끝남", MARK_ERR, "사용자에게 알리세요.")
+
+    rig = make_rig(tmp_path, [server_error, text_response("끝"), stream_failed], clock=FakeClock())
+    before = rig.observer.spend_usd_since(0)
+    rig.kernel.handle("하나")
+    rig.kernel.handle("둘")
+    assert rig.sink.responses[-1].outcome == "error"
+    rows = rig.observer.rows("calls")
+    assert [(r["purpose"], r["status"], r["attempt"]) for r in rows] == [
+        ("failed", "server:503", 1), ("chat", "ok", None), ("failed_unbilled", "error", 1)]
+    assert rows[0]["cost_usd"] > 0 and rig.observer.spend_usd_since(0) > before  # 서버 오류의 추정 비용은 기존대로 합산
+    assert all(MARK_ERR not in " ".join(str(v) for v in r.values()) for r in rows)

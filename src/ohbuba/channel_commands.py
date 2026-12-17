@@ -19,7 +19,7 @@ from ohbuba import config_store
 from ohbuba.gateway.events import USER_MESSAGE, Event
 from ohbuba.gateway.registry import SecurityDecl
 from ohbuba.gateway.telegram import BotApi, TelegramAdapter, connect_telegram
-from ohbuba.kernel.exit import format_status
+from ohbuba.kernel.exit import format_status_command
 from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
 
 CHANNEL_COMMAND_SECURITY = SecurityDecl(trust="low", risk="low", remote_changeable=True)
@@ -49,7 +49,7 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
         return run
 
     def status(args: str, channel: str, user_id: str | None) -> str:
-        return format_status(kernel.status_info())
+        return format_status_command(kernel.status_info())
 
     def stop(args: str, channel: str, user_id: str | None) -> str:
         if gateway.queue.running is None:

@@ -33,6 +33,7 @@ class StatusInfo:
     daily_cap_usd: float | None = None
     cap_unenforced: bool = False
     uncounted: int = 0  # 오늘 합계에 들어가지 못한 호출 수(알 수 없음 + 이번 실행의 기록 실패)
+    failed_attempts: int = 0  # 오늘 실패한 시도 수(/상태에만 보인다)
     test_command: str | None = None  # 자동 감지해 승인된 완료 검사 테스트 명령(`/지시 테스트`로 바꿀 수 있음)
 
 
@@ -89,6 +90,12 @@ def format_status(info: StatusInfo) -> str:
     if info.warnings:
         lines.append("   주의: " + " / ".join(info.warnings))
     return "\n".join(lines)
+
+
+def format_status_command(info: StatusInfo) -> str:
+    """/상태 전용. 상태 줄에 '실패한 시도 N회(오늘)'를 더한다(0이면 생략). 답 끝 상태 줄과 설정 패널에는 없다."""
+    text = format_status(info)
+    return text + f"\n   실패한 시도 {info.failed_attempts}회(오늘)" if info.failed_attempts else text
 
 
 def _patch_section(patch: PatchInfo) -> str:

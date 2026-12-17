@@ -6,7 +6,7 @@ import re
 from datetime import UTC, datetime
 
 from ohbuba.checks.constraints import classify_instruction, path_error
-from ohbuba.kernel.exit import format_status
+from ohbuba.kernel.exit import format_status_command
 from ohbuba.kernel.loop import Kernel
 from ohbuba.observe import Observer
 
@@ -282,7 +282,7 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
         return _approval_command(rest, kernel, remote=channel not in (None, "cli", "web") or user == "web-remote")
 
     if name == "/상태":
-        return format_status(kernel.status_info())
+        return format_status_command(kernel.status_info())
 
     if name == "/설정":  # 말 명령도 같은 처리기를 쓴다(Rev 2.4)
         from ohbuba.command_settings import settings_command
