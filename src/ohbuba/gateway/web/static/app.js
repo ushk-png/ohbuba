@@ -269,7 +269,7 @@
       if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
     });
     es.addEventListener("reset", function () {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
-      chat.textContent = ""; items = {}; progressNode = null; loadModel();
+      chat.textContent = ""; items = {}; progressNode = null; loadModel(); loadHome();
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
     });
     es.addEventListener("update", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, +e.lastEventId || 0); applyUpdate(d); });
@@ -394,11 +394,35 @@
     });
   }
 
+  // ---------------------------------------------------------------- 홈 화면(E3): 대화가 비어 있을 때만 보인다
+  var homeState = { model: "", tools: null, skills: null };
+  function updateHome() {
+    var box = $("home"); if (!box || !window.OhbubaHome) return;
+    var empty = !chat.children.length;
+    box.hidden = !empty; chat.hidden = empty;
+    if (empty) OhbubaHome.render(box, homeState, { fill: fillFromHome, open: openFromHome });
+  }
+  function fillFromHome(text) {  // 예시 문장: 입력창에 채우기만 한다(보내기는 사용자가 누른다)
+    input.value = text; autosize(); input.focus();
+  }
+  function openFromHome(what) {  // 알약: 모델은 입력창 아래 모델 선택으로, 도구·스킬은 설정 '스킬과 도구'로
+    if (what === "model") { $("model-bar").scrollIntoView(); $("model-select").focus(); return; }
+    currentGroup = "스킬과 도구";
+    if ($("panel-settings").hidden) toggle("panel-settings"); else renderSettings();
+  }
+  function loadHome() {  // 이미 있는 읽기 엔드포인트에서 센다(새 엔드포인트 없음)
+    api("/api/model").then(function (r) { homeState.model = r.error ? "" : r.model; updateHome(); });
+    api("/api/tools").then(function (r) { homeState.tools = r.error ? null : OhbubaHome.count(r.tools, r.enabled); updateHome(); });
+    api("/api/skills").then(function (r) { homeState.skills = r.error ? null : OhbubaHome.count(r.skills, r.enabled); updateHome(); });
+  }
+
   function init() {
     loadPrefs();
     api("/api/history").then(function (h) {
       if (h.error) { chat.appendChild(el("div", "notice error", h.error)); return; }
       h.items.forEach(render); lastSeq = h.last_seq; connect();
+      if (window.MutationObserver) new MutationObserver(updateHome).observe(chat, { childList: true });
+      updateHome(); loadHome();
       connectLocal = !!h.local;
       if (!connectLocal) { $("conn-remote").hidden = false; setConnectEnabled(false); }
     });

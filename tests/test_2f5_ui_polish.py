@@ -126,15 +126,17 @@ El.prototype.insertAdjacentHTML = function (p, v) { htmlSets.push(String(v)); };
 function walk(e, out) { out.push(e); e.children.forEach(function (c) { walk(c, out); }); return out; }
 global.window = global;
 global.document = { createElement: function (t) { return new El(t); }, createTextNode: function (t) { var e = new El("#text"); e.textContent = t; return e; } };
-eval(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"));
+const fetched = [];
+global.fetch = function (url) { fetched.push(String(url)); return new Promise(function () {}); };
+process.argv.slice(1).forEach(function (f) { eval(fs.readFileSync(f, "utf8")); });
 const UI = window.OhbubaUI;
-function done(value) { process.stdout.write(JSON.stringify({ value: value, htmlSets: htmlSets })); }
+function done(value) { process.stdout.write(JSON.stringify({ value: value, htmlSets: htmlSets, fetched: fetched })); }
 """
 EVIL = '<script>alert(1)</script><a href="https://evil.example/">링크</a><img src=x onerror=alert(1)>'
 
 
-def run_ui(code: str):
-    """static/ui.js를 가짜 DOM에서 실행하고 done(값)으로 넘긴 결과와 innerHTML 계열 사용 기록을 돌려준다."""
+def run_ui(code: str, extra: tuple[str, ...] = (), *, with_fetch: bool = False):
+    """static/ui.js(와 extra 파일)를 가짜 DOM에서 실행하고 done(값)으로 넘긴 결과와 innerHTML 계열 사용 기록을 돌려준다."""
     import shutil
     import subprocess
 
@@ -145,10 +147,13 @@ def run_ui(code: str):
         pytest.skip("미실시: node가 없어 화면 스크립트를 돌릴 수 없음(정적 확인만)")
     ui = STATIC_DIR / "ui.js"
     assert ui.is_file(), "static/ui.js가 없음"
-    out = subprocess.run([node, "-e", DOM_STUB + code, "--", str(ui)], capture_output=True, text=True,
+    files = [str(ui)] + [str(STATIC_DIR / name) for name in extra]
+    out = subprocess.run([node, "-e", DOM_STUB + code, "--", *files], capture_output=True, text=True,
                          encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     result = json.loads(out.stdout)
+    if with_fetch:
+        return result["value"], result["htmlSets"], result["fetched"]
     return result["value"], result["htmlSets"]
 
 
@@ -361,3 +366,52 @@ def test_e6_schedule_search_filters_by_name_and_schedule_text_on_the_client():
     assert '$("sch-search").oninput' in APP_JS
     server_src = (STATIC_DIR.parent / "server.py").read_text(encoding="utf-8")
     assert "search" not in server_src.lower()  # 서버에 새 검색 엔드포인트가 없다
+
+
+# ------------------------------------------------------------------ E3 홈 화면(예시 문장은 채우기만, 상태 알약)
+def test_e3_home_examples_only_fill_the_input_and_pills_open_settings():
+    value, html, fetched = run_ui(f"""
+      const evil = {json.dumps(EVIL)};
+      const calls = [];
+      const box = document.createElement("section");
+      OhbubaHome.render(box, {{ model: evil, tools: 2, skills: 1 }},
+                        {{ fill: function (t) {{ calls.push(["fill", t]); }}, open: function (w) {{ calls.push(["open", w]); }} }});
+      const all = walk(box, []);
+      const chips = all.filter(function (e) {{ return /ui-chip/.test(e.className); }});
+      const examples = chips.filter(function (e) {{ return /example/.test(e.className); }});
+      const pills = chips.filter(function (e) {{ return /pill/.test(e.className); }});
+      examples.forEach(function (e) {{ e.click(); }});
+      pills.forEach(function (e) {{ e.click(); }});
+      const empty = document.createElement("section");
+      OhbubaHome.render(empty, {{ model: "", tools: null, skills: null }}, {{ fill: function () {{}}, open: function () {{}} }});
+      done({{ calls: calls, examples: examples.map(function (e) {{ return e._text; }}), pills: pills.map(function (e) {{ return e._text; }}),
+              tags: all.map(function (e) {{ return e.tagName; }}), list: OhbubaHome.EXAMPLES,
+              waiting: walk(empty, []).filter(function (e) {{ return /ui-chip pill/.test(e.className); }}).map(function (e) {{ return e._text; }}),
+              counts: [OhbubaHome.count([{{ enabled: true }}, {{ enabled: false }}, {{ enabled: true, mismatch: true }}, {{ name: "remote-only" }}], true),
+                       OhbubaHome.count([{{ enabled: true }}], false), OhbubaHome.count(undefined, true)] }});
+    """, ("home.js",), with_fetch=True)
+    assert html == [] and fetched == []  # 마크업으로 넣지 않고, 누름이 서버로 아무것도 보내지 않는다(전송 없음)
+    assert value["examples"] == value["list"] and len(value["list"]) >= 3
+    assert value["calls"][:len(value["list"])] == [["fill", t] for t in value["list"]]  # 예시는 입력창 채우기만 부른다
+    assert value["calls"][len(value["list"]):] == [["open", "model"], ["open", "tools"], ["open", "skills"]]
+    assert value["pills"] == ["모델: " + EVIL, "도구 2개 켜짐", "스킬 1개 켜짐"]  # 모델 이름도 글자 그대로
+    assert not any(t in ("A", "SCRIPT", "IMG") for t in value["tags"])
+    assert value["waiting"] == ["모델: 확인 중", "도구: 확인 중", "스킬: 확인 중"]
+    assert value["counts"] == [2, 0, 0]  # 켜졌고 해시가 맞는 것만(원격 목록은 이미 그런 것만 옴), 기능이 꺼지면 0
+
+    from test_ui_rework import APP_JS
+
+    page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="home"' in page and page.index('src="/ui.js"') < page.index('src="/home.js"') < page.index('src="/app.js"')
+    fill = APP_JS.split("function fillFromHome", 1)[1].split("\n  }", 1)[0]
+    assert "input.value = text" in fill and "send(" not in fill and "api(" not in fill  # 채우기만, 보내지 않는다
+    assert "OhbubaHome.render" in APP_JS and "MutationObserver" in APP_JS
+    for name in ('"/api/model"', '"/api/tools"', '"/api/skills"'):  # 이미 있는 읽기 엔드포인트로 센다(새 엔드포인트 없음)
+        assert name in APP_JS.split("function loadHome", 1)[1].split("\n  }", 1)[0]
+    server = WebServer(WebAdapter(), port=0, clock=FakeClock())
+    server.start()
+    try:
+        resp, raw = web_req(server.port, "GET", "/home.js", cookie=login(server.port))
+        assert resp.status == 200 and b"OhbubaHome" in raw
+    finally:
+        server.stop()
