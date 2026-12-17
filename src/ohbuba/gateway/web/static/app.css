@@ -195,3 +195,15 @@ header{gap:.5rem}header h1{flex:1;margin-left:.4rem}
 .skill-card pre.numbered .no{display:inline-block;min-width:2.5em;color:var(--muted);user-select:none}
 .skill-card pre.numbered .ln.flash{background:rgba(255,200,0,.35)}
 .skill-row{border-top:1px solid rgba(127,127,127,.25);padding:.4rem 0}
+
+/* 공용 부품(2F-5 E7): 칩, 옵션 카드, 페이지 머리말. 이번에 새로 만든 화면만 쓴다 */
+.ui-chip { border: 1px solid var(--line, #ccc); border-radius: 999px; padding: 4px 12px; background: transparent; cursor: pointer; font: inherit; color: inherit; }
+.ui-chip:hover, .ui-chip:focus-visible { border-color: currentColor; }
+.ui-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; padding: 10px 12px; margin: 6px 0; border: 1px solid var(--line, #ccc); border-radius: 10px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ui-option.on { border-width: 2px; border-color: currentColor; }
+.ui-option.off { opacity: .6; cursor: default; }
+.ui-option-title { font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.ui-option-desc { font-size: .9em; opacity: .8; }
+.ui-badge { font-size: .8em; font-weight: 400; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; }
+.ui-head h2 { margin: 2px 0; }
+.ui-step { font-size: .85em; opacity: .75; }

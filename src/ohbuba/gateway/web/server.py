@@ -39,7 +39,8 @@ BLOCK_SEC = 60
 MAX_BLOCKED = 1000  # 차단 표에 두는 주소 수. 넘으면 가장 오래된 것을 버리되, 그 주소가 풀리지 않게 넘침 차단을 건다(2F-5 E8)
 PORT_TRIES = 20
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8")}
+          "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8"),
+          "/ui.js": ("ui.js", "text/javascript; charset=utf-8")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 

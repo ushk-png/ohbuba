@@ -1,0 +1,47 @@
+"use strict";
+// 공용 화면 부품(2F-5 E7): 칩, 옵션 카드, 페이지 머리말. 이번에 새로 만드는 화면만 쓴다(기존 화면은 그대로).
+// 모든 글은 textContent로만 넣는다. 스킬 이름, 예약 내용, 모델 이름, 오류 문구가 마크업·링크·스크립트로 해석되지 않는다.
+(function () {
+  function node(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+
+  // 칩: 누르면 onClick을 부른다. 그 밖의 동작(전송 등)은 하지 않는다
+  function chip(text, opts) {
+    opts = opts || {};
+    var b = node("button", "ui-chip" + (opts.cls ? " " + opts.cls : ""), text);
+    b.type = "button";
+    if (opts.title) b.title = String(opts.title);
+    if (opts.onClick) b.onclick = function () { opts.onClick(); };
+    return b;
+  }
+
+  // 옵션 카드: 제목·설명·표시(예: "사용 중", "설정됨")와 고름 여부. 고를 수 없으면 눌러도 아무 일도 없다
+  function optionCard(o) {
+    var card = node("button", "ui-option" + (o.selected ? " on" : "") + (o.disabled ? " off" : ""));
+    card.type = "button";
+    card.setAttribute("role", "radio");
+    card.setAttribute("aria-checked", o.selected ? "true" : "false");
+    card.disabled = !!o.disabled;
+    var head = node("span", "ui-option-title", o.title);
+    if (o.badge) head.appendChild(node("span", "ui-badge", o.badge));
+    card.appendChild(head);
+    if (o.desc) card.appendChild(node("span", "ui-option-desc", o.desc));
+    if (o.onPick) card.onclick = function () { if (!o.disabled) o.onPick(); };
+    return card;
+  }
+
+  // 페이지 머리말: 제목, 단계(예: "1 / 3"), 한 줄 설명
+  function pageHead(o) {
+    var h = node("div", "ui-head");
+    if (o.step) h.appendChild(node("span", "ui-step", o.step));
+    h.appendChild(node("h2", "", o.title));
+    if (o.hint) h.appendChild(node("p", "hint", o.hint));
+    return h;
+  }
+
+  window.OhbubaUI = { node: node, chip: chip, optionCard: optionCard, pageHead: pageHead };
+})();
