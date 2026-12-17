@@ -26,7 +26,7 @@ from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, shell_writes
 from ohbuba.safety.pathcheck import is_within, real_path
-from ohbuba.safety.paths import inside, is_sensitive_path
+from ohbuba.safety.paths import inside, is_sensitive_path, resolve_home, short_home, shown_sensitive
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.scope import (
     SHELL_SCOPE,
@@ -202,6 +202,7 @@ class SafetyGate:
         scope = tool_scope(tool)
         protected_write: list[str] = []  # 설정 변경으로 보는 보호 항목(항상 카드)
         protected_read: list[str] = []  # 토큰·인증 파일 읽기(항상 카드)
+        sensitive: list[str] = []  # 이 호출이 읽는 민감 경로(2F-2 B3)
 
         try:
             if skill_guard.check(tool, args, ohbuba_home=oh_home, home=home, ws_root=ws_root,
@@ -252,6 +253,7 @@ class SafetyGate:
                     if risk.category in HIGH_RISK_CATEGORIES:
                         risk_level = "high"
                     reasons.append(f"경고({risk.label}): {risk.detail}")
+                    sensitive += [w for w in risk.reads if w not in sensitive]
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"{risk.category}: {risk.detail}")
                 protected_write += shell_protected(command, shell=self._shell, ohbuba_home=oh_home, home=home,
@@ -315,7 +317,9 @@ class SafetyGate:
                 if is_sensitive_path(raw, base=ws_root, home=home):
                     reasons.append(f"경고({shellrisk.LABELS['sensitive_read']}): {raw}")
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
-                                      action_hash=digest, detail=f"sensitive_read: {raw}")
+                                      action_hash=digest, detail=f"sensitive_read: {short_home(raw, home=home)}")
+                    if scope is Scope.READ and raw not in sensitive:
+                        sensitive.append(raw)
 
             if scope is not Scope.READ:  # 쓰기·삭제 도구가 OhBuba 설정 폴더를 건드리면 설정 변경(항상 카드)
                 for param in dict.fromkeys(("path", *getattr(tool, "path_params", ()))):
@@ -404,7 +408,7 @@ class SafetyGate:
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
             nongit_card=nongit_card, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
             overwrite_backups=overwrite_backups, run_id=run_id, digest=digest, canonical=canonical,
-            tags=frozenset(tags), outside_read=outside_read, model_note=model_note)
+            tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive))
         if isinstance(decided, Verdict):
             return decided
         origin = decided  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
@@ -447,9 +451,14 @@ class SafetyGate:
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
             card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
         card = self._with_facts(card, tool, args, scope.value, model_note)
+        # 에이전트가 만든 민감 읽기의 카드: 줄인 경로와 동작만 보이고, 저장형 허용은 두지 않는다
+        sensitive_card = bool(sensitive) and not protected and origin is not None \
+            and origin[1] in (modes.Tier.READ, modes.Tier.MEDIUM)
+        if sensitive_card:
+            card = self._sensitive_card(card, tool, args, env, sensitive)
         if origin is not None:
             card = replace(card, origin_text=origin[0].text, tier=origin[1].value, decided=origin[2])
-            options = self._remember_options(tool, args, env, origin[1]) if not protected else ()
+            options = self._remember_options(tool, args, env, origin[1]) if not (protected or sensitive_card) else ()
             if options:
                 card = replace(card, remember_scopes=options, can_remember=True)
         approved = self._approver.ask(card)
@@ -472,7 +481,7 @@ class SafetyGate:
             )
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                           ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
-        if origin is not None:
+        if origin is not None and not sensitive_card:
             self._after_approval(card, tool, args, env, origin[1])
         if name == "files_edit" and "nongit_edit" in tags:
             self._nongit_ok = True  # warn_once: 같은 세션에서는 다시 묻지 않는다
@@ -509,7 +518,8 @@ class SafetyGate:
                           protected_write: list[str], protected_read: list[str], nongit_card: bool, nongit_new: bool,
                           reasons: list[str], warning: str | None, preview: ActionPreview | None,
                           overwrite_backups: list[Path], run_id: int | None, digest: str, canonical: str,
-                          tags: frozenset[str], outside_read: bool, model_note: str | None):
+                          tags: frozenset[str], outside_read: bool, model_note: str | None,
+                          sensitive: tuple[str, ...] = ()):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -530,6 +540,14 @@ class SafetyGate:
             action = modes.Action.CARD  # 사용자가 시킨 것이어도 내용을 카드로 확인하는 도구(예약 만들기 등)
         needs_grant = needs_individual_approval(tool) or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED)
         grant = Grant(name, digest) if needs_grant else None
+        unnamed = bool(sensitive) and tier is not modes.Tier.PROTECTED \
+            and not (origin.user and self._user_wrote(tool, sensitive, env))
+        warn = unnamed and self._mode() == modes.AUTO  # 카드 없이 진행하되 알리고 기록한다
+        if unnamed and tier in (modes.Tier.READ, modes.Tier.MEDIUM):
+            if not warn:  # 저장된 허용 규칙·작업 범위로도 건너뛰지 않는다
+                return origin_mod.AGENT_MADE, tier, True
+            self._warn_sensitive(tool, args, env, sensitive, run_id=run_id, digest=digest, canonical=canonical)
+            return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
         if action is modes.Action.PROCEED:
             if reasons and not origin.user and tier in (modes.Tier.READ, modes.Tier.MEDIUM):
                 # 경고 이유가 있는 읽기·중위험: 카드는 만들어 승인자에게 넘기고, 보일지는 승인자가 모드로 정한다
@@ -547,15 +565,56 @@ class SafetyGate:
             self._log_row(tool, args, tier, origin, "거부", card_id="")
             return Verdict(False, REFUSE_PROTECTED_TEXT, scope=scope.value, protected=True)
         if action is modes.Action.NOTICE:
-            return self._proceed_with_notice(tool, args, env, tier=tier, origin=origin, scope=scope, reasons=reasons,
-                                             preview=preview, overwrite_backups=overwrite_backups, run_id=run_id,
-                                             digest=digest, canonical=canonical, tags=tags, outside_read=outside_read,
-                                             protected=bool(protected_write))
+            verdict = self._proceed_with_notice(tool, args, env, tier=tier, origin=origin, scope=scope, reasons=reasons,
+                                                preview=preview, overwrite_backups=overwrite_backups, run_id=run_id,
+                                                digest=digest, canonical=canonical, tags=tags, outside_read=outside_read,
+                                                protected=bool(protected_write))
+            if warn and verdict.proceed:
+                self._warn_sensitive(tool, args, env, sensitive, run_id=run_id, digest=digest, canonical=canonical)
+            return verdict
         ruled = self._rule_verdict(tool, args, env, tier=tier, origin=origin, scope=scope, run_id=run_id, digest=digest,
                                    canonical=canonical, tags=tags, outside_read=outside_read, grant=grant)
         if ruled is not None:
             return ruled
         return origin, tier, True  # modes.Action.CARD: 승인 카드(승인자는 다시 걸러 내지 않는다)
+
+    # ------------------------------------------------------------ 2F-2: 민감 경로 읽기
+    def _user_wrote(self, tool: Any, sensitive: tuple[str, ...], env: ToolEnv) -> bool:
+        """민감한 대상 하나하나가 사용자 메시지에 적혀 있는가. 셸은 명령 앞부분(`cat`)만 적은 것을 인정하지 않는다."""
+        if not getattr(tool, "shell_command_param", None):
+            return True  # 파일 도구의 출처 판정은 이미 경로를 글자로 비교한다
+        message = self._message_fn() if self._message_fn is not None else ""
+        text = origin_mod.user_text(message, exclude_code_blocks=self._policy.exclude_code_blocks)
+        workspace, home = env.workspace.primary.as_posix(), os.path.expanduser("~")
+        return all(w in text or short_home(w, home=home) in text
+                   or origin_mod.path_basis(resolve_home(w, home=home), text, workspace) is not None for w in sensitive)
+
+    def _sensitive_shown(self, sensitive: tuple[str, ...], env: ToolEnv) -> str:
+        base, home = env.workspace.primary.as_posix(), os.path.expanduser("~")
+        return redact(", ".join(shown_sensitive(w, base=base, home=home) for w in sensitive))
+
+    def _warn_sensitive(self, tool: Any, args: dict[str, Any], env: ToolEnv, sensitive: tuple[str, ...], *,
+                        run_id: int | None, digest: str, canonical: str) -> None:
+        text = f"민감한 파일을 카드 없이 읽음: {self._sensitive_shown(sensitive, env)}"
+        notice = getattr(self._approver, "notice", None)
+        if callable(notice):
+            notice(text, delay_sec=0.0)
+        self._audit.write("warning", run_id=run_id, tool=tool.name, action_hash=digest, ok=True, detail=text,
+                          args=short_home(canonical, home=os.path.expanduser("~")))
+
+    def _sensitive_card(self, card: Card, tool: Any, args: dict[str, Any], env: ToolEnv,
+                        sensitive: list[str]) -> Card:
+        home = os.path.expanduser("~")
+        lines = [f"읽기: {self._sensitive_shown(tuple(sensitive), env)}"]
+        param = getattr(tool, "shell_command_param", None)
+        if param:  # 셸은 무엇을 함께 실행하는지 보이지 않으면 승인할 수 없으므로 명령도 보인다
+            lines.append(f"명령: {cardfacts.shown_text(short_home(str(args.get(param, '')), home=home))[0]}")
+        return replace(
+            card, title="민감한 파일", command_text="\n".join(lines),
+            impact="읽은 내용은 모델 제공자에게 전달됩니다.", reversible="읽기라 파일은 바뀌지 않습니다.",
+            reasons=[short_home(r, home=home) for r in card.reasons],
+            dry_run=None, diff=[], diff_more=0, model_note=None, mismatch=None,
+        )
 
     # ------------------------------------------------------------ 2-C: 허용 규칙(A-8)
     def _call_key(self, tool: Any, args: dict[str, Any], env: ToolEnv) -> tuple[str | None, str | None]:

@@ -105,6 +105,25 @@ def is_sensitive_path(path: str, *, base: str | None = None, home: str | None = 
     return real is not None and _listed(real)
 
 
+def short_home(text: str, *, home: str) -> str:
+    """화면·감사 기록에 보일 글에서 홈 폴더 앞부분을 `~/`로 줄인다."""
+    for root in dict.fromkeys((follow_links(home) or home, home)):  # 긴 쪽(실제 경로)부터
+        root = root.rstrip("/\\")
+        for form in dict.fromkeys((root, root.replace("\\", "/"))) if root else ():  # Windows의 두 구분자 표기
+            text = text.replace(form + "/", "~/").replace(form + "\\", "~/")
+    return text.replace("\\", "/") if os.sep == "\\" and text.startswith("~/") else text
+
+
+def shown_sensitive(word: str, *, base: str, home: str) -> str:
+    """민감한 읽기 대상의 표시. 링크 때문에 민감한 것이면 실제로 가리키는 곳도 보인다."""
+    shown = short_home(word, home=home)
+    if _listed(word):
+        return shown
+    full = resolve_home(word.strip(), home=home)
+    real = follow_links(full if os.path.isabs(full) else os.path.join(base, full))
+    return f"{shown} → {short_home(real, home=home)}" if real else shown
+
+
 def is_absolute_like(word: str) -> bool:
     """`/x`, `\\x`, `C:\\x`, `~`, `~/x`는 작업 공간 기준 상대 경로가 아니다."""
     return word.startswith(("/", "\\", "~")) or bool(_DRIVE.match(word))

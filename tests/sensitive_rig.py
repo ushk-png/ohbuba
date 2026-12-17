@@ -8,18 +8,28 @@ from pathlib import Path
 import pytest
 
 from fakes import ScriptedApprover, make_rig
+from ohbuba.gateway.hub import Gateway
 from ohbuba.models.fake import text_response, tool_response
 
 FAKE = "가짜-내용-표식"
 
 
 class ModeApprover(ScriptedApprover):
-    """승인 모드를 가진 승인 대역. 카드와 알림을 모은다."""
+    """승인 모드를 가진 승인 대역. 사용자에게 보일 카드(`cards`)와 알림을 모은다.
+
+    게이트가 넘긴 카드 가운데 실제 게이트웨이가 화면에 띄우지 않고 진행하는 것은 같은 함수로 걸러 `skipped`에 넣는다."""
 
     def __init__(self, mode: str, answer: bool = True) -> None:
         super().__init__(answer)
         self.approval_mode = mode
         self.notices: list[str] = []
+        self.skipped: list = []
+
+    def ask(self, card) -> bool:
+        if Gateway._auto_allowed(self, card) is not None:
+            self.skipped.append(card)
+            return True
+        return super().ask(card)
 
     def notice(self, text: str, *, delay_sec: float = 0.0, irreversible: bool = False) -> bool:
         self.notices.append(text)
