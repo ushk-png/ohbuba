@@ -172,6 +172,24 @@
     function gate() { yes.disabled = (r.checks_required || []).some(function (k) { return !boxes[k].checked; }); }
     Object.keys(boxes).forEach(function (k) { boxes[k].onchange = gate; }); gate();
     function picked() { return Object.keys(boxes).filter(function (k) { return boxes[k].checked; }); }
+    if (r.kind === "스킬") {  // F3 [모델 의견 보기]: 누를 때만 모델 1번. 의견은 일반 글자로만 보이고 판정·해시·승인 버튼과 무관
+      var opBox = el("div", "opinion-box"), opBtn = el("button", "small", "모델 의견 보기"), opBusy = false;
+      opBtn.type = "button";
+      opBtn.onclick = function () {
+        if (opBusy) return;  // 진행 중이면 무시(호출이 겹쳐 늘지 않게)
+        opBusy = true; opBtn.disabled = true; opBox.textContent = "모델을 1번 호출합니다(예상 호출 1회).";
+        (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+          .then(function () { return connectPost("/api/skills", { op: "opinion", id: r.draft_id }); })
+          .then(function (x) {
+            opBox.textContent = "";
+            if (x.error) { opBox.appendChild(el("div", "warn", x.error)); return; }
+            opBox.appendChild(el("div", "meta", x.header));
+            opBox.appendChild(el("pre", "opinion", x.opinion || ""));
+          }, function () { opBox.textContent = "모델 의견을 받지 못했습니다."; })
+          .then(function () { opBusy = false; opBtn.disabled = false; });
+      };
+      slot.appendChild(opBtn); slot.appendChild(opBox);
+    }
     rej.onclick = function () { decide(c, false, "", false, "alt"); };
     chg.onclick = function () { if (!reasonIn.value.trim()) { reasonIn.focus(); reasonIn.placeholder = "이유를 적어 주세요"; return; } decide(c, false, "", false, "", reasonIn.value); };
     yes.onclick = function () { if (yes.disabled) return; decide(c, true, "", "", "", "", [], picked()); };
