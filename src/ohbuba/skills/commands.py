@@ -38,7 +38,7 @@ def _list(kernel: Any, *, remote: bool) -> str:
         meta = store.read_meta(item["name"])
         desc = meta.description if meta else "(읽을 수 없음)"
         line = (meta.summary or AUTO_SUMMARY) if meta else ""
-        used = f", 사용 {item.get('use_count') or 0}회" + (f"(마지막 {item['last_used']})" if item.get("last_used") else "")
+        used = f", 불러온 횟수 {item.get('use_count') or 0}회(작업 성공 횟수 아님)" + (f"(마지막 {item['last_used']})" if item.get("last_used") else "")
         lines.append(f"- {item['name']} v{item.get('version')} [{state_of(item)}]: {desc} · 한 줄: {line}{used}")
     threshold = store.settings.find_threshold
     if sum(1 for i in items if i.get("enabled") and i.get("status") != "mismatch") > threshold:

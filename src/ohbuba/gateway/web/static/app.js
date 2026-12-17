@@ -886,7 +886,8 @@
           item.appendChild(el("div", "set-name", sk.name + " v" + sk.version + " · " + (sk.mismatch ? "⚠ " : "") + sk.state));
           if (sk.description) item.appendChild(el("div", "hint", sk.description));
           if (sk.summary) item.appendChild(el("div", "hint", "한 줄: " + sk.summary));
-          item.appendChild(el("div", "hint", "사용 " + sk.use_count + "회" + (sk.last_used ? " · 마지막 " + sk.last_used : "") + " · 승인 " + (sk.approved_at || "")));
+          var uses = el("div", "hint", "불러온 횟수 " + sk.use_count + "회" + (sk.last_used ? " · 마지막 " + sk.last_used : "") + " · 승인 " + (sk.approved_at || ""));
+          uses.title = "작업이 성공한 횟수가 아니라 모델이 이 스킬을 불러온 횟수입니다"; item.appendChild(uses);
           if (!r.local) { list.appendChild(item); return; }
           var acts = el("div", "row");
           var view = el("button", "small", "보기");
