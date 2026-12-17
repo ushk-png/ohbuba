@@ -28,7 +28,7 @@ from ohbuba.errors import ModelError, OhbubaError, ToolError
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import limitreview
-from ohbuba.kernel.exit import Outcome, PatchInfo, Sink, StatusInfo, finish
+from ohbuba.kernel.exit import Outcome, PatchInfo, Receipt, Sink, StatusInfo, finish, format_receipt
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
@@ -185,6 +185,7 @@ class _RunState:
     seen_results: set[str] = field(default_factory=set)
     max_passed: int = 0
     plan_done: int = 0
+    receipt: Receipt = field(default_factory=Receipt)  # 실제로 실행된 쓰기·명령 도구의 결과(2F-4 D1)
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -1036,7 +1037,8 @@ class Kernel:
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
-        limit_notes = (*run.command_notes, *run.limit_notes)  # 말 명령 실행 줄, 연장·중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
+        limit_notes = (*run.command_notes, *run.limit_notes)
+        receipt = self._receipt_line(run)  # 말 명령 실행 줄, 연장·중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
         self._run = None
         finish(
             self._sink,
@@ -1054,10 +1056,36 @@ class Kernel:
             unchecked_answer=ending.unchecked_answer,
             memory_notes=(*limit_notes, *self._memory.drain_events(), *self._gate.drain_notes(),
                           *self.drain_skill_notices()),
+            receipt=receipt,
         )
         pending, self._deferred = self._deferred, []
         for line in pending:  # 대화를 비우거나 새 실행을 시작하는 말 명령은 이 턴이 끝난 뒤에 돈다
             self._run_deferred(line)
+
+    def _receipt_line(self, run: _RunState) -> str | None:
+        """영수증 한 줄(D1). 도구를 하나도 쓰지 않은 일반 답과 예약 실행에는 붙이지 않는다."""
+        if self._unattended is not None or self._session.kind == "scheduled":
+            return None
+        if not run.tools_used and not run.receipt.promised_only:
+            return None
+        return format_receipt(run.receipt)
+
+    @staticmethod
+    def _count_receipt(run: _RunState, name: str, tool: Any, result: ToolResult) -> None:
+        """실제로 실행된 도구의 결과를 영수증에 센다. 셸은 명령 칸, 나머지 파일 쓰기 도구(writes_files)는 쓰기 칸."""
+        receipt = run.receipt
+        if name == "shell_run":
+            if result.ok:
+                receipt.commands_ok += 1
+            else:
+                receipt.commands_failed += 1
+                if result.meta.get("timed_out"):
+                    receipt.commands_timed_out += 1
+        elif getattr(tool, "writes_files", False):
+            if result.ok:
+                receipt.writes_ok += 1
+            else:
+                receipt.writes_failed += 1
 
     def defer_command(self, line: str) -> None:
         """말 명령 도구가 호출 도중에 돌 수 없는 명령을 맡긴다. 이 턴의 응답이 나간 뒤 슬래시 처리기로 실행된다."""
@@ -1701,6 +1729,7 @@ class Kernel:
             self._audit.finish_intent(intent)  # 완료 표시는 결과 기록 뒤에
         if getattr(tool, "writes_files", False):
             self._autocommit(run, f"ohbuba: {name} {self._source_label(args)}")
+        self._count_receipt(run, name, tool, result)  # 여기까지 온 호출만 실제로 실행됐다(거절·인자 오류는 세지 않는다)
         return result
 
     def _config_guard_snapshot(self) -> Any:

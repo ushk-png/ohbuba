@@ -113,6 +113,39 @@ def _patch_section(patch: PatchInfo) -> str:
     )
 
 
+RECEIPT_LEAD = "이번 작업에서 실제로 한 일: "
+
+
+@dataclass
+class Receipt:
+    """이번 요청에서 실제로 실행된 도구의 결과를 코드가 센 것(2F-4 D1). 모델의 문장은 읽지 않는다."""
+
+    writes_ok: int = 0  # 파일 쓰기 도구(writes_files, 셸 제외)
+    writes_failed: int = 0
+    commands_ok: int = 0  # 셸 명령(shell_run)
+    commands_failed: int = 0
+    commands_timed_out: int = 0  # commands_failed 가운데 시간 초과(실제 변경 여부는 알 수 없음)
+    promised_only: bool = False  # 재촉 뒤에도 도구 없이 끝난 턴(D2)
+
+
+def format_receipt(receipt: Receipt) -> str:
+    """영수증 한 줄. 개수와 성공·실패만 쓴다(경로, 명령 내용, 인자, 오류 원문은 넣지 않는다)."""
+    if receipt.promised_only:
+        return RECEIPT_LEAD + "실행하지 않음(약속만 하고 끝남)"
+    parts = []
+    writes = receipt.writes_ok + receipt.writes_failed
+    commands = receipt.commands_ok + receipt.commands_failed
+    if writes:
+        parts.append(f"파일 수정 {writes}회(성공 {receipt.writes_ok}, 실패 {receipt.writes_failed})")
+    if commands:
+        parts.append(f"명령 {commands}회(성공 {receipt.commands_ok}, 실패 {receipt.commands_failed})")
+        if receipt.commands_timed_out:
+            parts.append(f"시간 초과 {receipt.commands_timed_out}회(실제 변경 여부는 알 수 없음)")
+    if not writes and not commands:  # 셸도 파일을 바꿀 수 있어 명령이 돌았으면 "변경 없음"이라 하지 않는다
+        parts.append("파일 변경 없음")
+    return RECEIPT_LEAD + ", ".join(parts)
+
+
 UNVERIFIED_NOTE = "(도구 없이 답함: 근거 미확인)"  # 이번 턴에 도구를 하나도 쓰지 않았을 때만
 FAILED_CHECK_LABEL = "검사 실패"
 FAILED_CHECK_NOTE = "아래 답은 완료 검사를 통과하지 못했습니다. 검증되지 않았으니 근거로 쓰지 마세요."
@@ -135,6 +168,7 @@ def finish(
     failed_check: str | None = None,
     unchecked_answer: str | None = None,
     memory_notes: tuple[str, ...] = (),
+    receipt: str | None = None,
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
 
@@ -164,6 +198,8 @@ def finish(
             body += f"\n\n{FAILED_CHECK_LABEL}: {failed_check}\n{FAILED_CHECK_NOTE}"
             if unchecked_answer and unchecked_answer.strip():
                 body += f"\n--- 모델의 답(검증되지 않음) ---\n{unchecked_answer.strip()}\n--- 끝 ---"
+    if receipt:  # 코드가 센 영수증(D1): 답 바로 아래에 붙고, 모델의 대화 기록에는 들어가지 않는다
+        body += "\n\n" + receipt
     if memory_notes:  # 기억의 저장·수정·삭제와 설정 변경은 모델이 숨길 수 없게 이 함수가 붙인다
         body += "\n\n" + "\n".join(memory_notes)
     if patch is not None:
