@@ -31,6 +31,9 @@ MAX_BODY = 1_000_000
 MAX_TEXT = 100_000
 CHUNK = 64 * 1024
 MAX_PERSISTED = 20
+MAX_CSRF = 2 * MAX_PERSISTED  # 이번 실행의 쿠키(20)와 해시로 이어진 쿠키(20)만큼
+MAX_FAILS = 1000  # 실패 횟수를 기억하는 접속 주소 수. 넘으면 가장 오래된 것부터 버린다
+FAIL_TTL_SEC = 600  # 마지막 실패 뒤 이만큼 지나면 그 주소의 실패 횟수는 없던 것으로 한다
 BLOCK_AFTER = 5
 BLOCK_SEC = 60
 PORT_TRIES = 20
@@ -100,7 +103,7 @@ class WebServer:
         self.token = secrets.token_urlsafe(32)  # 256비트, 시작할 때마다 새로 만든다
         add_known(self.token)  # 로그·도구 출력·화면에 섞여도 가려지게(2F-1 A7)
         self._token_used = False
-        self._sessions: set[str] = set()
+        self._sessions: dict[str, None] = {}  # 쓴 순서(가장 최근에 쓴 것이 맨 뒤). 상한을 넘으면 앞에서부터 밀어낸다
         # 개발 실행·서비스에서는 재시작해도 이미 로그인한 브라우저가 이어지게 쿠키의 해시만 파일에 둔다(원본 값은 저장하지 않는다)
         self._session_file = session_file
         self._login_file = login_file
@@ -108,7 +111,7 @@ class WebServer:
         self._restored: dict[str, str] = {}  # 해시로 이어진 쿠키(해시 → 값). 가림 목록을 맞추는 데만 쓴다
         self._masked: set[str] = set()  # 가림 목록에 올려 둔 쿠키 값
         self._csrf: dict[str, str] = {}
-        self._fails: dict[str, int] = {}
+        self._fails: dict[str, tuple[int, float]] = {}  # 주소 → (연속 실패 수, 마지막 실패 시각). 오래된 것이 앞
         self._blocked: dict[str, float] = {}
         self._lock = threading.Lock()
         self._extra_hosts = extra_hosts
@@ -200,12 +203,15 @@ class WebServer:
         """이 컴퓨터(loopback)에서 화면을 열면 토큰 없이 쿠키를 준다. 쿠키 수는 상한을 둔다."""
         with self._lock:
             value = secrets.token_urlsafe(32)
-            if len(self._sessions) >= MAX_PERSISTED:
-                self._sessions.pop()
-            self._sessions.add(value)
-            self._persist(value)
-            self._sync_masked()
+            self._add_session(value)
             return value
+
+    def _add_session(self, value: str) -> None:  # 잠금 안에서 부른다
+        while len(self._sessions) >= MAX_PERSISTED:  # 가장 오래 쓰지 않은 쿠키부터 밀어낸다(지금 쓰는 화면은 맨 뒤에 있다)
+            del self._sessions[next(iter(self._sessions))]
+        self._sessions[value] = None
+        self._persist(value)
+        self._sync_masked()
 
     def try_token(self, client: str, token: str) -> str | None:
         """토큰이 맞으면 새 쿠키 값을 돌려준다(토큰은 한 번만 쓸 수 있다). 틀리면 None, 5번 연속이면 1분 차단."""
@@ -214,9 +220,7 @@ class WebServer:
                 self._token_used = True
                 self._fails.pop(client, None)
                 value = secrets.token_urlsafe(32)
-                self._sessions.add(value)
-                self._persist(value)
-                self._sync_masked()
+                self._add_session(value)
                 if self._login_file is not None:  # 한 번 쓴 접속 주소는 파일에서 지운다
                     self._login_file.unlink(missing_ok=True)
                 return value
@@ -229,8 +233,14 @@ class WebServer:
             self._count_failure(client)
 
     def _count_failure(self, client: str) -> None:  # 잠금 안에서 부른다
-        self._fails[client] = self._fails.get(client, 0) + 1
-        if self._fails[client] >= BLOCK_AFTER:
+        now = self._clock.monotonic()
+        count, last = self._fails.pop(client, (0, now))
+        count = 1 if now - last > FAIL_TTL_SEC else count + 1  # 오래된 실패 횟수는 만료된다
+        self._fails[client] = (count, now)  # 맨 뒤로: 앞쪽이 가장 오래전에 실패한 주소다
+        while self._fails and (len(self._fails) > MAX_FAILS
+                               or now - next(iter(self._fails.values()))[1] > FAIL_TTL_SEC):
+            del self._fails[next(iter(self._fails))]
+        if count >= BLOCK_AFTER:
             self._blocked[client] = self._clock.monotonic() + BLOCK_SEC
             self._record(f"틀린 토큰·잘못된 값의 요청 {BLOCK_AFTER}번 연속: 그 주소를 {BLOCK_SEC}초 막음 ({client})")
 
@@ -238,18 +248,25 @@ class WebServer:
         with self._lock:
             if not cookie_value:
                 return False
-            if any(same_secret(cookie_value, s) for s in self._sessions):
-                return True
             digest = hashlib.sha256(cookie_value.encode("utf-8", "replace")).hexdigest()
+            match = next((s for s in self._sessions if same_secret(cookie_value, s)), None)
+            if match is not None:
+                del self._sessions[match]
+                self._sessions[match] = None  # 지금 쓰는 쿠키는 맨 뒤로: 상한으로 밀어낼 때 남는다
+                self._touch_persisted(digest)
+                return True
             if not any(same_secret(digest, h) for h in self._persisted):
                 return False
+            self._touch_persisted(digest)
             self._restored[digest] = cookie_value
             self._sync_masked()
             return True
 
     def _sync_masked(self) -> None:  # 잠금 안에서 부른다. 지금 유효한 쿠키 값만 가림 목록에 둔다
         self._restored = {h: v for h, v in self._restored.items() if h in self._persisted}
-        live = self._sessions | set(self._restored.values())
+        live = set(self._sessions) | set(self._restored.values())
+        for session in [k for k in self._csrf if k not in live]:  # 밀려난 쿠키의 CSRF도 함께 지운다
+            del self._csrf[session]
         for value in self._masked - live:
             forget_known(value)
         for value in live - self._masked:
@@ -269,6 +286,16 @@ class WebServer:
         if self._session_file is None:
             return
         self._persisted = [*self._persisted, hashlib.sha256(value.encode()).hexdigest()][-MAX_PERSISTED:]
+        self._write_persisted()
+
+    def _touch_persisted(self, digest: str) -> None:
+        """지금 쓰는 쿠키의 해시를 맨 뒤로 옮긴다. 새 쿠키가 많이 생겨도 이 쿠키는 파일에서 밀려나지 않는다."""
+        if self._session_file is None or digest not in self._persisted or self._persisted[-1] == digest:
+            return
+        self._persisted = [h for h in self._persisted if h != digest] + [digest]
+        self._write_persisted()
+
+    def _write_persisted(self) -> None:
         try:
             self._session_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._session_file.with_name(self._session_file.name + ".tmp")
@@ -337,6 +364,8 @@ class WebServer:
             if not token:
                 token = secrets.token_urlsafe(24)
                 self._csrf[session] = token
+                while len(self._csrf) > MAX_CSRF:  # 가장 오래된 것부터 버린다(이 쿠키의 것은 남긴다)
+                    del self._csrf[next(k for k in self._csrf if k != session)]
             return token
 
     def csrf_ok(self, session: str | None, given: Any) -> bool:

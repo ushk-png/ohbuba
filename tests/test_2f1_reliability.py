@@ -355,3 +355,43 @@ def test_a8_shell_child_env_drops_restart_variables(tmp_path, monkeypatch):
     code = "import os; print([os.environ.get(n) for n in ('OHBUBA_DEV', 'OHBUBA_SERVICE', 'OHBUBA_LABEL', 'A8_PLAIN')])"
     r = run_shell(tmp_path, command=f'{PY} -c "{code}"')
     assert r.ok and "[None, None, 'keep-me', 'plain-value']" in r.text, r.text
+
+
+# ------------------------------------------------------------------ A9 웹 구조의 상한
+def test_a9_web_structures_stay_within_caps_and_current_session_survives(tmp_path):
+    from ohbuba.gateway.web import adapter as adapter_mod
+    from ohbuba.gateway.web import server as server_mod
+
+    clock = FakeClock()
+    adapter = WebAdapter()
+    server = WebServer(adapter, port=0, clock=clock, session_file=tmp_path / "web_sessions.json")
+    server.start()
+    try:
+        port = server.port
+        resp, _ = web_req(port, "GET", "/")
+        good = resp.getheader("Set-Cookie").split(";")[0].split("=", 1)[1]
+        server.csrf_for(good)
+        for _ in range(server_mod.MAX_PERSISTED * 3):  # 쿠키 상한을 넘게 만든다. 그사이 정상 화면은 계속 쓴다
+            server.csrf_for(server.new_session())
+            assert web_req(port, "GET", "/api/state", cookie=good)[0].status == 200
+        assert len(server._sessions) <= server_mod.MAX_PERSISTED
+        assert set(server._csrf) <= set(server._sessions)  # 밀려난 쿠키의 CSRF도 함께 지워진다
+        assert good in server._csrf and len(server._csrf) <= server_mod.MAX_CSRF
+
+        for i in range(server_mod.MAX_FAILS + 50):  # 실패 주소 상한
+            server.count_bad_input(f"10.9.{i // 250}.{i % 250}")
+        assert len(server._fails) <= server_mod.MAX_FAILS
+        for _ in range(server_mod.BLOCK_AFTER - 1):
+            server.count_bad_input("10.8.0.1")
+        clock.advance(server_mod.FAIL_TTL_SEC + 1)  # 오래된 실패 횟수는 만료된다
+        server.count_bad_input("10.8.0.1")
+        assert not server.blocked("10.8.0.1")
+    finally:
+        server.stop()
+
+    adapter._emit("item", {"type": "card", "card_id": "c-old", "state": "pending", "title": "기다리는 카드"})
+    for i in range(adapter_mod.MAX_ITEMS + 50):  # 화면 항목 상한
+        adapter.add_user_message(f"메시지 {i}", "web-local")
+    assert len(adapter._items) <= adapter_mod.MAX_ITEMS
+    assert [c["card_id"] for c in adapter.pending_cards()] == ["c-old"]  # 기다리는 승인 카드는 남는다
+    assert adapter.history(local=True)["items"][-1]["text"] == f"메시지 {adapter_mod.MAX_ITEMS + 49}"

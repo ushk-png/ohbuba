@@ -29,6 +29,7 @@ WEB_SECURITY = SecurityDecl(trust="high", risk="medium", remote_changeable=True,
 WEB_CAPABILITIES = Capabilities(approval_buttons=True, blocking_approval=False, file_receive=True,
                                 max_message_chars=None, extra={"sse": True, "markdown": True})
 MAX_LOG = 2000
+MAX_ITEMS = 2000  # 화면 항목 상한. 넘으면 가장 오래된 항목부터 버린다(기다리는 승인 카드는 남긴다)
 
 
 class WebAdapter(ChannelAdapter):
@@ -75,6 +76,11 @@ class WebAdapter(ChannelAdapter):
             data = {**data, "seq": seq}
             if store:
                 self._items[seq] = data
+                if len(self._items) > MAX_ITEMS:
+                    old = next((s for s, it in self._items.items()
+                                if not (it.get("type") == "card" and it.get("state") == "pending")), None)
+                    if old is not None:
+                        del self._items[old]
             self._log.append((seq, name, data))
             del self._log[:-MAX_LOG]
             for sub in self._subs:
