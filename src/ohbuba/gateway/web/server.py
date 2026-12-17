@@ -24,6 +24,7 @@ from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow
 from ohbuba.errors import OhbubaError
 from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.secrets import add_known, forget_known
 
 COOKIE = "ohbuba_session"
 MAX_BODY = 1_000_000
@@ -97,12 +98,15 @@ class WebServer:
         self._clock = clock or SystemClock()
         self._audit = audit
         self.token = secrets.token_urlsafe(32)  # 256비트, 시작할 때마다 새로 만든다
+        add_known(self.token)  # 로그·도구 출력·화면에 섞여도 가려지게(2F-1 A7)
         self._token_used = False
         self._sessions: set[str] = set()
         # 개발 실행·서비스에서는 재시작해도 이미 로그인한 브라우저가 이어지게 쿠키의 해시만 파일에 둔다(원본 값은 저장하지 않는다)
         self._session_file = session_file
         self._login_file = login_file
         self._persisted: list[str] = self._load_hashes()
+        self._restored: dict[str, str] = {}  # 해시로 이어진 쿠키(해시 → 값). 가림 목록을 맞추는 데만 쓴다
+        self._masked: set[str] = set()  # 가림 목록에 올려 둔 쿠키 값
         self._csrf: dict[str, str] = {}
         self._fails: dict[str, int] = {}
         self._blocked: dict[str, float] = {}
@@ -200,6 +204,7 @@ class WebServer:
                 self._sessions.pop()
             self._sessions.add(value)
             self._persist(value)
+            self._sync_masked()
             return value
 
     def try_token(self, client: str, token: str) -> str | None:
@@ -211,6 +216,7 @@ class WebServer:
                 value = secrets.token_urlsafe(32)
                 self._sessions.add(value)
                 self._persist(value)
+                self._sync_masked()
                 if self._login_file is not None:  # 한 번 쓴 접속 주소는 파일에서 지운다
                     self._login_file.unlink(missing_ok=True)
                 return value
@@ -235,7 +241,20 @@ class WebServer:
             if any(same_secret(cookie_value, s) for s in self._sessions):
                 return True
             digest = hashlib.sha256(cookie_value.encode("utf-8", "replace")).hexdigest()
-            return any(same_secret(digest, h) for h in self._persisted)
+            if not any(same_secret(digest, h) for h in self._persisted):
+                return False
+            self._restored[digest] = cookie_value
+            self._sync_masked()
+            return True
+
+    def _sync_masked(self) -> None:  # 잠금 안에서 부른다. 지금 유효한 쿠키 값만 가림 목록에 둔다
+        self._restored = {h: v for h, v in self._restored.items() if h in self._persisted}
+        live = self._sessions | set(self._restored.values())
+        for value in self._masked - live:
+            forget_known(value)
+        for value in live - self._masked:
+            add_known(value)
+        self._masked = live
 
     def _load_hashes(self) -> list[str]:
         if self._session_file is None:

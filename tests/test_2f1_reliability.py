@@ -311,3 +311,36 @@ def test_a6_usage_record_failure_does_not_kill_the_request(tmp_path):
         assert "사용량 기록 실패 1회" in log.getvalue() and SECRET not in log.getvalue()
     finally:
         secrets_mod.clear_known()
+
+
+# ------------------------------------------------------------------ A7 웹 접속 토큰·세션 쿠키 값을 가림 목록에 등록
+def test_a7_web_token_and_session_cookies_are_masked_and_list_follows_cookie_changes(tmp_path):
+    from ohbuba.gateway.web import server as server_mod
+    from ohbuba.logs import mask
+
+    secrets_mod.clear_known()
+    session_file = tmp_path / "web_sessions.json"
+    server = WebServer(WebAdapter(), port=0, session_file=session_file)
+    server.start()
+    try:
+        resp, _ = web_req(server.port, "GET", "/")  # 이 컴퓨터에서 열면 받는 쿠키
+        cookie = resp.getheader("Set-Cookie").split(";")[0].split("=", 1)[1]
+        token = server.token
+        line = f"접속 값 {token} 쿠키 {cookie}"
+        assert token not in mask(line) and cookie not in mask(line)  # 로그
+        r = run_shell(tmp_path, command=f'{PY} -c "print(\'{token}\'); print(\'{cookie}\')"')
+        shown = secrets_mod.redact(r.text)  # 커널이 모델과 화면에 넘기기 전에 거치는 가림
+        assert r.ok and token not in shown and cookie not in shown  # 도구 출력
+
+        made = [cookie] + [server.new_session() for _ in range(server_mod.MAX_PERSISTED + 4)]
+        live = set(server._sessions)
+        gone = [v for v in made if v not in live]
+        assert gone and all(v in secrets_mod._known for v in live)
+        assert not any(v in secrets_mod._known for v in gone)  # 밀려난 쿠키는 목록에서 빠진다
+    finally:
+        server.stop()
+    secrets_mod.clear_known()
+    restarted = WebServer(WebAdapter(), port=0, session_file=session_file)  # 재시작: 해시로 이어지는 쿠키
+    kept = next(v for v in reversed(made) if v in live)
+    assert restarted.has_session(kept) and kept not in secrets_mod.redact(f"쿠키 {kept}")
+    secrets_mod.clear_known()
