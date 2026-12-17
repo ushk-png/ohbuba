@@ -13,11 +13,11 @@ from typing import Any
 from ohbuba.errors import ToolError
 from ohbuba.skills.meta import AUTO_SUMMARY, NAMES_ONLY_NOTICE, NO_NOT_FOR
 
-REMOTE_REFUSED = "스킬 만들기·검토·켜기·끄기·되돌리기·삭제·가져오기는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
+REMOTE_REFUSED = "스킬 만들기·검토·점검·켜기·끄기·되돌리기·삭제·가져오기는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
 MODEL_REFUSED = "이 스킬 명령은 사용자가 직접 입력해야 합니다. 모델은 스킬을 켜거나 바꿀 수 없습니다."
 USAGE = ("사용법: /스킬 · /스킬 보기 <이름> · /스킬 <이름>(다음 메시지에 불러오기) · /스킬 만들기 <설명> · /스킬 검토 [초안ID|이름] · "
-         "/스킬 끄기|켜기 <이름> · /스킬 되돌리기 <이름> [버전] · /스킬 삭제 <이름> 확인 · /스킬 가져오기 <로컬 경로>")
-SUBS = ("목록", "보기", "만들기", "검토", "끄기", "켜기", "되돌리기", "삭제", "가져오기")
+         "/스킬 점검 <이름>(모델 1번 호출) · /스킬 끄기|켜기 <이름> · /스킬 되돌리기 <이름> [버전] · /스킬 삭제 <이름> 확인 · /스킬 가져오기 <로컬 경로>")
+SUBS = ("목록", "보기", "만들기", "검토", "점검", "끄기", "켜기", "되돌리기", "삭제", "가져오기")
 STATE = {"ok": "켜짐", "off": "꺼짐", "mismatch": "승인 내용과 다름"}
 
 
@@ -38,7 +38,7 @@ def _list(kernel: Any, *, remote: bool) -> str:
         meta = store.read_meta(item["name"])
         desc = meta.description if meta else "(읽을 수 없음)"
         line = (meta.summary or AUTO_SUMMARY) if meta else ""
-        used = f", 사용 {item.get('use_count') or 0}회" + (f"(마지막 {item['last_used']})" if item.get("last_used") else "")
+        used = f", 불러온 횟수 {item.get('use_count') or 0}회(작업 성공 횟수 아님)" + (f"(마지막 {item['last_used']})" if item.get("last_used") else "")
         lines.append(f"- {item['name']} v{item.get('version')} [{state_of(item)}]: {desc} · 한 줄: {line}{used}")
     threshold = store.settings.find_threshold
     if sum(1 for i in items if i.get("enabled") and i.get("status") != "mismatch") > threshold:
@@ -87,6 +87,10 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False) -> s
         return MODEL_REFUSED
     if remote:
         return REMOTE_REFUSED
+    if sub == "점검":  # F3: 사용자가 이 컴퓨터에서 직접 입력했을 때만 모델 1번(결과는 표시용, 저장하지 않음)
+        from ohbuba.skills.check import run_check
+
+        return run_check(kernel, arg)
     store = kernel.skills_store()
     try:
         if sub == "만들기":

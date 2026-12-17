@@ -17,7 +17,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.skills import hints as hints_mod
-from ohbuba.skills.meta import SkillMeta, parse, with_version
+from ohbuba.skills.meta import SkillMeta, parse, summary_problem, with_version
 
 REGISTRY_NAME = "registry.json"
 SKILLS_DIR = "skills"
@@ -403,6 +403,9 @@ class SkillStore:
         name = meta.name if meta else ""
         existing = self.entry(name) if name else None
         mode = draft.meta.get("mode", "new")
+        if mode == "edit" and existing is not None and self._keeps_auto_summary(draft, meta, name):
+            missing = summary_problem(None, self.settings.summary_max_chars)  # F0-a: 예전 스킬의 다시 검토는 자동 요약 줄로
+            problems = [p for p in problems if p != missing]
         if mode == "new" and existing is not None:
             problems.append(f"`{name}`은(는) 이미 있습니다. 같은 이름은 새로 만들 수 없고 수정으로만 고칩니다")
         if mode == "edit" and existing is None:
@@ -674,6 +677,19 @@ class SkillStore:
     def _hash_changed(self, name: str) -> None:
         """승인·되돌리기·삭제로 그 항목의 승인 해시가 바뀌었다(도구는 허용 규칙을 무효로 한다)."""
 
+    def _keeps_auto_summary(self, draft: Draft, meta: Any, name: str) -> bool:
+        """F0-a: [다시 검토] 초안이고, 승인했던 버전에도 지금 파일에도 summary가 없는 예전 스킬인가.
+
+        그러면 summary를 새로 요구하지 않고 자동 요약 줄(description 앞부분)을 쓰는 상태 그대로 검토한다.
+        새로 만들기, 모델이 쓴 수정 초안, 승인 때 summary가 있던 스킬은 지금처럼 summary를 요구한다."""
+        if self.LABEL != "스킬" or not draft.meta.get("rereview") or meta is None or meta.summary:
+            return False
+        approved = self.approved_files(name).get(self.MAIN)
+        if approved is None:
+            return False
+        before, _ = parse(approved, frozenset(), self.settings.summary_max_chars)
+        return before is not None and not before.summary
+
     def rereview_draft(self, name: str) -> Draft:
         """승인 뒤 바뀐 스킬의 지금 파일을 초안으로 만든다. 검토 카드에서 승인하면 새 버전으로 다시 켜진다."""
         item = self.entry(name)
@@ -683,7 +699,10 @@ class SkillStore:
         if _has_link(target):
             raise ToolError(f"링크가 든 {self.LABEL}", f"{self.LABEL} 폴더에 링크가 있어 검토하지 않습니다.", "링크를 지우거나 이전 버전으로 되돌리세요.")
         files = self._read(target)
-        return self.write_draft(files, mode="edit", requested=True, source="승인 뒤 바뀐 파일", source_hash=tree_hash(files))
+        draft = self.write_draft(files, mode="edit", requested=True, source="승인 뒤 바뀐 파일", source_hash=tree_hash(files))
+        draft.meta["rereview"] = True  # 사용자가 연 [다시 검토]라는 표시(초안 폴더는 모델이 쓸 수 없는 보호 폴더)
+        write_private_text(self.drafts_dir / f"{draft.id}.meta.json", json.dumps(draft.meta, ensure_ascii=False))
+        return draft
 
     # ------------------------------------------------------------ 가져오기
     def import_path(self, raw: str, *, cwd: Path | None = None) -> Draft:

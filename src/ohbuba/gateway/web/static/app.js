@@ -172,6 +172,24 @@
     function gate() { yes.disabled = (r.checks_required || []).some(function (k) { return !boxes[k].checked; }); }
     Object.keys(boxes).forEach(function (k) { boxes[k].onchange = gate; }); gate();
     function picked() { return Object.keys(boxes).filter(function (k) { return boxes[k].checked; }); }
+    if (r.kind === "스킬") {  // F3 [모델 의견 보기]: 누를 때만 모델 1번. 의견은 일반 글자로만 보이고 판정·해시·승인 버튼과 무관
+      var opBox = el("div", "opinion-box"), opBtn = el("button", "small", "모델 의견 보기"), opBusy = false;
+      opBtn.type = "button";
+      opBtn.onclick = function () {
+        if (opBusy) return;  // 진행 중이면 무시(호출이 겹쳐 늘지 않게)
+        opBusy = true; opBtn.disabled = true; opBox.textContent = "모델을 1번 호출합니다(예상 호출 1회).";
+        (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+          .then(function () { return connectPost("/api/skills", { op: "opinion", id: r.draft_id }); })
+          .then(function (x) {
+            opBox.textContent = "";
+            if (x.error) { opBox.appendChild(el("div", "warn", x.error)); return; }
+            opBox.appendChild(el("div", "meta", x.header));
+            opBox.appendChild(el("pre", "opinion", x.opinion || ""));
+          }, function () { opBox.textContent = "모델 의견을 받지 못했습니다."; })
+          .then(function () { opBusy = false; opBtn.disabled = false; });
+      };
+      slot.appendChild(opBtn); slot.appendChild(opBox);
+    }
     rej.onclick = function () { decide(c, false, "", false, "alt"); };
     chg.onclick = function () { if (!reasonIn.value.trim()) { reasonIn.focus(); reasonIn.placeholder = "이유를 적어 주세요"; return; } decide(c, false, "", false, "", reasonIn.value); };
     yes.onclick = function () { if (yes.disabled) return; decide(c, true, "", "", "", "", [], picked()); };
@@ -886,7 +904,8 @@
           item.appendChild(el("div", "set-name", sk.name + " v" + sk.version + " · " + (sk.mismatch ? "⚠ " : "") + sk.state));
           if (sk.description) item.appendChild(el("div", "hint", sk.description));
           if (sk.summary) item.appendChild(el("div", "hint", "한 줄: " + sk.summary));
-          item.appendChild(el("div", "hint", "사용 " + sk.use_count + "회" + (sk.last_used ? " · 마지막 " + sk.last_used : "") + " · 승인 " + (sk.approved_at || "")));
+          var uses = el("div", "hint", "불러온 횟수 " + sk.use_count + "회" + (sk.last_used ? " · 마지막 " + sk.last_used : "") + " · 승인 " + (sk.approved_at || ""));
+          uses.title = "작업이 성공한 횟수가 아니라 모델이 이 스킬을 불러온 횟수입니다"; item.appendChild(uses);
           if (!r.local) { list.appendChild(item); return; }
           var acts = el("div", "row");
           var view = el("button", "small", "보기");

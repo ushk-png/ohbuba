@@ -107,6 +107,10 @@ def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
         if store.entry(name) is None:
             return 404, {"error": "그 스킬이 없습니다"}
         return 200, {"name": name, "files": store.active_files(name)}
+    if op == "opinion":  # F3 [모델 의견 보기]: 이 컴퓨터에서만, 모델 1번, 결과는 카드 안 표시용(판정·해시·승인 무관)
+        from ohbuba.skills.check import draft_opinion
+
+        return draft_opinion(kernel, target)
     lines = {"on": f"/스킬 켜기 {name}", "off": f"/스킬 끄기 {name}", "delete": f"/스킬 삭제 {name} 확인",
              "review": f"/스킬 검토 {target}"}
     if op == "rollback":
