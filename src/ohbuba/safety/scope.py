@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from enum import StrEnum
 from typing import Any
 
@@ -279,3 +280,81 @@ def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, we
             reasons.append("OS 보안 저장소의 OhBuba 토큰을 다룹니다.")
             break
     return reasons
+
+
+# ------------------------------------------------------------------ 링크로 닿는 보호 항목(2F-7 B4)
+_PROTECTED_DIRS = ("skills", "tools", "registry.json", "skill_trash", "approvals")  # 스킬·도구 활성 폴더, 등록부, 휴지통, 승인 규칙
+PROTECTED_LINK_TEXT = ("오류: 보호된 항목이라 열 수 없습니다: {shown}\n"
+                       "이유: 링크가 OhBuba의 보호 항목(인증·비밀·설정·승인 규칙·스킬과 도구의 보호 파일)을 가리킵니다. "
+                       "승인 모드와 상관없이 모델의 도구로는 읽기·쓰기·삭제를 하지 않습니다(승인으로 풀 수 없는 항목입니다).\n"
+                       "다음: 재시도하지 말고, 필요하면 사용자에게 직접 하라고 안내하세요.")
+
+
+def protected_link_target(raw: str, *, ohbuba_home: str, home: str, base: str) -> str | None:
+    """경로를 링크까지 끝까지 풀어(깊이 상한 40) 보호 항목에 닿으면 그 실제 경로, 아니면 None.
+
+    글자 그대로 설정 폴더 안을 적은 경로(직접 접근)와 풀 수 없는 경로는 None: 이전처럼 글자 기준 판정에 맡긴다."""
+    from ohbuba.safety.paths import follow_links, resolve_home
+
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    word = resolve_home(raw.strip(), home=home)
+    if not (word.startswith(("/", "\\")) or os.path.isabs(word)):
+        word = os.path.join(base, word)
+    roots = home_dirs(ohbuba_home)
+    fold = os.name == "nt" or sys.platform == "darwin"
+
+    def first_under(path: str) -> str | None:
+        p = _norm(path)
+        for root in roots:
+            a, b = (p.lower(), root.lower()) if fold else (p, root)
+            if a == b:
+                return ""
+            if a.startswith(b + "/"):
+                return a[len(b) + 1:]
+        return None
+
+    if first_under(word) is not None:
+        return None  # 직접 적은 경로: 기존 판정(보호 항목 카드·거부)이 맡는다
+    real = follow_links(word)
+    if real is None:
+        return None
+    rel = first_under(real)
+    if rel is None:
+        return None
+    if is_auth_file(_norm(real)) or rel.split("/")[0].lower() in _PROTECTED_DIRS:
+        return real
+    return None
+
+
+def shown_target(real: str, *, ohbuba_home: str, home: str) -> str:
+    """거부 문구에 보일 실제 경로: 홈 아래면 `~/…`, 아니면 설정 폴더 기준 이름만(절대 경로를 보이지 않는다)."""
+    from ohbuba.safety.paths import short_home
+
+    shown = short_home(real, home=home).replace("\\", "/")
+    if shown.startswith("~/"):
+        return shown
+    tail = _norm(real)
+    for root in home_dirs(ohbuba_home):
+        if tail.lower().startswith(root.lower() + "/"):
+            return "(OhBuba 설정 폴더)/" + tail[len(root) + 1:]
+    return "(OhBuba 설정 폴더)"
+
+
+def shell_protected_links(command: str, *, shell: str, ohbuba_home: str, home: str, base: str) -> list[tuple[str, str]]:
+    """셸 명령의 단어(옵션 값, 리다이렉트 대상 포함) 가운데 링크로 보호 항목에 닿는 것: (단어, 실제 경로)."""
+    from ohbuba.safety.shellrisk import _is_option, _resolved, _split
+
+    hits: list[tuple[str, str]] = []
+    for seg in _split(command, shell):
+        seg = _resolved(seg, home)
+        words = [*seg.words, *(t for _, t in seg.redirects)]
+        for w in words:
+            if _is_option(w):
+                if "=" not in w:
+                    continue
+                w = w.split("=", 1)[1]
+            real = protected_link_target(w, ohbuba_home=ohbuba_home, home=home, base=base)
+            if real is not None and (w, real) not in hits:
+                hits.append((w, real))
+    return hits
