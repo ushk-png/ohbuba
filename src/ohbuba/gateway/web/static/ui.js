@@ -19,6 +19,11 @@
     return b;
   }
 
+  // 표시 칩: 누르는 동작이 없는 읽기 전용 표시(예: 스킬 출처, 사용할 수 없는 이유, 켜짐·꺼짐)
+  function tag(text, cls) {
+    return node("span", "ui-chip" + (cls ? " " + cls : ""), text);
+  }
+
   // 옵션 카드: 제목·설명·표시(예: "사용 중", "설정됨")와 고름 여부. 고를 수 없으면 눌러도 아무 일도 없다
   function optionCard(o) {
     var card = node("button", "ui-option" + (o.selected ? " on" : "") + (o.disabled ? " off" : ""));
@@ -43,5 +48,5 @@
     return h;
   }
 
-  window.OhbubaUI = { node: node, chip: chip, optionCard: optionCard, pageHead: pageHead };
+  window.OhbubaUI = { node: node, chip: chip, tag: tag, optionCard: optionCard, pageHead: pageHead };
 })();

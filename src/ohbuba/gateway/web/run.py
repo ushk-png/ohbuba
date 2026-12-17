@@ -89,8 +89,12 @@ def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
                          "version": item.get("version"), "state": state_of(item), "enabled": bool(item.get("enabled")),
                          "mismatch": item.get("status") == "mismatch", "last_used": item.get("last_used", ""),
                          "use_count": int(item.get("use_count") or 0), "approved_at": item.get("approved_at", ""),
-                         "versions": [h.get("version") for h in item.get("history") or []]})
-        drafts = [{"id": d.id, "name": d.meta.get("name", ""), "mode": d.meta.get("mode", ""), "created": d.meta.get("created", "")}
+                         "versions": [h.get("version") for h in item.get("history") or []],
+                         "origin": "가져옴" if item.get("source_hash") else "직접 만듦",
+                         "unusable": _skill_unusable(item, store.settings.enabled)})
+        drafts = [{"id": d.id, "name": d.meta.get("name", ""), "mode": d.meta.get("mode", ""), "created": d.meta.get("created", ""),
+                   "origin": "가져옴" if d.meta.get("source") and not d.meta.get("rereview") else "직접 만듦",
+                   "unusable": "승인 전"}
                   for d in store.drafts()] if local else []
         if not local:  # 원격은 이름 목록만
             rows = [{"name": r["name"], "state": r["state"]} for r in rows if r["enabled"] and not r["mismatch"]]
@@ -120,6 +124,19 @@ def skills_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
     if line is None or not target or any(ch.isspace() for ch in target):
         return 400, {"error": "알 수 없는 요청입니다"}
     return 200, {"line": line}
+
+
+def _skill_unusable(item: dict[str, Any], feature_on: bool) -> str:
+    """스킬 줄의 '사용할 수 없는 이유'(E5). 이미 있는 상태(켜짐, 해시 일치, 스킬 기능)에서 계산한 글이다. 쓸 수 있으면 빈 글."""
+    if item.get("status") == "mismatch":
+        why = "승인한 내용과 다름(다시 검토 필요)"
+    elif not item.get("enabled"):
+        why = "꺼져 있음"
+    else:
+        why = ""
+    if not feature_on:
+        why = "스킬 기능이 꺼져 있음" + (" · " + why if why else "")
+    return why
 
 
 def tools_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:

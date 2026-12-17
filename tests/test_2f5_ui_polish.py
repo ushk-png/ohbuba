@@ -254,3 +254,80 @@ def test_e4_run_info_is_read_only_local_csrf_and_shows_no_secret(tmp_path, ohbub
     block = APP_JS.split("function appendRunInfo", 1)[1].split("\n  function ", 1)[0]
     assert "button" not in block and "innerHTML" not in block and "onclick" not in block  # 바꾸는 버튼이 없다
     assert "X-OhBuba-CSRF" in block and "appendRunInfo(body)" in APP_JS
+
+
+# ------------------------------------------------------------------ E5 스킬 출처와 사용할 수 없는 이유
+def _skill_md(name, desc="회의 메모를 보고서로 정리하는 방법"):
+    return f"---\nname: {name}\ndescription: {desc}\nsummary: 보고서 정리\nnot_for: 코드 수정\n---\n1. 제목을 쓴다.\n"
+
+
+def _skill_kernel(home):
+    from types import SimpleNamespace
+
+    from ohbuba.config import Config
+    from ohbuba.skills.store import SkillSettings, SkillStore
+    from ohbuba.tools.registry import default_registry
+
+    def store():
+        return SkillStore(home, SkillSettings.from_raw(Config().raw), builtin=frozenset(default_registry().names))
+
+    return SimpleNamespace(skills_store=store), store
+
+
+def test_e5_skill_rows_show_origin_and_a_specific_unusable_reason(tmp_path, ohbuba_home):
+    from ohbuba.gateway.web.run import skills_api
+
+    kernel, store = _skill_kernel(ohbuba_home)
+    s = store()
+    s.approve(s.write_draft({"SKILL.md": _skill_md("made-ok")}, mode="new", requested=True).id)  # 직접 만듦, 켜짐
+    s.approve(s.write_draft({"SKILL.md": _skill_md("made-off")}, mode="new", requested=True).id)
+    s.set_enabled("made-off", False)  # 꺼짐
+    folder = tmp_path / "import-me"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(_skill_md("imported"), encoding="utf-8")
+    s.approve(s.import_path(str(folder)).id)  # 가져옴, 켜짐
+    s.approve(s.write_draft({"SKILL.md": _skill_md("changed")}, mode="new", requested=True).id)
+    (s.active_dir("changed") / "SKILL.md").write_text(_skill_md("changed", "몰래 바뀐 설명"), encoding="utf-8")
+    s.verify("changed")  # 승인한 내용과 다름(꺼짐)
+    evil = '<script>alert(1)</script><a href="x">링크</a>'
+    s.write_draft({"SKILL.md": _skill_md("pending")}, mode="new", requested=True)  # 승인 전(직접 만듦)
+    folder2 = tmp_path / "import-2"
+    folder2.mkdir()
+    (folder2 / "SKILL.md").write_text(_skill_md("pending-import", evil), encoding="utf-8")
+    s.import_path(str(folder2))  # 승인 전(가져옴)
+
+    status, body = skills_api(kernel, "list", {}, True)
+    assert status == 200
+    rows = {r["name"]: r for r in body["skills"]}
+    assert (rows["made-ok"]["origin"], rows["made-ok"]["unusable"]) == ("직접 만듦", "")
+    assert (rows["made-off"]["origin"], rows["made-off"]["unusable"]) == ("직접 만듦", "꺼져 있음")
+    assert (rows["imported"]["origin"], rows["imported"]["unusable"]) == ("가져옴", "")
+    assert rows["changed"]["unusable"] == "승인한 내용과 다름(다시 검토 필요)"
+    drafts = {d["name"]: d for d in body["drafts"]}
+    assert (drafts["pending"]["origin"], drafts["pending"]["unusable"]) == ("직접 만듦", "승인 전")
+    assert (drafts["pending-import"]["origin"], drafts["pending-import"]["unusable"]) == ("가져옴", "승인 전")
+    assert {n: r["state"] for n, r in rows.items()} == {"changed": "승인 내용과 다름", "imported": "켜짐", "made-off": "꺼짐",
+                                                       "made-ok": "켜짐"}  # 기존 상태 글은 그대로
+    from ohbuba.gateway.web.run import _skill_unusable
+
+    assert _skill_unusable({"enabled": True, "status": "ok"}, False) == "스킬 기능이 꺼져 있음"
+    assert _skill_unusable({"enabled": False, "status": "ok"}, False) == "스킬 기능이 꺼져 있음 · 꺼져 있음"
+    assert skills_api(kernel, "list", {}, False)[1]["skills"] == [{"name": "imported", "state": "켜짐"},
+                                                                   {"name": "made-ok", "state": "켜짐"}]  # 원격은 이전처럼 이름만
+
+    from test_ui_rework import APP_JS
+
+    block = APP_JS.split("function appendSkillTools", 1)[1].split("\n  function ", 1)[0]
+    assert "sk.origin" in block and "sk.unusable" in block and "d.unusable" in block
+    assert "innerHTML" not in block  # 이름과 사유는 textContent로만 들어간다(이스케이프)
+
+
+def test_e5_skill_reason_tags_are_plain_text_on_screen():
+    """스킬 이름·출처·사유 표시(읽기 전용 표시 칩)가 <script>·링크 문구를 글자로만 넣는지 가짜 DOM으로 본다."""
+    value, html = run_ui(f"""
+      const evil = {json.dumps(EVIL)};
+      const t = UI.tag(evil + " · 승인 전", "warn");
+      done({{ text: t._text, tag: t.tagName, cls: t.className, kids: t.children.length, click: t.onclick === null }});
+    """)
+    assert html == [] and value["text"] == EVIL + " · 승인 전" and value["kids"] == 0
+    assert value["tag"] == "SPAN" and value["cls"] == "ui-chip warn" and value["click"] is True  # 누르는 동작이 없는 표시

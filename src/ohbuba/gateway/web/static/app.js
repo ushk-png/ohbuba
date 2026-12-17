@@ -894,6 +894,8 @@
         if (r.enabled === false) list.appendChild(el("div", "blocked", "스킬 기능이 꺼져 있습니다(skills.enabled)."));
         (r.drafts || []).forEach(function (d) {
           var line = el("div", "row"); line.appendChild(el("span", "", "검토 대기: " + (d.name || "?") + " (" + (d.mode === "edit" ? "수정" : "새로 만들기") + ")"));
+          if (d.origin) line.appendChild(window.OhbubaUI.tag(d.origin));  // E5: 출처와 사용할 수 없는 이유(글자로만)
+          if (d.unusable) line.appendChild(window.OhbubaUI.tag(d.unusable, "warn"));
           var b = el("button", "small", "검토"); b.onclick = function () { act({ op: "review", id: d.id }); }; line.appendChild(b); list.appendChild(line);
         });
         var rows = r.skills || [];
@@ -902,6 +904,12 @@
         rows.forEach(function (sk) {
           var item = el("div", "skill-row");
           item.appendChild(el("div", "set-name", sk.name + " v" + sk.version + " · " + (sk.mismatch ? "⚠ " : "") + sk.state));
+          if (sk.origin || sk.unusable) {  // E5: 출처("직접 만듦"/"가져옴")와 사용할 수 없는 이유. 서버가 지금 상태에서 계산한 글
+            var why = el("div", "skill-why");
+            if (sk.origin) why.appendChild(window.OhbubaUI.tag(sk.origin));
+            if (sk.unusable) why.appendChild(window.OhbubaUI.tag("사용할 수 없음: " + sk.unusable, "warn"));
+            item.appendChild(why);
+          }
           if (sk.description) item.appendChild(el("div", "hint", sk.description));
           if (sk.summary) item.appendChild(el("div", "hint", "한 줄: " + sk.summary));
           var uses = el("div", "hint", "불러온 횟수 " + sk.use_count + "회" + (sk.last_used ? " · 마지막 " + sk.last_used : "") + " · 승인 " + (sk.approved_at || ""));
@@ -1127,7 +1135,7 @@
           list.appendChild(line);
         });
         var feats = el("div", "run-features");
-        (r.features || []).forEach(function (f) { feats.appendChild(el("span", "ui-chip " + (f.on ? "on" : "off"), f.label + " " + (f.on ? "켜짐" : "꺼짐"))); });
+        (r.features || []).forEach(function (f) { feats.appendChild(window.OhbubaUI.tag(f.label + " " + (f.on ? "켜짐" : "꺼짐"), f.on ? "on" : "off")); });
         list.appendChild(feats);
       }, function () { list.textContent = "실행 정보를 받지 못했습니다."; });
   }
