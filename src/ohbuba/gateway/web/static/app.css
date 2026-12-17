@@ -228,3 +228,7 @@ span.ui-chip.warn { border-color: var(--warn, #b26a00); color: var(--warn, #b26a
 .home[hidden], #chat[hidden] { display: none; }
 .home-pills, .home-examples { display: flex; flex-wrap: wrap; gap: 8px; }
 .home-examples .ui-chip { text-align: left; }
+
+/* E2 모델 선택: [적용]과 컨텍스트 창 */
+#ctx-size { width: 8em; }
+.model-scope { flex-basis: 100%; }

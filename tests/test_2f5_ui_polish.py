@@ -415,3 +415,99 @@ def test_e3_home_examples_only_fill_the_input_and_pills_open_settings():
         assert resp.status == 200 and b"OhbubaHome" in raw
     finally:
         server.stop()
+
+
+# ------------------------------------------------------------------ E2(UI1) 채팅 모델 선택: [적용]을 눌러야 반영, 컨텍스트 창 범위는 서버가 검사
+def _two_models(monkeypatch):
+    import dataclasses
+
+    from ohbuba.models import provider
+
+    real = provider.model_catalog("xai")
+    extra = dataclasses.replace(real[0], name="grok-test-mini")  # 시험용 두 번째 모델(같은 공급자 선언에 있다고 가정)
+    monkeypatch.setattr(provider, "model_catalog", lambda p: real + [extra] if p == "xai" else [])
+    return real[0].name
+
+
+def test_e2_model_and_context_apply_only_on_apply_with_server_checks(tmp_path, ohbuba_home, monkeypatch):
+    from ohbuba import config_store
+    from ohbuba.config import load_config
+    from test_integration import Stack
+
+    current = _two_models(monkeypatch)
+    s = Stack(tmp_path, ohbuba_home, [])
+    s.start(monkeypatch)
+    try:
+        token = json.loads(s.req("GET", "/api/connections")[1])["csrf"]  # 세션에 묶인 값(이 컴퓨터에서만 받는다)
+
+        def post(body, csrf=True):
+            if csrf:
+                body = {**body, "csrf": token}
+            resp, raw = s.req("POST", "/api/model", body)
+            return resp.status, json.loads(raw or b"{}")
+
+        _, view = s.req("GET", "/api/model")
+        view = json.loads(view)
+        assert [m["name"] for m in view["models"]] == [current, "grok-test-mini"]  # 연결된 공급자(xai)의 모델만
+        assert view["model"] == current and view["provider"] == "xai"
+        assert view["context"] == 120_000 and view["context_range"] == [4096, 2_000_000]
+        assert "다음 메시지부터" in view["scope_note"] and "새 대화" in view["scope_note"] and "예약" in view["scope_note"]
+        before_file = config_store.read_raw(config_store.config_file(None))
+
+        assert post({"model": "grok-test-mini", "effort": ""}, csrf=False)[0] == 403  # CSRF 없음
+        assert post({"model": "gpt-4o", "effort": ""})[0] == 400  # 연결되지 않은 공급자의 모델(직접 보내도 거부)
+        assert post({"model": "claude-x", "effort": ""})[1]["error"] == "이 공급자에서 쓸 수 있는 모델이 아닙니다"
+        for bad, why in (("abc", "숫자"), (True, "숫자"), (4096.5, "숫자"), (4095, "4,096"), (2_000_001, "2,000,000"), (None, "숫자")):
+            status, body = post({"context": bad})
+            assert status == 400 and why in body["error"], (bad, body)
+        status, body = post({"model": "grok-test-mini", "effort": "", "context": 1})  # 하나라도 틀리면 아무것도 바꾸지 않는다
+        assert status == 400 and s.kernel.model_name == current
+        real = server_mod.is_loopback
+        monkeypatch.setattr(server_mod, "is_loopback", lambda addr: False)  # 원격(LAN)에서 적용 요청
+        assert post({"model": "grok-test-mini", "effort": ""})[0] == 403
+        monkeypatch.setattr(server_mod, "is_loopback", real)
+        assert s.kernel.model_name == current  # 거부된 요청은 모델을 바꾸지 않는다
+        assert config_store.read_raw(config_store.config_file(None)) == before_file  # 설정 파일도 그대로
+
+        status, body = post({"model": "grok-test-mini", "effort": "", "context": 200_000})  # [적용]
+        assert status == 200, body
+        assert s.kernel.model_name == "grok-test-mini" and body["model"] == "grok-test-mini"
+        assert body["context"] == 200_000 and s.kernel.config.context_max_tokens == 200_000
+        assert s.kernel._context_cap == 200_000  # 지금 대화의 다음 모델 호출부터
+        after_file = config_store.read_raw(config_store.config_file(None))
+        assert after_file["context"]["working_set_max_tokens"] == 200_000
+        for key in ("budget", "limits", "approvals", "model", "safety", "history", "skills"):  # 예산·한도·보호 설정은 그대로
+            assert after_file.get(key) == before_file.get(key), key
+        assert load_config().model_name == current  # 기본 모델(model.name, 보호 항목)은 바뀌지 않는다
+    finally:
+        s.stop.set()
+        s.thread.join(timeout=5)
+        s.fake.close()
+
+    from test_ui_rework import APP_JS
+
+    onchange = APP_JS.split('$("model-select").onchange', 1)[1].split("\n", 1)[0]
+    assert "connectPost" not in onchange and "sendModel" not in onchange and "api(" not in onchange  # 고르기만으로는 보내지 않는다
+    apply = APP_JS.split("function applyModel", 1)[1].split("\n  }", 1)[0]
+    assert '"/api/model"' in apply and "csrf" in apply
+    render = APP_JS.split("function renderModel", 1)[1].split("\n  }", 1)[0]
+    assert "사용 중" in render and "disabled = true" in render  # 지금 쓰는 모델은 "사용 중"이고 고를 수 없다
+    page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="model-apply"' in page and 'id="ctx-size"' in page and 'min="4096"' in page and 'max="2000000"' in page
+
+
+def test_e2_context_window_schema_range_is_checked_on_save(ohbuba_home):
+    import pytest
+
+    from ohbuba import config_store
+    from ohbuba.errors import ConfigError
+
+    for bad in (4095, 2_000_001):
+        with pytest.raises(ConfigError):
+            config_store.update({"context.working_set_max_tokens": bad})
+    config_store.update({"context.working_set_max_tokens": 4096})
+    from ohbuba.config import load_config
+
+    cfg = load_config()
+    assert cfg.context_max_tokens == 4096
+    assert not [w for w in cfg.warnings if "context" in w]  # context 블록의 다른 키(warn_at 등)를 모른다고 경고하지 않는다

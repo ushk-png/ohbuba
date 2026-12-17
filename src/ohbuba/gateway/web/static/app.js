@@ -269,7 +269,7 @@
       if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
     });
     es.addEventListener("reset", function () {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
-      chat.textContent = ""; items = {}; progressNode = null; loadModel(); loadHome();
+      chat.textContent = ""; items = {}; progressNode = null; modelDirty = false; loadModel(); loadHome();  // 새 대화는 기본 모델로 돌아가므로 [적용] 전의 고름은 버린다
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
     });
     es.addEventListener("update", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, +e.lastEventId || 0); applyUpdate(d); });
@@ -719,35 +719,69 @@
   };
 
   // ---------------------------------------------------------------- 모델과 추론 강도(입력창 오른쪽 아래)
-  var modelData = null;
-  function renderModel(r, note) {
-    modelData = r;
-    var ms = $("model-select"), es = $("effort-select"); ms.textContent = ""; es.textContent = "";
-    (r.models || []).forEach(function (m) { var o = el("option", "", m.name); o.value = m.name; ms.appendChild(o); });
+  var modelData = null, modelDirty = false;
+  function renderModel(r, note) {  // E2: 고르기만으로는 바뀌지 않는다. [적용]을 눌러야 서버에 보낸다
+    modelData = r; modelDirty = false;
+    var ms = $("model-select"); ms.textContent = "";
+    (r.models || []).forEach(function (m) {
+      var inUse = m.name === r.model;
+      var o = el("option", "", m.name + (inUse ? " (사용 중)" : "")); o.value = m.name;
+      if (inUse) o.disabled = true;  // 지금 쓰는 모델은 "사용 중"이고 다시 고를 수 없다
+      ms.appendChild(o);
+    });
     var shown = r.pending || { model: r.model, effort: r.effort };
     ms.value = shown.model;
-    var spec = (r.models || []).filter(function (m) { return m.name === ms.value; })[0] || { reasoning: [] };
+    fillEffort(shown.effort || "");
+    $("ctx-size").value = String(r.context || "");
+    var range = r.context_range || [4096, 2000000];
+    $("ctx-size").min = String(range[0]); $("ctx-size").max = String(range[1]);
+    var remote = !(settingsData ? settingsData.local !== false : true);
+    ms.disabled = remote; $("ctx-size").disabled = remote;
+    ms.title = remote ? "이 컴퓨터의 화면에서만 바꿀 수 있습니다" : "";
+    $("model-scope").textContent = (r.scope_note || "") + " " + (r.context_note || "");
+    $("model-apply").disabled = true;
+    $("model-note").textContent = note || (r.pending ? "다음 작업부터 적용" : "");
+  }
+  function fillEffort(value) {
+    var es = $("effort-select"); es.textContent = "";
+    var spec = ((modelData && modelData.models) || []).filter(function (m) { return m.name === $("model-select").value; })[0] || { reasoning: [] };
     var base = el("option", "", spec.reasoning.length ? "기본" : "지원 안 함"); base.value = ""; es.appendChild(base);
     spec.reasoning.forEach(function (x) { var o = el("option", "", x.label); o.value = x.value; es.appendChild(o); });
-    es.value = shown.effort || "";
+    es.value = value;
     var remote = !(settingsData ? settingsData.local !== false : true);
-    ms.disabled = remote; es.disabled = remote || !spec.reasoning.length;
+    es.disabled = remote || !spec.reasoning.length;
     es.title = !spec.reasoning.length ? (spec.reasoning_note || "이 모델은 추론 강도를 고를 수 없습니다") : "";
-    ms.title = remote ? "이 컴퓨터의 화면에서만 바꿀 수 있습니다" : "";
-    $("model-note").textContent = note || (r.pending ? "다음 작업부터 적용" : (!spec.reasoning.length ? es.title : ""));
   }
   function loadModel() {
-    if (document.activeElement === $("model-select") || document.activeElement === $("effort-select")) return;
+    if (modelDirty || document.activeElement === $("model-select") || document.activeElement === $("effort-select")
+        || document.activeElement === $("ctx-size")) return;  // 고르는 중이거나 [적용] 전이면 덮어쓰지 않는다
     api("/api/model").then(function (r) { if (!r.error) renderModel(r); });
   }
-  function sendModel(model, effort) {
-    connectPost("/api/model", { model: model, effort: effort }).then(function (r) {
-      if (r.error) { setProgress(r.error); loadModel(); return; }
-      renderModel(r, (r.result === "pending" || r.busy ? "다음 작업부터 적용. " : "") + (r.cache_note || ""));
-    });
+  function markModelDirty() {
+    modelDirty = true; $("model-apply").disabled = false;
+    $("model-note").textContent = "[적용]을 누르면 반영됩니다(아직 바뀌지 않음).";
   }
-  $("model-select").onchange = function () { sendModel($("model-select").value, ""); };  // 모델이 바뀌면 추론 강도는 기본으로
-  $("effort-select").onchange = function () { sendModel($("model-select").value, $("effort-select").value); };
+  function applyModel() {  // [적용]: 바꾼 것만 보낸다. 서버가 목록 밖 모델과 범위 밖 컨텍스트 창을 거부한다(이 컴퓨터, CSRF)
+    if (!modelData) return;
+    var body = {}, shown = modelData.pending || { model: modelData.model, effort: modelData.effort };
+    if ($("model-select").value !== shown.model || $("effort-select").value !== (shown.effort || "")) {
+      body.model = $("model-select").value; body.effort = $("effort-select").value;
+    }
+    var text = $("ctx-size").value.trim();
+    if (text !== String(modelData.context)) body.context = /^[0-9]+$/.test(text) ? Number(text) : text;  // 숫자가 아니면 그대로 보내 서버가 이유를 알린다
+    if (!Object.keys(body).length) { modelDirty = false; renderModel(modelData); return; }
+    $("model-apply").disabled = true;
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () { return connectPost("/api/model", body); })
+      .then(function (r) {
+        if (r.error) { $("model-note").textContent = r.error; $("model-apply").disabled = false; return; }
+        renderModel(r, (r.result === "pending" || r.busy ? "다음 작업부터 적용. " : "적용했습니다. ") + (body.model ? (r.cache_note || "") : ""));
+      });
+  }
+  $("model-select").onchange = function () { fillEffort(""); markModelDirty(); };  // 고르기만: 보내지 않는다(모델이 바뀌면 추론 강도는 기본으로)
+  $("effort-select").onchange = markModelDirty;
+  $("ctx-size").oninput = markModelDirty;
+  $("model-apply").onclick = applyModel;
 
   var GROUPS = [
     ["자주 쓰는 설정", []],
@@ -904,7 +938,7 @@
       loadSettings();
     });
   }
-  var HIDDEN_KEYS = {};
+  var HIDDEN_KEYS = { "context.working_set_max_tokens": true };  // 컨텍스트 창은 모델 선택 옆에서 [적용]으로만 바꾼다(E2, CSRF 확인)
   var TOOLS_WARNING = "도구는 사용자 계정 권한으로 코드를 실행하며 샌드박스가 없어 파일·네트워크를 실제로 막지 못합니다. " +
     "승인한 도구는 파일을 읽고 쓰고 네트워크로 보낼 수 있습니다. 사용자 도구를 켤까요?";
   function appendSkillTools(body) {

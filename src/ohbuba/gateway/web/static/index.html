@@ -180,6 +180,9 @@
       <span id="model-note" class="hint" role="status"></span>
       <label>모델 <select id="model-select"></select></label>
       <label>추론 강도 <select id="effort-select"></select></label>
+      <label>컨텍스트 창 <input id="ctx-size" type="number" min="4096" max="2000000" step="1" inputmode="numeric" aria-describedby="model-scope"></label>
+      <button type="button" id="model-apply" class="primary" disabled>적용</button>
+      <span id="model-scope" class="hint model-scope"></span>
     </div>
   </footer>
 </div>

@@ -984,6 +984,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 fn = adapter.model_fn
                 if fn is None or not local:
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                elif not self._csrf_ok(data):  # [적용](E2): 세션에 묶인 CSRF 확인
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
                 else:
                     status, body = fn("set", data, True)
                     self._json(status, body)
