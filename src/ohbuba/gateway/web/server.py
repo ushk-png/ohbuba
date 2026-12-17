@@ -439,6 +439,9 @@ def _static(name: str) -> bytes:
 
 
 CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(E4·E1)
+# 설정·승인 값을 바꾸는 POST(2F-8 R2). 모두 이 컴퓨터에서만 되는 경로라 원격은 각 처리기가 CSRF와 상관없이 거부한다
+CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
+                             "/api/approvals/level"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -927,6 +930,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 return
             local = self._local()
             gw = adapter.gateway
+            if path in CSRF_POST_PATHS and local and not self._csrf_ok(data):  # 2F-8 R2: /api/model과 같은 확인
+                self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")  # 원격은 아래 처리기가 그대로 거부한다
+                return
             if path == "/message":
                 text = str(data.get("text", "")).strip()
                 ids = data.get("attachments") or []

@@ -87,9 +87,9 @@ def _start_no_tg(s, monkeypatch):
 
 
 def _json(s, method, path, body=None):
-    if method == "POST" and body is not None and path.startswith("/api/connect"):
-        _, raw = s.req("GET", "/api/connections")
-        body = {**body, "csrf": json.loads(raw)["csrf"]}
+    if method == "POST" and body is not None and path.startswith(("/api/connect", "/api/config", "/api/approvals/")):
+        _, raw = s.req("GET", "/api/connections")  # 설정·승인 저장도 CSRF를 보낸다(2F-8 R2). 원격이면 값이 없다
+        body = {**body, "csrf": json.loads(raw).get("csrf", "")}
     resp, raw = s.req(method, path, body)
     return resp.status, json.loads(raw or b"{}")
 
