@@ -152,3 +152,36 @@ def test_d1_receipt_wording_is_the_same_on_cli_web_and_telegram(tmp_path):
         tg.stop()
     finally:
         server.close()
+
+
+# ------------------------------------------------------------------ D4 내부 도구는 진행 줄에 보이지 않게
+class ProgressRecorder(ScriptedApprover):
+    def __init__(self):
+        super().__init__(True)
+        self.steps, self.works = [], []
+
+    def progress_event(self, kind, text):
+        self.steps.append((kind, text))
+
+    def work_event(self, text):
+        self.works.append(text)
+
+
+def test_d4_internal_tools_are_hidden_from_progress_but_still_recorded(tmp_path):
+    rec = ProgressRecorder()
+    steps = [
+        tool_response(("skill_load", {"name": "없는스킬"})),
+        tool_response(("plan_set", {"goal": "정리", "steps": ["쓰기"]})),
+        tool_response(_new_file("out.txt")),
+        text_response("끝"),
+    ]
+    rig = make_rig(tmp_path, steps, approver=rec)
+    rig.kernel.handle("정리해서 out.txt에 써줘")
+    tool_lines = [text for kind, text in rec.steps if kind == "tool"]
+    assert tool_lines == ["파일 고치는 중: out.txt"]  # 사용자 작업 도구만 보인다
+    assert not any("skill_load" in t or "plan_set" in t for _, t in rec.steps)
+    # 숨기는 것은 진행 줄뿐: 장부(tool_calls)와 감사 기록에는 세 도구가 모두 남는다
+    names = [row["name"] for row in rig.observer.rows("tool_calls")]
+    assert names == ["skill_load", "plan_set", "files_edit"]
+    audited = {row["tool"] for row in rig.audit.rows("result")}
+    assert {"skill_load", "plan_set", "files_edit"} <= audited

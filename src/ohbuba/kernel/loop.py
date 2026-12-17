@@ -45,6 +45,7 @@ from ohbuba.models.recovery import (
 )
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
+from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
@@ -119,6 +120,14 @@ def _progress(approver: Any, kind: str, text: str) -> None:
 
 
 MAJOR_TOOLS = frozenset({"files_edit", "files_delete", "shell_run", "web_fetch", "git_push", "schedule_create"})  # 대화창에 보이는 주요 작업
+
+
+def _internal_tool(name: str, tool: Any) -> bool:
+    """내부 도구(2F-4 D4): 사용자 작업의 결과가 아니라 모델이 자기 일을 정리하려고 쓰는 도구. 기존 등록 정보로 가른다:
+    계획·장부 도구(NON_WORK_TOOLS)와 스킬 저장소의 읽기 도구(skill_store_tool이면서 READ: skill_load, skill_find).
+    숨기는 것은 진행 줄뿐이고 감사 기록과 장부(tool_calls)에는 그대로 남는다."""
+    return name in NON_WORK_TOOLS or (
+        bool(getattr(tool, "skill_store_tool", False)) and getattr(tool, "action_class", None) is ActionClass.READ)
 
 
 def _call(target: Any, method: str, text: str) -> None:
@@ -1686,7 +1695,8 @@ class Kernel:
         if verdict.grant is not None:
             intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
                                               action_hash=verdict.grant.hash)
-        _progress(self._approver, "tool", _tool_step(name, args))
+        if not _internal_tool(name, tool):
+            _progress(self._approver, "tool", _tool_step(name, args))
         if name in MAJOR_TOOLS:
             _call(self._approver, "work_event", _tool_step(name, args))
         self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
