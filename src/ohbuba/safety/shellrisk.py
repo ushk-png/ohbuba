@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ohbuba.safety.paths import inside, is_absolute_like, is_sensitive_path, resolve_home
 
@@ -38,6 +38,7 @@ HIGH_RISK_CATEGORIES = frozenset({"delete", "delete_outside", "overwrite_outside
 class Risk:
     category: str
     detail: str  # 문제가 된 명령 조각
+    reads: tuple[str, ...] = field(default=(), compare=False)  # sensitive_read: 이 조각이 읽는 민감한 낱말
 
     @property
     def label(self) -> str:
@@ -310,10 +311,30 @@ class _Assessor:
         self.created = created  # 이번 세션에서 에이전트가 만든 파일(작업 공간 기준 상대 경로): 삭제 카드 면제
         self.risks: list[Risk] = []
 
-    def add(self, category: str, detail: str) -> None:
-        risk = Risk(category, detail[:200])
+    def add(self, category: str, detail: str, reads: tuple[str, ...] = ()) -> None:
+        risk = Risk(category, detail[:200], reads)
         if risk not in self.risks:
             self.risks.append(risk)
+        elif reads:
+            at = self.risks.index(risk)
+            self.risks[at] = Risk(category, risk.detail, tuple(dict.fromkeys((*self.risks[at].reads, *reads))))
+
+    def _sensitive(self, word: str) -> bool:
+        values = [word, word.split("=", 1)[1]] if "=" in word else [word]  # `--file=링크`
+        return any(is_sensitive_path(v, base=self.workspace, home=self.home) for v in values if v)
+
+    def _sensitive_reads(self, seg: _Segment) -> tuple[str, ...]:
+        """이 조각이 내용을 읽는 민감한 낱말. 지우기·만들기 명령과 복사·이동의 목적지, 출력 리다이렉션은 뺀다."""
+        i = _first_cmd(seg.words)
+        args, cmd = seg.words[i + 1:], _base(seg.words[i]) if i < len(seg.words) else ""
+        sources = [a for a in args if not (_is_option(a) and "=" not in a)]
+        if cmd in _DELETE or cmd in _WRITERS or cmd in ("chmod", "chown") or (cmd == "find" and "-delete" in args) \
+                or (cmd == "sed" and any(a.startswith("-i") for a in args)):
+            sources = []
+        elif cmd in _COPYMOVE:
+            sources = sources[:-1]
+        sources += [target for op, target in seg.redirects if op.startswith("<")]
+        return tuple(w for w in sources if self._sensitive(w))
 
     def outside(self, word: str) -> bool:
         """작업 공간 밖이거나(변수 때문에) 알 수 없으면 True."""
@@ -328,10 +349,8 @@ class _Assessor:
     # ---- 조각 하나
     def segment(self, seg: _Segment) -> None:
         words = seg.words
-        for text in [*words, *(t for _, t in seg.redirects)]:
-            if is_sensitive_path(text):
-                self.add("sensitive_read", seg.raw)
-                break
+        if any(self._sensitive(text) for text in [*words, *(t for _, t in seg.redirects)]):
+            self.add("sensitive_read", seg.raw, self._sensitive_reads(seg))
         self._identity(seg)
         for op, target in seg.redirects:
             if op in (">", ">>", "&>", ">|") and self.outside(target):
@@ -389,9 +408,9 @@ class _Assessor:
         self._exfil(cmd, args, low, seg.raw)
         self._install(cmd, args, low, seg.raw)
         if cmd == "security" and any(a in ("find-generic-password", "find-internet-password", "dump-keychain", "export") for a in low):
-            self.add("sensitive_read", seg.raw)
+            self.add("sensitive_read", seg.raw, (seg.raw,))  # 키체인·자격 증명 명령
         if cmd in ("cmdkey", "vaultcmd", "mimikatz"):
-            self.add("sensitive_read", seg.raw)
+            self.add("sensitive_read", seg.raw, (seg.raw,))  # 키체인·자격 증명 명령
         # 다른 셸이나 평가 함수에 문자열로 넘긴 명령도 같은 눈으로 본다
         if cmd in ("bash", "sh", "zsh", "dash", "ksh", "fish") and "-c" in args:
             self._nested(args[args.index("-c") + 1:][:1], "posix")
@@ -445,7 +464,7 @@ class _Assessor:
         for text in texts:
             for risk in assess(text, shell=shell, workspace=self.workspace, home=self.home, _depth=self.depth + 1,
                                created=self.created):
-                self.add(risk.category, risk.detail)
+                self.add(risk.category, risk.detail, risk.reads)
 
     def _identity(self, seg: _Segment) -> None:
         raw = seg.raw
@@ -587,7 +606,7 @@ def assess(command: str, *, shell: str, workspace: str, home: str | None = None,
             for m in pattern.finditer(command):
                 for risk in assess(m.group(1), shell=shell, workspace=workspace, home=home, _depth=_depth + 1,
                                    created=created):
-                    assessor.add(risk.category, risk.detail)
+                    assessor.add(risk.category, risk.detail, risk.reads)
     return assessor.risks
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 
@@ -15,7 +16,12 @@ SENSITIVE = [
     re.compile(_B + r"\.ssh(?:/|$)"),
     re.compile(_B + r"\.aws(?:/|$)"),
     re.compile(_B + r"\.gnupg(?:/|$)"),
-    re.compile(_B + r"\.kube/config$"),
+    re.compile(_B + r"\.kube(?!/(?:http-)?cache(?:/|$))(?:/|$)"),  # 캐시 폴더만 뺀다
+    re.compile(_B + r"\.azure(?:/|$)"),
+    re.compile(_B + r"oauth\.json$"),  # 파일 이름 전체가 같을 때만(어느 폴더든)
+    re.compile(_B + r"credentials(?:\.json)?$"),
+    re.compile(_B + r"\.local/share/keyrings(?:/|$)"),
+    re.compile(_B + r"appdata/(?:roaming|local)/microsoft/credentials(?:/|$)"),
     re.compile(_B + r"\.docker/config\.json$"),
     re.compile(_B + r"\.config/gcloud(?:/|$)"),
     re.compile(r"application_default_credentials\.json$"),
@@ -29,7 +35,7 @@ SENSITIVE = [
     re.compile(r"\.(?:pem|key|p12|pfx|keystore|jks)$"),
     re.compile(r"/library/keychains(?:/|$)"),
     re.compile(r"\.keychain(?:-db)?$"),
-    re.compile(r"^/etc/(?:shadow|sudoers)"),
+    re.compile(r"^(?:/private)?/etc/(?:shadow|sudoers)"),  # /private: macOS에서 링크를 푼 /etc
     re.compile(r"ntuser\.dat$"),
 ]
 
@@ -42,9 +48,80 @@ def normalize(path: str) -> str:
     return posixpath.normpath(text) if text not in ("/", "~") else text
 
 
-def is_sensitive_path(path: str) -> bool:
+MAX_LINK_DEPTH = 40  # 링크를 이만큼 넘게 따라가면 풀기를 그만두고 입력 글자 판정만 한다(순환 포함)
+
+
+def follow_links(path: str) -> str | None:
+    """절대 경로의 링크를 앞에서부터 푼 실제 경로. 없는 뒷부분은 그대로 붙인다. 깊이 상한을 넘거나 풀 수 없으면 None."""
+    seps = os.sep + (os.altsep or "")
+    split = re.compile(f"[{re.escape(seps)}]+")
+    try:
+        drive, rest = os.path.splitdrive(path)
+        current, parts, hops = drive + os.sep, [p for p in split.split(rest) if p not in ("", ".")], 0
+        while parts:
+            part = parts.pop(0)
+            if part == "..":  # 여기까지 링크를 푼 뒤에 접는다
+                current = os.path.dirname(current)
+                continue
+            step = os.path.join(current, part)
+            try:
+                target = os.readlink(step)  # 심볼릭 링크와 Windows junction
+            except OSError:  # 링크가 아니거나, 없거나, 볼 수 없거나, 이름이 너무 길다
+                current = step
+                continue
+            hops += 1
+            if hops > MAX_LINK_DEPTH:
+                return None
+            if target.startswith("\\\\?\\"):  # Windows readlink의 긴 경로 접두사
+                target = target[4:]
+            drive, rest = os.path.splitdrive(target)
+            if os.path.isabs(target):
+                current = (drive or os.path.splitdrive(current)[0]) + os.sep
+            parts = [p for p in split.split(rest) if p not in ("", ".")] + parts
+        return current
+    except (OSError, ValueError):  # 널 문자 등
+        return None
+
+
+def _listed(path: str) -> bool:
     text = path.strip().replace("\\", "/").lower()
     return any(p.search(text) for p in SENSITIVE)
+
+
+def is_sensitive_path(path: str, *, base: str | None = None, home: str | None = None) -> bool:
+    """입력 글자가 목록에 걸리거나, `base`(작업 폴더)를 주면 링크를 푼 실제 경로가 목록에 걸리면 True."""
+    if _listed(path):
+        return True
+    if base is None:
+        return False
+    word = path.strip()
+    if home is not None:
+        word = resolve_home(word, home=home)
+    if not word:
+        return False
+    if not os.path.isabs(word):
+        word = os.path.join(base, word)
+    real = follow_links(word)
+    return real is not None and _listed(real)
+
+
+def short_home(text: str, *, home: str) -> str:
+    """화면·감사 기록에 보일 글에서 홈 폴더 앞부분을 `~/`로 줄인다."""
+    for root in dict.fromkeys((follow_links(home) or home, home)):  # 긴 쪽(실제 경로)부터
+        root = root.rstrip("/\\")
+        for form in dict.fromkeys((root, root.replace("\\", "/"))) if root else ():  # Windows의 두 구분자 표기
+            text = text.replace(form + "/", "~/").replace(form + "\\", "~/")
+    return text.replace("\\", "/") if os.sep == "\\" and text.startswith("~/") else text
+
+
+def shown_sensitive(word: str, *, base: str, home: str) -> str:
+    """민감한 읽기 대상의 표시. 링크 때문에 민감한 것이면 실제로 가리키는 곳도 보인다."""
+    shown = short_home(word, home=home)
+    if _listed(word):
+        return shown
+    full = resolve_home(word.strip(), home=home)
+    real = follow_links(full if os.path.isabs(full) else os.path.join(base, full))
+    return f"{shown} → {short_home(real, home=home)}" if real else shown
 
 
 def is_absolute_like(word: str) -> bool:
