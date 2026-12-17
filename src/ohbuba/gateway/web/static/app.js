@@ -331,7 +331,7 @@
       row("현재 목표", s.goal || "없음");
       row("남은 단계", (s.remaining_steps || []).join(" → ") || "없음");
       row("최근 결정", (s.decisions || []).join(" / ") || "없음");
-      row("오늘 환산 비용", s.spend_usd == null ? "상한 미적용" : "$" + s.spend_usd.toFixed(2) + " / $" + s.daily_cap_usd.toFixed(2));
+      row("오늘 환산 비용", s.spend_usd == null ? "상한 미적용" : "$" + s.spend_usd.toFixed(2) + " / $" + s.daily_cap_usd.toFixed(2) + (s.uncounted_note ? " · " + s.uncounted_note : ""));
       var pct = s.context_pct; var ctx = el("dd", pct != null && pct >= 70 ? "warn" : "", pct == null ? "알 수 없음" : pct + "%");
       dl.appendChild(el("dt", "", "맥락 사용률")); dl.appendChild(ctx);
       row("프로필·모델", (s.profile || "?") + " · " + (s.model || "?"));

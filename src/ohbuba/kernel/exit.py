@@ -32,6 +32,7 @@ class StatusInfo:
     spend_usd: float | None = None
     daily_cap_usd: float | None = None
     cap_unenforced: bool = False
+    uncounted: int = 0  # 오늘 합계에 들어가지 못한 호출 수(알 수 없음 + 이번 실행의 기록 실패)
     test_command: str | None = None  # 자동 감지해 승인된 완료 검사 테스트 명령(`/지시 테스트`로 바꿀 수 있음)
 
 
@@ -53,6 +54,11 @@ class Sink(Protocol):
     def deliver(self, response: Response) -> None: ...
 
 
+def uncounted_note(count: int) -> str:
+    """상태 줄, /상태, 웹 설정 패널이 같은 문구를 쓴다. 0이면 빈 문자열(아무것도 붙이지 않음)."""
+    return f"미집계 {count}회(한도 집계가 적게 나올 수 있음)" if count else ""
+
+
 def format_status(info: StatusInfo) -> str:
     """화면에만 보이는 상태 줄. 토큰에는 들어가지 않는다."""
     head = [f"호출 {info.calls}회", f"{info.run_seconds:.1f}초"]
@@ -64,6 +70,8 @@ def format_status(info: StatusInfo) -> str:
         head.append("상한 미적용")
     elif info.spend_usd is not None and info.daily_cap_usd is not None:
         head.append(f"오늘 환산 ${info.spend_usd:.2f} / 상한 ${info.daily_cap_usd:.2f}")
+        if info.uncounted:
+            head.append(uncounted_note(info.uncounted))
     lines = ["── " + " · ".join(head)]
     if info.goal:
         lines.append(f"   목표: {info.goal}")

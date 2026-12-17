@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS calls (
     tool_calls INTEGER NOT NULL DEFAULT 0,
     slow INTEGER NOT NULL DEFAULT 0,
     cost_usd REAL,
-    search_calls INTEGER
+    search_calls INTEGER,
+    usage_known INTEGER NOT NULL DEFAULT 1  -- 0: 공급자가 사용량을 보고하지 않음(토큰·비용 칸은 비워 둔다)
 );
 CREATE TABLE IF NOT EXISTS tool_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,6 +92,8 @@ class Observer:
                 self._db.execute("ALTER TABLE calls ADD COLUMN cost_usd REAL")
             if "search_calls" not in calls:
                 self._db.execute("ALTER TABLE calls ADD COLUMN search_calls INTEGER")
+            if "usage_known" not in calls:  # 2F-3: 이전 줄은 사용량이 알려진 것으로 둔다(기본값 1)
+                self._db.execute("ALTER TABLE calls ADD COLUMN usage_known INTEGER NOT NULL DEFAULT 1")
 
     def close(self) -> None:
         self._db.close()
@@ -131,11 +134,12 @@ class Observer:
                 self._db.execute(
                     "INSERT INTO calls (run_id, session_id, conv_id, purpose, model, started_at,"
                     " latency_sec, input_tokens, output_tokens, cached_tokens, tool_calls, slow,"
-                    " cost_usd, search_calls) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " cost_usd, search_calls, usage_known) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         run_id, session_id, conv_id, purpose, model, started_at, latency_sec,
                         usage.input_tokens, usage.output_tokens, usage.cached_tokens,
                         tool_calls, int(slow), cost_usd, usage.search_calls,
+                        int(usage.input_tokens is not None),  # 입력 토큰이 없으면 환산 비용을 계산할 수 없다
                     ),
                 )
         except Exception as exc:
@@ -220,6 +224,12 @@ class Observer:
             (since_ts,),
         ).fetchone()
         return float(row["s"])
+
+    def unknown_usage_since(self, since_ts: float) -> int:
+        """since_ts 이후 사용량을 알 수 없는 호출 수(합계에 들어가지 못함, 2F-3 '미집계')."""
+        row = self._db.execute(
+            "SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND usage_known = 0", (since_ts,)).fetchone()
+        return int(row["n"])
 
     def spend_usd_for_run(self, run_id: int) -> float:
         """실행(run) 하나의 환산 비용 합(실패한 호출 포함). 예약 실행의 1회 비용 상한이 쓴다."""

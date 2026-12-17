@@ -1085,6 +1085,7 @@ class Kernel:
             spend_usd=None if unenforced else spent,
             daily_cap_usd=None if unenforced else self._config.daily_usd,
             cap_unenforced=unenforced,
+            uncounted=self._uncounted_today(),
         )
         if run is None:
             return StatusInfo(
@@ -1330,6 +1331,12 @@ class Kernel:
         if self._config.price_table() is None:
             return None
         return self._observer.spend_usd_since(midnight.timestamp())
+
+    def _uncounted_today(self) -> int:
+        """오늘 합계에 들어가지 못한 호출 수(표시 전용, 한도 판정에는 쓰지 않는다).
+        기록 실패 횟수는 이 프로세스 안에서만 센다(재시작하면 0)."""
+        midnight = datetime.fromtimestamp(self._clock.time()).replace(hour=0, minute=0, second=0, microsecond=0)
+        return self._observer.unknown_usage_since(midnight.timestamp()) + self._observer.record_failures
 
     def _loop(self, run: _RunState) -> _Ending:
         session = self._session
