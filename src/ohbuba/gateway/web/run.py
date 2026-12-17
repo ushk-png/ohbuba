@@ -196,6 +196,22 @@ def _model_view(kernel: Any, provider: str, model_catalog: Any, labels: dict[str
     }
 
 
+def short_path(path: str) -> str:
+    """화면에 보이는 경로를 홈 아래면 `~/…`로 줄인다(계정 이름이 든 홈 경로를 보이지 않는다)."""
+    home = str(Path.home())
+    if path == home or path.startswith(home + os.sep):
+        return "~" + path[len(home):]
+    return path
+
+
+def run_info(kernel: Any, gateway: Any, workdir: str, schedule_on: bool) -> dict[str, Any]:
+    """설정의 읽기 전용 '실행 정보'(E4). 켜짐 여부와 줄인 작업 폴더만 담는다(토큰·쿠키·환경변수·인증 값·계정 이름은 넣지 않는다)."""
+    features = [("웹", True), ("Telegram", gateway.status.get("telegram") == "connected"), ("예약", schedule_on),
+                ("도구", bool(kernel.user_tools().store.settings.tools_enabled)),
+                ("스킬", bool(kernel.skills_store().settings.enabled))]
+    return {"workdir": short_path(workdir), "features": [{"label": k, "on": v} for k, v in features]}
+
+
 def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
     """설정 화면에서 저장한 값 중 실행 중인 서버에 바로 넣을 수 있는 항목. 넣은 뒤 다시 읽어 맞을 때만 True.
 
@@ -305,6 +321,9 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
 
     adapter.schedule_fn = ScheduleWeb(lambda: config.raw, workdir=lambda: str(session.workspace.original_root),
                                       clock=clock)
+    running: dict[str, Any] = {"schedules": None}
+    adapter.runinfo_fn = lambda: run_info(kernel, gateway, str(session.workspace.original_root),
+                                          running["schedules"] is not None)
     gateway.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
     persist = bool(os.environ.get("OHBUBA_PERSIST_SESSIONS"))  # 개발 실행·서비스: 재시작해도 로그인한 브라우저가 이어진다
     login_path = Path(os.environ["OHBUBA_LOGIN_FILE"]) if os.environ.get("OHBUBA_LOGIN_FILE") else None
@@ -407,6 +426,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                                         web_base=lambda: f"http://127.0.0.1:{server.port}")
         if schedules is not None:
             schedules.start()
+            running["schedules"] = schedules
     except Exception as exc:
         err.write(f"예약 실행을 켜지 못했습니다({type(exc).__name__}). 웹 화면은 계속 동작합니다.\n")
         schedules = None

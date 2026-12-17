@@ -128,6 +128,7 @@ class WebServer:
         self.live_appliers: dict[str, Any] = {}  # 설정 저장 뒤 실행 중인 서버에 바로 넣는 함수(config_apply)
         self.config_path: Any = None
         self.model_problem: str | None = None
+        self.started_at = 0.0
         self.connect_flow.on_change = self._telegram_changed
 
     def allow_remote_rules(self) -> bool:
@@ -152,6 +153,7 @@ class WebServer:
             raise last or OSError("포트를 열 수 없습니다")
         self._httpd.daemon_threads = True
         self.port = self._httpd.server_address[1]
+        self.started_at = self._clock.time()  # 실행 정보 카드(E4)의 시작 시각
         self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.1},
                                         daemon=True, name="ohbuba-web")
         self._thread.start()
@@ -408,6 +410,9 @@ def _static(name: str) -> bytes:
     return resources.files("ohbuba.gateway.web").joinpath("static").joinpath(name).read_bytes()
 
 
+CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(E4·E1)
+
+
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
     adapter = server.adapter
 
@@ -633,6 +638,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     from ohbuba.kernel.limitctl import read_log
                     self._json(HTTPStatus.OK, {"items": read_log(50)})
+            elif path == "/api/runinfo":  # 설정의 읽기 전용 실행 정보(E4): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                self._run_info()
             elif path == "/api/config":
                 self._config_get()
             elif path == "/api/connections":
@@ -648,6 +655,18 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._connect_get(doctor=True)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
+
+        def _run_info(self) -> None:
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                return
+            if not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                return
+            from ohbuba import __version__
+
+            info = dict(adapter.runinfo_fn() if adapter.runinfo_fn else {})
+            self._json(HTTPStatus.OK, {**info, "version": __version__, "started_at": server.started_at, "port": server.port})
 
         def _auto_login(self) -> None:
             self._redirect_with_cookie(server.new_session())

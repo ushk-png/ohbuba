@@ -207,3 +207,10 @@ header{gap:.5rem}header h1{flex:1;margin-left:.4rem}
 .ui-badge { font-size: .8em; font-weight: 400; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; }
 .ui-head h2 { margin: 2px 0; }
 .ui-step { font-size: .85em; opacity: .75; }
+
+/* E4 실행 정보 카드(읽기 전용) */
+.run-info-line { display: flex; gap: 8px; padding: 2px 0; }
+.run-info-line .set-name { min-width: 6em; }
+.run-features { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+span.ui-chip { cursor: default; }
+span.ui-chip.off { opacity: 0.6; }

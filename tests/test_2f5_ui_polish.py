@@ -184,3 +184,73 @@ def test_e7_shared_parts_escape_every_text_and_are_served(tmp_path):
         assert web_req(server.port, "GET", "/ui.js")[0].status == 401  # 다른 정적 파일처럼 세션이 있어야 받는다
     finally:
         server.stop()
+
+
+# ------------------------------------------------------------------ E4 실행 정보 카드(읽기 전용)
+PLANTED = {"env": "planted-env-secret-7Qx", "auth": "planted-auth-secret-9Kd", "acct": "plantedacct7"}
+
+
+def _run_info_stack(tmp_path, ohbuba_home, monkeypatch):
+    from test_integration import Stack
+
+    home = tmp_path  # 작업 폴더(tmp_path/ws)가 HOME 아래에 있게 해 `~/…`로 줄어드는지 본다
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    for name in ("USER", "USERNAME", "LOGNAME"):
+        monkeypatch.setenv(name, PLANTED["acct"])  # 가짜 계정 이름
+    monkeypatch.setenv("OHBUBA_PLANTED_SECRET", PLANTED["env"])  # 가짜 환경변수 비밀
+    ohbuba_home.mkdir(parents=True, exist_ok=True)
+    (ohbuba_home / "auth.json").write_text(json.dumps({"access_token": PLANTED["auth"]}), encoding="utf-8")
+    s = Stack(tmp_path, ohbuba_home, [])
+    s.start(monkeypatch)
+    return s
+
+
+def test_e4_run_info_is_read_only_local_csrf_and_shows_no_secret(tmp_path, ohbuba_home, monkeypatch):
+    from ohbuba import __version__
+    from test_integration import TOKEN
+
+    s = _run_info_stack(tmp_path, ohbuba_home, monkeypatch)
+    try:
+        _, raw = s.req("GET", "/api/connections")
+        csrf = json.loads(raw)["csrf"]
+        resp, raw = s.req("GET", "/api/runinfo", headers={"X-OhBuba-CSRF": csrf})
+        assert resp.status == 200, raw
+        info = json.loads(raw)
+        assert info["version"] == __version__ and info["port"] == s.port
+        assert isinstance(info["started_at"], (int, float)) and info["started_at"] > 0
+        feats = {f["label"]: f["on"] for f in info["features"]}
+        assert feats == {"웹": True, "Telegram": True, "예약": feats["예약"], "도구": feats["도구"], "스킬": feats["스킬"]}
+        assert info["workdir"].replace("\\", "/") == "~/ws"  # 경로는 ~/… 로 줄인다
+        text = raw.decode("utf-8")
+        cookie = s.cookie.split("=", 1)[1]
+        for secret in (TOKEN, PLANTED["env"], PLANTED["auth"], PLANTED["acct"], cookie, csrf, str(tmp_path),
+                       "auth.json", "secrets", str(ohbuba_home)):
+            assert secret not in text, secret  # 토큰·쿠키·환경변수·인증 파일 위치와 내용·계정 이름이 없다
+
+        resp, raw = s.req("GET", "/api/runinfo")  # CSRF 없음
+        assert resp.status == 403
+        resp, raw = s.req("GET", "/api/runinfo", headers={"X-OhBuba-CSRF": "wrong"})
+        assert resp.status == 403
+        saved = s.cookie
+        s.cookie = None
+        resp, _ = s.req("GET", "/api/runinfo", headers={"X-OhBuba-CSRF": csrf})
+        assert resp.status == 401  # 세션 쿠키 없음
+        s.cookie = saved
+        real = server_mod.is_loopback
+        monkeypatch.setattr(server_mod, "is_loopback", lambda addr: False)  # 원격(LAN)에서 온 것처럼
+        resp, _ = s.req("GET", "/api/runinfo", headers={"X-OhBuba-CSRF": csrf})
+        assert resp.status == 403
+        monkeypatch.setattr(server_mod, "is_loopback", real)
+        resp, _ = s.req("POST", "/api/runinfo", {"csrf": csrf, "port": 1})  # 값을 바꾸는 요청은 없다
+        assert resp.status == 404
+    finally:
+        s.stop.set()
+        s.thread.join(timeout=5)
+        s.fake.close()
+
+    from test_ui_rework import APP_JS
+
+    block = APP_JS.split("function appendRunInfo", 1)[1].split("\n  function ", 1)[0]
+    assert "button" not in block and "innerHTML" not in block and "onclick" not in block  # 바꾸는 버튼이 없다
+    assert "X-OhBuba-CSRF" in block and "appendRunInfo(body)" in APP_JS

@@ -1103,10 +1103,33 @@
       loadConnections();
     }
     if (currentGroup === "고급") {
+      appendRunInfo(body);
       body.appendChild($("adv-block")); $("adv-block").hidden = false;
       body.appendChild(el("div", "key-name", "설정 파일 버전: " + values.config_version));
       refreshStatus();
     }
+  }
+  function appendRunInfo(body) {  // E4: 읽기 전용 실행 정보 카드(값을 바꾸는 단추가 없다). 글은 모두 textContent로 넣는다
+    var card = el("div", "set-row run-info");
+    card.appendChild(window.OhbubaUI.pageHead({ title: "실행 정보", hint: "읽기 전용입니다. 바꾸려면 아래 설정이나 터미널을 쓰세요." }));
+    var list = el("div", "run-info-list hint", "불러오는 중…"); card.appendChild(list); body.appendChild(card);
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () {
+        return fetch("/api/runinfo", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } })
+          .then(function (r) { return r.json(); });
+      })
+      .then(function (r) {
+        list.textContent = "";
+        if (r.error) { list.appendChild(el("div", "warn", r.error)); return; }
+        [["버전", r.version], ["시작 시각", r.started_at ? new Date(r.started_at * 1000).toLocaleString() : ""],
+         ["포트", String(r.port || "")], ["작업 폴더", r.workdir || ""]].forEach(function (p) {
+          var line = el("div", "run-info-line"); line.appendChild(el("span", "set-name", p[0])); line.appendChild(el("span", "", String(p[1] || "")));
+          list.appendChild(line);
+        });
+        var feats = el("div", "run-features");
+        (r.features || []).forEach(function (f) { feats.appendChild(el("span", "ui-chip " + (f.on ? "on" : "off"), f.label + " " + (f.on ? "켜짐" : "꺼짐"))); });
+        list.appendChild(feats);
+      }, function () { list.textContent = "실행 정보를 받지 못했습니다."; });
   }
   function appendLimitLog(body) {
     var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "한도 재검토 기록"));
