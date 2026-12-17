@@ -2,7 +2,7 @@
 
 - 읽기(R0): `/스킬`(목록), `/스킬 보기 <이름>`. 원격(Telegram, LAN 웹)에서는 이름 목록만 보여 준다.
 - 바꾸기(사용자 입력만): 만들기, 검토, 끄기, 켜기, 되돌리기, 삭제, 가져오기. 원격에서는 모두 거부한다.
-  말 명령(모델)은 목록·보기·끄기만 부를 수 있다(command_registry). 켜기는 사용자만 한다.
+  말 명령은 목록·보기·끄기와 초안 만들기를 부를 수 있다(command_registry). 승인·켜기는 사용자가 로컬 검토 카드에서만 한다.
 - `/스킬 <이름>`: 다음 메시지에 그 스킬 본문을 붙인다(사용자가 직접 고른 스킬은 모델이 고른 것보다 우선).
 """
 
@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from ohbuba.errors import ToolError
-from ohbuba.skills.meta import NO_NOT_FOR
+from ohbuba.skills.meta import AUTO_SUMMARY, NAMES_ONLY_NOTICE, NO_NOT_FOR
 
 REMOTE_REFUSED = "스킬 만들기·검토·켜기·끄기·되돌리기·삭제·가져오기는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
 MODEL_REFUSED = "이 스킬 명령은 사용자가 직접 입력해야 합니다. 모델은 스킬을 켜거나 바꿀 수 없습니다."
@@ -37,8 +37,12 @@ def _list(kernel: Any, *, remote: bool) -> str:
     for item in items:
         meta = store.read_meta(item["name"])
         desc = meta.description if meta else "(읽을 수 없음)"
+        line = (meta.summary or AUTO_SUMMARY) if meta else ""
         used = f", 사용 {item.get('use_count') or 0}회" + (f"(마지막 {item['last_used']})" if item.get("last_used") else "")
-        lines.append(f"- {item['name']} v{item.get('version')} [{state_of(item)}]: {desc}{used}")
+        lines.append(f"- {item['name']} v{item.get('version')} [{state_of(item)}]: {desc} · 한 줄: {line}{used}")
+    threshold = store.settings.find_threshold
+    if sum(1 for i in items if i.get("enabled") and i.get("status") != "mismatch") > threshold:
+        lines.append(NAMES_ONLY_NOTICE.format(n=threshold))
     drafts = store.drafts()
     if drafts:
         lines.append(f"검토 대기 초안 {len(drafts)}개: " + ", ".join(f"{d.id}({d.meta.get('name') or '?'})" for d in drafts)
@@ -59,7 +63,8 @@ def _show(kernel: Any, name: str, *, remote: bool) -> str:
     files = store.active_files(name)
     head = [f"{name} v{item.get('version')} [{state_of(item)}] 승인 {item.get('approved_at', '')}"]
     if meta is not None:
-        head += [f"설명: {meta.description}", f"쓰지 말 것: {meta.not_for or NO_NOT_FOR}"]
+        head += [f"설명: {meta.description}", f"목록 한 줄: {meta.summary or AUTO_SUMMARY}",
+                 f"쓰지 말 것: {meta.not_for or NO_NOT_FOR}"]
     versions = ", ".join(f"v{h.get('version')}" for h in item.get("history") or [])
     if versions:
         head.append(f"보관한 이전 버전: {versions}")

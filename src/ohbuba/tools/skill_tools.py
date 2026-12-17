@@ -7,6 +7,8 @@ from typing import Any
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
+from ohbuba.safety.secrets import redact
+from ohbuba.skills.meta import list_line
 from ohbuba.skills.review import build_card, was_requested
 from ohbuba.skills.store import DRAFTS_PER_TASK, REF_DIR, SKILL_FILE
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
@@ -41,6 +43,39 @@ class SkillLoad:
         text = ctx.load(name)
         item = ctx.store.entry(name) or {}
         return ToolResult(True, text, keep_full=True, meta={"skill": name, "version": item.get("version")})
+
+
+class SkillFind:
+    """승인된 스킬이 많아 목록이 이름만일 때 키워드로 후보를 찾는다. 코드 검색이라 모델을 부르지 않는다."""
+
+    name = "skill_find"
+    action_class = ActionClass.READ
+    approval_scope = Scope.READ
+    skill_store_tool = True
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": {"keyword": {"type": "string"}},
+        "required": ["keyword"],
+    }
+
+    def description(self) -> str:
+        return load_description(self.name)
+
+    def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
+        ctx = _ctx(env)
+        if not ctx.find_on:
+            raise ToolError("skill_find를 쓸 수 없음", "이번 대화의 스킬 목록에 이름과 한 줄이 모두 있습니다.",
+                            "목록을 보고 skill_load로 불러오세요.")
+        keyword = str(args.get("keyword") or "").strip()
+        if not keyword:
+            raise ToolError("키워드가 없음", "찾을 낱말을 넣어야 합니다.", "작업의 쓰임새 낱말로 다시 찾으세요.")
+        found = ctx.find(keyword)
+        if not found:
+            return ToolResult(True, "찾지 못했습니다. 다른 키워드로 다시 시도하세요")
+        limit = ctx.store.settings.summary_max_chars
+        lines = [f"- {m.name}: {list_line(m, limit)[0]}" for m in found]
+        return ToolResult(True, redact("후보(최대 3개):\n" + "\n".join(lines) + "\n맞는 것을 skill_load로 불러오세요."),
+                          meta={"found": [m.name for m in found]})
 
 
 class SkillDraftWrite:
