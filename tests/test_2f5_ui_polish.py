@@ -511,3 +511,100 @@ def test_e2_context_window_schema_range_is_checked_on_save(ohbuba_home):
     cfg = load_config()
     assert cfg.context_max_tokens == 4096
     assert not [w for w in cfg.warnings if "context" in w]  # context 블록의 다른 키(warn_at 등)를 모른다고 경고하지 않는다
+
+
+# ------------------------------------------------------------------ E1 첫 실행 안내
+def _onboarding(server, cookie, csrf, **kw):
+    headers = {} if csrf is None else {"X-OhBuba-CSRF": csrf}
+    resp, raw = web_req(server.port, "GET", "/api/onboarding", cookie=cookie, headers=headers)
+    return resp.status, raw
+
+
+def test_e1_onboarding_state_is_computed_from_existing_state_and_protected(ohbuba_home, monkeypatch):
+    from ohbuba import auth, config_store
+
+    server = WebServer(WebAdapter(), port=0, clock=FakeClock())
+    server.start()
+    try:
+        cookie = login(server.port)
+        csrf = server.csrf_for(cookie)
+        status, raw = _onboarding(server, cookie, csrf)
+        assert status == 200, raw
+        body = json.loads(raw)
+        assert body == {"fresh": True, "mode": "high_only",
+                        "steps": {"model": False, "telegram": False, "approval": False}}  # 새 설치: 설정 파일도 로그인도 없음
+
+        ohbuba_home.mkdir(parents=True, exist_ok=True)
+        secret = "planted-oauth-access-Zq81"
+        auth.save_token(auth.Token(access=secret, refresh="planted-refresh-Zq82", expires=2 ** 41, account_id="plantedacct7"))
+        status, raw = _onboarding(server, cookie, csrf)
+        body = json.loads(raw)
+        assert body["fresh"] is False and body["steps"]["model"] is True  # 로그인이 있으면 기존 설치로 본다(갑자기 뜨지 않음)
+        for text in (secret, "planted-refresh-Zq82", "plantedacct7", "auth.json", str(ohbuba_home)):
+            assert text not in raw.decode("utf-8")  # 토큰·계정·인증 파일 위치를 내보내지 않는다
+
+        auth.token_path().unlink()
+        config_store.update({"approvals.mode": "medium_up"})
+        body = json.loads(_onboarding(server, cookie, csrf)[1])
+        assert body["fresh"] is False and body["steps"] == {"model": False, "telegram": False, "approval": True}
+        assert body["mode"] == "medium_up"  # 설정 파일이 있으면 기존 설치
+
+        assert _onboarding(server, cookie, None)[0] == 403  # CSRF 머리글 없음
+        assert _onboarding(server, cookie, "wrong")[0] == 403
+        assert _onboarding(server, None, csrf)[0] == 401  # 세션 없음
+        monkeypatch.setattr(server_mod, "is_loopback", lambda addr: False)
+        assert _onboarding(server, cookie, csrf)[0] == 403  # 원격·LAN은 거부
+    finally:
+        server.stop()
+
+
+def test_e1_guide_screens_steps_skip_and_no_secret_inputs():
+    value, html, fetched = run_ui("""
+      const calls = [];
+      const hooks = { go: function (n) { calls.push(["go", n]); }, recheck: function () { calls.push(["recheck"]); },
+                      openTelegram: function () { calls.push(["telegram"]); }, pickMode: function (m) { calls.push(["mode", m]); },
+                      finish: function () { calls.push(["finish"]); } };
+      const state = { fresh: true, mode: "high_only", steps: { model: false, telegram: true, approval: false } };
+      const pages = [1, 2, 3, 4].map(function (n) { const box = document.createElement("section"); OhbubaGuide.render(box, n, state, hooks); return box; });
+      function texts(b) { return walk(b, []).map(function (e) { return e._text; }); }
+      function byClass(b, re) { return walk(b, []).filter(function (e) { return re.test(e.className); }); }
+      function button(b, label) { return walk(b, []).filter(function (e) { return e.tagName === "BUTTON" && e._text === label; })[0]; }
+      button(pages[0], "건너뛰기").click(); button(pages[0], "다시 확인").click();
+      button(pages[1], "Telegram 연결 화면 열기").click(); button(pages[1], "다음").click();
+      const modes = byClass(pages[2], /(^| )ui-option( |$)/);
+      modes.forEach(function (c) { c.click(); });
+      button(pages[3], "시작하기").click();
+      done({ calls: calls, steps: pages.map(function (b) { const s = byClass(b, /ui-step/)[0]; return s ? s._text : ""; }),
+             p1: texts(pages[0]), p2: texts(pages[1]), p3: texts(pages[2]), p4: texts(pages[3]),
+             checked: modes.map(function (c) { return c.getAttribute("aria-checked"); }),
+             inputs: pages.map(function (b) { return walk(b, []).filter(function (e) { return e.tagName === "INPUT" || e.tagName === "TEXTAREA"; }).length; }),
+             show: [OhbubaGuide.startStep(null, true), OhbubaGuide.startStep(null, false), OhbubaGuide.startStep("done", true),
+                    OhbubaGuide.startStep("open:2", false), OhbubaGuide.startStep("open:9", true), OhbubaGuide.startStep("x", true)] });
+    """, ("guide.js",), with_fetch=True)
+    assert html == [] and fetched == []  # 안내 화면 자체는 아무것도 보내지 않는다(누름은 hooks로만)
+    assert value["steps"] == ["1 / 3", "2 / 3", "3 / 3", ""]
+    assert value["inputs"] == [0, 0, 0, 0]  # 토큰·키·인증 값을 묻는 입력칸이 없다
+    assert "선택 안 됨" in value["p1"] and "Grok 로그인(기본)" in "".join(value["p1"]) and "ohbuba login" in "".join(value["p1"])
+    assert "설정됨" in value["p2"]  # 각 단계에 "설정됨"/"선택 안 됨"
+    joined3 = "".join(value["p3"])
+    assert "고위험만 확인" in joined3 and "중위험까지 확인" in joined3 and "자동 모드" in joined3 and "경고" in joined3
+    assert value["checked"] == ["true", "false", "false"]  # 기본값(지금 기본값)이 골라져 있다
+    assert value["calls"] == [["go", 2], ["recheck"], ["telegram"], ["go", 3], ["mode", "high_only"], ["mode", "medium_up"],
+                              ["mode", "auto"], ["finish"]]
+    assert "모델 연결" in value["p4"] and "Telegram 연결" in value["p4"] and "승인 방식" in value["p4"]
+    assert value["p4"].count("선택 안 됨") == 2 and value["p4"].count("설정됨") == 1  # 건너뛴 단계는 "선택 안 됨"으로 남는다
+    assert value["show"] == [1, 0, 0, 2, 0, 0]  # 기존 설치(fresh 아님)에는 갑자기 뜨지 않는다. 이어 보던 단계는 이어진다
+
+    from test_ui_rework import APP_JS
+
+    source = (STATIC_DIR / "guide.js").read_text(encoding="utf-8")
+    assert "innerHTML" not in source and "password" not in source and "localStorage" not in source
+    page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="guide"' in page and page.index('src="/ui.js"') < page.index('src="/guide.js"') < page.index('src="/app.js"')
+    pick = APP_JS.split("function guidePickMode", 1)[1].split("\n  }", 1)[0]
+    assert '$("approval-level").onchange()' in pick  # 자동 모드는 기존 경고 화면(AUTO_WARNING 확인)을 그대로 거친다
+    assert "/api/approvals/auto" not in pick and "setLevel(mode, true)" in pick
+    tg = APP_JS.split("function guideTelegram", 1)[1].split("\n  }", 1)[0]
+    assert 'currentGroup = "연결"' in tg and "tg-token" not in tg  # Telegram은 기존 3단계 화면으로만
+    assert APP_JS.count('"ohbuba.onboarding"') >= 1 and "처음 실행 안내 다시 보기" in APP_JS
+    assert "X-OhBuba-CSRF" in APP_JS.split("function loadGuide", 1)[1].split("\n  }", 1)[0]

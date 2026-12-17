@@ -232,3 +232,10 @@ span.ui-chip.warn { border-color: var(--warn, #b26a00); color: var(--warn, #b26a
 /* E2 모델 선택: [적용]과 컨텍스트 창 */
 #ctx-size { width: 8em; }
 .model-scope { flex-basis: 100%; }
+
+/* E1 첫 실행 안내 */
+.guide { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.guide[hidden] { display: none; }
+.guide-box { background: var(--bg, #fff); color: var(--fg, inherit); border-radius: 12px; padding: 1.2rem; max-width: 32rem; width: 100%; max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.8rem; }
+.guide-modes { display: flex; flex-direction: column; gap: 0.5rem; }
+.guide-actions { justify-content: flex-end; gap: 0.5rem; }

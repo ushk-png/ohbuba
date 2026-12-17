@@ -416,6 +416,41 @@
     api("/api/skills").then(function (r) { homeState.skills = r.error ? null : OhbubaHome.count(r.skills, r.enabled); updateHome(); });
   }
 
+  // ---------------------------------------------------------------- 첫 실행 안내(E1)
+  // 브라우저에 한 값("ohbuba.onboarding": "done" 또는 "open:단계")만 둔다. 서버 설정·모델이 읽고 쓰는 범위 밖이다
+  var guideState = null, guideStep = 0;
+  function guideStored() { try { return localStorage.getItem("ohbuba.onboarding"); } catch (e) { return null; } }
+  function guideStore(v) { try { localStorage.setItem("ohbuba.onboarding", v); } catch (e) { /* 저장이 막히면 이번 화면에서만 */ } }
+  function loadGuide(force) {  // force: 설정에서 다시 열기
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () {
+        return fetch("/api/onboarding", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
+      })
+      .then(function (r) {
+        if (r.error) return;
+        guideState = r;
+        var step = force ? (guideStep || 1) : window.OhbubaGuide.startStep(guideStored(), r.fresh);
+        if (step) showGuide(step);
+      }, function () { /* 안내를 못 받으면 띄우지 않는다 */ });
+  }
+  function showGuide(step) {
+    guideStep = step; guideStore(step > 0 ? "open:" + step : "done");
+    $("guide").hidden = false;
+    window.OhbubaGuide.render($("guide-box"), step, guideState, { go: showGuide, recheck: function () { loadGuide(true); },
+      openTelegram: guideTelegram, pickMode: guidePickMode, finish: closeGuide });
+  }
+  function closeGuide() { guideStore("done"); guideStep = 0; $("guide").hidden = true; }
+  function guideTelegram() {  // 기존 3단계 화면(설정 > 연결)으로만 연결한다. 돌아오면 2단계부터 이어진다
+    $("guide").hidden = true;
+    currentGroup = "연결";
+    if ($("panel-settings").hidden) toggle("panel-settings"); else renderSettings();
+  }
+  function guidePickMode(mode) {  // 기존 경로: 고위험만·중위험까지는 기본값으로 저장, 자동 모드는 기존 경고 화면을 그대로 거친다
+    if (mode === "auto") { $("approval-level").value = "auto"; $("approval-level").onchange(); }
+    else setLevel(mode, true);
+    setTimeout(function () { loadGuide(true); }, 600);
+  }
+
   function init() {
     loadPrefs();
     api("/api/history").then(function (h) {
@@ -423,6 +458,7 @@
       h.items.forEach(render); lastSeq = h.last_seq; connect();
       if (window.MutationObserver) new MutationObserver(updateHome).observe(chat, { childList: true });
       updateHome(); loadHome();
+      loadGuide(false);
       connectLocal = !!h.local;
       if (!connectLocal) { $("conn-remote").hidden = false; setConnectEnabled(false); }
     });
@@ -1150,6 +1186,11 @@
       go.onclick = function () { currentGroup = "연결"; renderSettings(); };
       card.appendChild(go);
       if (currentGroup === "자주 쓰는 설정") body.appendChild(card);
+    }
+    if (currentGroup === "자주 쓰는 설정") {  // E1: 첫 실행 안내를 언제든 다시 연다
+      var again = el("button", "", "처음 실행 안내 다시 보기"); again.type = "button";
+      again.onclick = function () { $("panel-settings").hidden = true; guideStep = 1; loadGuide(true); };
+      body.appendChild(again);
     }
     shown.forEach(function (k) {
       if (k === "channels.telegram.enabled" || HIDDEN_KEYS[k]) return;

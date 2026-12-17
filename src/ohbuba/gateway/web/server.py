@@ -41,6 +41,7 @@ PORT_TRIES = 20
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8"),
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
+          "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
@@ -379,6 +380,32 @@ class WebServer:
         running = rt.adapter is not None and getattr(rt.adapter, "status", "") == "connected"
         return {**rt.state(), "running": running}
 
+    def onboarding_state(self) -> dict[str, Any]:
+        """첫 실행 안내(E1)가 쓰는 상태. 이미 있는 상태(로그인 파일, 설정 파일, Telegram 상태, 저장한 승인 모드)에서만 계산한다.
+
+        fresh: 설정 파일도 모델 로그인도 없는 새 설치. 둘 중 하나라도 있으면 기존 설치로 보고 안내를 저절로 띄우지 않는다.
+        토큰·계정·파일 위치는 넣지 않고 참·거짓과 승인 모드 이름만 돌려준다."""
+        from ohbuba import auth, config_store
+        from ohbuba.config import load_config
+        from ohbuba.safety.modes import resolve_mode
+
+        has_config = config_store.config_file(self.config_path).is_file()
+        has_login = auth.load_token() is not None
+        mode, saved = "high_only", False
+        try:
+            raw = load_config(self.config_path).raw
+            mode = resolve_mode(raw)[0]
+            saved = bool(str(raw.get("approvals", {}).get("mode") or ""))
+        except OhbubaError:
+            pass
+        gw = self.adapter.gateway
+        if gw is not None:
+            mode = getattr(gw, "approval_default", mode)
+        rt = self.telegram_runtime
+        telegram = bool(rt is not None and rt.state().get("label") == "On") or bool(gw is not None and gw.status.get("telegram") == "connected")
+        return {"fresh": not has_config and not has_login, "mode": mode,
+                "steps": {"model": has_login, "telegram": telegram, "approval": saved}}
+
     def csrf_for(self, session: str) -> str:
         """세션에 묶인 CSRF. 응답 본문에만 주고 로그에는 남기지 않는다."""
         with self._lock:
@@ -639,6 +666,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     from ohbuba.kernel.limitctl import read_log
                     self._json(HTTPStatus.OK, {"items": read_log(50)})
+            elif path == "/api/onboarding":  # 첫 실행 안내(E1): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인. 참·거짓만 준다
+                self._onboarding()
             elif path == "/api/runinfo":  # 설정의 읽기 전용 실행 정보(E4): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
                 self._run_info()
             elif path == "/api/config":
@@ -656,6 +685,15 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._connect_get(doctor=True)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
+
+        def _onboarding(self) -> None:
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                return
+            if not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                return
+            self._json(HTTPStatus.OK, server.onboarding_state())
 
         def _run_info(self) -> None:
             if not self._local():
