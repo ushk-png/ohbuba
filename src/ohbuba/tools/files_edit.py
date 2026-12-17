@@ -14,6 +14,7 @@ from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.files_read import render_numbered
+from ohbuba.tools.suggest import similar_hint
 
 BOM = b"\xef\xbb\xbf"
 
@@ -90,7 +91,7 @@ class FilesEdit:
             if (start, end, old_lines) != (1, 0, []):
                 raise ToolError(
                     f"파일이 없어 고칠 수 없음: {shown}",
-                    "새 파일은 start_line=1, end_line=0, old_text=\"\"로만 만들 수 있습니다.",
+                    "새 파일은 start_line=1, end_line=0, old_text=\"\"로만 만들 수 있습니다." + similar_hint(path, ws),
                     "경로를 확인하거나 새 파일 형식으로 호출하세요.",
                 )
             return self._write(env, path, shown, [], new_lines, start, end, crlf=False, bom=False,

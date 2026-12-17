@@ -28,7 +28,16 @@ from ohbuba.errors import ModelError, OhbubaError, ToolError
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import limitreview
-from ohbuba.kernel.exit import Outcome, PatchInfo, Receipt, Sink, StatusInfo, finish, format_receipt
+from ohbuba.kernel.exit import (
+    START_LINE,
+    Outcome,
+    PatchInfo,
+    Receipt,
+    Sink,
+    StatusInfo,
+    finish,
+    format_receipt,
+)
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
@@ -122,7 +131,7 @@ def _progress(approver: Any, kind: str, text: str) -> None:
 MAJOR_TOOLS = frozenset({"files_edit", "files_delete", "shell_run", "web_fetch", "git_push", "schedule_create"})  # 대화창에 보이는 주요 작업
 
 
-ACK_DEFAULT = "받았습니다. 작업을 시작합니다"  # 게이트웨이가 작업을 시작할 때 보이는 기본 줄과 같은 문구
+ACK_DEFAULT = START_LINE  # 게이트웨이가 작업을 시작할 때 보이는 기본 줄과 같은 문구
 # "답변 먼저" 줄에서 아직 하지 않은 일을 했다고 보이게 하는 과거형 완료 표현(2F-4 D3). 띄어쓰기는 무시하고 본다.
 ACK_DONE_PHRASES = ("저장했습니다", "수정했습니다", "고쳤습니다", "만들었습니다", "생성했습니다", "삭제했습니다",
                     "지웠습니다", "설치했습니다", "완료했습니다", "완료되었습니다", "실행했습니다", "옮겼습니다",
@@ -1377,14 +1386,14 @@ class Kernel:
                 why = str(getattr(ua, "cost_reason", "1회 비용 상한"))
                 return self._stop(
                     run, "cost_limit", "비용 상한에 닿아 멈춤",
-                    f"이번 예약 실행의 환산 비용 $${spent:.4f}이(가) ${why} $${cap:.2f} 이상입니다(실패한 호출 포함, 공개 가격표 환산값).",
+                    f"이번 예약 실행의 환산 비용 ${spent:.4f}이(가) {why} ${cap:.2f} 이상입니다(실패한 호출 포함, 공개 가격표 환산값).",
                     "상한은 사용자가 예약의 limits나 설정 schedule.*에서 직접 바꿉니다.",
                 )
         steps = self._limits.limit(run, "steps")
         if steps is not None and run.tool_uses >= steps:
             return self._stop(
                 run, "step_limit", "단계 수 상한에 닿아 멈춤",
-                f"이번 예약 실행이 도구를 ${run.tool_uses}번 불러 단계 수 상한 ${int(steps)}에 닿았습니다.",
+                f"이번 예약 실행이 도구를 {run.tool_uses}번 불러 단계 수 상한 {int(steps)}에 닿았습니다.",
                 "상한은 사용자가 예약의 limits.max_steps에서 직접 바꿉니다.",
             )
         return None
