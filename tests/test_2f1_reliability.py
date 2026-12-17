@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
+import os
 import re
+import signal
+import subprocess
+import sys
 import threading
 import time
 
@@ -20,8 +25,12 @@ from ohbuba.gateway.hub import Gateway
 from ohbuba.gateway.registry import Capabilities, SecurityDecl
 from ohbuba.gateway.web.run import run_web
 from ohbuba.safety import secrets as secrets_mod
+from ohbuba.tools import shell_run as shell_mod
+from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry
+from ohbuba.tools.workspace import Workspace
 
 LOCAL = SecurityDecl("high", "low", True)
+PY = f'"{sys.executable}"' if os.name != "nt" else f"& '{sys.executable}'"
 SECRET = "s3cr3t-" + "Zq8Wn2Lp" * 3  # 가림 목록에 등록하는 가짜 비밀(실제 값 아님)
 
 
@@ -134,3 +143,54 @@ def test_a2_handler_exception_fails_only_that_task_and_web_loop_keeps_running(tm
     with pytest.raises(KeyboardInterrupt):
         gw2.run_pending(lambda task: (_ for _ in ()).throw(KeyboardInterrupt()))
     assert gw2.queue.running is None
+
+
+# ------------------------------------------------------------------ A3 셸 종료 대기와 출력 상한
+ESCAPE = """
+import subprocess, sys, time
+if sys.argv[1:] == ["middle"]:  # 중간 프로세스: 자식을 떼어 놓고 바로 끝난다(Windows의 /T 트리 종료에서도 빠짐)
+    kw = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" \\
+        else {"start_new_session": True}
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"], stdout=sys.stdout,
+                             stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, **kw)
+    print("CHILD", child.pid, flush=True)
+else:
+    subprocess.run([sys.executable, __file__, "middle"], stdout=sys.stdout)
+    time.sleep(30)
+"""
+
+
+def run_shell(root, **args):
+    env = ToolEnv(Workspace([root]), ToolLimits())
+    return ToolRegistry([shell_mod.ShellRun()]).execute("shell_run", json.dumps(args), env)
+
+
+def test_a3_kill_wait_is_bounded_and_output_cap_stops_the_command(tmp_path, monkeypatch):
+    (tmp_path / "escape.py").write_text(ESCAPE, encoding="utf-8")
+    start = time.monotonic()
+    r = run_shell(tmp_path, command=f"{PY} escape.py", timeout_sec=2)
+    elapsed = time.monotonic() - start
+    found = re.search(r"CHILD (\d+)", r.text)
+    if found:  # 시험이 띄운 자손만 정리한다
+        pid = int(found.group(1))
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+        else:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    assert found, r.text
+    assert elapsed < 14, elapsed  # 파이프를 쥔 자손이 20초 더 살아도 짧은 종료 대기 뒤 돌아온다
+    assert not r.ok and "시간 초과" in r.text and "종료 대기 시간 초과" in r.text
+
+    monkeypatch.setattr(shell_mod, "READ_CAP_BYTES", 300_000, raising=False)  # 시험을 가볍게: 상한만 낮춘다
+    start = time.monotonic()
+    r = run_shell(tmp_path, timeout_sec=6, command=f'{PY} -c "import sys, time; '
+                  f'[sys.stdout.write(\'x\' * 100000) for _ in range(30)]; sys.stdout.flush(); time.sleep(30)"')
+    assert time.monotonic() - start < 5.5  # 시간 초과(6초)를 기다리지 않고 상한에서 끊는다
+    assert not r.ok and "출력 상한 초과로 종료" in r.text and "시간 초과:" not in r.text
+    assert len(r.text) < 120_000  # 결과는 기존 100,000글자 자르기 규칙을 따른다
+
+    r = run_shell(tmp_path, command=f'{PY} -c "print(\'hello\')"')
+    assert r.ok and r.text == "종료 코드 0\nhello\n"  # 정상 명령의 결과는 이전과 같다
