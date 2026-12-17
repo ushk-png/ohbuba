@@ -68,6 +68,11 @@ def lan_addresses() -> list[str]:
     return sorted(a for a in found if not a.startswith("127."))
 
 
+def same_secret(given: str, expected: str) -> bool:
+    """상수 시간 비교. 둘 다 UTF-8 바이트로 바꿔 비교한다(비ASCII 문자열에서 TypeError로 연결이 끊기지 않게)."""
+    return secrets.compare_digest(given.encode("utf-8", "replace"), expected.encode("utf-8", "replace"))
+
+
 def is_loopback(address: str) -> bool:
     return address in ("127.0.0.1", "::1") or address.startswith("127.") or address == "::ffff:127.0.0.1"
 
@@ -200,7 +205,7 @@ class WebServer:
     def try_token(self, client: str, token: str) -> str | None:
         """토큰이 맞으면 새 쿠키 값을 돌려준다(토큰은 한 번만 쓸 수 있다). 틀리면 None, 5번 연속이면 1분 차단."""
         with self._lock:
-            if not self._token_used and secrets.compare_digest(token, self.token):
+            if not self._token_used and same_secret(token, self.token):
                 self._token_used = True
                 self._fails.pop(client, None)
                 value = secrets.token_urlsafe(32)
@@ -209,20 +214,28 @@ class WebServer:
                 if self._login_file is not None:  # 한 번 쓴 접속 주소는 파일에서 지운다
                     self._login_file.unlink(missing_ok=True)
                 return value
-            self._fails[client] = self._fails.get(client, 0) + 1
-            if self._fails[client] >= BLOCK_AFTER:
-                self._blocked[client] = self._clock.monotonic() + BLOCK_SEC
-                self._record(f"토큰이 틀린 요청 {BLOCK_AFTER}번 연속: 그 주소를 {BLOCK_SEC}초 막음 ({client})")
+            self._count_failure(client)
             return None
+
+    def count_bad_input(self, client: str) -> None:
+        """비ASCII 쿠키·CSRF 같은 잘못된 값으로 거부한 요청도 실패 횟수에 넣는다(5번이면 1분 차단)."""
+        with self._lock:
+            self._count_failure(client)
+
+    def _count_failure(self, client: str) -> None:  # 잠금 안에서 부른다
+        self._fails[client] = self._fails.get(client, 0) + 1
+        if self._fails[client] >= BLOCK_AFTER:
+            self._blocked[client] = self._clock.monotonic() + BLOCK_SEC
+            self._record(f"틀린 토큰·잘못된 값의 요청 {BLOCK_AFTER}번 연속: 그 주소를 {BLOCK_SEC}초 막음 ({client})")
 
     def has_session(self, cookie_value: str | None) -> bool:
         with self._lock:
             if not cookie_value:
                 return False
-            if any(secrets.compare_digest(cookie_value, s) for s in self._sessions):
+            if any(same_secret(cookie_value, s) for s in self._sessions):
                 return True
-            digest = hashlib.sha256(cookie_value.encode()).hexdigest()
-            return any(secrets.compare_digest(digest, h) for h in self._persisted)
+            digest = hashlib.sha256(cookie_value.encode("utf-8", "replace")).hexdigest()
+            return any(same_secret(digest, h) for h in self._persisted)
 
     def _load_hashes(self) -> list[str]:
         if self._session_file is None:
@@ -312,7 +325,7 @@ class WebServer:
             return False
         with self._lock:
             expected = self._csrf.get(session)
-        return bool(expected) and secrets.compare_digest(given, expected)
+        return bool(expected) and same_secret(given, expected)
 
     def lan_locked(self) -> bool:
         """서버가 LAN 모드이거나 설정에서 같은 와이파이를 허용하면 민감한 변경을 막는다."""
@@ -386,7 +399,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if server.blocked(self.client):
                 self._deny(HTTPStatus.TOO_MANY_REQUESTS, "잠시 막았습니다. 1분 뒤에 다시 시도하세요")
                 return False
-            if not server.has_session(self._cookie()):
+            cookie = self._cookie()
+            if not server.has_session(cookie):
+                if cookie and not cookie.isascii():  # 잘못된(비ASCII) 쿠키: 거부하고 실패 횟수에 넣는다
+                    server.count_bad_input(self.client)
                 self._deny(HTTPStatus.UNAUTHORIZED, "화면을 새로 고쳐 다시 여세요" if self._local()
                            else "토큰이 필요합니다. 터미널에 표시된 주소로 여세요")
                 return False
@@ -394,6 +410,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._deny(HTTPStatus.FORBIDDEN, "같은 출처의 요청만 받습니다")
                 return False
             return True
+
+        def _csrf_ok(self, data: dict[str, Any]) -> bool:
+            given = data.get("csrf")
+            if server.csrf_ok(self._cookie(), given):
+                return True
+            if isinstance(given, str) and not given.isascii():  # 잘못된(비ASCII) 확인 값은 실패 횟수에 넣는다
+                server.count_bad_input(self.client)
+            return False
 
         def _body(self) -> dict[str, Any] | None:
             try:
@@ -673,7 +697,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 if str(data.get("op") or "") in ("list", "history", ""):
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "알 수 없는 요청입니다"})
                     return
-                if not server.csrf_ok(self._cookie(), data.get("csrf")):
+                if not self._csrf_ok(data):
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                     return
             try:
@@ -844,7 +868,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 fn = adapter.skills_fn
                 if fn is None or not local:
                     self._deny(HTTPStatus.FORBIDDEN, "스킬은 이 컴퓨터에서 관리합니다")
-                elif not server.csrf_ok(self._cookie(), data.get("csrf")):
+                elif not self._csrf_ok(data):
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 else:
                     status, body = fn(str(data.get("op", "")), data, True)
@@ -855,7 +879,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 fn = adapter.tools_fn
                 if fn is None or not local:
                     self._deny(HTTPStatus.FORBIDDEN, "도구는 이 컴퓨터에서 관리합니다")
-                elif not server.csrf_ok(self._cookie(), data.get("csrf")):
+                elif not self._csrf_ok(data):
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 else:
                     status, body = fn(str(data.get("op", "")), data, True)
@@ -894,7 +918,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if not self._local():
                 self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
                 return
-            if not server.csrf_ok(self._cookie(), data.get("csrf")):
+            if not self._csrf_ok(data):
                 self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 return
             flow = server.connect_flow

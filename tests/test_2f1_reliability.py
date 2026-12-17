@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import io
 import json
 import os
@@ -23,7 +24,9 @@ from ohbuba.gateway.cards import ApprovalPolicy
 from ohbuba.gateway.events import PROGRESS, USER_MESSAGE, Event
 from ohbuba.gateway.hub import Gateway
 from ohbuba.gateway.registry import Capabilities, SecurityDecl
+from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.gateway.web.run import run_web
+from ohbuba.gateway.web.server import COOKIE, WebServer
 from ohbuba.safety import secrets as secrets_mod
 from ohbuba.tools import shell_run as shell_mod
 from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry
@@ -194,3 +197,45 @@ def test_a3_kill_wait_is_bounded_and_output_cap_stops_the_command(tmp_path, monk
 
     r = run_shell(tmp_path, command=f'{PY} -c "print(\'hello\')"')
     assert r.ok and r.text == "종료 코드 0\nhello\n"  # 정상 명령의 결과는 이전과 같다
+
+
+# ------------------------------------------------------------------ A4 비ASCII 쿠키·토큰·CSRF는 거부
+def web_req(port, method, path, *, cookie=None, body=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {"Host": f"127.0.0.1:{port}"}
+    if cookie is not None:
+        headers["Cookie"] = f"{COOKIE}={cookie}"  # 비ASCII 값은 latin-1 바이트로 나간다(브라우저 밖 클라이언트처럼)
+    if method == "POST":
+        headers["Origin"] = f"http://127.0.0.1:{port}"
+        headers["Content-Type"] = "application/json"
+    conn.request(method, path, body=None if body is None else json.dumps(body).encode(), headers=headers)
+    resp = conn.getresponse()
+    raw = resp.read()
+    conn.close()
+    return resp, raw
+
+
+def test_a4_non_ascii_cookie_token_csrf_are_refused_counted_and_blocked():
+    clock = FakeClock()
+    server = WebServer(WebAdapter(), port=0, clock=clock)
+    server.start()
+    try:
+        port = server.port
+        resp, _ = web_req(port, "GET", "/")  # 이 컴퓨터에서 열면 쿠키를 받는다(세션 하나 이상)
+        good = resp.getheader("Set-Cookie").split(";")[0].split("=", 1)[1]
+
+        def state(cookie=good):
+            return web_req(port, "GET", "/api/state", cookie=cookie)[0].status
+
+        assert state() == 200
+        assert state("\u00e9" * 10) == 401  # 1: 비ASCII 쿠키, 연결이 끊기지 않고 기존 거부 응답
+        assert web_req(port, "GET", "/?token=%C3%A9")[0].status == 403  # 2: 비ASCII 토큰
+        resp, raw = web_req(port, "POST", "/api/connect/telegram/token", cookie=good, body={"csrf": "\u00e9" * 5})
+        assert resp.status == 403 and "확인 값" in raw.decode()  # 3: 비ASCII CSRF
+        assert state() == 200  # 정상 쿠키 요청은 계속 200
+        assert state("caf\u00e9") == 401 and state("\u00fc" * 3) == 401  # 4, 5
+        assert state() == 429  # 실패 5번: 그 주소를 막는다
+        clock.advance(61)
+        assert state() == 200  # 차단이 풀리면 정상 요청은 다시 200
+    finally:
+        server.stop()
