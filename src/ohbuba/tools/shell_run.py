@@ -236,6 +236,7 @@ class ShellRun:
                 "다음: 더 짧게 끝나는 명령으로 나누거나 timeout_sec을 늘려 다시 호출하세요. "
                 "같은 명령을 그대로 반복하지 마세요.",
                 keep_full=True,
+                meta={"timed_out": True},  # 영수증(2F-4 D1)이 "시간 초과, 실제 변경 여부는 알 수 없음"으로 센다
             )
         text = _decode(out)
         note = ""

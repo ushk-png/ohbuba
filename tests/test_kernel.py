@@ -51,7 +51,8 @@ def test_tool_turn_reads_file_and_answers(rig_factory):
     assert "1\t하나" in rig.session.conversation[2]["content"]
     assert rig.session.conversation[2]["tool_call_id"] == "call_0"
     assert len(rig.sink.responses) == 1
-    assert rig.sink.responses[0].text == "두 줄입니다"
+    # 2F-4 D1: 도구를 쓴 요청에는 코드가 만든 영수증 한 줄이 답 아래에 붙는다(읽기만 했으면 "파일 변경 없음")
+    assert rig.sink.responses[0].text == "두 줄입니다\n\n이번 작업에서 실제로 한 일: 파일 변경 없음"
 
 
 def _raises(exc):
