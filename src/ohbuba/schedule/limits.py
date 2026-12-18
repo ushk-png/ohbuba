@@ -7,16 +7,14 @@
 - 전체 예약 합계: 하루 비용(total_daily_usd). 넘으면 그날 모든 예약을 멈춤. 예약 비용은 일일 예산(budget.daily_usd)에도 합산
 
 비용은 실행 기록의 cost_usd(그 실행 세션의 모든 호출, 실패한 호출 포함, 공개 가격표 환산값)를 더한다. 하루·달의 경계는
-예약별 상한은 예약의 시간대, 전체 상한은 schedule.default_timezone으로 센다.
+일일 예산(budget.daily_usd)과 같이 이 컴퓨터의 시간대 자정으로 센다(점검 B C10, 사용자 결정). 예약이 도는 시각은 예약의 시간대를 따른다.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
-
-from ohbuba.schedule.spec import zone
 
 FAILURE_STATUSES = frozenset({"error", "approval_stopped"})  # 연속 실패로 센다(승인 미처리 포함). 한도 중지는 세지 않는다
 SUCCESS_STATUSES = frozenset({"completed"})
@@ -47,13 +45,18 @@ def run_cost(rec: dict[str, Any]) -> float:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0.0
 
 
-def day_start(now: datetime, tz_name: str) -> datetime:
-    local = now.astimezone(zone(tz_name))
+def computer_zone(now: datetime) -> tzinfo:
+    """이 컴퓨터의 시간대(일일 예산과 같은 기준). 시험에서 바꾼다."""
+    return now.astimezone().tzinfo or UTC
+
+
+def day_start(now: datetime) -> datetime:
+    local = now.astimezone(computer_zone(now))
     return datetime.combine(local.date(), time(0), tzinfo=local.tzinfo)
 
 
-def month_start(now: datetime, tz_name: str) -> datetime:
-    local = now.astimezone(zone(tz_name))
+def month_start(now: datetime) -> datetime:
+    local = now.astimezone(computer_zone(now))
     return datetime.combine(local.date().replace(day=1), time(0), tzinfo=local.tzinfo)
 
 
@@ -73,7 +76,6 @@ class Budget:
         self.total_daily = _num(s.get("total_daily_usd"), 5.0)
         limits = s.get("default_limits", {}) if isinstance(s.get("default_limits"), dict) else {}
         self.default_run = _num(limits.get("max_cost_usd"), 1.0)
-        self.tz_name = str(s.get("default_timezone") or "Asia/Seoul")
 
     @staticmethod
     def _sum(records: list[dict[str, Any]], start: datetime) -> float:
@@ -88,38 +90,36 @@ class Budget:
         return self._sum(self.store.runs(sid, since=start), start)
 
     def total_today(self, now: datetime) -> float:
-        start = day_start(now, self.tz_name)
+        start = day_start(now)
         return self._sum(self.store.all_runs(since=start), start)
 
     def check(self, sched: Any, now: datetime) -> Block | None:
         """지금 이 예약을 시작하면 안 되는 상한이 있으면 그 이유."""
         total = self.total_today(now)
-        today = day_start(now, self.tz_name).date().isoformat()
+        today = day_start(now).date().isoformat()
         if total >= self.total_daily:
             return Block("total_daily",
                          f"오늘 모든 예약의 비용 합계 ${total:.2f}가 전체 하루 상한 ${self.total_daily:.2f} 이상이라 오늘은 모든 예약을 멈춥니다",
                          f"total_daily:{today}")
-        tz = sched.timezone
-        day = self.spent(sched.id, day_start(now, tz))
+        day = self.spent(sched.id, day_start(now))
         if day >= self.per_daily:
             return Block("schedule_daily",
                          f"이 예약의 오늘 비용 ${day:.2f}가 예약별 하루 상한 ${self.per_daily:.2f} 이상이라 오늘 남은 실행을 건너뜁니다",
-                         f"schedule_daily:{sched.id}:{day_start(now, tz).date().isoformat()}")
-        month = self.spent(sched.id, month_start(now, tz))
+                         f"schedule_daily:{sched.id}:{day_start(now).date().isoformat()}")
+        month = self.spent(sched.id, month_start(now))
         if month >= self.per_monthly:
             return Block("schedule_monthly",
                          f"이 예약의 이번 달 비용 ${month:.2f}가 예약별 월 상한 ${self.per_monthly:.2f} 이상이라 이번 달 남은 실행을 건너뜁니다",
-                         f"schedule_monthly:{sched.id}:{month_start(now, tz).date().isoformat()[:7]}")
+                         f"schedule_monthly:{sched.id}:{month_start(now).date().isoformat()[:7]}")
         return None
 
     def allowance(self, sched: Any, now: datetime) -> tuple[float, str]:
         """이번 실행에 쓸 수 있는 비용과 그 값을 정한 상한. 세 겹 중 가장 작은 남은 금액이다."""
-        tz = sched.timezone
         per_run = _num((sched.limits or {}).get("max_cost_usd"), self.default_run)
         options = [
             (per_run, "1회 비용 상한"),
-            (self.per_daily - self.spent(sched.id, day_start(now, tz)), "예약별 하루 상한의 남은 금액"),
-            (self.per_monthly - self.spent(sched.id, month_start(now, tz)), "예약별 월 상한의 남은 금액"),
+            (self.per_daily - self.spent(sched.id, day_start(now)), "예약별 하루 상한의 남은 금액"),
+            (self.per_monthly - self.spent(sched.id, month_start(now)), "예약별 월 상한의 남은 금액"),
             (self.total_daily - self.total_today(now), "전체 예약 하루 상한의 남은 금액"),
         ]
         amount, why = min(options, key=lambda o: o[0])
@@ -128,9 +128,8 @@ class Budget:
 
     def ceiling(self, sched: Any, now: datetime) -> float:
         """한도 재검토가 1회 비용을 연장해도 넘지 못하는 값: 예약별 하루·월 상한과 전체 하루 상한의 남은 금액 중 가장 작은 것."""
-        tz = sched.timezone
-        left = min(self.per_daily - self.spent(sched.id, day_start(now, tz)),
-                   self.per_monthly - self.spent(sched.id, month_start(now, tz)),
+        left = min(self.per_daily - self.spent(sched.id, day_start(now)),
+                   self.per_monthly - self.spent(sched.id, month_start(now)),
                    self.total_daily - self.total_today(now))
         return max(0.0, round(left, 6))
 
@@ -179,7 +178,7 @@ def worst_month_usd(sched: Any, cfg: dict[str, Any], now: datetime) -> dict[str,
         end = now + timedelta(days=MONTH_DAYS)
         slot = spec.first_slot(now)
         while slot is not None and slot < end and count < _MAX_RUNS:
-            key = slot.astimezone(zone(sched.timezone)).date().isoformat()
+            key = slot.astimezone(computer_zone(slot)).date().isoformat()  # 하루 상한과 같은 기준으로 날을 나눈다
             per_day[key] = per_day.get(key, 0) + 1
             count += 1
             slot = spec.next_after(slot)

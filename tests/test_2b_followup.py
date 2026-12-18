@@ -27,6 +27,7 @@ from ohbuba.models.fake import FakeModel, text_response, tool_response
 from ohbuba.observe import Observer
 from ohbuba.safety.scope import Scope
 from ohbuba.schedule import commands as sched_commands
+from ohbuba.schedule import limits as schedule_limits
 from ohbuba.schedule import nongit
 from ohbuba.schedule import runner as runner_mod
 from ohbuba.schedule.doctor import schedule_checks
@@ -54,6 +55,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PATH", str(fake_bin))  # git이 없으므로 모든 폴더가 비git
+    # 하루·달 경계는 컴퓨터 시간대 자정이다(점검 B C10). 이 시험들은 서울에 있는 컴퓨터를 가정한다
+    monkeypatch.setattr(schedule_limits, "computer_zone", lambda now: SEOUL)
     monkeypatch.setitem(nongit._GIT, "runner", None)
     sched_commands.clear_service()
     yield

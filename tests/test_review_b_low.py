@@ -399,3 +399,28 @@ def test_a_s13_restore_refuses_odd_session_id_and_paths_outside_workspace(tmp_pa
 def test_cleanup_policy_is_written_down():
     text = (ROOT / "docs" / "history.md").read_text(encoding="utf-8")
     assert "자동으로 지우지 않습니다" in text and "git worktree remove" in text and "schedules/runs" in text
+
+
+def test_c10_schedule_caps_reset_at_computer_midnight(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from ohbuba.schedule import limits
+
+    st = _sched_store()
+    now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)  # 서울은 12:00, UTC는 03:00
+    _run(st, "s1", now - timedelta(hours=5), 1.0)  # UTC로는 어제 22:00, 서울로는 오늘 07:00
+    budget = limits.Budget(st, {"schedule": {"default_timezone": "Asia/Seoul"}})
+    monkeypatch.setattr(limits, "computer_zone", lambda n: UTC)
+    assert budget.total_today(now) == 0  # 예약 시간대(서울)가 아니라 컴퓨터 시간대(UTC) 자정 기준
+    monkeypatch.setattr(limits, "computer_zone", lambda n: ZoneInfo("Asia/Seoul"))
+    assert budget.total_today(now) == pytest.approx(1.0)
+
+
+def test_c10_computer_zone_is_the_local_zone():
+    from datetime import UTC, datetime
+
+    from ohbuba.schedule import limits
+
+    now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)
+    assert limits.computer_zone(now).utcoffset(now) == now.astimezone().utcoffset()
