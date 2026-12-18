@@ -1168,7 +1168,7 @@
   };
   var UNITS = { _min: "분", _sec: "초", _mb: "MB", _days: "일", _tokens: "토큰", _chars: "자", _usd: "USD", _minutes: "분", _steps: "단계", _failures: "회", _schedules: "개", _queue: "개" };
   var TEXT_KEYS = { "schedule.default_timezone": true, "schedule.digest_time": true };
-  var FREQ = ["approvals.mode", "memory.save_mode", "channels.telegram.enabled", "ui.details_always_open"];
+  var FREQ = ["approvals.mode", "memory.save_mode", "channels.telegram.enabled"];
   var LOCAL_PREFS = { "ui.theme": "theme", "ui.font_size": "font", "ui.enter_to_send": "enter" };
   var settingsData = null, currentGroup = "자주 쓰는 설정", advancedOpen = false;
   var CATEGORIES = [  // 화면의 분류 5개. 안의 묶음 이름(GROUPS)은 그대로다
@@ -1232,7 +1232,8 @@
     });
   }
   var HIDDEN_KEYS = { "context.working_set_max_tokens": true,  // 컨텍스트 창은 모델 선택 옆에서 [적용]으로만 바꾼다(E2, CSRF 확인)
-    "memory.session_retention_days": true };  // 옛 키(읽기만, history.retention_days로 옮겨짐). "대화 보관 기간"과 이름이 겹쳐 숨긴다
+    "memory.session_retention_days": true,
+    "ui.details_always_open": true };  // 웹 답에는 "자세히"가 없어 효과가 없다(사용자 결정: 화면에서 뺀다. 저장된 값은 그대로)  // 옛 키(읽기만, history.retention_days로 옮겨짐). "대화 보관 기간"과 이름이 겹쳐 숨긴다
   var TOOLS_WARNING = "도구는 사용자 계정 권한으로 코드를 실행하며 샌드박스가 없어 파일·네트워크를 실제로 막지 못합니다. " +
     "승인한 도구는 파일을 읽고 쓰고 네트워크로 보낼 수 있습니다. 사용자 도구를 켤까요?";
   // 설정은 화면 전체를 덮으므로, 설정 안에서 한 일의 결과와 오류는 대화창이 아니라 설정 아래 고정 알림 줄에 쓴다

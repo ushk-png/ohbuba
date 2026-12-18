@@ -210,7 +210,7 @@ def test_settings_are_grouped_so_general_stays_short_and_names_do_not_collide():
     ])
     got = _json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True,
                                      encoding="utf-8").stdout)
-    freq = 4  # "자주 쓰는 설정"은 위 키를 한 번 더 보인다
+    freq = 3  # "자주 쓰는 설정"은 위 키를 한 번 더 보인다
     assert len(got["cats"]["일반"]) + freq <= 10, got["cats"]["일반"]
     assert all(k.startswith(("ui.", "queue.")) for k in got["cats"]["일반"])
     assert "예산과 모델" not in got["groups"] and "예산과 한도" in got["groups"]
@@ -314,3 +314,15 @@ def test_a_broken_progress_screen_is_logged_not_swallowed():
     gw.progress_listeners.append(broken)
     gw.progress_event("tool", "파일 읽는 중")
     assert "진행 표시 전달 실패: RuntimeError" in gw.log.getvalue()
+
+
+# ------------------------------------------------------------------ #10 효과 없는 "자세히를 항상 펼침"(사용자 결정: 화면에서 뺀다)
+def test_details_always_open_is_off_the_settings_screen_but_kept_in_config():
+    from ohbuba.config_schema import BY_PATH
+
+    code = js()
+    freq = code[code.index("  var FREQ = ["):code.index("];", code.index("  var FREQ = ["))]
+    assert "ui.details_always_open" not in freq
+    hidden = code[code.index("  var HIDDEN_KEYS = {"):code.index("};", code.index("  var HIDDEN_KEYS = {"))]
+    assert '"ui.details_always_open": true' in hidden
+    assert "ui.details_always_open" in BY_PATH  # 저장된 값과 키는 그대로 둔다
