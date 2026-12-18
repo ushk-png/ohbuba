@@ -10,7 +10,6 @@ import dataclasses
 import hashlib
 import json
 import logging
-import os
 import re
 import sqlite3
 import time
@@ -35,6 +34,7 @@ from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens, estimate_tokens
 from ohbuba.errors import DISK_FULL_TEXT, ModelError, OhbubaError, ToolError, is_disk_full
+from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import limitreview
@@ -613,11 +613,7 @@ class Kernel:
             plan = dataclasses.asdict(session.plan) if session.plan is not None and dataclasses.is_dataclass(session.plan) else None
             text = json.dumps({"conversation_id": session.conversation_id, "conversation": session.conversation,
                                "plan": plan}, ensure_ascii=False)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # 대화 원문이라 소유자만(점검 B S2)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-            if os.name != "nt":
-                os.chmod(path, 0o600)  # 이미 있던 644 파일도 고친다
+            write_private(path, text)  # 대화 원문이라 소유자만(점검 B S2)
         except (OSError, TypeError, ValueError):
             pass  # 저장하지 못해도 메모리의 대화로 이어 갈 수 있다
 

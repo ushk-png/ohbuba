@@ -8,7 +8,6 @@ Telegram 명령)는 config_store를 거치며 세대 번호를 올리므로, 세
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +15,7 @@ from typing import Any
 import yaml
 
 from ohbuba import config_store
+from ohbuba.fileio import write_private
 from ohbuba.safety.scope import is_protected_key
 
 
@@ -91,6 +91,10 @@ class ConfigGuard:
 
     def restore_if_changed(self, snap: Snapshot) -> list[str]:
         """도구가 보호 항목을 바꿨으면 되돌리고 바뀐 키 목록을 돌려준다. 바뀐 게 없으면 빈 목록."""
+        with config_store.WRITE_LOCK:  # 판단과 되돌리기 사이에 사용자 경로가 저장하지 못하게
+            return self._restore(snap)
+
+    def _restore(self, snap: Snapshot) -> list[str]:
         now = _read(snap.path)
         if now == snap.data or config_store.generation() != snap.generation:
             return []  # 그대로이거나, 이 프로세스의 사용자 경로가 저장했다
@@ -121,9 +125,7 @@ class ConfigGuard:
             except OSError:
                 pass
             return
-        tmp = self.path.with_name(self.path.name + ".guard.tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, self.path)
+        write_private(self.path, data)
 
 
 _MISSING = object()
