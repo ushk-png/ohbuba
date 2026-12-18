@@ -258,3 +258,27 @@ def test_s10_real_child_process_does_not_see_the_new_secret_kinds(tmp_path, monk
     code = "import os; print([os.environ.get(n) for n in ('S10_DB_URL', 'S10_GITHUB_PAT', 'S10_AUTH', 'GIT_AUTHOR_NAME')])"
     r = shell(tmp_path, command=f'{PY} -c "{code}"')
     assert r.ok and "[None, None, None, 'keep-me']" in r.text and "leak-me" not in r.text, r.text
+
+
+# ---------------------------------------------------------------- 범위 밖 3번: git_show의 민감 파일 내용
+def _git_show(repo, **args):
+    from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry
+    from ohbuba.tools.git_read import GitShow
+    from ohbuba.tools.workspace import Workspace
+
+    env = ToolEnv(Workspace([repo]), ToolLimits())
+    return ToolRegistry([GitShow()]).execute("git_show", json.dumps({"commit": "HEAD", **args}), env)
+
+
+def test_git_show_hides_the_content_of_sensitive_files_and_keeps_other_files(tmp_path):
+    from gitrepo import make_repo
+
+    repo = make_repo(tmp_path / "ws", {".env": "API_PASSWORD=leak-me-env\n", "conf/id_rsa": "leak-me-key\n",
+                                       "a.py": "x = 1\n", "b.txt": "plain line\n"})
+    r = _git_show(repo)
+    assert r.ok and "leak-me" not in r.text, r.text
+    assert "민감한 파일이라 내용을 숨겼습니다: .env)" in r.text and "민감한 파일이라 내용을 숨겼습니다: conf/id_rsa)" in r.text
+    assert "diff --git a/.env b/.env" in r.text  # 어느 파일이 바뀌었는지는 보인다
+    assert "+x = 1" in r.text and "+plain line" in r.text  # 다른 파일은 그대로
+    stat = _git_show(repo, stat=True)
+    assert stat.ok and "leak-me" not in stat.text and "a.py" in stat.text

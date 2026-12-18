@@ -17,6 +17,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
+from ohbuba.safety.paths import is_sensitive_path
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.truncate import truncate_text
@@ -77,12 +78,16 @@ class _GitRead:
                             "재시도하지 말고 files_read·files_search로 파일을 직접 읽으세요.")
         done = ws.git.run([*SAFE_CONFIG, *args], ws.primary)
         body = (done.out if done.rc == 0 else (done.out + done.err)).rstrip("\n") or "(출력 없음)"
+        body = self._shown(body)
         cut = truncate_text(body, max_chars=env.limits.output_max_chars, max_lines=env.limits.output_max_lines,
                             hint="개수·기간·경로를 좁혀 다시 조회할 것")
         text = f"{NOTE}\n{cut.text}"
         if done.rc != 0:
             return ToolResult(False, f"git 조회 실패(종료 코드 {done.rc})\n{text}", keep_full=True)
         return ToolResult(True, text, truncated=cut.truncated)
+
+    def _shown(self, body: str) -> str:
+        return body
 
 
 class GitStatus(_GitRead):
@@ -165,3 +170,33 @@ class GitShow(_GitRead):
         if args.get("stat") is True:
             cmd.append("--stat")
         return self._git(env, [*cmd, _rev(args.get("commit"), "commit"), "--"])
+
+    def _shown(self, body: str) -> str:
+        """커밋 안의 민감한 파일(.env, 키 파일 등. files_read와 같은 목록)은 diff 머리줄만 두고 내용을 한 줄 안내로 바꾼다."""
+        out: list[str] = []
+        hiding = False
+        for line in body.split("\n"):
+            if line.startswith(_DIFF_HEADS):
+                hiding = False
+                out.append(line)
+                path = _sensitive_in_header(line)
+                if path is not None:
+                    hiding = True
+                    out.append(f"(민감한 파일이라 내용을 숨겼습니다: {path})")
+            elif not hiding:
+                out.append(line)
+        return "\n".join(out)
+
+
+_DIFF_HEADS = ("diff --git ", "diff --cc ", "diff --combined ")
+
+
+def _sensitive_in_header(line: str) -> str | None:
+    """diff 머리줄(`diff --git a/x b/y`, 합치기 커밋의 `diff --cc x`)에 든 경로 가운데 민감한 것. 없으면 None."""
+    rest = line.split(" ", 2)[2]
+    for name in rest.split(" b/"):
+        name = name.strip().strip('"')
+        name = name[2:] if name.startswith(("a/", "b/")) else name
+        if name and is_sensitive_path(name):
+            return name
+    return None
