@@ -17,9 +17,11 @@ from ohbuba.checks.judges import (
     judge_citations,
     judge_command,
     judge_scope,
+    judge_web_citations,
 )
 from ohbuba.checks.runner import TIMED_OUT_NOTE, run_command, run_module, run_module_full
 from ohbuba.checks.testdetect import TestCommand, pytest_command_for
+from ohbuba.errors import OhbubaError
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
@@ -278,9 +280,13 @@ class BoundChecks:
         return None
 
     def citations(self, session: Session) -> str | None:
-        if session.profile != "general":
-            return None
         pages = tuple((url, "\n".join(parts)) for url, parts in session.web_pages.items())
+        for shown, text in _written_texts(session):  # 제출 문서 속 주소 인용(어느 프로필이든)
+            problem = judge_web_citations(CitationInput(text, (), pages))
+            if problem:
+                return f"{shown} 안의 인용 문제: {problem}"
+        if session.profile != "general":  # 코더: 답에 쓴 주소 인용만 확인하고 인용을 요구하지는 않는다
+            return judge_web_citations(CitationInput(session.pending_answer, (), pages))
         if getattr(session, "citation_optional", False) and not pages:
             return None  # 첨부 요약·번역·코드 작성에는 인용을 요구하지 않는다(조사 답은 그대로 검사)
         return judge_citations(CitationInput(session.pending_answer, tuple(session.read_texts), pages))
@@ -302,6 +308,23 @@ class BoundChecks:
 
 _UPLOAD_PATH = re.compile('(?:~|[A-Za-z]:)?(?:[^\\s「」|`\'"()<>]*[\\\\/\\\\\\\\])?\\.ohbuba[\\\\/\\\\\\\\]uploads[\\\\/\\\\\\\\][^\\s「」|`\'"()<>]*+')
 _PATH_SEP = re.compile('[\\\\/\\\\\\\\]')
+
+
+def _written_texts(session: Session) -> list[tuple[str, str]]:
+    """이번 턴에 files_edit로 쓴 파일 중 인용 표기가 있는 글 파일: (보일 이름, 내용)."""
+    out: list[tuple[str, str]] = []
+    for raw in getattr(session, "written_paths", ()):
+        try:
+            path = session.workspace.resolve(raw)
+            data = path.read_bytes()
+        except (OSError, ValueError, OhbubaError):
+            continue  # 지워졌거나 읽을 수 없는 파일은 볼 것이 없다
+        if len(data) > 2_000_000 or b"\x00" in data[:8192]:
+            continue
+        text = data.decode("utf-8", errors="replace")
+        if "「인용:" in text:
+            out.append((raw, text))
+    return out
 
 
 def citation_optional_for(message: str, uploads: list) -> bool:

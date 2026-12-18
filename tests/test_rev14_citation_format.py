@@ -20,6 +20,9 @@ from ohbuba.models.fake import text_response, tool_response
     ("「인용: | 출처: note.txt」", False),
     ("「인용: 합계는 2다 | 출처: note.txt」 「인용: 평균은 3이다」", False),
     ("「인용: 합계는 2다 | 출처: note.txt", False),
+    ("「인용: JR線「渋谷駅」と直結 | 출처: https://a.example/x」", True),  # 인용문 안의 「 」는 닫는 괄호가 아니다
+    ("「인용: 「渋谷駅」と直結」", False),  # 그래도 출처가 없으면 적발한다
+    ("「인용: 「渋谷駅」と直結 | 출처: https://a.example/x」 「인용: 평균은 3이다」", False),
 ])
 def test_format_rules(answer, ok):
     assert (judge_citation_format(answer) is None) is ok
@@ -53,3 +56,14 @@ def test_kernel_stops_when_format_never_fixed(tmp_path):
     rig.kernel.completion_checks = BoundChecks(rig.ledger, 30).as_list()
     rig.kernel.handle("합계는?")
     assert "인용 형식 오류" in rig.sink.responses[0].text
+
+
+def test_japanese_brackets_inside_quote_are_matched_to_source():
+    from ohbuba.checks.judges import CitationInput, judge_citations
+
+    quote = "JR線・京王井の頭線「渋谷駅」と2階連絡通路で直結"
+    page = "案内: " + quote + "。"
+    answer = f"직결입니다. 「인용: {quote} | 출처: https://a.example/x」"
+    assert judge_citations(CitationInput(answer, (), (("https://a.example/x", page),))) is None
+    bad = f"직결입니다. 「인용: {quote.replace('直結', '別')} | 출처: https://a.example/x」"
+    assert judge_citations(CitationInput(bad, (), (("https://a.example/x", page),))) is not None

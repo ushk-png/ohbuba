@@ -14,6 +14,7 @@ from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.paths import is_sensitive_path
 from ohbuba.safety.scope import Scope, protected_link_target
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
+from ohbuba.tools.files_read import decode_text
 
 MAX_FILE_BYTES = 2_000_000
 MAX_LINE_CHARS = 200
@@ -66,6 +67,8 @@ class FilesSearch:
         found: list[str] = []
         more = timed_out = False
         files_scanned = skipped_sensitive = 0
+        too_big: list[str] = []  # 크기 상한을 넘어 검사하지 않은 파일(알리지 않으면 "없음"으로 오해한다)
+        binary: list[str] = []
         for file in ws.fs.walk_files(base):
             if time.monotonic() > deadline:
                 timed_out = True
@@ -83,10 +86,14 @@ class FilesSearch:
                 data = ws.fs.read_bytes(file)
             except OSError:
                 continue
-            if len(data) > MAX_FILE_BYTES or b"\x00" in data[:8192]:
+            if b"\x00" in data[:8192]:  # 큰 이진 파일이 "큰 파일" 목록을 채워 큰 글 파일 이름을 가리지 않게 먼저 본다
+                binary.append(rel)
+                continue
+            if len(data) > MAX_FILE_BYTES:
+                too_big.append(f"{rel}({len(data) / 1_000_000:.1f}MB)")
                 continue
             files_scanned += 1
-            text = data.decode("utf-8", errors="replace")
+            text = decode_text(data)[0]
             for number, line in enumerate(text.splitlines(), start=1):
                 if regex.search(line):
                     if len(found) >= limit:
@@ -98,10 +105,12 @@ class FilesSearch:
                 break
 
         head = f'검색 "{args["pattern"]}": 파일 {files_scanned}개 검사, 결과 {len(found)}개'
+        skipped = _skipped_lines(too_big, binary)
         if not found:
             note = " (시간 제한으로 일부만 검사함)" if timed_out else ""
-            return ToolResult(True, f"{head}{note}\n일치하는 줄이 없습니다. 패턴이나 glob을 바꿔 보세요.")
-        lines = [head + ("+" if more else ""), *found]
+            return ToolResult(True, "\n".join([f"{head}{note}", "검사한 파일에는 일치하는 줄이 없습니다. "
+                                                "패턴이나 glob을 바꿔 보세요.", *skipped]))
+        lines = [head + ("+" if more else ""), *found, *skipped]
         if skipped_sensitive:
             lines.append(f"(비밀 파일 {skipped_sensitive}개는 내용을 검색하지 않고 건너뜀)")
         if more:
@@ -111,3 +120,15 @@ class FilesSearch:
         if timed_out:
             lines.append("…[시간 제한으로 일부 파일은 검사하지 못함]")
         return ToolResult(True, "\n".join(lines), truncated=more)
+
+
+def _skipped_lines(too_big: list[str], binary: list[str]) -> list[str]:
+    """검사하지 않은 파일 안내. 이 파일들 안에 찾는 줄이 있을 수 있다."""
+    out = []
+    if too_big:
+        names = ", ".join(too_big[:5]) + (f" 외 {len(too_big) - 5}개" if len(too_big) > 5 else "")
+        out.append(f"(크기 상한 {MAX_FILE_BYTES // 1_000_000}MB를 넘어 검사하지 않은 파일 {len(too_big)}개: {names}. "
+                   "이 파일 안은 찾지 않았으니 shell_run으로 찾을 것)")
+    if binary:
+        out.append(f"(이진 파일 {len(binary)}개는 검사하지 않음)")
+    return out

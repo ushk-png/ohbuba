@@ -15,19 +15,49 @@ from ohbuba.tools.suggest import similar_hint
 from ohbuba.tools.truncate import truncate_text
 
 
-def read_text_lines(data: bytes, shown: str) -> list[str]:
-    """바이트를 줄 목록으로. 이진 파일은 오류."""
+def decode_text(data: bytes) -> tuple[str, str]:
+    """(글, 인코딩). UTF-8이 아니면 CP949(윈도에서 저장한 한글 파일)로, 그래도 안 되면 깨진 글자를 �로 바꿔 읽는다."""
+    for encoding in ("utf-8", "cp949"):
+        try:
+            return data.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace"), "broken"
+
+
+def encoding_note(encoding: str) -> str:
+    """머리말에 붙일 인코딩 안내. UTF-8이면 빈 문자열."""
+    if encoding == "cp949":
+        return " (UTF-8이 아니라 CP949(한글 윈도 인코딩)로 읽음. 스크립트로 읽을 때는 encoding='cp949'를 지정할 것)"
+    if encoding == "broken":
+        return " (UTF-8도 CP949도 아닌 바이트가 있어 그 글자는 �로 보임. 원래 글자가 아님)"
+    return ""
+
+
+def binary_error(shown: str, data: bytes) -> ToolError:
+    head = " ".join(f"{b:02x}" for b in data[:16])
+    return ToolError(
+        f"텍스트 파일이 아님: {shown}",
+        f"NUL 바이트가 있는 이진 파일입니다. 앞 16바이트(16진수): {head}",
+        "files_read로는 재시도하지 말고, 내용이 필요하면 shell_run으로 형식에 맞는 방법(예: python3 스크립트의 "
+        "sqlite3·gzip 모듈)을 쓰세요. 그럴 수 없으면 사용자에게 알리세요.",
+    )
+
+
+def text_lines(data: bytes, shown: str) -> tuple[list[str], str]:
+    """바이트를 (줄 목록, 인코딩)으로. 이진 파일은 오류."""
     if b"\x00" in data[:8192]:
-        raise ToolError(
-            f"텍스트 파일이 아님: {shown}",
-            "NUL 바이트가 있는 이진 파일입니다.",
-            "재시도하지 말고 사용자에게 알리세요.",
-        )
-    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-    lines = text.split("\n")
+        raise binary_error(shown, data)
+    text, encoding = decode_text(data)
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if lines and lines[-1] == "":
         lines.pop()
-    return lines
+    return lines, encoding
+
+
+def read_text_lines(data: bytes, shown: str) -> list[str]:
+    """바이트를 줄 목록으로. 이진 파일은 오류."""
+    return text_lines(data, shown)[0]
 
 
 def render_numbered(lines: list[str], start: int, end: int) -> str:
@@ -91,7 +121,8 @@ class FilesRead:
                 meta={"reread": reread, "cache_hit": True},
             )
 
-        lines = read_text_lines(ws.fs.read_bytes(path), shown)
+        lines, encoding = text_lines(ws.fs.read_bytes(path), shown)
+        note = encoding_note(encoding)
         total = len(lines)
         reread = env.read_cache.note_read(path) > 0
         if total == 0:
@@ -113,7 +144,7 @@ class FilesRead:
                 f"1~{total} 사이의 줄을 지정하세요.",
             )
         end = min(end, total)
-        full = f"[{shown}] 전체 {total}줄 중 {start}-{end}줄\n{render_numbered(lines, start, end)}"
+        full = f"[{shown}] 전체 {total}줄 중 {start}-{end}줄{note}\n{render_numbered(lines, start, end)}"
         cut = truncate_text(
             full,
             max_chars=env.limits.output_max_chars,
