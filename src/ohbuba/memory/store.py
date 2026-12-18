@@ -15,14 +15,19 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from ohbuba.fileio import write_private
 
 CONFIRMED = "확인됨"
 OBSERVED = "관찰, 미확인"
 FILE_HEADER = "# OhBuba 기억 — 직접 고쳐도 됩니다. 항목은 `- [m-xxxxxx] 종류 · 시각 · 세션 ID` 머리와 들여쓴 본문입니다."
 KEPT_HEADER = "# 아래 줄은 기억 형식이 아니라 읽지 않았지만, 지우지 않고 남겨 둡니다."
+# 읽고-고치고-쓰기를 한 번에 하나만(웹 요청과 커널이 다른 스레드에서 같은 파일을 쓴다. 점검 A 중간 #5)
+_WRITE_LOCK = threading.RLock()
 HEAD = re.compile(r"^- \[(m-[0-9a-f]{6})\] (확인됨|관찰, 미확인|대체됨\(→ (m-[0-9a-f]{6})\)) · (.+?) · 세션 (\S+)\s*$")
 
 
@@ -143,11 +148,7 @@ class MemoryStore:
             backup = path.with_name(path.name + ".bak")
             backup.write_bytes(path.read_bytes())
             _private(backup, dir_=False)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
-        _private(tmp, dir_=False)
-        os.replace(tmp, path)
-        _private(path, dir_=False)
+        write_private(path, "\n".join(out) + "\n")
 
     def new_id(self) -> str:
         taken = {e.id for e in self.all_entries()}
@@ -157,29 +158,33 @@ class MemoryStore:
                 return candidate
 
     def add(self, entry: Entry) -> None:
-        self._write(entry.scope, self.load(entry.scope) + [entry])
+        with _WRITE_LOCK:
+            self._write(entry.scope, self.load(entry.scope) + [entry])
 
     def replace_entry(self, entry: Entry) -> None:
-        entries = [entry if e.id == entry.id else e for e in self.load(entry.scope)]
-        self._write(entry.scope, entries)
+        with _WRITE_LOCK:
+            entries = [entry if e.id == entry.id else e for e in self.load(entry.scope)]
+            self._write(entry.scope, entries)
 
     def remove(self, entry_id: str) -> Entry | None:
-        for scope in ("user", "project"):
-            entries = self.load(scope)
-            hit = next((e for e in entries if e.id == entry_id), None)
-            if hit is not None:
-                self._write(scope, [e for e in entries if e.id != entry_id])
-                return hit
+        with _WRITE_LOCK:
+            for scope in ("user", "project"):
+                entries = self.load(scope)
+                hit = next((e for e in entries if e.id == entry_id), None)
+                if hit is not None:
+                    self._write(scope, [e for e in entries if e.id != entry_id])
+                    return hit
         return None
 
     def move_project(self, old_project: str) -> int | None:
         """옛 프로젝트 ID의 기억을 현재 프로젝트로 옮긴다(합친다). 옮긴 개수, 없으면 None."""
         old = MemoryStore(self.root.parent, old_project)
-        entries = old.load("project")
-        if not entries or old_project == self.project:
-            return None
-        self._write("project", self.load("project") + entries)
-        old.path("project").unlink(missing_ok=True)
+        with _WRITE_LOCK:
+            entries = old.load("project")
+            if not entries or old_project == self.project:
+                return None
+            self._write("project", self.load("project") + entries)
+            old.path("project").unlink(missing_ok=True)
         return len(entries)
 
     # --- 변경 기록 -------------------------------------------------------------

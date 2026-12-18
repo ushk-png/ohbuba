@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow, FlowResult
 from ohbuba.errors import OhbubaError
+from ohbuba.fileio import write_private
 from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.secrets import add_known, forget_known
@@ -411,11 +412,7 @@ class WebServer:
     def _write_persisted(self) -> None:
         try:
             self._session_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._session_file.with_name(self._session_file.name + ".tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump([{"hash": h, "seen": seen} for h, seen in self._persisted.items()], f)
-            os.replace(tmp, self._session_file)
+            write_private(self._session_file, json.dumps([{"hash": h, "seen": seen} for h, seen in self._persisted.items()]))
         except OSError:
             pass  # 저장하지 못해도 이번 실행에서는 로그인이 유지된다
 

@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from ohbuba.fileio import write_private
 from ohbuba.safety.paths import is_sensitive_path
 from ohbuba.safety.secrets import redact
 
@@ -158,11 +159,7 @@ class BackupStore:
         data[kind].append(entry)
         _private_dir(self.session_dir)
         path = self._manifest_path()
-        tmp = path.with_name(path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(data, ensure_ascii=False, indent=2))
-        os.replace(tmp, path)  # 쓰다가 멈춰도 이전 목록이 남는다(점검 B S11)
+        write_private(path, json.dumps(data, ensure_ascii=False, indent=2))  # 쓰다가 멈춰도 이전 목록이 남는다(점검 B S11)
 
 
 def _has_secret(path: Path) -> bool:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +18,12 @@ import yaml
 from ohbuba import config_schema
 from ohbuba.config import DEFAULTS, ohbuba_home
 from ohbuba.errors import ConfigError
+from ohbuba.fileio import write_private
 
 HEADER = "# ohbuba가 고쳐 쓴 설정 파일입니다(주석은 남지 않음). 바꾸기 전 내용은 config.yaml.bak에 있습니다.\n"
 REMOTE_DENIED = "이 컴퓨터에서 변경하세요."
+# 읽고-고치고-쓰기를 한 번에 하나만(웹 요청과 커널이 다른 스레드에서 쓴다. 설정 감시도 같이 쓴다. 점검 A 중간 #5)
+WRITE_LOCK = threading.RLock()
 _GENERATION = 0  # 이 프로세스가 설정 파일을 쓴 횟수(설정 감시가 사용자 경로의 저장을 알아본다)
 
 
@@ -71,7 +75,11 @@ def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = 
     """항목(점으로 이은 경로) 값을 바꾸고 검증한 뒤 저장한다. 모르는 키와 다른 값은 그대로 둔다."""
     for key in changes:
         check_change(key, remote=remote)
-    target = config_file(path)
+    with WRITE_LOCK:
+        return _update(changes, config_file(path))
+
+
+def _update(changes: dict[str, Any], target: Path) -> Path:
     raw = read_raw(target)
     new = copy.deepcopy(raw)
     for key, value in changes.items():
@@ -94,12 +102,7 @@ def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = 
         if not orig.exists():  # 처음 바꾸기 전의 원본(주석 포함)을 한 번만 남긴다(점검 B S7)
             _write_private(orig, before)
         _write_private(target.with_name(target.name + ".bak"), before)
-    tmp = target.with_name(target.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # 바꾼 뒤 config.yaml도 600(점검 B S14)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(HEADER + yaml.safe_dump(new, allow_unicode=True, sort_keys=False))
-        fh.flush()
-        os.fsync(fh.fileno())  # 바꾸기 전에 디스크에 내린다(점검 B S7)
-    os.replace(tmp, target)
+    # 바꾼 뒤 config.yaml도 600(점검 B S14), 바꾸기 전에 디스크에 내린다(점검 B S7)
+    write_private(target, HEADER + yaml.safe_dump(new, allow_unicode=True, sort_keys=False))
     note_write()
     return target

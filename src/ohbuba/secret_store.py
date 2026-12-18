@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.config import ohbuba_home
+from ohbuba.fileio import write_private
 
 SERVICE = "ohbuba"
 TELEGRAM_TOKEN = "telegram_bot_token"
@@ -53,14 +54,7 @@ class FileBackend:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if os.name != "nt":
             os.chmod(self.path.parent, 0o700)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.unlink(missing_ok=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump({"version": STORE_VERSION, "secrets": values}, out)
-        os.replace(tmp, self.path)
-        if os.name != "nt":
-            os.chmod(self.path, 0o600)
+        write_private(self.path, json.dumps({"version": STORE_VERSION, "secrets": values}))
 
     def get(self, name: str) -> str | None:
         return self._read().get(name)
