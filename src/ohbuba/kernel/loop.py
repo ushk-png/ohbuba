@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import hashlib
 import json
 import os
 import re
+import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -321,6 +323,15 @@ class _Actions:
             f"미확인 지시로 보류했습니다(#{entry.id}): 인용 구절이 사용자 메시지에서 확인되지 않았습니다. "
             "사용자가 확정하기 전에는 지시로 취급하지 않습니다."
         )
+
+
+def _internal_reason(exc: Exception) -> str:
+    """잘 알려진 예외는 사용자가 알아듣는 이유로 바꾼다(점검 B D3). 나머지는 예외 이름."""
+    if isinstance(exc, sqlite3.DatabaseError):
+        return "기록 파일(state.db)을 읽거나 쓰지 못했습니다. 손상되었을 수 있습니다."
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return "디스크 공간이 부족합니다."
+    return type(exc).__name__
 
 
 class Kernel:
@@ -1095,8 +1106,9 @@ class Kernel:
                 "internal_error",
                 error=OhbubaError(
                     "내부 오류로 실행이 멈춤",
-                    f"{type(exc).__name__}",
-                    "사용자에게 알리고 기록(state.db)을 확인하세요.",
+                    _internal_reason(exc),
+                    "같은 요청을 다시 보내기 전에 터미널에서 `ohbuba doctor`로 점검하세요. "
+                    "서비스로 켰다면 `ohbuba service logs`에 자세한 기록이 있습니다.",
                 ),
             )
         if ending.outcome == "answer" and ending.text:

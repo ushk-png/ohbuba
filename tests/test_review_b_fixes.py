@@ -233,3 +233,43 @@ def test_c5_check_timeout_stops_without_another_model_call(tmp_path):
     assert len(rig.model.requests) == 1
     assert rig.sink.responses[-1].outcome == "error"
     assert "검사를 끝내지 못" in rig.sink.responses[-1].text
+
+
+# ---------------------------------------------------------------- 문서와 오류 문구(점검 B 중간)
+def test_d1_readme_matches_login_and_names_data_place():
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "XAI_API_KEY" not in text and "ohbuba login" in text
+    assert "~/.ohbuba" in text and "docs/history.md" in text
+
+
+def test_d2_help_command_lists_registry_commands(tmp_path):
+    from ohbuba.command_registry import COMMANDS
+    from ohbuba.commands import handle_command
+
+    rig = make_rig(tmp_path, [text_response("x")])
+    for word in ("/도움말", "/help"):
+        text = handle_command(word, rig.kernel, rig.observer)
+        assert text is not None and "알 수 없는 명령" not in text
+        assert all(c.slash in text for c in COMMANDS if c.available)
+        assert "/기록" in text
+
+
+def test_d3_internal_error_tells_the_user_what_to_do(tmp_path):
+    def boom(_request):
+        raise ValueError("버그")
+
+    rig = make_rig(tmp_path, [boom])
+    rig.kernel.handle("안녕")
+    text = rig.sink.responses[-1].text
+    assert "ohbuba doctor" in text and "사용자에게 알리고" not in text
+
+
+def test_d4_daily_budget_is_a_checked_setting():
+    from ohbuba import config_schema
+    from ohbuba.errors import ConfigError
+
+    assert "budget.daily_usd" in config_schema.BY_PATH
+    with pytest.raises(ConfigError):
+        config_schema.validate({"budget": {"daily_usd": "abc"}}, known_roots=frozenset({"budget"}))

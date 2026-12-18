@@ -198,6 +198,8 @@ SETTINGS: tuple[Setting, ...] = (
     _s("schedule.default_limits.max_minutes", (int, float), 15, "1회 실행 시간 상한 기본값(분, 최대 25)", min=1, max=25),
     _s("schedule.default_limits.max_cost_usd", (int, float), 1.0, "1회 실행 비용 상한 기본값(USD)", min=0.01, max=5),
     _s("schedule.default_limits.max_steps", int, 40, "1회 실행 단계 수(도구 호출) 상한 기본값", min=1, max=200),
+    _s("budget.daily_usd", (int, float), 30, "하루 비용 상한(USD). 오늘 쓴 비용이 이 값에 닿으면 새 모델 호출을 하지 않음",
+       min=0.01, max=1000),
     _s("schedule.per_schedule_daily_usd", (int, float), 2.0, "예약 하나의 하루 비용 상한(USD). 넘으면 그날 남은 실행을 건너뜀",
        min=0.01, max=1000),
     _s("schedule.per_schedule_monthly_usd", (int, float), 20.0, "예약 하나의 월 비용 상한(USD). 넘으면 그달 남은 실행을 건너뜀",
