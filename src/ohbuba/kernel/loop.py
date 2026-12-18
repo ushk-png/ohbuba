@@ -76,7 +76,7 @@ from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_h
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
-from ohbuba.safety.cardfacts import CardConfig
+from ohbuba.safety.cardfacts import CardConfig, runs_program
 from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
 from ohbuba.safety.modes import resolve_mode
 from ohbuba.safety.provenance import Provenance
@@ -1137,6 +1137,7 @@ class Kernel:
         self.last_run_id = run.run_id
         if resume is None:
             self._session.model_tests_passed = None
+            self._session.program_ran = False
         if resume is None:  # 완료 검사는 이번 실행에서 바꾼 파일만 본다(/재개로 이어 가면 같은 실행이다)
             self._session.run_baseline = snapshot_changes(self._session)
         self._daily_maintenance()
@@ -2072,6 +2073,8 @@ class Kernel:
     def _note_model_test(self, args: Any, result: ToolResult) -> None:
         """모델이 이번 실행에서 테스트 명령을 돌려 통과시켰는지 기록한다(완료 검사 카드와 답의 상태 줄에 쓴다)."""
         command = str(args.get("command", "")) if isinstance(args, dict) else ""
+        if result.ok and runs_program(command):
+            self._session.program_ran = True
         if not result.ok or not _TEST_COMMAND.search(command):
             return
         counts = [int(n) for n in _PASSED_COUNT.findall(result.text)]
@@ -2107,6 +2110,8 @@ class Kernel:
         session.tests_unspecified = False  # 한 번만 붙인다
         if self._tests_confirmed():
             return ""  # 확인함 줄이 이미 있다
+        if session.program_ran:  # 테스트는 없지만 만든 프로그램을 직접 실행해 봤다
+            return "\n프로그램을 직접 실행해 확인함(테스트는 없음)"
         return "\n실행해 확인하지 않음"
 
     def _tests_confirmed(self) -> str:

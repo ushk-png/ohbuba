@@ -895,6 +895,7 @@ class SafetyGate:
             title=cardfacts.title_for(name, args, batch=batch, scope=scope),
             command_text=command_text, impact=impact_clean, reasons=shown_reasons,
             risk_text=cardfacts.risk_text(scope, unknown_impact=unknown),
+            plain=cardfacts.plain_line(name, args, command),
             model_note=note, mismatch=cardfacts.mismatch(note, scope, unknown_impact=unknown),
             diff=diff, diff_more=more, redacted=hid or hid_impact,
         )

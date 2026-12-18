@@ -46,6 +46,11 @@ _FORMAT_HINTS = {
 }
 
 
+def format_hint(ext: str) -> str:
+    """받지 않는 확장자에 대한 대안 안내(채널이 같은 문구를 쓴다)."""
+    return _FORMAT_HINTS.get(ext, "내용을 txt로 저장하거나 글로 붙여 넣어 보내세요.")
+
+
 @dataclass(frozen=True)
 class Limits:
     enabled: bool = True
@@ -107,7 +112,7 @@ def process(att: Attachment, session_id: str, limits: Limits) -> Stored:
     if ext not in limits.allowed:
         raise AttachmentError(
             f"받지 않는 파일 형식입니다: .{ext or '(없음)'} (허용: {', '.join(limits.allowed)}). "
-            f"{_FORMAT_HINTS.get(ext, '내용을 txt로 저장하거나 글로 붙여 넣어 보내세요.')}"
+            f"{format_hint(ext)}"
         )
     try:
         size = src.stat().st_size

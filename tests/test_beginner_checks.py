@@ -324,3 +324,15 @@ def test_a7_general_profile_asks_scope_before_broad_cleanup():
     text = (Path("src/ohbuba/profiles/general.md")).read_text(encoding="utf-8")
     assert "범위가 넓은 삭제·정리 요청은 먼저 어디까지 볼지 되묻는다" in text
     assert "개인 폴더(다운로드, 문서, 사진)는 사용자가 지목하기 전에는 열어 보지 않는다" in text
+
+
+def test_ran_program_directly_is_not_reported_as_unrun(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("calc.py", "print(1 + 2)\n")),
+        tool_response(("shell_run", {"command": f"{sys.executable} calc.py && {sys.executable} calc.py | cat"})),
+        *[text_response("만들었습니다")] * 3,
+    ], {"app.py": "value = 1\n"})
+    rig.kernel.handle("덧셈 출력 프로그램 만들어 줘")
+    text = rig.sink.responses[0].text
+    assert "실행해 확인하지 않음" not in text
+    assert text.count("프로그램을 직접 실행해 확인함") == 1

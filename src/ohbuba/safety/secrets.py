@@ -32,6 +32,9 @@ _ASSIGN = re.compile(
     (?P=q)
     """
 )
+# 코드에서 `key=lambda ...`, `token=None`처럼 값 자리에 오는 낱말은 비밀이 아니다(가리면 승인 카드의 코드가 깨져 보인다).
+_CODE_WORDS = frozenset({"lambda", "None", "True", "False", "null", "true", "false", "undefined", "len", "str", "int", "float",
+                         "bool", "max", "min", "sum", "abs", "sorted", "self"})
 _known: set[str] = set()
 MIN_KNOWN_LEN = 8
 
@@ -59,4 +62,4 @@ def redact(text: str) -> str:
         out = out.replace(value, "[비밀]")
     for pattern, repl in _PATTERNS:
         out = pattern.sub(repl, out)
-    return _ASSIGN.sub(lambda m: f"{m['name']}{m['sep']}{m['q']}[비밀]{m['q']}", out)
+    return _ASSIGN.sub(lambda m: m.group(0) if m["val"] in _CODE_WORDS else f"{m['name']}{m['sep']}{m['q']}[비밀]{m['q']}", out)

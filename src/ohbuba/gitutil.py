@@ -30,7 +30,8 @@ class SubprocessGit:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
         try:
             proc = subprocess.Popen(
-                ["git", *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                # 한글 파일 이름을 8진수로 인용하지 않는다(core.quotepath=false)
+                ["git", "-c", "core.quotepath=false", *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group_kwargs(),
             )
         except FileNotFoundError:

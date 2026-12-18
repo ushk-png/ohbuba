@@ -54,6 +54,7 @@ class Session:
     tests_unspecified: bool = False
     lint_notes: tuple = ()  # 이번 답에 붙일 린트 참고(스타일 지적은 실패가 아니다)
     tests_passed: Any = None
+    program_ran: bool = False  # 이번 실행에서 만든 프로그램을 직접 실행해 성공했음(테스트는 아님)
     model_tests_passed: Any = None  # 이번 실행에서 모델이 직접 돌려 통과시킨 테스트 수(0이면 수는 모름, None이면 없음)
     auto_tests_approved: Any = None
     turn_uploads: list = field(default_factory=list)  # 이번 실행에서 읽은 첨부 파일 경로

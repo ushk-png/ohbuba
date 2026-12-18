@@ -31,6 +31,7 @@
       box.appendChild(state(steps.model));
       box.appendChild(UI.optionCard({ title: "Grok 로그인(기본)", selected: true,
         desc: "터미널에서 ohbuba login을 실행해 브라우저에서 로그인한 뒤 [다시 확인]을 누르세요. 이 화면은 토큰이나 키를 묻지 않습니다." }));
+      box.appendChild(UI.node("p", "hint", "터미널은 맥에서 ⌘+스페이스를 누르고 ‘터미널’을 입력하면 열립니다. 어려우면 도움을 받아 나중에 해도 됩니다. 로그인하기 전에는 질문에 답할 수 없습니다."));
       actions(box, [button("다시 확인", "", hooks.recheck), button("건너뛰기", "", function () { hooks.go(2); }),
                     button("다음", "primary", function () { hooks.go(2); })]);
     } else if (step === 2) {
@@ -49,9 +50,13 @@
           selected: m[0] === (st.mode || "high_only"), onPick: function () { hooks.pickMode(m[0]); } }));
       });
       box.appendChild(list);
+      box.appendChild(UI.node("p", "hint", "아무것도 고르지 않아도 됩니다. 기본값(고위험만 확인)으로 안전하게 쓸 수 있습니다."));
       actions(box, [button("건너뛰기", "", function () { hooks.go(4); }), button("다음", "primary", function () { hooks.go(4); })]);
     } else {
-      box.appendChild(UI.pageHead({ title: "준비됐습니다", hint: "설정 > 자주 쓰는 설정에서 이 안내를 다시 열 수 있습니다." }));
+      var ready = !!steps.model;
+      box.appendChild(UI.pageHead({ title: ready ? "준비됐습니다" : "모델 연결이 아직 안 됐습니다",
+        hint: ready ? "설정 > 자주 쓰는 설정에서 이 안내를 다시 열 수 있습니다."
+                    : "연결하기 전에는 질문에 답할 수 없습니다. 1단계의 안내대로 로그인한 뒤 [다시 확인]을 누르세요. 이 안내는 설정 > 자주 쓰는 설정에서 다시 열 수 있습니다." }));
       var sum = UI.node("div", "guide-summary");
       ["model", "telegram", "approval"].forEach(function (k) {
         var line = UI.node("div", "row"); line.appendChild(UI.node("span", "set-name", NAMES[k])); line.appendChild(state(steps[k]));

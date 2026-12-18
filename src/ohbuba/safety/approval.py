@@ -44,6 +44,7 @@ class Card:
     alt: str | None = None  # 세 번째 선택지의 버튼 이름. 누르면 거절로 처리되고 `choice`가 "alt"로 남는다(웹 화면)
     # --- 2-C 카드 개선(코드가 만든 사실). 모델이 쓴 말은 model_note에만 담긴다 ---
     risk_text: str = ""  # 읽기 / 되돌릴 수 있음 / 되돌릴 수 없음(글자로도 표시)
+    plain: str = ""  # 쉬운 한 줄 설명(코드가 명령에서 뽑은 표시 문구, 판정에 쓰지 않음)
     model_note: str | None = None  # "모델의 설명(참고)". 어떤 판단에도 쓰지 않는다
     mismatch: str | None = None  # 모델 설명과 실제 동작이 다를 때의 경고(차단하지 않는다)
     diff: list[str] = field(default_factory=list)  # 변경 미리보기(최대 diff_max_lines줄)

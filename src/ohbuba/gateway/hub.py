@@ -292,6 +292,7 @@ class Gateway:
             self._send(channel, AGENT_RESPONSE, {
                 "text": part, "part": index, "parts": len(parts), "outcome": response.outcome,
                 "status": status if index == len(parts) else "",
+                **({"files": [dict(f) for f in response.files]} if index == len(parts) else {}),
             })
 
     def broadcast(self, kind: str, payload: dict[str, Any]) -> None:
