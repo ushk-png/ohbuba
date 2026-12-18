@@ -79,6 +79,18 @@ def test_retry_after_header_is_read_and_timeouts_are_classified():
     assert classify_http(418, "teapot").kind == "other"
 
 
+def test_403_refusal_is_content_not_login_problem():
+    """실제 시험에서 공급자가 같은 요청을 간헐적으로 403으로 거절했다. 로그인 안내와 '소용없다'로 잘못 안내하지 않는다."""
+    body = '{"code":"permission-denied","error":"I\'m sorry, I can\'t help with that request."}'
+    err_ = classify_http(403, body)
+    assert err_.kind == CONTENT and err_.status == 403
+    assert "로그인이나 모델 이름 문제가 아닙니다" in err_.next_step  # 로그인 문제가 아니라고 알린다
+    assert "소용없" not in err_.next_step  # 다시 보내면 통과하기도 한다
+    # 진짜 권한 오류(모델 접근 권한 등)는 그대로 모델 이름·로그인 확인 안내
+    real = classify_http(403, '{"code":"permission-denied","error":"You do not have access to this model."}')
+    assert real.kind == "other" and "로그인 상태를 확인" in real.next_step
+
+
 # ---- 재시도와 대기 ----
 def test_429_backs_off_exponentially_then_succeeds():
     model, sleeps = wrap([raiser(err(RATE)), raiser(err(RATE)), raiser(err(RATE)), text_response("ok")])

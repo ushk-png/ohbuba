@@ -42,6 +42,10 @@ class ProviderPause(OhbubaError):
         self.kind = kind
 
 
+_REFUSAL_PHRASES = ("can't help with that", "cannot help with that", "can't assist with that", "cannot assist with that",
+                    "unable to help with that", "unable to assist with that")
+
+
 def classify_http(status: int, body: str, retry_after: float | None = None) -> ProviderError:
     text = body[:300]
     low = body.lower()
@@ -65,6 +69,12 @@ def classify_http(status: int, body: str, retry_after: float | None = None) -> P
                                                           "refus", "violat")):
         return ProviderError(f"모델이 요청을 거부함(HTTP {status})", text,
                              "요청 표현을 바꾸거나 다른 방식으로 나눠서 시켜 보세요. 같은 요청을 다시 보내도 소용없습니다.",
+                             kind=CONTENT, status=status)
+    if status == 403 and any(k in low for k in _REFUSAL_PHRASES):
+        # 공급자가 요청 내용을 보고 거절한 것이다(인증 문제가 아님). 같은 요청이 다시 보내면 통과하기도 한다(시험에서 확인)
+        return ProviderError("모델이 이 요청에 답하기를 거절함(HTTP 403)", text,
+                             "로그인이나 모델 이름 문제가 아닙니다. 같은 요청을 한 번 더 보내 보세요(공급자의 거절이 "
+                             "간헐적으로 풀리기도 합니다). 계속 거절되면 표현을 바꾸거나 나눠서 시켜 보세요.",
                              kind=CONTENT, status=status)
     return ProviderError(f"모델 호출이 거절됨(HTTP {status})", text,
                          "모델 이름과 로그인 상태를 확인하세요. 같은 요청을 다시 보내도 소용없습니다.",
