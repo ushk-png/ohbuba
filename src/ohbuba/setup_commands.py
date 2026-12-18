@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import getpass as getpass_module
+import ntpath
+import os
 import socket
 import time
 from collections.abc import Callable
@@ -431,8 +433,27 @@ def _login_check() -> Check:
     return Check(WARN, "xAI 로그인", "로그인이 만료됨", "ohbuba login")
 
 
+def windows_state_folder_check(os_name: str, state_dir: str, profile: str | None) -> Check | None:
+    """Windows에서 상태 폴더(OHBUBA_HOME, 기본 ~/.ohbuba)가 사용자 프로필 폴더(USERPROFILE) 밖이면 경고한다(점검 A S7).
+    auth.json 등은 POSIX 600 권한만 걸고 Windows에서는 프로필 폴더의 기본 권한에 기대기 때문이다.
+    Windows 경로를 문자열로만 비교하므로(ntpath) 어느 OS에서도 시험할 수 있다. 다른 OS나 프로필을 모르면 None."""
+    if os_name != "nt" or not profile:
+        return None
+    state = ntpath.normcase(ntpath.normpath(state_dir))
+    home = ntpath.normcase(ntpath.normpath(profile)).rstrip("\\")
+    if state == home or state.startswith(home + "\\"):
+        return None
+    return Check(WARN, "상태 폴더 위치", f"상태 폴더가 사용자 프로필 폴더 밖에 있습니다: {state_dir}",
+                 "그 폴더의 auth.json(xAI 로그인 토큰)을 이 컴퓨터의 다른 계정이 읽을 수 있습니다. "
+                 "OHBUBA_HOME을 사용자 프로필 폴더 안으로 옮기거나, 폴더 권한을 본인 계정만 읽게 바꾸세요")
+
+
 def run_doctor(ctx: SetupContext) -> list[Check]:
     checks: list[Check] = []
+    from ohbuba.config import ohbuba_home
+    place = windows_state_folder_check(os.name, str(ohbuba_home()), os.environ.get("USERPROFILE"))
+    if place is not None:
+        checks.append(place)
     path = config_store.config_file(ctx.config_path)
     if path.is_file():
         text = path.read_text(encoding="utf-8", errors="replace")
