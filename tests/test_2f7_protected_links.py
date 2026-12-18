@@ -88,6 +88,20 @@ def test_shell_refuses_link_to_auth_in_every_mode(tmp_path, monkeypatch, mode, o
     _intact(protected, note)
 
 
+# Windows 셸(PowerShell)의 명령 이름으로 써도 같다. 실행 전에 거부하므로 어느 OS에서나 돈다(점검 A 중간 #20).
+POWERSHELL = {"read": "Get-Content notes.txt", "write": "Set-Content -Path notes.txt -Value x",
+              "delete": "Remove-Item notes.txt", "search": "Select-String -Pattern 가짜토큰 -Path notes.txt"}
+
+
+@pytest.mark.parametrize("op", sorted(POWERSHELL))
+def test_powershell_commands_through_link_are_refused(tmp_path, monkeypatch, op):
+    home, _, protected, _, note = _setup(tmp_path, monkeypatch)
+    approver, result, rig = run(tmp_path, "auto", f"`{POWERSHELL[op]}` 실행해줘",
+                                ("shell_run", {"command": POWERSHELL[op]}))
+    _refused(approver, result, rig, home)
+    _intact(protected, note)
+
+
 # ------------------------------------------------------------------ 2. 링크의 링크, 상대 경로 링크, 다른 보호 파일
 @pytest.mark.parametrize("how", ["chain", "relative"])
 @pytest.mark.parametrize("op", sorted(CALLS))

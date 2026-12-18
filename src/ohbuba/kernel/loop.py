@@ -32,7 +32,14 @@ from ohbuba.checks.runtime import (
 )
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
-from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens, estimate_tokens
+from ohbuba.context import (
+    TAIL_HEADER,
+    Plan,
+    TailState,
+    assemble,
+    estimate_messages_tokens,
+    estimate_tokens,
+)
 from ohbuba.errors import DISK_FULL_TEXT, ModelError, OhbubaError, ToolError, is_disk_full
 from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
@@ -162,6 +169,9 @@ def ack_line(text: str) -> str:
 # 약속만 하고 끝난 턴(2F-4 D2): 좁은 휴리스틱이다. 차단하지 않고, 한 요청에 한 번만 코드가 재촉한다.
 NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 작업을 도구로 실제로 실행해 주세요."
 PROMISE_MAX_CHARS = 200
+CHECK_RETRY_HEAD = "[완료 검사 실패]"
+# 사용자 역할로 들어가지만 코드가 붙인 글(꼬리 상태, 재촉, 완료 검사 재시도). 문맥을 줄일 때 턴의 시작으로 보지 않는다.
+CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD)
 # 끝맺음: "-겠습니다"(만들겠습니다, 진행하겠습니다, 드리겠습니다), "-ㄹ게요"(할게요, 만들게요, 드릴게요), "진행합니다", "시작합니다".
 # "-겠습니다" 가운데 일을 약속하지 않는 말(알겠습니다 등)은 뺀다.
 PROMISE_ENDINGS = ("겠습니다", "진행합니다", "시작합니다")
@@ -587,9 +597,12 @@ class Kernel:
 
     @staticmethod
     def _compact_request(request: ModelRequest) -> ModelRequest | None:
-        """문맥 초과 때: 시스템 지시와 이번 턴(마지막 사용자 메시지부터)만 남긴다."""
+        """문맥 초과 때: 시스템 지시와 이번 턴(사용자가 마지막으로 쓴 메시지부터)만 남긴다.
+
+        꼬리 상태·재촉처럼 코드가 사용자 역할로 붙인 글은 턴의 시작이 아니다(그걸 시작으로 보면 사용자 요청이 빠진다)."""
         msgs = request.messages
-        last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=None)
+        last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"
+                         and not str(m.get("content") or "").startswith(CODE_NOTE_HEADS)), default=None)
         if last_user is None:
             return None
         kept = [m for m in msgs[:last_user] if m.get("role") == "system"] + msgs[last_user:]
@@ -2038,7 +2051,7 @@ class Kernel:
         )
         self._session.conversation.append({
             "role": "user",
-            "content": f"[완료 검사 실패] {failure}\n이전 시도 요약:\n{summary}",
+            "content": f"{CHECK_RETRY_HEAD} {failure}\n이전 시도 요약:\n{summary}",
         })
         run.retry_next = True
         self._observer.record_event(run.run_id, "check_retry", failure.splitlines()[0][:160])

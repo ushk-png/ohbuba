@@ -12,6 +12,11 @@ from ohbuba.proctree import communicate_bounded, group_kwargs
 TIMED_OUT_NOTE = "초 안에 끝나지 않았습니다."  # 시간 초과 문구. 커널은 이 문구로 "검사 못 함"을 가른다
 
 
+def _child_env() -> dict[str, str]:
+    """자식 파이썬의 표준 출력을 UTF-8로 맞춘다. 출력은 UTF-8로 풀기 때문이다(한국어 Windows 기본은 cp949)."""
+    return {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
+
+
 def run_module(module: str, args: list[str], cwd: Path, timeout_sec: int) -> tuple[bool, str]:
     return run_command([sys.executable, "-m", module, *args], cwd, timeout_sec, name=module)
 
@@ -22,7 +27,7 @@ def run_command(argv: list[str], cwd: Path, timeout_sec: int, *, name: str | Non
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            env=_child_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -47,7 +52,7 @@ def run_module_full(module: str, args: list[str], cwd: Path, timeout_sec: int) -
         proc = subprocess.Popen(
             [sys.executable, "-m", module, *args],
             cwd=cwd,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            env=_child_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

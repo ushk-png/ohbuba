@@ -6,15 +6,21 @@ on:
 
 jobs:
   test:
-    name: ${{ matrix.os }} / py${{ matrix.python }}
+    name: ${{ matrix.os }} / py${{ matrix.python }}${{ matrix.utf8 == '0' && ' / locale' || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.13"]
+        utf8: ["1"]
+        include:
+          # 실제 Windows 사용자는 UTF-8 모드가 아니다(한국어 Windows는 cp949). encoding 없는 글자 처리를 잡으려고 한 작업은 끈다.
+          - os: windows-latest
+            python: "3.13"
+            utf8: "0"
     env:
-      PYTHONUTF8: "1"
+      PYTHONUTF8: ${{ matrix.utf8 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

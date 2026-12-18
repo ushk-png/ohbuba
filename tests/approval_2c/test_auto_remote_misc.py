@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import os
-import sys
 from pathlib import Path
 
 import pytest
@@ -22,9 +22,11 @@ from common import (
     write_config,
 )
 
+from fakes import FakeClock
 from ohbuba.cli import main
 from ohbuba.commands import handle_command
-from ohbuba.models.fake import FakeModel
+from ohbuba.config import DEFAULTS, Config
+from ohbuba.models.fake import FakeModel, tool_response
 
 
 # ------------------------------------------------------------------ C17
@@ -68,8 +70,40 @@ def test_c17_a_restart_starts_in_the_saved_mode_never_in_auto(tmp_path, monkeypa
     assert resolve_mode({"approvals": {"default_level": "all"}})[0] == "high_only"
 
 
-def test_c17_hard_limits_stay_in_auto_mode(tmp_path, monkeypatch):
-    pytest.skip("미실시: 하루 $30·25분 하드 한도를 자동 모드에서 시험하려면 가짜 시계와 장부 조작이 필요하다(지시서 범위 밖의 구현 내부 접근)")
+def _priced_config(daily_usd: float) -> Config:
+    raw = copy.deepcopy(DEFAULTS)
+    raw["budget"]["prices_usd_per_mtok"] = {
+        "default": {"input": 1000.0, "cached_input": 100.0, "output": 2000.0},
+        "long_context": {"threshold_tokens": 200_000, "input": 1000.0, "cached_input": 100.0, "output": 2000.0}}
+    raw["budget"]["daily_usd"] = daily_usd
+    raw["limits"]["interactive_cost_usd"] = 100
+    return Config(raw)
+
+
+def test_c17_daily_cap_stays_in_auto_mode(tmp_path, monkeypatch):
+    """자동 모드도 하루 비용 상한에서 멈춘다(점검 A 중간 #20: 건너뛰던 시험을 가짜 시계로 채움)."""
+    steps = [tool_response(("files_read", {"path": "a.txt"}), input_tokens=10_000, output_tokens=0),  # 환산 $10
+             text_response("호출되면 안 됨")]
+    r = Rig2C(tmp_path, monkeypatch, steps, mode="auto", config=_priced_config(1), clock=FakeClock())
+    r.say("읽어줘")
+    resp = r.rig.sink.responses[-1]
+    assert resp.outcome == "error" and "하루 상한" in resp.text
+    assert len(r.rig.model.requests) == 1  # 자동 모드라고 더 호출하지 않는다
+
+
+def test_c17_hard_time_cap_stays_in_auto_mode(tmp_path, monkeypatch):
+    """자동 모드도 1회 실행 시간 한도에서 멈추고, 상위 한도(기본 25분)를 넘었으면 연장도 묻지 않는다."""
+    clock = FakeClock()
+
+    def slow_read(_req):
+        clock.advance(30 * 60)  # 한 단계에 30분: 25분 상한을 넘는다
+        return tool_response(("files_read", {"path": "a.txt"}))
+
+    r = Rig2C(tmp_path, monkeypatch, [slow_read, text_response("호출되면 안 됨")], mode="auto", clock=clock)
+    r.say("읽어줘")
+    resp = r.rig.sink.responses[-1]
+    assert resp.outcome == "time_limit" and "호출되면 안 됨" not in resp.text
+    assert all(req.purpose != "limit_review" for req in r.rig.model.requests)  # 25분을 넘겨 연장을 묻지도 않는다
 
 
 # ------------------------------------------------------------------ C19
@@ -108,7 +142,6 @@ def test_c20_a_symlink_that_points_outside_the_workspace_asks_before_reading(tmp
     assert len(r.cards) == 1 and "작업 공간 밖" in r.cards[0].render()
 
 
-@pytest.mark.skipif(sys.platform == "win32" and False, reason="")
 def test_c20_case_only_paths_follow_the_os(tmp_path, monkeypatch):
     r = Rig2C(tmp_path, monkeypatch, [delete("BUILD/o1.txt"), text_response("끝")], mode="high_only", answers=False)
     insensitive = (r.work / "BUILD").exists()  # 이 파일 시스템이 대소문자를 구분하지 않으면 같은 경로

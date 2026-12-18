@@ -10,7 +10,7 @@ Runner = Callable[[list[str]], str]
 
 
 def _run(cmd: list[str]) -> str:
-    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
     try:
         text, _ = proc.communicate(timeout=5)
     except subprocess.TimeoutExpired:

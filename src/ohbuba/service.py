@@ -27,7 +27,7 @@ Runner = Callable[[list[str]], tuple[int, str]]
 
 
 def _run(cmd: list[str]) -> tuple[int, str]:
-    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     try:
         text, _ = proc.communicate(timeout=30)
     except subprocess.TimeoutExpired:
