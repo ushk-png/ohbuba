@@ -377,6 +377,7 @@
       if (r.error) { setProgress(r.error); return; }
       if (r.result === "run" || r.result === "queued") {
         if (input.value.trim() === text) { input.value = ""; autosize(); }
+        if (r.result === "run" && $("files-bar")) $("files-bar").hidden = true;  // 새 실행이 시작되면 앞 실행의 파일 목록은 내려놓는다
         staged = staged.filter(function (s) { return sent.indexOf(s) < 0; }); renderChips();
       } else if (r.result !== "busy") setProgress("메시지를 받지 못했습니다. 다시 보내세요.");  // busy는 서버가 이유를 알린다
     }, function () { sending = false; setProgress("서버와 연결이 끊겨 보내지 못했습니다. 글은 입력창에 남겨 두었습니다."); });

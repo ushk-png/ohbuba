@@ -85,6 +85,16 @@ def _safe(root: Path, rel: str) -> Path | None:
     return candidate
 
 
+def result_listing(session: Any, results: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """이번 실행의 결과 파일(`Response.files`)을 내려받기 목록으로. 부산물 구분은 커널이 정한 종류를 따른다."""
+    kinds = {str(r.get("path", "")): str(r.get("kind", "")) for r in results}
+    out = list_files(session, tuple(kinds))
+    for item in out:
+        if kinds.get(item["name"]) == "byproduct":
+            item["byproduct"] = True
+    return out
+
+
 def list_files(session: Any, changed: tuple[str, ...] | None) -> list[dict[str, Any]]:
     root = _root(session)
     if root is None or not changed:

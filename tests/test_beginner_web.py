@@ -163,3 +163,35 @@ def test_ui_polish_rules_present():
     assert "min-width:min(8rem,100%)" in css  # 첫 순간 글자가 세로로 쌓이지 않게
     assert "작업 과정 · " in app and "g.open = false" in app  # 작업 과정은 눌러서 아래로 펼친다
     assert "sb-del" in hist and "aria-label" in hist  # 대화 목록 동작은 아이콘 버튼
+
+
+def test_result_files_follow_the_last_run(tmp_path):
+    from ohbuba.gateway.events import AGENT_RESPONSE, Event
+    from ohbuba.gateway.web import exports
+    from ohbuba.gateway.web.adapter import WebAdapter
+
+    session = _fake_session(tmp_path)
+    wt = session.workspace.worktree.path
+    (wt / "deck.pptx").write_bytes(b"PK\0")
+    (wt / "scores").write_bytes(b"\x7fELF\0")
+    (wt / "old.txt").write_text("앞 실행", encoding="utf-8")
+    adapter = WebAdapter()
+    adapter.send(Event(AGENT_RESPONSE, "s", "web", payload={
+        "text": "끝", "part": 1, "parts": 1, "outcome": "ok", "status": "",
+        "files": [{"path": "deck.pptx", "kind": "binary"}, {"path": "scores", "kind": "byproduct"}]}))
+
+    listing = {f["name"]: f for f in exports.result_listing(session, adapter.result_files)}
+
+    assert set(listing) == {"deck.pptx", "scores"}  # 앞 실행의 old.txt는 목록에 없다
+    assert listing["scores"]["byproduct"] and not listing["deck.pptx"]["byproduct"]
+    adapter.send(Event(AGENT_RESPONSE, "s", "web", payload={"text": "x", "part": 1, "parts": 1, "outcome": "ok",
+                                                            "status": "", "files": []}))
+    assert adapter.result_files == []
+
+
+def test_hub_deliver_carries_files_on_last_part():
+    import inspect
+
+    from ohbuba.gateway import hub
+
+    assert '"files": [dict(f) for f in response.files]' in inspect.getsource(hub.Gateway.deliver)

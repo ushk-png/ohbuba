@@ -391,10 +391,11 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                                       clock=clock)
     from ohbuba.gateway.web import exports
 
-    adapter.files_fn = lambda: exports.list_files(session, exports.changed_files(session))
-    adapter.file_read_fn = lambda rel: exports.read_file(session, rel)
+    adapter.files_fn = lambda: exports.result_listing(session, adapter.result_files)
+    adapter.file_read_fn = lambda rel: exports.read_file(session, rel) if any(
+        f["name"] == rel for f in exports.result_listing(session, adapter.result_files)) else None
     adapter.files_zip_fn = lambda: exports.make_zip(
-        session, [f["name"] for f in exports.list_files(session, exports.changed_files(session)) if not f["byproduct"]])
+        session, [f["name"] for f in exports.result_listing(session, adapter.result_files) if not f["byproduct"]])
     running: dict[str, Any] = {"schedules": None}
     adapter.runinfo_fn = lambda: run_info(kernel, gateway, str(session.workspace.original_root),
                                           running["schedules"] is not None)

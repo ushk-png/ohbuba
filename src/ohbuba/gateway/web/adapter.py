@@ -46,6 +46,7 @@ class WebAdapter(ChannelAdapter):
         self.skills_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 '스킬' 묶음(2-E)
         self.tools_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # '스킬과 도구'의 도구 목록
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
+        self.result_files: list[dict[str, str]] = []  # 마지막 실행이 만든 파일: {"path", "kind"}(kernel.exit.Response.files)
         self.files_fn: Callable[[], list[dict[str, Any]]] | None = None  # 결과 파일 목록(Rev 1.4 B3)
         self.file_read_fn: Callable[[str], tuple[str, bytes] | None] | None = None
         self.files_zip_fn: Callable[[], bytes | None] | None = None
@@ -155,6 +156,8 @@ class WebAdapter(ChannelAdapter):
         payload = event.payload
         if event.kind == AGENT_RESPONSE:
             text = str(payload.get("text", ""))
+            if "files" in payload:  # 이번 실행의 결과 파일(마지막 조각에만 실린다). 새 실행이 시작되면 비워진다
+                self.result_files = [dict(f) for f in payload["files"] if isinstance(f, dict)]
             body, notes = split_memory_notes(text)
             self._emit("item", {"type": "assistant", "text": body, "html": to_html(body),
                                 "status": str(payload.get("status", "")), "outcome": payload.get("outcome"),
@@ -264,6 +267,8 @@ class WebAdapter(ChannelAdapter):
         event = Event(USER_MESSAGE, session_id, "web", who, payload, trust="high" if local else "medium")
         result = self.inbox.submit(event) if self.inbox else "ignored"
         if result in ("run", "queued"):
+            if result == "run":
+                self.result_files = []  # 새 실행이 시작되면 앞 실행의 파일 목록은 내려놓는다
             shown = text + ("\n" if text and attachments else "") + " ".join(f"📎 {a.name}" for a in attachments or [])
             self.add_user_message(shown, who)
         else:
