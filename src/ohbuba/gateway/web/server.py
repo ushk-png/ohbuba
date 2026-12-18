@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ohbuba.clock import Clock, SystemClock
-from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow
+from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow, FlowResult
 from ohbuba.errors import OhbubaError
 from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.safety.audit import AuditLog
@@ -107,6 +107,7 @@ class WebServer:
         self.token = secrets.token_urlsafe(32)  # 256비트, 시작할 때마다 새로 만든다
         add_known(self.token)  # 로그·도구 출력·화면에 섞여도 가려지게(2F-1 A7)
         self._token_used = False
+        self._spent: dict[str, str] = {}  # 더 쓸 수 없는 토큰의 해시 → "used"(이미 씀) 또는 "replaced"(새 주소로 바뀜)
         self._sessions: dict[str, None] = {}  # 쓴 순서(가장 최근에 쓴 것이 맨 뒤). 상한을 넘으면 앞에서부터 밀어낸다
         # 개발 실행·서비스에서는 재시작해도 이미 로그인한 브라우저가 이어지게 쿠키의 해시만 파일에 둔다(원본 값은 저장하지 않는다)
         self._session_file = session_file
@@ -228,6 +229,7 @@ class WebServer:
         with self._lock:
             if not self._token_used and same_secret(token, self.token):
                 self._token_used = True
+                self._retire(self.token, "used")
                 self._fails.pop(client, None)
                 value = secrets.token_urlsafe(32)
                 self._add_session(value)
@@ -236,6 +238,44 @@ class WebServer:
                 return value
             self._count_failure(client)
             return None
+
+    def _retire(self, token: str, why: str) -> None:  # 잠금 안에서 부른다. 거부 안내에만 쓰고 원문은 두지 않는다
+        self._spent[hashlib.sha256(token.encode()).hexdigest()] = why
+        while len(self._spent) > MAX_PERSISTED:
+            del self._spent[next(iter(self._spent))]
+
+    def token_problem(self, token: str) -> str:
+        """맞지 않은 토큰이 왜 안 되는지: used(이미 씀), replaced(새 주소를 만들어 바뀜), wrong(그 밖)."""
+        digest = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+        with self._lock:
+            return next((why for h, why in self._spent.items() if same_secret(digest, h)), "wrong")
+
+    def new_phone_token(self) -> str:
+        """이 컴퓨터 화면의 [폰에서 열기]: 같은 일회용 토큰을 새로 만든다. 이전 토큰(터미널 주소 포함)은 더 쓸 수 없다."""
+        with self._lock:
+            if not self._token_used:
+                self._retire(self.token, "replaced")
+            self.token = secrets.token_urlsafe(32)
+            add_known(self.token)
+            self._token_used = False
+            return self.token
+
+    def phone_link(self) -> FlowResult:
+        """폰에서 열 일회용 주소(와 qrcode 꾸러미가 있으면 QR SVG). 이 서버가 같은 와이파이로 떠 있을 때만 만든다."""
+        if not self.lan:
+            if self.lan_locked():
+                return FlowResult(False, "같은 와이파이 접속은 켜 두었지만 아직 적용되지 않았습니다. "
+                                         "[지금 재시작]으로 다시 켠 뒤 [폰에서 열기]를 다시 누르세요.", {"restart": True})
+            return FlowResult(False, "먼저 아래의 '같은 와이파이에서 접속'을 켜고 다시 켠 뒤 [폰에서 열기]를 누르세요.", {})
+        if not self.lan_ips:
+            return FlowResult(False, "이 컴퓨터의 와이파이 주소를 찾지 못했습니다. 와이파이 연결을 확인한 뒤 다시 누르세요.", {})
+        self.new_phone_token()
+        urls = self.lan_urls()
+        data: dict[str, Any] = {"phone_urls": urls}
+        svg = _qr_svg(urls[0])
+        if svg is not None:
+            data["qr_svg"] = svg
+        return FlowResult(True, "폰에서 아래 주소를 여세요. 한 번만 쓸 수 있고, 새로 만들면 이전 주소는 더 쓸 수 없습니다.", data)
 
     def count_bad_input(self, client: str) -> None:
         """비ASCII 쿠키·CSRF 같은 잘못된 값으로 거부한 요청도 실패 횟수에 넣는다(5번이면 1분 차단)."""
@@ -434,6 +474,34 @@ class WebServer:
             return False
 
 
+def _qr_svg(text: str) -> str | None:
+    """선택 꾸러미 qrcode가 있으면 QR을 SVG 문자열로 만든다. 없으면 None(화면은 주소만 보인다)."""
+    try:
+        import qrcode
+        import qrcode.image.svg
+    except ImportError:
+        return None
+    data = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathImage).to_string()
+    return data.decode("utf-8") if isinstance(data, bytes) else str(data)
+
+
+# 브라우저로 화면 주소(/)를 열었는데 들어갈 수 없을 때 보이는 안내(날 JSON 대신). API 경로는 JSON 그대로다
+NEW_ADDRESS = "새 주소는 이 컴퓨터의 OhBuba 화면에서 설정 > 연결과 모델 > [폰에서 열기]를 누르면 받을 수 있습니다."
+REFUSED_PAGES = {
+    "missing": ("이 주소로는 열 수 없습니다", "다른 기기에서 열려면 한 번만 쓸 수 있는 접속 주소가 필요합니다."),
+    "used": ("이미 쓴 주소입니다", "이 접속 주소는 한 번만 쓸 수 있는데, 이미 다른 브라우저가 썼습니다."),
+    "replaced": ("더 쓸 수 없는 주소입니다", "컴퓨터에서 새 접속 주소를 만들어 이 주소는 더 쓸 수 없습니다."),
+    "wrong": ("주소가 맞지 않습니다", "주소가 잘렸거나, OhBuba를 다시 켜서 접속 주소가 바뀌었을 수 있습니다."),
+}
+
+
+def refused_page(kind: str) -> bytes:
+    title, why = REFUSED_PAGES[kind]
+    return ('<!doctype html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>OhBuba</title>\n</head>\n'
+            f"<body>\n<h1>{title}</h1>\n<p>{why}</p>\n<p>{NEW_ADDRESS}</p>\n</body>\n</html>\n").encode()
+
+
 def _static(name: str) -> bytes:
     return resources.files("ohbuba.gateway.web").joinpath("static").joinpath(name).read_bytes()
 
@@ -475,6 +543,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
         def _json(self, status: int, data: Any, extra: dict[str, str] | None = None) -> None:
             self._send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8", extra)
 
+        def _refuse_page(self, status: int, kind: str) -> None:
+            server.record_denied(f"{status} {self.command} {urlsplit(self.path).path}: {REFUSED_PAGES[kind][0]}")
+            self._send(status, refused_page(kind), "text/html; charset=utf-8")
+
         def _deny(self, status: int, message: str) -> None:
             server.record_denied(f"{status} {self.command} {urlsplit(self.path).path}: {message}")
             self._json(status, {"error": message})
@@ -506,8 +578,11 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if not server.has_session(cookie):
                 if cookie and not cookie.isascii():  # 잘못된(비ASCII) 쿠키: 거부하고 실패 횟수에 넣는다
                     server.count_bad_input(self.client)
-                self._deny(HTTPStatus.UNAUTHORIZED, "화면을 새로 고쳐 다시 여세요" if self._local()
-                           else "토큰이 필요합니다. 터미널에 표시된 주소로 여세요")
+                if self.command == "GET" and urlsplit(self.path).path == "/":  # 브라우저로 화면을 연 경우: 한국어 안내 페이지
+                    self._refuse_page(HTTPStatus.UNAUTHORIZED, "missing")
+                else:
+                    self._deny(HTTPStatus.UNAUTHORIZED, "화면을 새로 고쳐 다시 여세요" if self._local()
+                               else "토큰이 필요합니다. 컴퓨터 화면의 설정에서 [폰에서 열기]로 주소를 받으세요")
                 return False
             if post and not server.origin_ok(self.headers.get("Origin"), self.headers.get("Host")):
                 self._deny(HTTPStatus.FORBIDDEN, "같은 출처의 요청만 받습니다")
@@ -733,7 +808,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 return
             value = server.try_token(self.client, token)
             if value is None:
-                self._deny(HTTPStatus.FORBIDDEN, "토큰이 맞지 않습니다")
+                self._refuse_page(HTTPStatus.FORBIDDEN, server.token_problem(token))
                 return
             self._redirect_with_cookie(value)  # 토큰은 주소창에서 사라진다
 
@@ -1137,6 +1212,8 @@ def _dispatch_connect(flow: ConnectFlow, path: str, data: dict[str, Any], server
         return flow.set_web(port=port)
     if path == "/api/connect/restart":
         return flow.restart()
+    if path == "/api/connect/phone":  # [폰에서 열기]: 이 컴퓨터(loopback)와 CSRF는 _connect_post가 이미 확인했다
+        return server.phone_link()
     return None
 
 

@@ -1,0 +1,126 @@
+"""점검 A 사용 편의성 '높음' 다섯 가지(폰 접속, 연결 끊김, LAN 켠 뒤 재시작·토큰, /설정 승인수준, 폰 서랍).
+
+가짜 서버·임시 HOME만 쓴다. 브라우저가 없어 화면 스크립트는 원문을 읽어 확인하고, `node --check`는 따로 돌린다.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from ohbuba.gateway.web import server as web_server
+from test_web import Rig
+
+STATIC = Path(web_server.__file__).parent / "static"
+
+
+def _js(name: str) -> str:
+    return (STATIC / name).read_text(encoding="utf-8")
+
+
+def _csrf(rig: Rig) -> str:
+    resp, raw = rig.req("GET", "/api/connections")
+    assert resp.status == 200
+    return json.loads(raw)["csrf"]
+
+
+@pytest.fixture
+def lan_rig():
+    r = Rig(lan=True)
+    r.login()
+    yield r
+    r.close()
+
+
+# ---------------------------------------------------------------- 1. 폰(같은 와이파이)에서 여는 길
+def _phone(rig: Rig) -> tuple[int, dict]:
+    resp, raw = rig.req("POST", "/api/connect/phone", {"csrf": _csrf(rig)})
+    return resp.status, json.loads(raw)
+
+
+def _lan_get(rig: Rig, path: str):
+    return rig.req("GET", path, host=f"192.168.0.7:{rig.port}", cookie=None)
+
+
+def test_this_computer_gets_a_fresh_one_time_phone_address(lan_rig, monkeypatch):
+    monkeypatch.setitem(sys.modules, "qrcode", None)  # 선택 꾸러미가 없으면 주소만 준다
+    terminal_token = lan_rig.server.token
+    status, body = _phone(lan_rig)
+    assert status == 200 and body["ok"] is True
+    [url] = body["phone_urls"]
+    assert url.startswith(f"http://192.168.0.7:{lan_rig.port}/?token=") and "qr_svg" not in body
+    token = url.split("token=", 1)[1]
+    assert token != terminal_token
+    monkeypatch.setattr(web_server, "is_loopback", lambda addr: False)  # 폰(같은 와이파이)에서 연다
+    resp, _ = _lan_get(lan_rig, f"/?token={token}")
+    assert resp.status == 302 and resp.getheader("Set-Cookie")
+    resp, page = _lan_get(lan_rig, f"/?token={token}")  # 같은 주소를 다시 쓸 수는 없다(한 번만)
+    assert resp.status == 403 and resp.getheader("Set-Cookie") is None
+    assert resp.getheader("Content-Type").startswith("text/html")
+    assert "이미 쓴 주소" in page.decode() and "폰에서 열기" in page.decode()
+    monkeypatch.setattr(web_server, "is_loopback", lambda addr: True)
+    unused = _phone(lan_rig)[1]["phone_urls"][0].split("token=", 1)[1]
+    _phone(lan_rig)  # 새 주소를 만들면 쓰지 않은 이전 주소도 더 쓸 수 없다
+    monkeypatch.setattr(web_server, "is_loopback", lambda addr: False)
+    resp, page = _lan_get(lan_rig, f"/?token={unused}")
+    assert resp.status == 403 and "더 쓸 수 없는 주소" in page.decode()
+
+
+def test_phone_address_comes_with_a_qr_svg_only_when_the_optional_package_is_installed(lan_rig):
+    try:
+        import qrcode  # noqa: F401
+    except ImportError:
+        assert "qr_svg" not in _phone(lan_rig)[1]
+        return
+    body = _phone(lan_rig)[1]
+    assert body["qr_svg"].lstrip().startswith("<svg") and "<script" not in body["qr_svg"]
+
+
+def test_other_devices_cannot_make_a_phone_address(lan_rig, monkeypatch):
+    csrf = _csrf(lan_rig)
+    before = lan_rig.server.token
+    monkeypatch.setattr(web_server, "is_loopback", lambda addr: False)
+    resp, raw = lan_rig.req("POST", "/api/connect/phone", {"csrf": csrf})
+    assert resp.status == 403 and "이 컴퓨터에서" in json.loads(raw)["error"]
+    assert lan_rig.server.token == before and "token=" not in raw.decode()
+
+
+def test_phone_address_explains_what_to_do_when_wifi_access_is_off(tmp_path):
+    rig = Rig()
+    try:
+        rig.login()
+        rig.server.connect_flow.ctx.config_path = tmp_path / "config.yaml"
+        before = rig.server.token
+        status, body = _phone(rig)
+        assert status == 400 and body["ok"] is False and "같은 와이파이에서 접속" in body["message"]
+        assert "phone_urls" not in body and rig.server.token == before
+        from ohbuba import config_store
+        config_store.update({"channels.web.lan": True}, path=tmp_path / "config.yaml")  # 켰지만 아직 다시 켜지 않음
+        status, body = _phone(rig)
+        assert body["ok"] is False and body["restart"] is True and "재시작" in body["message"]
+    finally:
+        rig.close()
+
+
+def test_browser_without_a_token_gets_a_korean_page_but_api_stays_json(lan_rig, monkeypatch):
+    monkeypatch.setattr(web_server, "is_loopback", lambda addr: False)
+    resp, page = _lan_get(lan_rig, "/")
+    assert resp.status == 401 and resp.getheader("Content-Type").startswith("text/html")
+    text = page.decode()
+    assert "<html" in text and 'lang="ko"' in text and "폰에서 열기" in text and "{" not in text
+    resp, page = _lan_get(lan_rig, "/?token=wrong-value")
+    assert resp.status == 403 and resp.getheader("Content-Type").startswith("text/html")
+    assert "주소가 맞지 않습니다" in page.decode()
+    resp, raw = _lan_get(lan_rig, "/api/state")
+    assert resp.status == 401 and resp.getheader("Content-Type").startswith("application/json")
+    assert "error" in json.loads(raw)
+
+
+def test_settings_offer_open_on_phone_and_show_the_address():
+    page = _js("index.html")
+    app = _js("app.js")
+    assert 'id="web-phone"' in page and "폰에서 열기" in page and 'id="phone-box"' in page
+    assert '"/api/connect/phone"' in app and "phone_urls" in app and "qr_svg" in app

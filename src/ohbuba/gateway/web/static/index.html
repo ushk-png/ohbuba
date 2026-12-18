@@ -189,6 +189,12 @@
           <p id="lan-addr" class="mono"></p>
           <p class="hint">주소는 잠시 뒤 가립니다.</p>
         </div>
+        <button type="button" id="web-phone">폰에서 열기</button>
+        <div id="phone-box" hidden>
+          <p class="hint">폰 카메라로 QR을 찍거나, 아래 주소를 폰 브라우저에서 여세요. 한 번만 쓸 수 있습니다.</p>
+          <div id="phone-qr" class="phone-qr" hidden></div>
+          <p id="phone-addr" class="mono"></p>
+        </div>
         <label>포트 <input id="web-port" type="number" min="1" max="65535" inputmode="numeric"></label>
         <button type="button" id="web-port-save">포트 저장</button>
         <button type="button" id="web-disconnect">웹 연결 해제</button>

@@ -512,6 +512,7 @@
     $("web-disconnect").onclick = function () { confirmDisconnect("web"); };
     $("web-lan").onchange = saveLan;
     $("web-port-save").onclick = savePort;
+    $("web-phone").onclick = openOnPhone;
     $("btn-doctor").onclick = runDoctor;
     $("btn-restart").onclick = requestRestart;
     $("tg-users").onclick = function (e) {
@@ -528,7 +529,7 @@
   }
   function setConnectEnabled(on) {
     ["tg-token", "tg-save", "tg-pair", "tg-disconnect", "web-lan", "web-port", "web-port-save",
-     "web-disconnect", "btn-doctor", "btn-restart"].forEach(function (id) {
+     "web-disconnect", "btn-doctor", "btn-restart", "web-phone"].forEach(function (id) {
       var n = $(id); if (n) n.disabled = !on;
     });
   }
@@ -566,7 +567,7 @@
       ["tg-save", "tg-disconnect", "web-port-save", "web-disconnect", "btn-restart"].forEach(function (id) {
         $(id).disabled = locked || !connectLocal;
       });
-      $("web-lan").disabled = !connectLocal;
+      $("web-lan").disabled = !connectLocal; $("web-phone").disabled = !connectLocal;
     });
   }
   function renderCards(channels) {
@@ -632,6 +633,17 @@
     $("lan-box").hidden = false;
     if (lanTimer) clearTimeout(lanTimer);
     lanTimer = setTimeout(function () { $("lan-box").hidden = true; $("lan-addr").textContent = ""; }, 60000);
+  }
+  function openOnPhone() {  // 이 컴퓨터에서만: 서버가 새 일회용 주소(와 qrcode 꾸러미가 있으면 QR)를 만든다
+    connectPost("/api/connect/phone", {}).then(function (r) {
+      showConnectResult(r);
+      var box = $("phone-box"), qr = $("phone-qr");
+      if (!r.phone_urls) { box.hidden = true; return; }
+      $("phone-addr").textContent = r.phone_urls.join("\n");
+      qr.textContent = ""; qr.hidden = !r.qr_svg;
+      if (r.qr_svg) qr.innerHTML = r.qr_svg;  // 서버의 qrcode 꾸러미가 만든 SVG만 들어온다
+      box.hidden = false;
+    });
   }
   function savePort() {
     connectPost("/api/connect/web/port", { port: Number($("web-port").value) }).then(showConnectResult);
