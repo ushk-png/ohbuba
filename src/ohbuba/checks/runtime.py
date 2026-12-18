@@ -75,6 +75,37 @@ def changed_paths(session: Session) -> tuple[str, ...] | None:
     return tuple(paths)
 
 
+def _fingerprint(root: Path, rel: str) -> str:
+    """파일 내용의 지문. 없거나 읽을 수 없으면 그 상태를 나타내는 문자열."""
+    path = root / rel
+    try:
+        if path.is_dir():
+            names = sorted(p.name for p in path.iterdir())
+            return "dir:" + hashlib.sha256("\n".join(names).encode("utf-8", "replace")).hexdigest()
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "missing"
+
+
+def snapshot_changes(session: Session) -> dict[str, str]:
+    """실행을 시작할 때 이미 바뀌어 있던 파일과 그 내용 지문(앞 실행·앞 대화의 변경)."""
+    paths = changed_paths(session) or ()
+    root = session.workspace.primary
+    return {path: _fingerprint(root, path) for path in paths}
+
+
+def run_changed_paths(session: Session) -> tuple[str, ...] | None:
+    """이번 실행에서 바꾸거나 만든 파일. 실행 시작 때와 내용이 같은, 앞에서 바뀐 파일은 뺀다."""
+    changed = changed_paths(session)
+    if changed is None:
+        return None
+    base = getattr(session, "run_baseline", None)
+    if base is None:  # 실행 시작을 기록하지 않았으면 이전처럼 누적 목록
+        return changed
+    root = session.workspace.primary
+    return tuple(path for path in changed if base.get(path) != _fingerprint(root, path))
+
+
 class BoundChecks:
     """kernel의 장부와 세션을 읽어 등록된 판정 함수에 넘긴다."""
 
@@ -87,7 +118,7 @@ class BoundChecks:
         return constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
 
     def scope(self, session: Session) -> str | None:
-        changed = changed_paths(session)
+        changed = run_changed_paths(session)
         if changed is None:
             return "변경된 파일 목록을 읽지 못했습니다."
         rules = self._rules(session)
@@ -96,7 +127,7 @@ class BoundChecks:
     def tests(self, session: Session) -> str | None:
         if session.profile != "coder":
             return None
-        changed = changed_paths(session)
+        changed = run_changed_paths(session)
         if changed is None:
             return "변경된 파일 목록을 읽지 못해 테스트를 돌리지 못했습니다."
         if not changed:
@@ -146,7 +177,7 @@ class BoundChecks:
     def lint(self, session: Session) -> str | None:
         if session.profile != "coder":
             return None
-        changed = changed_paths(session)
+        changed = run_changed_paths(session)
         if changed is None:
             return "변경된 파일 목록을 읽지 못해 린트를 돌리지 못했습니다."
         py_files = [path for path in changed if path.endswith(".py")]

@@ -24,7 +24,7 @@ from ohbuba import prefetch, worktree
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
 from ohbuba.checks.runner import TIMED_OUT_NOTE
-from ohbuba.checks.runtime import changed_paths
+from ohbuba.checks.runtime import changed_paths, snapshot_changes
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens, estimate_tokens
@@ -1116,6 +1116,8 @@ class Kernel:
             run.granted, run.history = resume.granted, list(resume.history)
         self._run = run
         self.last_run_id = run.run_id
+        if resume is None:  # 완료 검사는 이번 실행에서 바꾼 파일만 본다(/재개로 이어 가면 같은 실행이다)
+            self._session.run_baseline = snapshot_changes(self._session)
         self._daily_maintenance()
         for note in getattr(self, "_prefix_notes", []):  # 세션 시작 때 기억을 불러오며 생긴 알림(한 번만)
             run.warn(note)

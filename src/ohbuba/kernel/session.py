@@ -50,6 +50,7 @@ class Session:
     review_count: int = 0
     auto_test: Any = None  # 사용자가 확인 카드로 승인한 자동 감지 테스트 명령(checks.testdetect.TestCommand)
     auto_test_declined: bool = False  # 확인 카드를 거절했거나 물을 수 없었음: 이후 다시 묻지 않는다
+    run_baseline: Any = None  # 이번 실행을 시작할 때 이미 바뀌어 있던 파일의 지문(완료 검사는 이번 실행의 변경만 본다)
     tests_unspecified: bool = False  # 이번 답에 테스트가 없어 검증하지 못했음(답 끝에 한 줄 알림)
     provider: str | None = None  # 이 세션이 쓰는 공급자와 모델. 한 번 정하면 세션 도중에는 바꾸지 않는다
     model_name: str | None = None
