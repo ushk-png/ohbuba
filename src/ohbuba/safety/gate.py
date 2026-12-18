@@ -207,6 +207,7 @@ class SafetyGate:
         protected_write: list[str] = []  # 설정 변경으로 보는 보호 항목(항상 카드)
         protected_read: list[str] = []  # 토큰·인증 파일 읽기(항상 카드)
         sensitive: list[str] = []  # 이 호출이 읽는 민감 경로(2F-2 B3)
+        shell_why: list[str] | None = None  # 셸 명령이 안전 목록 밖이면 카드에 붙일 이유(점검 A S1). None이면 셸이 아니거나 안전
 
         try:
             if skill_guard.check(tool, args, ohbuba_home=oh_home, home=home, ws_root=ws_root,
@@ -267,6 +268,9 @@ class SafetyGate:
                     sensitive += [w for w in risk.reads if w not in sensitive]
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"{risk.category}: {risk.detail}")
+                extra = shellrisk.unvetted(command, shell=self._shell, workspace=ws_root, home=home, created=created)
+                if extra:
+                    shell_why = [f"확인({r.label}): {r.detail}" for r in extra]
                 protected_write += shell_protected(command, shell=self._shell, ohbuba_home=oh_home, home=home,
                                                    web_port=self._web_port)
                 for outside in shellrisk.outside_paths(command, shell=self._shell, workspace=ws_root, home=home):
@@ -419,7 +423,8 @@ class SafetyGate:
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
             nongit_card=nongit_card, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
             overwrite_backups=overwrite_backups, run_id=run_id, digest=digest, canonical=canonical,
-            tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive))
+            tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
+            shell_why=shell_why)
         if isinstance(decided, Verdict):
             return decided
         origin = decided  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
@@ -523,8 +528,11 @@ class SafetyGate:
         mode = getattr(self._approver, "approval_mode", None)
         return mode if mode in modes.MODES else self._default_mode
 
-    def _origin_of(self, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier) -> origin_mod.Origin:
-        """요청 출처를 코드가 글자 비교로 정한다(모델의 말은 보지 않는다)."""
+    def _origin_of(self, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier, *,
+                   strict: bool = False) -> origin_mod.Origin:
+        """요청 출처를 코드가 글자 비교로 정한다(모델의 말은 보지 않는다).
+
+        strict: 명령 전체가 메시지에 그대로 있어야 요청으로 본다(안전 목록 밖 셸 명령, 점검 A S1)."""
         if not self._policy.skip_approval:
             return origin_mod.AGENT_MADE  # 사용자가 요청한 작업도 승인받도록 켠 설정
         hook = getattr(tool, "request_origin", None)
@@ -534,7 +542,7 @@ class SafetyGate:
             override = origin_mod.Origin(True, str(got)) if isinstance(got, str) and got else origin_mod.AGENT_MADE
         message = self._message_fn() if self._message_fn is not None else ""
         found = origin_mod.judge(tool, args, message, workspace=env.workspace.primary.as_posix(),
-                                 high_risk=tier in (modes.Tier.HIGH, modes.Tier.PROTECTED),
+                                 high_risk=strict or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED),
                                  exclude_code_blocks=self._policy.exclude_code_blocks, override=override)
         remote = bool(self._remote_fn()) if self._remote_fn is not None else False
         if remote and found.user and tier in (modes.Tier.HIGH, modes.Tier.PROTECTED) and not self._policy.allow_remote_high:
@@ -546,7 +554,7 @@ class SafetyGate:
                           reasons: list[str], warning: str | None, preview: ActionPreview | None,
                           overwrite_backups: list[Path], run_id: int | None, digest: str, canonical: str,
                           tags: frozenset[str], outside_read: bool, model_note: str | None,
-                          sensitive: tuple[str, ...] = ()):
+                          sensitive: tuple[str, ...] = (), shell_why: list[str] | None = None):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -560,8 +568,13 @@ class SafetyGate:
                                   nongit_new_file=nongit_new)
             if nongit_card and tier is not modes.Tier.PROTECTED:
                 tier = modes.Tier.HIGH  # 비git 폴더의 기존 파일 덮어쓰기
-        origin = self._origin_of(tool, args, env, tier)
+        origin = self._origin_of(tool, args, env, tier, strict=shell_why is not None)
         action = modes.decide(tier, origin.user, self._mode(), has_reasons=bool(reasons))
+        if shell_why is not None and not origin.user and tier is modes.Tier.MEDIUM and self._mode() != modes.AUTO:
+            # 점검 A S1: 안전 목록 밖의 셸 명령은 에이전트가 만들었으면 기본 모드에서도 카드(자동 모드는 그대로)
+            action = modes.Action.CARD
+        if shell_why and action is modes.Action.CARD and tier is modes.Tier.MEDIUM:
+            reasons.extend(r for r in shell_why if r not in reasons)  # 카드에 왜 묻는지 보인다
         forced = getattr(tool, "force_card", None)
         if action in (modes.Action.NOTICE, modes.Action.PROCEED) and callable(forced) and forced(args, env):
             action = modes.Action.CARD  # 사용자가 시킨 것이어도 내용을 카드로 확인하는 도구(예약 만들기 등)

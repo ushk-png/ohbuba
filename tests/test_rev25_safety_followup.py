@@ -135,7 +135,8 @@ def test_t3_unparsed_commands_warn_once_per_session_without_cards(tmp_path):
     rig = make_rig(tmp_path, [_sh("python w.py"), _sh("echo $HOME > out.txt"), text_response("끝"),
                               _sh("python w.py"), text_response("또 끝")], workspace_root=ws, approver=approver)
     rig.kernel.handle("돌려")
-    assert approver.cards == []
+    assert [c.command_text for c in approver.cards] == ["python w.py"]  # 스크립트 실행은 안전 목록 밖(점검 A S1)
+    assert not any(c.nongit or c.warning for c in approver.cards)  # 쓰기 카드는 아니다
     first = rig.sink.responses[-1]
     assert first.text.count(NON_GIT_SHELL_NOTE) == 1  # 답 본문(자세히 밖)에 한 번
     rig.kernel.handle("다시")
@@ -149,7 +150,9 @@ def test_t4_git_folder_has_no_shell_write_card_backup_or_warning(tmp_path):
     rig = make_rig(tmp_path, [_sh("echo x > a.txt"), _sh("sed -i 's/b/B/' b.txt"), _sh("python w.py"),
                               text_response("끝")], workspace_root=repo, approver=approver)
     rig.kernel.handle("바꿔")
-    assert approver.cards == []
+    # sed -i와 스크립트 실행은 안전 목록 밖이라 카드(점검 A S1). git 폴더라 쓰기 카드(비git 덮어쓰기 경고)는 없다
+    assert [c.command_text for c in approver.cards] == ["sed -i 's/b/B/' b.txt", "python w.py"]
+    assert not any(c.nongit or c.warning for c in approver.cards)
     assert not (ohbuba_home() / "backups").exists()
     assert NON_GIT_SHELL_NOTE not in _answers(rig)
 

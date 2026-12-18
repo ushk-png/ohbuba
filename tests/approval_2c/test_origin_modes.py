@@ -6,7 +6,6 @@ import os
 
 import pytest
 from common import (
-    PY,
     Rig2C,
     call,
     delete,
@@ -102,7 +101,7 @@ def action(kind, user):
     if kind == "read":
         return READ, "읽어줘"
     if kind == "medium":
-        cmd = f'{PY} -c "print(3)"'
+        cmd = "git status"  # 안전 목록의 중위험 명령(목록 밖 명령은 점검 A S1부터 카드: test_review_a_shell.py)
         return shell(cmd), (f"{cmd} 실행해줘" if user else "돌려줘")
     return delete("build/o1.txt"), ("build 폴더 지워줘" if user else "정리해줘")
 
