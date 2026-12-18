@@ -197,8 +197,8 @@ class Service:
         if loaded and url:
             self.say(f"접속 주소: {url}")
         elif loaded:
-            self.say("접속 주소: 이미 로그인한 브라우저로 http://127.0.0.1:8765/ 를 여세요(포트는 로그 참고). "
-                     "새 브라우저는 `ohbuba service restart`로 새 주소를 받으세요.")
+            self.say("접속 주소: 이 컴퓨터의 브라우저로 http://127.0.0.1:8765/ 를 여세요(포트는 로그 참고). "
+                     "따로 입력할 것은 없습니다.")
         return 0
 
     def logs(self, lines: int, follow: bool) -> int:

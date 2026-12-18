@@ -90,14 +90,14 @@ def _fingerprint(root: Path, rel: str) -> str:
         return "missing"
 
 
-def _original_changes(session: Session) -> tuple[str, ...]:
-    """작업 복사본이 없을 때 원본 작업 폴더에서 바뀌거나 새로 생긴 파일(git 저장소일 때만)."""
+def _original_changes(session: Session) -> tuple[str, ...] | None:
+    """작업 복사본이 없을 때 원본 작업 폴더에서 바뀌거나 새로 생긴 파일. git 저장소가 아니면 None."""
     ws = session.workspace
     root = ws.original_root
     git = SubprocessGit()
     status = git.run(["status", "--porcelain", "--untracked-files=all", "--", "."], root)
     if status.rc != 0:
-        return ()
+        return None
     paths: list[str] = []
     for line in status.out.splitlines():
         if len(line) < 4:
@@ -111,11 +111,36 @@ def _original_changes(session: Session) -> tuple[str, ...]:
     return tuple(paths)
 
 
+_PLAIN_MAX_FILES = 5000
+_PLAIN_SKIP_DIRS = frozenset({".git", ".ohbuba", ".venv", "venv", "node_modules", "__pycache__"})
+
+
+def _plain_listing(root: Path) -> dict[str, str] | None:
+    """git이 아닌 폴더의 파일과 크기·수정 시각. 파일이 너무 많으면 None(목록을 만들지 않는다)."""
+    out: dict[str, str] = {}
+    for top, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _PLAIN_SKIP_DIRS]
+        for name in files:
+            path = Path(top) / name
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            out[path.relative_to(root).as_posix()] = f"stat:{st.st_size}:{st.st_mtime_ns}"
+            if len(out) > _PLAIN_MAX_FILES:
+                return None
+    return out
+
+
 def snapshot_changes(session: Session) -> dict[str, str]:
-    """실행을 시작할 때 이미 바뀌어 있던 파일과 그 내용 지문(앞 실행·앞 대화의 변경)."""
-    paths = changed_paths(session) or ()
+    """실행을 시작할 때 이미 바뀌어 있던 파일과 그 내용 지문(앞 실행·앞 대화의 변경).
+
+    git이 아닌 폴더는 모든 파일의 크기·수정 시각을 적어 두고, 끝날 때 달라진 파일을 이번 실행의 결과로 본다."""
+    paths: tuple[str, ...] | None = changed_paths(session) or ()
     if session.workspace.worktree is None:
         paths = _original_changes(session)
+        if paths is None:
+            return _plain_listing(session.workspace.original_root) or {}
     root = session.workspace.primary
     return {path: _fingerprint(root, path) for path in paths}
 
@@ -375,7 +400,12 @@ def run_result_files(session: Session) -> tuple[dict[str, str], ...]:
     if ws.worktree is None:
         root = ws.original_root
         base = getattr(session, "run_baseline", None) or {}
-        changed = tuple(p for p in _original_changes(session) if base.get(p) != _fingerprint(root, p))
+        paths = _original_changes(session)
+        if paths is None:  # git이 아닌 폴더: 시작할 때 적어 둔 크기·수정 시각과 달라진 파일
+            now = _plain_listing(root) or {}
+            changed = tuple(p for p, sig in now.items() if not p.startswith(_SKIP) and base.get(p) != sig)
+        else:
+            changed = tuple(p for p in paths if base.get(p) != _fingerprint(root, p))
     else:
         root = ws.primary
         changed = run_changed_paths(session) or ()

@@ -11,12 +11,20 @@ from typing import Any
 
 from ohbuba import config_store
 from ohbuba.errors import ConfigError
+from ohbuba.safety.modes import HIGH_ONLY, LEGACY_LEVELS, MEDIUM_UP
+
+# 승인수준 값: 지금 쓰는 모드 이름(띄어쓰기·"확인"은 없어도 됨)과 옛 이름(few·always·all, 그대로 받는다)
+APPROVAL_WORDS = {"고위험만": HIGH_ONLY, "중위험까지": MEDIUM_UP, HIGH_ONLY: HIGH_ONLY, MEDIUM_UP: MEDIUM_UP, **LEGACY_LEVELS}
+
+
+def _approval_word(value: str) -> str | None:
+    key = value.replace(" ", "").removesuffix("확인")
+    return key if key in APPROVAL_WORDS else None
 
 # 이름 → (설정 키, 허용 값 설명, 값 변환)
 BOOL_WORDS = {"켜기": True, "켬": True, "on": True, "true": True, "끄기": False, "끔": False, "off": False, "false": False}
 SETTINGS: dict[str, tuple[str, str, Any]] = {
-    "승인수준": ("approvals.mode", "always(중위험까지 확인) · few(고위험만 확인) · all(고위험만 확인. 자동 모드는 /승인 자동)",
-              lambda v: v if v in ("always", "few", "all") else None),
+    "승인수준": ("approvals.mode", "고위험만 확인 · 중위험까지 확인(자동 모드는 /승인 자동 켜기)", _approval_word),
     "자세히": ("ui.details_always_open", "켜기 · 끄기", lambda v: BOOL_WORDS.get(v.lower())),
     "유예수준_지켜보는": ("limits.grace.level_interactive", "0(끔) · 1 · 2 · 3",
                    lambda v: int(v) if v in ("0", "1", "2", "3") else None),
@@ -61,17 +69,37 @@ def settings_command(rest: str, kernel: Any, *, remote: bool = False) -> str:
     def show(v: Any) -> str:
         return {True: "켜기", False: "끄기"}.get(v, v) if isinstance(v, bool) else str(v)
 
-    return f"{name}을(를) {show(old)}에서 {show(new)}(으)로 바꿨습니다. {after}\n되돌리려면 /설정 {name} {show(old)}"
+    shown_new = show(new)
+    return (f"{name}{_josa(name, '을', '를')} {show(old)}에서 {shown_new}{_josa(shown_new, '으로', '로')} 바꿨습니다. "
+            f"{after}\n되돌리려면 /설정 {name} {show(old)}")
+
+
+_DIGIT_FINAL = {"0": "있음", "1": "ㄹ", "3": "있음", "6": "있음", "7": "ㄹ", "8": "ㄹ"}  # 숫자를 읽을 때 마지막 받침(없으면 빠짐)
+
+
+def _josa(word: str, after_final: str, otherwise: str) -> str:
+    """앞말의 받침에 맞춘 조사(을/를, 으로/로). '으로'는 ㄹ 받침 뒤에서도 '로'다. 모르는 글자면 둘을 함께 적는다."""
+    last = word.strip()[-1:]
+    if last.isdigit():  # 0으로 끝나면 영·십·백·천으로 읽어 받침이 있다
+        final = _DIGIT_FINAL.get(last, "")
+    elif "가" <= last <= "힣":
+        jong = (ord(last) - 0xAC00) % 28  # 0: 받침 없음, 8: ㄹ
+        final = "" if jong == 0 else "ㄹ" if jong == 8 else "있음"
+    else:
+        return f"{after_final}({otherwise})" if after_final == "을" else f"({after_final[0]}){otherwise}"
+    if not final or (after_final == "으로" and final == "ㄹ"):
+        return otherwise
+    return after_final
 
 
 def _approval_level(level: str, kernel: Any, *, remote: bool) -> str:
     """옛 승인 수준 이름을 새 승인 모드로 옮겨(LEGACY_LEVELS) approvals.mode에 저장하고, 웹의 승인 방식 저장과 같이
     지금 세션에도 적용한다. 자동 모드는 저장하지 않는다(대응표에 없다). 옛 키 approvals.default_level은 지우지 않는다."""
-    from ohbuba.safety.modes import LEGACY_LEVELS, MODE_LABELS, legacy_level
+    from ohbuba.safety.modes import MODE_LABELS
 
     if remote:  # 원격(Telegram, 원격 웹)에서는 승인 모드를 바꿀 수 없다(웹의 승인 방식과 같은 규칙)
         return "승인 방식은 이 컴퓨터에서 바꾸세요(CLI나 이 컴퓨터의 웹 화면)."
-    mode = LEGACY_LEVELS[level]
+    mode = APPROVAL_WORDS[level]
     gw = getattr(kernel, "_approver", None)
     before = getattr(gw, "approval_mode", None)
     try:
@@ -79,16 +107,15 @@ def _approval_level(level: str, kernel: Any, *, remote: bool) -> str:
     except ConfigError as exc:
         return exc.format().splitlines()[0]
     _apply_live(kernel.config.raw, "approvals.mode", mode)
-    if hasattr(gw, "set_approval_mode"):
+    if hasattr(gw, "set_approval_mode"):  # 바꿨다는 알림은 게이트웨이가 한 번 보낸다. 여기서는 되풀이하지 않는다
         gw.set_approval_mode(mode, save_default=True)
-        now = f"지금 적용 중: {MODE_LABELS[gw.approval_mode]}."
+        lines = [f"지금 적용 중: {MODE_LABELS[gw.approval_mode]}."]
     else:
-        now = "이 세션에는 다음에 시작할 때 적용됩니다."
-    lines = [f"승인 방식을 '{MODE_LABELS[mode]}'(으)로 바꿨습니다(승인수준 {level}). 기본값으로도 저장했습니다. {now}"]
+        lines = [f"승인 모드를 '{MODE_LABELS[mode]}'(으)로 바꿨습니다. 기본값으로도 저장했습니다. 이 세션에는 다음에 시작할 때 적용됩니다."]
     if level == "all":
         lines.append("all은 자동 모드가 아니라 고위험만 확인입니다. 자동 모드는 /승인 자동 켜기로 이 세션에서만 켭니다.")
     if before in MODE_LABELS and before != "auto":
-        lines.append(f"되돌리려면 /설정 승인수준 {legacy_level(before)}")
+        lines.append(f"되돌리려면 /설정 승인수준 {MODE_LABELS[before]}")
     return "\n".join(lines)
 
 

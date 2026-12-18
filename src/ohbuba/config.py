@@ -189,6 +189,17 @@ class Config:
         return [str(p) for p in self.raw["policy"]["workspace"]]
 
 
+def read_problem(exc: Exception) -> str:
+    """설정 파일을 읽지 못한 이유를 쉬운 말로(내부 예외 이름 대신). 문법 오류면 줄 번호를 붙인다."""
+    if isinstance(exc, yaml.YAMLError):
+        mark = getattr(exc, "problem_mark", None)
+        where = f"({mark.line + 1}번째 줄 근처)" if mark is not None else ""
+        return f"YAML 문법 오류{where}입니다. 들여쓰기와 `키: 값`의 콜론 뒤 띄어쓰기를 확인하세요."
+    if isinstance(exc, UnicodeDecodeError):
+        return "UTF-8 글자가 아닌 내용이 들어 있습니다."
+    return "파일을 열 수 없습니다(권한이나 경로를 확인하세요)."
+
+
 def load_config(path: Path | None = None) -> Config:
     path = path if path is not None else ohbuba_home() / "config.yaml"
     if not path.is_file():
@@ -198,7 +209,7 @@ def load_config(path: Path | None = None) -> Config:
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise ConfigError(
             "설정 파일을 읽을 수 없음",
-            f"{type(exc).__name__}",
+            read_problem(exc),
             "config.yaml의 문법을 확인하거나 파일을 지우고 기본값으로 시작하세요.",
         ) from exc
     if not isinstance(data, dict):

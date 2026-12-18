@@ -274,9 +274,12 @@ class XaiModel:
         self._agent_id = str(uuid.uuid4())
 
     @classmethod
-    def from_oauth(cls) -> XaiModel:
-        """저장된 OAuth 로그인을 쓴다. 로그인이 없으면 안내와 함께 오류."""
-        if auth.load_token() is None:
+    def from_oauth(cls, *, require_login: bool = True) -> XaiModel:
+        """저장된 OAuth 로그인을 쓴다. 로그인이 없으면 안내와 함께 오류.
+
+        require_login=False(웹 화면)면 지금 오류를 내지 않는다. 토큰은 부를 때마다 파일에서 읽으므로, 켠 뒤에 로그인해도
+        다시 시작하지 않고 쓰이고, 그 전에 질문하면 로그인 안내 오류가 답으로 간다."""
+        if require_login and auth.load_token() is None:
             raise ModelError(
                 "xAI에 로그인되어 있지 않음",
                 "저장된 OAuth 토큰이 없습니다.",

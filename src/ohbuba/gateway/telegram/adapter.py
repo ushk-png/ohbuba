@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.clock import Clock, SystemClock
+from ohbuba.command_registry import slash_heads
 from ohbuba.gateway.base import ApprovalView, ChannelAdapter, Inbox
 from ohbuba.gateway.events import (
     AGENT_RESPONSE,
@@ -358,8 +359,11 @@ class TelegramAdapter(ChannelAdapter):
             self._say(chat_id, HELP_TEXT)
             return "command"
         if name not in COMMANDS:
-            self._say(chat_id, "알 수 없는 명령입니다. 쓸 수 있는 명령: " + " ".join(f"/{c}" for c in COMMANDS)
-                      + " · 설명은 /도움말")
+            usable = "쓸 수 있는 명령: " + " ".join(f"/{c}" for c in COMMANDS) + " · 설명은 /도움말"
+            if f"/{name}" in slash_heads():  # 컴퓨터에서만 쓰는 명령(채널 설계서의 Telegram 명령 목록 밖)
+                self._say(chat_id, f"/{name}은(는) 컴퓨터(웹 화면이나 터미널)에서만 씁니다. 이 채팅에서 {usable}")
+            else:
+                self._say(chat_id, "알 수 없는 명령입니다. " + usable)
             return "command"
         entry = self.commands.get(name) if self.commands is not None else None
         if entry is None:
@@ -599,6 +603,8 @@ class TelegramAdapter(ChannelAdapter):
         if card.mismatch:
             lines.append(f"⚠ {card.mismatch}")
         lines += [f"승인 요청: {card.title}"]
+        if getattr(card, "plain", ""):  # 웹 카드 맨 위와 같은 쉬운 한 줄
+            lines.append(card.plain)
         if card.risk_text:
             lines.append(f"위험 표시: {card.risk_text}")
         lines += [f"명령: {card.command_text}", f"예상 영향: {card.impact}", f"되돌릴 수 있나: {card.reversible}"]
