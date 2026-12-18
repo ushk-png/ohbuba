@@ -235,3 +235,25 @@ def test_check_runner_reads_korean_output_whatever_the_child_encoding(tmp_path, 
     (tmp_path / "hangul_print.py").write_text("print('모듈 끝')\n", encoding="utf-8")
     code, text = run_module_full("hangul_print", [], tmp_path, 30)
     assert code == 0 and "모듈 끝" in text
+
+
+# ------------------------------------------------------------------ Windows 모양의 "프로그램 직접 실행" 판정
+@pytest.mark.parametrize("command,ran", [
+    (r"C:\Python313\python.exe calc.py", True),
+    (r"C:\Python313\python.exe calc.py && C:\Python313\python.exe calc.py | sort", True),
+    ("python.exe calc.py", True),
+    ("py calc.py", True),
+    ("py -c \"print(1)\"", True),
+    (r".\scores.exe", True),
+    ("./scores", True),
+    ("py -m pytest", False),
+    (r"C:\Python313\python.exe -m pytest -q", False),
+    (r"C:\tools\pytest.exe", False),
+    ("gcc -o scores scores.c", False),
+    ("pyright calc.py", False),
+])
+def test_windows_program_runs_are_recognised(command, ran):
+    """Windows에서 `C:\\...\\python.exe 파일.py`로 실행해도 "직접 실행해 확인함"으로 센다."""
+    from ohbuba.safety.cardfacts import runs_program
+
+    assert runs_program(command) is ran

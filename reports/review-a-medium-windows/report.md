@@ -1,6 +1,6 @@
 # 점검 A 중간(4) Windows·시험 빈틈 수정 보고서
 
-**한 줄 결론:** CI에 기본 로캘 Windows 작업을 더해 실제로 드러난 인코딩 문제(검사 실행기가 자식 파이썬의 한글 출력을 깨뜨림)를 고쳤고, 하위 프로세스 출력 인코딩과 `D:\` 같은 드라이브 루트 판정도 고쳤다. 시험이 한 번도 부르지 않던 흐름에 시험을 붙이다가 문맥 초과 때 사용자 질문이 빠지던 실제 버그를 찾아 고쳤다. PowerShell 한글 출력은 GitHub의 Windows에서는 고치기 전에도 깨지지 않아 재현하지 못했다. 전체 시험은 2910 통과·1 실패·1 건너뜀(Linux, Python 3.13, 253초)이고, 그 1 실패는 main에서도 나는 기존 실패다(아래 "충돌과 한계").
+**한 줄 결론:** CI에 기본 로캘 Windows 작업을 더해 실제로 드러난 인코딩 문제(검사 실행기가 자식 파이썬의 한글 출력을 깨뜨림)를 고쳤고, 하위 프로세스 출력 인코딩과 `D:\` 같은 드라이브 루트 판정도 고쳤다. 시험이 한 번도 부르지 않던 흐름에 시험을 붙이다가 문맥 초과 때 사용자 질문이 빠지던 실제 버그를 찾아 고쳤다. PowerShell 한글 출력은 GitHub의 Windows에서는 고치기 전에도 깨지지 않아 재현하지 못했다. main(#72 포함)을 합친 뒤 전체 시험은 2949 통과·1 건너뜀(Linux, Python 3.13, 345초)이다.
 
 ## 통과 기준
 
@@ -14,13 +14,14 @@
 | 4 | 7절 #19 시험이 부르지 않던 흐름 | 문맥 줄이기(`_compact_request`), Telegram 오류 설명과 연결 점검(`explain`, `_probe`), 도구 가져오기(`import_path`), 웹 도구 목록(`tools_api`)에 시험을 붙였다. `pip_install`은 그 사이 `test_2f6a_update.py`에 시험이 생겼다 | `tests/test_review_a_windows.py` |
 | 5 | (새로 찾음) 문맥 줄이기가 질문을 버림 | `_compact_request`가 "이번 턴의 시작"을 마지막 사용자 역할 메시지로 잡는데, 그것은 늘 코드가 끝에 붙이는 꼬리 상태였다. 그래서 줄인 요청에는 시스템 지시와 꼬리 상태만 남았다. 꼬리 상태·재촉·검사 재시도 쪽지(코드가 쓴 사용자 역할 메시지)는 건너뛰고 사용자가 쓴 메시지를 찾는다 | 문맥 초과 시험 3개. 고치기 전: 2개 실패 |
 | 6 | 7절 #20 건너뛰는 시험 | 아무것도 하지 않던 `skipif(... and False)`를 지우고, 건너뛰던 "자동 모드에서도 상한은 그대로" 시험을 하루 상한·시간 상한 두 시험으로 실제로 만들었다. 링크를 거친 PowerShell 명령(`Get-Content` 등)도 실행 전에 거부되는지 시험한다 | `tests/approval_2c/test_auto_remote_misc.py`, `tests/test_2f7_protected_links.py` |
+| 7 | (main 시험이 찾음) Windows의 "직접 실행" 판정 | `safety/cardfacts.runs_program`이 `C:\...\python.exe 파일.py`, `python.exe`, `py`, `.\a.exe`를 프로그램 실행으로 알아보지 못해, Windows에서는 만든 프로그램을 돌려 봐도 답에 "실행해 확인하지 않음"이 붙었다. Windows 모양을 더했다. `py -m pytest`처럼 시험·모듈 실행은 전처럼 빼다 | `test_windows_program_runs_are_recognised` 12개(어느 OS에서나). 고치기 전: 6개 실패. Windows CI에서는 `test_ran_program_directly_is_not_reported_as_unrun`이 같은 이유로 실패했다 |
 
 ## 시험 결과
 
 - `ruff check src tests/test_review_a_windows.py tests/test_2f7_protected_links.py tests/approval_2c/test_auto_remote_misc.py` 통과.
 - 고치기 전(`src`만 되돌림) 새 시험 중 8개가 실패하는 것을 확인했다: 문맥 줄이기 2, 드라이브 루트 5, 인코딩 1.
 - `pytest -q tests/test_review_a_windows.py`: 24 통과, 1 건너뜀(Windows 전용 시험).
-- `pytest -q` 전체: 2910 통과, 1 실패, 1 건너뜀, 253초.
+- `pytest -q` 전체: main을 합치기 전 2910 통과·1 실패(main에서도 나던 실패), 합치고 Windows 시험을 고친 뒤 2949 통과·1 건너뜀, 345초.
 - 고치기 전 커밋 2399fc8의 CI: Windows py3.13 / locale(기본 로캘)에서 10건 실패. 묶음 A 실패 2건(아래), 검사 실행기 출력 1건, 시험의 인코딩 없는 읽기 7건. Windows py3.11·py3.13(UTF-8)은 묶음 A 실패 2건뿐이다. 실패는 `test_beginner_checks.py::test_a6_binary_result_is_listed_and_not_offered_for_git_apply`이며 이번 변경을 되돌려도 똑같이 실패한다.
 - macOS, Windows, Python 3.11, 기본 로캘 작업은 CI로 확인한다.
 
@@ -36,7 +37,7 @@
 
 - `tests/approval_2c/test_auto_remote_misc.py`: 늘 건너뛰던 `test_c17_hard_limits_stay_in_auto_mode`를 실제로 도는 두 시험으로 바꿨다.
 - `test_rev22_approval_scope.py`, `test_rev25_safety_followup.py`, `test_usability.py`: 파일 읽기·쓰기에 `encoding="utf-8"`만 적었다. 검사하는 내용은 같다.
-- `tests/test_beginner_checks.py`(#73·#72에서 온 시험, 사용자 요청으로 이 PR에서 고침): Windows에서 늘 실패하던 두 시험을 세 OS에서 돌게 했다. `test_a6_compiled_executable_is_marked_as_byproduct`는 Windows의 gcc가 만드는 `scores.exe`를 보고, gcc가 없는 컴퓨터에서는 건너뛴다. `test_ran_program_directly_is_not_reported_as_unrun`은 PowerShell에 없는 `| cat`(PowerShell의 `cat`은 파일 읽기) 대신 어디서나 도는 `| sort`로 파이프를 건다. 검사하는 내용은 같다.
+- `tests/test_beginner_checks.py`(#73·#72에서 온 시험, 사용자 요청으로 이 PR에서 고침): Windows에서 늘 실패하던 두 시험을 세 OS에서 돌게 했다. `test_a6_compiled_executable_is_marked_as_byproduct`는 Windows의 gcc가 만드는 `scores.exe`를 보고, gcc가 없는 컴퓨터에서는 건너뛴다. `test_ran_program_directly_is_not_reported_as_unrun`은 PowerShell에 없는 `| cat`(PowerShell의 `cat`은 파일 읽기) 대신 어디서나 도는 `| sort`로 파이프를 건다. 검사하는 내용은 같다. 이 시험이 Windows에서 실패하던 나머지 이유는 제품 쪽 판정(통과 기준 7)이었다.
 
 약하게 만든 시험은 없다.
 
