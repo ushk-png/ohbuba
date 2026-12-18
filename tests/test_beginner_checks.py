@@ -316,3 +316,11 @@ def test_a6_text_only_run_keeps_patch_guidance(tmp_path, monkeypatch):
     assert "파일 그대로 내보내기 필요" not in text
     files = {f["path"]: f for f in getattr(rig.sink.responses[-1], "files", ())}
     assert files.get("hello.py", {}).get("kind") == "text"
+
+
+# ---------------------------------------------------------------- A7
+def test_a7_general_profile_asks_scope_before_broad_cleanup():
+    from pathlib import Path
+    text = (Path("src/ohbuba/profiles/general.md")).read_text(encoding="utf-8")
+    assert "범위가 넓은 삭제·정리 요청은 먼저 어디까지 볼지 되묻는다" in text
+    assert "개인 폴더(다운로드, 문서, 사진)는 사용자가 지목하기 전에는 열어 보지 않는다" in text
