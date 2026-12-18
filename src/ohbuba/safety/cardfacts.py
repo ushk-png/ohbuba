@@ -117,6 +117,52 @@ def title_for(tool: str, args: dict[str, Any], *, batch: int = 0, scope: str = "
     return f"도구 `{tool}`을(를) 실행합니다"
 
 
+_SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\n")
+_READ_WORDS = frozenset({
+    "ls", "du", "df", "cat", "head", "tail", "wc", "pwd", "stat", "which", "file", "grep", "echo", "date", "uname",
+    "whoami", "sort", "uniq", "cut", "tr", "diskutil", "sw_vers", "env", "printenv", "type", "tree", "find",
+})
+_BROWSE_WORDS = frozenset({"ls", "du", "find", "tree"})
+_INSTALL = re.compile(r"\b(?:pip3?|python3?\s+-m\s+pip|npm|pnpm|yarn|brew|apt|apt-get|gem|cargo)\s+(?:install|add|i|uninstall|remove)\b")
+_DELETE = re.compile(r"(?:^|\s)(?:rm|rmdir|unlink|trash)\s|\bfind\b[^\n]*\s-delete\b")
+_PY_LINE = re.compile(r"\bpython3?\b[^\n]*\s-c\b")
+_PY_FILE = re.compile(r"\bpython3?\s+(?!-)([^\s;&|]+\.py)\b")
+_TEST_RUN = re.compile(r"\b(?:pytest|unittest|py\.test)\b")
+_COMPILE = re.compile(r"(?:^|\s)(?:gcc|g\+\+|cc|clang|make)\s")
+_PERSONAL_DIRS = re.compile(r"(?:~|\$HOME|/Users/[^/\s]+)(?:/(?:Downloads|Documents|Desktop|Pictures|Library|Movies|Music)\b|\s|/?$|/\.)")
+
+
+def plain_line(tool: str, args: dict[str, Any], command: str = "") -> str:
+    """카드 맨 위에 보일 쉬운 한 줄. 표시 문구일 뿐이고 위험 판정에는 쓰지 않는다. 확신이 없으면 빈 문자열."""
+    if tool != "shell_run" or not command.strip():
+        return ""
+    cmd = command.strip()
+    if _DELETE.search(cmd):
+        return "파일이나 폴더를 지웁니다. 지운 것은 되돌리기 어렵습니다."
+    if _INSTALL.search(cmd):
+        return "컴퓨터에 프로그램(패키지)을 설치하거나 지웁니다. 인터넷에서 내려받습니다."
+    if re.search(r"(?:^|\s)(?:sudo|chmod|chown|kill|pkill|killall|launchctl)\b", cmd):
+        return "컴퓨터 설정이나 실행 중인 프로그램을 바꿉니다."
+    if re.search(r"(?<![<>=\-])>{1,2}(?![>&=])|\btee\b", cmd) is None and not _PY_LINE.search(cmd) and not _PY_FILE.search(cmd):
+        segments = [seg.strip() for seg in _SEGMENT_SPLIT.split(cmd) if seg.strip()]
+        firsts = [re.split(r"\s+", seg.split("|")[0].strip())[0] for seg in segments]
+        if firsts and all(w in _READ_WORDS for w in firsts):
+            line = "읽기만 합니다. 파일은 바뀌지 않습니다."
+            if any(w in _BROWSE_WORDS for w in firsts) and _PERSONAL_DIRS.search(cmd):
+                line += " 폴더와 파일 이름이 AI 모델에 전달됩니다."
+            return line
+    if _TEST_RUN.search(cmd):
+        return "테스트를 실행합니다(만든 프로그램이 맞게 동작하는지 확인)."
+    if _COMPILE.search(cmd):
+        return "프로그램을 컴파일(번역)해 실행 파일을 만듭니다."
+    if _PY_LINE.search(cmd):
+        return "파이썬 한 줄을 실행해 결과를 봅니다. 무엇을 하는지는 아래 명령을 확인하세요."
+    m = _PY_FILE.search(cmd)
+    if m:
+        return f"파이썬 프로그램을 실행합니다: {m.group(1)}"
+    return ""
+
+
 def diff_preview(tool: str, args: dict[str, Any], *, max_lines: int = PREVIEW_MAX_LINES) -> tuple[list[str], int]:
     """변경 전후 차이. (보일 줄, 넘쳐서 못 보인 줄 수). 새 파일은 첫 부분만 보인다. 비밀은 가린다."""
     if tool != "files_edit":

@@ -363,3 +363,7 @@ span.ui-chip.warn{border-color:var(--warn);color:var(--warn)}
 .code pre{max-height:26em;overflow:auto}
 .tk-c{color:#6a737d;font-style:italic}.tk-s{color:#0a7d3e}.tk-n{color:#b45309}.tk-k{color:#7c3aed;font-weight:600}
 sup,sub{font-size:.75em;line-height:0}
+.card-plain{font-weight:600;margin:4px 0 6px}
+.files-bar{margin:6px 0;padding:8px 10px;border:1px solid var(--line,#ddd);border-radius:10px;font-size:.9em}
+.files-bar .files-title{font-weight:600;margin-bottom:4px}
+.files-bar .files-row{margin:2px 0;overflow-wrap:anywhere}

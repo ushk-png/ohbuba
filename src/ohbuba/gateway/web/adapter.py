@@ -46,6 +46,9 @@ class WebAdapter(ChannelAdapter):
         self.skills_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 '스킬' 묶음(2-E)
         self.tools_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # '스킬과 도구'의 도구 목록
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
+        self.files_fn: Callable[[], list[dict[str, Any]]] | None = None  # 결과 파일 목록(Rev 1.4 B3)
+        self.file_read_fn: Callable[[str], tuple[str, bytes] | None] | None = None
+        self.files_zip_fn: Callable[[], bytes | None] | None = None
         self.runinfo_fn: Callable[[], dict[str, Any]] | None = None  # 설정의 읽기 전용 '실행 정보' 카드(2F-5 E4)
         self.attach_limits = Limits()
         self._staged: dict[str, Attachment] = {}
@@ -185,7 +188,7 @@ class WebAdapter(ChannelAdapter):
             "risk": view.risk, "expires_at": view.expires_at, "state": "pending",
             "user_tool": bool(getattr(card, "user_tool", False)),
             "alt": redact(card.alt) if getattr(card, "alt", None) else None,
-            "risk_text": redact(card.risk_text), "model_note": redact(card.model_note) if card.model_note else None,
+            "risk_text": redact(card.risk_text), "plain": redact(getattr(card, "plain", "") or ""), "model_note": redact(card.model_note) if card.model_note else None,
             "mismatch": redact(card.mismatch) if card.mismatch else None, "diff": [redact(d) for d in card.diff],
             "diff_more": card.diff_more, "redacted": bool(card.redacted),
             "origin_text": redact(card.origin_text) if card.origin_text else "",
@@ -203,6 +206,13 @@ class WebAdapter(ChannelAdapter):
         with self._lock:
             for seq, item in self._items.items():
                 if item.get("type") == "card" and item.get("card_id") == card_id and item.get("state") == "pending":
+                    self._update(seq, state=state)
+
+    def close_pending_cards(self, state: str = "stopped") -> None:
+        """중지하면 열려 있던 승인 카드는 더 쓸 수 없다. 화면을 다시 열어도 버튼이 살아나지 않게 닫는다."""
+        with self._lock:
+            for seq, item in self._items.items():
+                if item.get("type") == "card" and item.get("state") == "pending":
                     self._update(seq, state=state)
 
     # ------------------------------------------------------------ 화면이 부르는 일

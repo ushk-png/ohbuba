@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from ohbuba.attachments.store import format_hint
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow, FlowResult
 from ohbuba.errors import OhbubaError
@@ -708,7 +709,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             name = unquote(self.headers.get("X-File-Name") or "")
             ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
             if not name or ext not in limits.allowed:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": f"받지 않는 형식입니다(허용: {', '.join(limits.allowed)})"})
+                self._json(HTTPStatus.BAD_REQUEST, {"error": f"받지 않는 형식입니다(허용: {', '.join(limits.allowed)}). {format_hint(ext)}"})
                 return
             try:
                 length = int(self.headers.get("Content-Length") or -1)
@@ -823,6 +824,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 q = {k: v[0] for k, v in query.items()}
                 self._schedules({"op": "history" if path.endswith("history") else "list", "id": q.get("id", "")},
                                 read=True)
+            elif path in ("/api/files", "/api/files/get", "/api/files/zip"):  # 만든 파일 내려받기(이 컴퓨터에서만)
+                self._files(path, {k: v[0] for k, v in query.items()})
             elif path == "/api/state":
                 self._json(HTTPStatus.OK, self._state())
             elif path == "/api/limit-reviews":  # 설정 화면의 "한도 재검토 기록"(파일 이름이 들어 있어 이 컴퓨터에서만)
@@ -1004,6 +1007,26 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 body["csrf"] = server.csrf_for(self._cookie() or "")
             self._json(status, body)
 
+        def _files(self, path: str, q: dict[str, str]) -> None:
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                return
+            if path == "/api/files":
+                self._json(HTTPStatus.OK, {"files": adapter.files_fn() if adapter.files_fn else []})
+                return
+            if path == "/api/files/zip":
+                data = adapter.files_zip_fn() if adapter.files_zip_fn else None
+                name, ctype = "결과파일.zip", "application/zip"
+            else:
+                got = adapter.file_read_fn(q.get("name", "")) if adapter.file_read_fn else None
+                name, data = got if got else ("", None)
+                ctype = "application/octet-stream"
+            if data is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "받을 수 있는 파일이 아닙니다"})
+                return
+            from urllib.parse import quote
+            self._send(HTTPStatus.OK, data, ctype, {"Content-Disposition": "attachment; filename*=UTF-8''" + quote(name)})
+
         def _state(self) -> dict[str, Any]:
             state = dict(adapter.state_fn() if adapter.state_fn else {})
             gw = adapter.gateway
@@ -1130,6 +1153,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/stop":
                 cancelled = gw.request_stop() if gw is not None else 0  # 비운 대기 메시지 수(2F-1 A1이 센다)
+                adapter.close_pending_cards()
                 self._json(HTTPStatus.OK, {"result": "stopping", "cancelled": cancelled,
                                            "notice": f"대기 중이던 {cancelled}개를 취소했습니다." if cancelled else ""})
             elif path == "/command":
