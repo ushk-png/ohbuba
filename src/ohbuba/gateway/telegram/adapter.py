@@ -111,7 +111,7 @@ class TelegramAdapter(ChannelAdapter):
                  confirm_timeout_sec: float = 120, max_file_bytes: int = FILE_DOWNLOAD_MAX_BYTES,
                  download_dir: Path | None = None, commands: Registry | None = None, locked: bool = False,
                  on_paired: Callable[[str], None] | None = None, on_lock: Callable[[bool], None] | None = None,
-                 typing_every_sec: float = 4.0, max_failures: int = 10) -> None:
+                 typing_every_sec: float = 4.0, max_backoff_sec: float = 60.0) -> None:
         self.api = api
         self._clock = clock or SystemClock()
         self._allowed = {str(u) for u in allowed_user_ids}
@@ -127,7 +127,7 @@ class TelegramAdapter(ChannelAdapter):
         self.on_lock = on_lock
         self.on_allowed_change: Callable[[set[str]], None] | None = None
         self.typing_every_sec = typing_every_sec
-        self.max_failures = max_failures
+        self.max_backoff_sec = max_backoff_sec  # 받기 실패 뒤 다시 시도 간격의 상한(시험은 짧게 넣는다)
         self.bot_username: str | None = None
         self.ignored = 0  # 허용 목록 밖, 그룹, 시작 전 메시지 등 응답 없이 버린 수
         self.pair_failures = 0
@@ -216,10 +216,14 @@ class TelegramAdapter(ChannelAdapter):
                 failures += 1
                 self.status = "error"
                 self.errors.append(f"poll:{exc.code}")
-                if exc.code == 401 or failures >= self.max_failures:  # 토큰이 틀렸거나 계속 실패: 포기
-                    self.status = "token_invalid" if exc.code == 401 else "gave_up"
+                if exc.code in (401, 403):  # Telegram이 토큰을 거부했다: 다시 시도해도 소용없다
+                    self.status = "token_invalid"
                     return
-                self._stop.wait(min(60.0, 2.0 ** failures))  # 점점 길게 기다렸다 다시 시도
+                self._stop.wait(self.poll_backoff(failures))  # 네트워크 오류는 상한까지 점점 길게 기다리며 계속 시도
+
+    def poll_backoff(self, failures: int) -> float:
+        """연속 실패 횟수에 따른 다음 시도까지의 대기(2, 4, 8 … 초, 상한 max_backoff_sec)."""
+        return min(self.max_backoff_sec, 2.0 ** min(failures, 30))
 
     def poll_once(self) -> int:
         """업데이트를 한 번 받아 처리하고 처리한 수를 돌려준다."""
