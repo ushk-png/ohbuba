@@ -221,7 +221,7 @@ def test_t6_model_changing_remote_restore_always_gets_a_card(tmp_path):
     assert scopes(ch) == []  # 규칙 변경(2-C): 카드 대신 거부(자동 모드에서도)
     refusals = [m["content"] for m in rig.session.conversation if m["role"] == "tool" and "설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"])]
     assert len(refusals) == 2
-    assert cfg_path().read_text() == before
+    assert cfg_path().read_text(encoding='utf-8') == before
     assert is_protected_key("safety.remote_restore")
     assert defaults()["safety"]["remote_restore"] is False and CONFIG_VERSION == 13
 
