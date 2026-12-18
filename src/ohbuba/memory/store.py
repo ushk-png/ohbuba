@@ -21,6 +21,8 @@ from pathlib import Path
 
 CONFIRMED = "확인됨"
 OBSERVED = "관찰, 미확인"
+FILE_HEADER = "# OhBuba 기억 — 직접 고쳐도 됩니다. 항목은 `- [m-xxxxxx] 종류 · 시각 · 세션 ID` 머리와 들여쓴 본문입니다."
+KEPT_HEADER = "# 아래 줄은 기억 형식이 아니라 읽지 않았지만, 지우지 않고 남겨 둡니다."
 HEAD = re.compile(r"^- \[(m-[0-9a-f]{6})\] (확인됨|관찰, 미확인|대체됨\(→ (m-[0-9a-f]{6})\)) · (.+?) · 세션 (\S+)\s*$")
 
 
@@ -88,10 +90,33 @@ class MemoryStore:
                 cur = (m, [])
             elif line.startswith("  ") and cur is not None:
                 cur[1].append(line[2:])
-            elif line.strip() and not line.startswith("#"):
+            elif line.startswith("#"):
+                flush()  # 주석 줄은 항목 본문을 끝낸다(아래의 '남겨 둔 줄'이 앞 항목 본문으로 섞이지 않게)
+                cur = None
+            elif line.strip():
                 self.problems.append(f"{path.name} {number}번째 줄 형식이 깨져 건너뜀")
         flush()
         return entries
+
+    def _unparsed_lines(self, path: Path) -> list[str]:
+        """기억으로 읽지 않은 줄(사용자 주석, 형식이 다른 줄). 다시 쓸 때 지우지 않고 남긴다(점검 B S1)."""
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        kept: list[str] = []
+        in_entry = False
+        for line in lines:
+            if HEAD.match(line):
+                in_entry = True
+            elif line.startswith("  ") and in_entry:
+                continue
+            elif line in (FILE_HEADER, KEPT_HEADER):
+                in_entry = False
+            elif line.strip():
+                in_entry = in_entry and not line.startswith("#")
+                kept.append(line)
+        return kept
 
     def all_entries(self) -> list[Entry]:
         self.problems = []
@@ -107,10 +132,17 @@ class MemoryStore:
     def _write(self, scope: str, entries: list[Entry]) -> None:
         path = self.path(scope)
         self._ensure(path)
-        out = ["# OhBuba 기억 — 직접 고쳐도 됩니다. 항목은 `- [m-xxxxxx] 종류 · 시각 · 세션 ID` 머리와 들여쓴 본문입니다.", ""]
+        kept = self._unparsed_lines(path)
+        out = [FILE_HEADER, ""]
         for e in entries:
             out.append(f"- [{e.id}] {e.kind} · {e.ts} · 세션 {e.session}")
             out.extend("  " + ln for ln in e.text.splitlines() or [""])
+        if kept:
+            out.extend(["", KEPT_HEADER, *kept])
+        if path.exists():  # 바로 앞 버전 하나를 남긴다(손으로 고친 내용을 되살릴 수 있게)
+            backup = path.with_name(path.name + ".bak")
+            backup.write_bytes(path.read_bytes())
+            _private(backup, dir_=False)
         tmp = path.with_suffix(".tmp")
         tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
         _private(tmp, dir_=False)

@@ -768,6 +768,7 @@ class Kernel:
         session.web_pages.clear()
         session.pending_answer = ""
         session.history_block = ""
+        session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
         session.conversation_id = cid
         self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
         self._refresh_skill_block()
