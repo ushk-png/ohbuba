@@ -9,7 +9,7 @@ from __future__ import annotations
 import random
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ohbuba.errors import ModelError, OhbubaError
 from ohbuba.models.base import Model, ModelRequest, ModelResponse
@@ -17,6 +17,7 @@ from ohbuba.models.base import Model, ModelRequest, ModelResponse
 # 오류 종류
 AUTH, QUOTA, RATE, SERVER, TIMEOUT, CONTEXT, CONTENT, OTHER = (
     "auth", "quota", "rate_limit", "server", "timeout", "context", "content", "other")
+MIN_RETRY_SEC = 5.0  # 남은 시간이 이보다 짧으면 다시 시도하지 않는다
 BILLED_KINDS = (SERVER, TIMEOUT)  # 서버가 요청을 처리했을 수 있어 입력 비용을 예산에 미리 잡는다
 LOGIN_HINT = "다시 로그인이 필요합니다. 터미널에서 `ohbuba login`을 실행한 뒤 `/재개`를 입력하세요."
 
@@ -138,6 +139,8 @@ class RecoveringModel:
         waited = 0.0
         compacted = False
         attempt = 0
+        budget = request.timeout_sec  # 실행 시간 상한에서 받은 남은 시간. 재시도마다 다시 잰다(점검 B C3)
+        spent = 0.0
         while True:
             attempt += 1
             try:
@@ -174,6 +177,13 @@ class RecoveringModel:
                     raise ProviderPause(exc.what, exc.why,
                                         f"다시 시도 대기가 {self._policy.max_retry_wait_sec:g}초를 넘어 멈춥니다. "
                                         "잠시 뒤 `/재개`를 입력하세요.", kind=kind) from exc
+                if budget is not None:
+                    if kind == TIMEOUT:
+                        spent += request.timeout_sec or 0.0
+                    left = budget - spent - waited - delay
+                    if left < MIN_RETRY_SEC:  # 남은 시간이 없으면 다시 보내지 않고 그대로 올린다(커널이 시간 한도로 끝낸다)
+                        raise
+                    request = replace(request, timeout_sec=left)
                 if counts[kind] >= 2:
                     self._notice(f"잠시 기다리는 중({exc.what}, {counts[kind]}번째 재시도, {delay:.0f}초)")
                 self._sleep(delay)

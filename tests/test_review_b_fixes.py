@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from fakes import make_rig
 from ohbuba.memory.store import CONFIRMED, Entry, MemoryStore
 from ohbuba.models.fake import text_response
@@ -157,3 +159,77 @@ def test_s8_two_stores_keep_each_others_rules(tmp_path):
     assert sorted(r.tool for r in fresh.all()) == ["files_read", "files_write"]
     b.delete(next(r.id for r in b.all() if r.tool == "files_write"))
     assert [r.tool for r in RuleStore(tmp_path).all()] == ["files_read"]
+
+
+# ---------------------------------------------------------------- 비용과 속도(점검 B 중간)
+def test_c2_review_cost_is_counted_and_a_pause_does_not_escape(tmp_path):
+    from ohbuba.models.recovery import QUOTA, ProviderPause
+
+    rig = make_rig(tmp_path, [text_response("답"), text_response("기준: 전체\n판정: PASS\n인용: -\n이유: -\n수정: -")])
+    rig.kernel.handle("안녕")
+    rig.kernel.review()
+    row = rig.observer._db.execute("SELECT cost_usd, model FROM calls WHERE purpose = 'review'").fetchone()
+    assert row is not None and row["cost_usd"] is not None and row["cost_usd"] > 0
+
+    def paused(_request):
+        raise ProviderPause("한도", "없음", "기다리기", kind=QUOTA)
+
+    (tmp_path / "b").mkdir()
+    rig2 = make_rig(tmp_path / "b", [text_response("답"), paused])
+    rig2.kernel.handle("안녕")
+    assert rig2.kernel.review() is None  # 밖으로 새지 않는다
+    assert rig2.sink.responses[-1].outcome == "error"
+
+
+def test_c3_timeout_is_not_retried_when_no_time_is_left():
+    from ohbuba.models.base import ModelRequest
+    from ohbuba.models.fake import FakeModel
+    from ohbuba.models.recovery import RATE, TIMEOUT, ProviderError, RecoveringModel, RetryPolicy
+
+    seen: list[float | None] = []
+
+    def step(kind):
+        def run(request):
+            seen.append(request.timeout_sec)
+            raise ProviderError("오류", "이유", "다음", kind=kind)
+        return run
+
+    def ok(request):
+        seen.append(request.timeout_sec)
+        return text_response("ok")
+
+    req = ModelRequest(messages=[{"role": "user", "content": "hi"}], tools=[], conv_id="c", model="m", timeout_sec=900)
+    sleeps: list[float] = []
+    model = RecoveringModel(FakeModel([step(TIMEOUT), ok]), RetryPolicy(), sleep=sleeps.append, jitter=lambda: 0.0)
+    with pytest.raises(ProviderError):
+        model.complete(req)
+    assert seen == [900] and sleeps == []  # 900초를 다 쓴 뒤 900초를 더 주지 않는다
+
+    seen.clear()
+    model = RecoveringModel(FakeModel([step(RATE), ok]), RetryPolicy(), sleep=sleeps.append, jitter=lambda: 0.0)
+    model.complete(req)
+    assert seen == [900, 899]  # 기다린 1초만큼 줄여 다시 보낸다
+
+
+def test_c4_image_is_sent_only_in_its_own_turn(tmp_path):
+    rig = make_rig(tmp_path, [text_response("봤어요"), text_response("둘째")])
+    img = tmp_path / "ws" / "pic.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+    rig.kernel.handle("이 그림 봐", images=[str(img)])
+    rig.kernel.handle("고마워")
+    second = rig.model.requests[-1].messages
+    assert not any(m.get("x_images") for m in second)
+    assert any("pic.png" in str(m.get("content")) for m in second if m.get("role") == "user")
+
+
+def test_c5_check_timeout_stops_without_another_model_call(tmp_path):
+    from ohbuba.checks.runner import TIMED_OUT_NOTE
+
+    def slow_check(_session):
+        return f"pytest가 120{TIMED_OUT_NOTE}"
+
+    rig = make_rig(tmp_path, [text_response("고쳤어요"), text_response("다시")], checks=[slow_check])
+    rig.kernel.handle("고쳐 줘")
+    assert len(rig.model.requests) == 1
+    assert rig.sink.responses[-1].outcome == "error"
+    assert "검사를 끝내지 못" in rig.sink.responses[-1].text

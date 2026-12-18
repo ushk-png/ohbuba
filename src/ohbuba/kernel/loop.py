@@ -21,6 +21,7 @@ from typing import Any
 from ohbuba import prefetch, worktree
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
+from ohbuba.checks.runner import TIMED_OUT_NOTE
 from ohbuba.checks.runtime import changed_paths
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
@@ -1272,6 +1273,11 @@ class Kernel:
         if session.history_block:  # 이어가기: 인용 블록은 이번 한 번만, 사용자 글 앞에 붙는다(기록·출처 판정에는 들어가지 않는다)
             content = f"{session.history_block}\n\n{content}"
             session.history_block = ""
+        for old in session.conversation:  # 지난 턴의 이미지는 글로 바꿔 다시 보내지 않는다(턴 경계에서 한 번, 점검 B C4)
+            paths = old.pop("x_images", None) if old.get("role") == "user" else None
+            if paths:
+                names = ", ".join(Path(p).name for p in paths)
+                old["content"] = f"{old.get('content') or ''}\n[이미지: {names}, 앞에서 봄]"
         message: dict[str, Any] = {"role": "user", "content": content}
         if images:
             message["x_images"] = list(images)  # 파일 경로만 들고 있다가 모델 요청을 만들 때 읽는다
@@ -1938,6 +1944,9 @@ class Kernel:
     def _retry_or_stop(self, run: _RunState, failure: str) -> _Ending | None:
         """실패면 None을 돌려 루프를 계속하고, 멈추면 검사 실패 종료를 돌려준다."""
         run.check_failures.append(failure)
+        if TIMED_OUT_NOTE in failure:  # 시간 초과는 코드 문제가 아닐 수 있어 모델에게 다시 시키지 않는다(점검 B C5)
+            return self._check_stop(run, failure, "검사를 끝내지 못했습니다(시간 초과). 코드 문제가 아닐 수 있어 다시 시도하지 않았습니다. "
+                                                  "설정의 limits.check_timeout_sec를 늘리거나 돌릴 테스트를 지정하세요.")
         if any(_similar(failure, old) for old in run.check_failures[:-1]):
             return self._check_stop(run, failure, "같거나 비슷한 실패가 되풀이되어 재시도를 멈췄습니다.")
         if len(run.check_failures) - 1 >= self._config.limit("check_retries"):
@@ -2039,19 +2048,26 @@ class Kernel:
         self.last_run_id = run_id
         self._observer.mark_review(run_id)
         timeout = float(self._config.limit("review_timeout_sec"))
+        wall_start, mono_start = self._clock.time(), self._clock.monotonic()
         try:
             response = self._model.complete(ModelRequest(
                 messages=messages, tools=[], conv_id=session.conv_id, model=self._model_name,
                 reasoning_effort=self._reasoning, purpose="review", timeout_sec=timeout,
             ))
-        except ModelError as exc:
+        except (ModelError, ProviderPause) as exc:  # ProviderPause는 ModelError가 아니다(점검 B C2)
             self._observer.end_run(run_id, "model_error")
             finish(self._sink, "error", self.status_info(), error=exc)
             return None
+        usage = response.usage
+        table = self._config.price_table()
+        cost = None if table is None else call_cost_usd(
+            usage.input_tokens, usage.cached_tokens, usage.output_tokens, table,
+            search_calls=usage.search_calls, search_usd_per_call=self._config.search_usd_per_call,
+        )  # 검토 비용도 하루 합계에 넣는다(점검 B C2)
         self._observer.record_call(
             run_id=run_id, session_id=session.session_id, conv_id=session.conv_id, purpose="review",
-            model=self._config.model_name, started_at=self._clock.time(), latency_sec=0.0,
-            usage=response.usage, tool_calls=0, slow=False,
+            model=self._model_name, started_at=wall_start, latency_sec=self._clock.monotonic() - mono_start,
+            usage=usage, tool_calls=0, slow=False, cost_usd=cost,
         )
         text = response.text or ""
         revise = any(item.upper() == "REVISE" for item in re.findall(r"판정:\s*(PASS|REVISE)", text))
