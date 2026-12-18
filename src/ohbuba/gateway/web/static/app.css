@@ -180,7 +180,7 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 .sb-head.toggle{cursor:pointer;user-select:none}
 .sb-row{display:block;width:100%;text-align:left;border:0;background:transparent;padding:.4rem .6rem}
 .sb-row.current{background:var(--soft)}
-.sb-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sb-title{display:block;font-size:.9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb-sub{display:block;font-size:.76em;color:var(--muted)}
 .sb-dot{display:inline-block;width:.5rem;height:.5rem;border-radius:50%;margin-right:.35rem;background:transparent}
 .sb-dot:not(.running):not(.approval):not(.error){display:none}
