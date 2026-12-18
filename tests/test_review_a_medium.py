@@ -216,3 +216,45 @@ def test_s5_a_short_message_quoted_whole_still_works(tmp_path):
     rig, _ = _cmd_rig(tmp_path, [tool_response(call("상태", {}, "상태 봐줘")), text_response("끝")])
     rig.kernel.handle("상태 봐줘")  # 5글자 메시지 전체를 근거로 옮긴 것은 받는다
     assert [r["result"] for r in log_rows()] == ["executed"]
+
+
+# ---------------------------------------------------------------- S10 셸 자식 환경의 비밀
+@pytest.mark.parametrize("name", ["GITHUB_PAT", "MY_AUTH", "AUTH_HEADER", "AWS_CREDENTIALS", "GOOGLE_APPLICATION_CREDENTIAL",
+                                  "SMTP_PASSWD", "db_credentials"])
+def test_s10_more_secret_names_are_detected_by_name_parts(name):
+    from ohbuba.tools.shell_run import is_secret_name
+
+    assert is_secret_name(name)
+
+
+@pytest.mark.parametrize("name", ["PWD", "OLDPWD", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+                                  "OAUTHLIB_INSECURE_TRANSPORT", "SSH_AUTH_SOCK", "GPG_AGENT_INFO", "PATH", "XPATH_MODE"])
+def test_s10_ordinary_names_and_agent_sockets_are_kept(name):
+    from ohbuba.tools.shell_run import is_secret_name
+
+    assert not is_secret_name(name)
+
+
+def test_s10_child_env_drops_urls_with_a_password_but_keeps_plain_urls(tmp_path):
+    from ohbuba.tools.shell_run import child_env
+
+    base = {"DATABASE_URL": "postgres://app:s3cr3t@db.example.test:5432/app", "HTTPS_PROXY": "http://u:pw@proxy.test:8080",
+            "SITE_URL": "https://example.test/path?x=1", "REPO_URL": "ssh://git@example.test/repo.git",
+            "MAIL_TO": "someone@example.test", "SSH_AUTH_SOCK": "/tmp/agent.sock", "GIT_AUTHOR_NAME": "Tester",
+            "PWD": "/work", "OLDPWD": "/", "GITHUB_PAT": "ghp_x"}
+    out = child_env(base, tmp_path / "t")
+    assert not {"DATABASE_URL", "HTTPS_PROXY", "GITHUB_PAT"} & set(out)
+    for kept in ("SITE_URL", "REPO_URL", "MAIL_TO", "SSH_AUTH_SOCK", "GIT_AUTHOR_NAME", "PWD", "OLDPWD"):
+        assert out[kept] == base[kept], kept
+
+
+def test_s10_real_child_process_does_not_see_the_new_secret_kinds(tmp_path, monkeypatch):
+    from test_shell_run import PY, shell
+
+    monkeypatch.setenv("S10_DB_URL", "postgres://app:leak-me-1@db.example.test/app")
+    monkeypatch.setenv("S10_GITHUB_PAT", "leak-me-2")
+    monkeypatch.setenv("S10_AUTH", "leak-me-3")
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "keep-me")
+    code = "import os; print([os.environ.get(n) for n in ('S10_DB_URL', 'S10_GITHUB_PAT', 'S10_AUTH', 'GIT_AUTHOR_NAME')])"
+    r = shell(tmp_path, command=f'{PY} -c "{code}"')
+    assert r.ok and "[None, None, None, 'keep-me']" in r.text and "leak-me" not in r.text, r.text

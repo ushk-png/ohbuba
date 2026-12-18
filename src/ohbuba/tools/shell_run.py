@@ -7,6 +7,7 @@ macOS와 Linux는 bash/zsh, Windows는 PowerShell. 1단계는 샌드박스 없�
 from __future__ import annotations
 
 import os
+import re
 import selectors
 import shutil
 import subprocess
@@ -26,6 +27,11 @@ from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+# 이름을 `_`로 나눈 조각이 이것과 똑같으면 비밀로 본다(점검 A S10). 조각 비교라 git 작성자 정보 변수, PWD·OLDPWD, PATH는 남는다
+SECRET_PARTS = frozenset({"CREDENTIAL", "CREDENTIALS", "AUTH", "PAT", "PASSWD"})
+# 비밀 표식에 걸려도 넘기는 이름: ssh-agent·gpg-agent 연결(빼면 ssh-agent로 하는 git push가 깨진다. 뺄지는 사용자 결정)
+KEEP_NAMES = frozenset({"SSH_AUTH_SOCK", "GPG_AGENT_INFO"})
+_URL_PASSWORD = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s/@:]*:[^\s/@]+@")  # scheme://user:pass@host
 HARD_OUTPUT_CAP = 100_000  # 실패한 명령의 출력은 자르지 않지만, 메모리를 지키는 마지막 안전 한도
 READ_CAP_BYTES = 8 * 1024 * 1024  # 읽는 동안의 출력 상한(8MiB). 넘으면 프로세스 묶음을 끝낸다(결과는 위 글자 수로 자른다)
 _CHUNK = 64 * 1024
@@ -33,12 +39,21 @@ _CHUNK = 64 * 1024
 
 def is_secret_name(name: str) -> bool:
     upper = name.upper()
-    return upper == "XAI_API_KEY" or any(marker in upper for marker in SECRET_MARKERS)
+    if upper in KEEP_NAMES:
+        return False
+    return upper == "XAI_API_KEY" or any(marker in upper for marker in SECRET_MARKERS) \
+        or any(part in SECRET_PARTS for part in upper.split("_"))
+
+
+def has_url_password(value: str) -> bool:
+    """값에 비밀번호가 든 주소(scheme://user:pass@host)가 있는가. 예: DATABASE_URL, 프록시 주소."""
+    return "://" in value and _URL_PASSWORD.search(value) is not None
 
 
 def child_env(base: Mapping[str, str], tmp_dir: Path) -> dict[str, str]:
     """비밀 환경변수와 재시작용 환경변수를 뺀 자식 프로세스 환경. TMPDIR/TEMP/TMP는 작업 공간 안 임시 폴더."""
-    env = {k: v for k, v in base.items() if not is_secret_name(k) and k not in (ENV_DEV, ENV_SERVICE)}
+    env = {k: v for k, v in base.items()
+           if not is_secret_name(k) and not has_url_password(v) and k not in (ENV_DEV, ENV_SERVICE)}
     for name in ("TMPDIR", "TEMP", "TMP"):
         env[name] = str(tmp_dir)
     env["PYTHONUTF8"] = "1"
