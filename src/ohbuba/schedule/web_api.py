@@ -217,11 +217,9 @@ class ScheduleWeb:
 
     # ------------------------------------------------------------ 조작(원격도 됨)
     def op_run(self, data: dict[str, Any]) -> dict[str, Any]:
-        from ohbuba.schedule.commands import _run_now
+        from ohbuba.schedule.commands import run_now_result
 
-        sid = self._sid(data)
-        text = _run_now(sid)
-        ok = not text.startswith(("지금 실행하지 못했습니다", "예약 실행이 켜져 있지 않아"))
+        ok, text = run_now_result(self._sid(data))
         return {"ok": ok, "message": text}
 
     def op_pause(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -231,11 +229,10 @@ class ScheduleWeb:
 
     # ------------------------------------------------------------ 조작(이 컴퓨터만)
     def op_resume(self, data: dict[str, Any]) -> dict[str, Any]:
-        from ohbuba.schedule.commands import _resume
+        from ohbuba.schedule.commands import resume_result
 
-        sid = self._sid(data)
-        text = _resume(self.store(), sid)
-        return {"ok": text.startswith(f"예약 {sid}을(를) 켰습니다"), "message": text.replace(f"/예약 수정 {sid}로", "'파일 확인'으로")}
+        ok, text = resume_result(self.store(), self._sid(data), check_with="'파일 확인'으로")
+        return {"ok": ok, "message": text}
 
     def op_delete(self, data: dict[str, Any]) -> dict[str, Any]:
         sid = self._sid(data)

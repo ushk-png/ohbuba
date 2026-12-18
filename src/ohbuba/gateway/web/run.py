@@ -368,7 +368,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         return {"goal": info.goal, "remaining_steps": list(info.remaining_steps), "decisions": list(info.decisions),
                 "spend_usd": info.spend_usd, "daily_cap_usd": info.daily_cap_usd, "context_pct": pct,
                 "uncounted_note": uncounted_note(info.uncounted) if info.spend_usd is not None else "",
-                "profile": kernel.profile, "model": kernel.model_name, "warnings": list(info.warnings)}
+                "profile": kernel.profile, "model": kernel.model_name, "warnings": list(info.warnings),
+                "resume": kernel.resume_command()}
 
     adapter = WebAdapter(config.approval_policy(), state_fn=state)
     adapter.memory_fn = lambda data, remote: memory_api(kernel, data, remote)
