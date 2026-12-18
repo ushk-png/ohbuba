@@ -268,3 +268,21 @@ def test_other_devices_cannot_change_the_approval_mode_by_command(cmd_rig):
         out = _settings(cmd_rig, "/설정 승인수준 all", channel, user)
         assert "이 컴퓨터에서" in out and "바꿨습니다" not in out
     assert _saved(cmd_rig).get("mode", "") == before and cmd_rig.gw.approval_mode == "high_only"
+
+
+# ---------------------------------------------------------------- 5. 폰에서 지난 대화를 누르면 서랍이 닫힌다
+def test_opening_a_past_conversation_closes_the_drawer():
+    open_view = _fn(_js("history.js"), "openView")
+    shown = open_view.index('$("conv-view").hidden = false')
+    assert "closeDrawer()" in open_view and open_view.index("closeDrawer()") < shown + 200  # 읽기 보기를 열 때 함께 닫는다
+    assert open_view.index("closeDrawer()") > open_view.index("if (r.error)")  # 열지 못했으면 서랍은 그대로
+
+
+def test_narrow_screens_get_a_tap_outside_backdrop_that_closes_the_drawer():
+    page = _js("index.html")
+    aside_end = page.index("</aside>", page.index('<aside id="sidebar"'))
+    assert page[aside_end + len("</aside>"):].lstrip().startswith('<div id="sb-backdrop"')  # 서랍 바로 뒤의 형제
+    assert '$("sb-backdrop").onclick = function () { setOpen(false); }' in _js("history.js")
+    css = _js("app.css")
+    narrow = css[css.index("@media (max-width:700px){"):]
+    assert "#sidebar:not([hidden]) ~ .sb-backdrop" in narrow and ".sb-backdrop{display:none}" in css  # 넓은 화면에서는 없다

@@ -161,6 +161,7 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 .home-pills .ui-chip{border-color:transparent;color:var(--muted);font-size:.85em}
 
 /* 왼쪽 목록 */
+.sb-backdrop{display:none}
 .sidebar{width:var(--side-w);flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:.75rem;gap:.5rem;overflow:hidden}
 .sb-brand{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:1.1em;padding-left:.5rem}
 .sb-top{display:flex}
@@ -326,6 +327,7 @@ span.ui-chip.warn{border-color:var(--warn);color:var(--warn)}
   header{border-bottom:1px solid var(--line)}
   .sidebar{position:absolute;z-index:9;inset:0 auto 0 0;width:min(20rem,88vw);box-shadow:2px 0 16px rgba(0,0,0,.25)}
   #sidebar:not([hidden]) ~ .conv-view,#sidebar:not([hidden]) ~ .panel.main-panel{left:0}
+  #sidebar:not([hidden]) ~ .sb-backdrop{display:block;position:absolute;inset:0;z-index:8;background:rgba(0,0,0,.35)}
   textarea,input,select{font-size:max(16px,1em)}
   footer{padding-left:.6rem;padding-right:.6rem}
   .composer-row{gap:.15rem}
