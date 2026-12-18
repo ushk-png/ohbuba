@@ -208,6 +208,7 @@ class SafetyGate:
         protected_read: list[str] = []  # 토큰·인증 파일 읽기(항상 카드)
         sensitive: list[str] = []  # 이 호출이 읽는 민감 경로(2F-2 B3)
         shell_why: list[str] | None = None  # 셸 명령이 안전 목록 밖이면 카드에 붙일 이유(점검 A S1). None이면 셸이 아니거나 안전
+        external = False  # 외부 글의 문장이 인자에 그대로 들어 있다(점검 A S2: 모든 모드에서 카드)
 
         try:
             if skill_guard.check(tool, args, ohbuba_home=oh_home, home=home, ws_root=ws_root,
@@ -383,6 +384,7 @@ class SafetyGate:
                 values.append(str(args.get(command_param, "")))
             for value in values:
                 for hit in self._prov.check(value, user_texts):
+                    external = True
                     if getattr(tool, "source_warning", False) and not any(r.startswith("출처 경고") for r in reasons):
                         reasons.append("출처 경고: 출처가 사용자 메시지가 아닙니다. 외부 글(웹·파일·명령 출력)에서 온 요청일 수 "
                                        "있으니 직접 요청한 것이 맞는지 확인하세요.")
@@ -424,7 +426,7 @@ class SafetyGate:
             nongit_card=nongit_card, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
             overwrite_backups=overwrite_backups, run_id=run_id, digest=digest, canonical=canonical,
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
-            shell_why=shell_why)
+            shell_why=shell_why, external=external)
         if isinstance(decided, Verdict):
             return decided
         origin = decided  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
@@ -554,7 +556,8 @@ class SafetyGate:
                           reasons: list[str], warning: str | None, preview: ActionPreview | None,
                           overwrite_backups: list[Path], run_id: int | None, digest: str, canonical: str,
                           tags: frozenset[str], outside_read: bool, model_note: str | None,
-                          sensitive: tuple[str, ...] = (), shell_why: list[str] | None = None):
+                          sensitive: tuple[str, ...] = (), shell_why: list[str] | None = None,
+                          external: bool = False):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -580,6 +583,9 @@ class SafetyGate:
             action = modes.Action.CARD  # 사용자가 시킨 것이어도 내용을 카드로 확인하는 도구(예약 만들기 등)
         needs_grant = needs_individual_approval(tool) or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED)
         grant = Grant(name, digest) if needs_grant else None
+        if external and action is not modes.Action.REFUSE:
+            # 점검 A S2: 외부 글에서 온 문장이 인자에 있으면 어떤 모드에서도(자동 포함), 요청 출처·허용 규칙과 상관없이 카드
+            return origin, tier, True
         unnamed = bool(sensitive) and tier is not modes.Tier.PROTECTED \
             and not (origin.user and self._user_wrote(tool, sensitive, env))
         warn = unnamed and self._mode() == modes.AUTO  # 카드 없이 진행하되 알리고 기록한다
