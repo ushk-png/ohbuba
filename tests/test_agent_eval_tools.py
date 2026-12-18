@@ -114,3 +114,26 @@ def test_large_binary_files_do_not_crowd_out_the_large_text_file(tmp_path, monke
     (tmp_path / "zz_access.log").write_text("GET /\n" * 50, encoding="utf-8")
     r = _run(tmp_path, FilesSearch(), pattern="POST")
     assert "검사하지 않은 파일 1개: zz_access.log" in r.text and "이진 파일 6개" in r.text
+
+
+# ---- 인터넷 조사 세트: 웹 표와 스크립트로 그리는 페이지
+def test_table_cells_stay_apart_so_numbers_do_not_merge():
+    from ohbuba.tools.web_fetch import html_to_text
+    html = ("<table><tr><th>Model</th><th>MMLU</th><th>GSM8K</th></tr>"
+            "<tr><td>Beta 70B</td><td>79.5</td><td>88.0</td></tr></table>")
+    lines = [ln for ln in html_to_text(html).splitlines() if ln]
+    assert lines == ["Model | MMLU | GSM8K", "Beta 70B | 79.5 | 88.0"]
+
+
+def test_page_drawn_by_scripts_says_the_body_is_empty(tmp_path):
+    html = ("<html><head><title>Pricing</title>" + "<script src='/a.js'></script>" * 80
+            + "</head><body><div id='root'></div><noscript>Enable JavaScript</noscript></body></html>")
+    r = _fetch(tmp_path, "https://tool.example.com/pricing", "text/html", html.encode())
+    assert "스크립트로 내용을 그리는 페이지" in r.text and "다른 주소" in r.text
+
+
+def test_ordinary_or_small_pages_get_no_script_note(tmp_path):
+    article = "<html><body><script>x=1</script>" + "<p>본문 문장입니다.</p>" * 200 + "</body></html>"
+    assert "스크립트로" not in _fetch(tmp_path, "https://a.example.com/a", "text/html", article.encode()).text
+    tiny = "<html><head><title>OK</title><script>x=1</script></head><body>짧음</body></html>"
+    assert "스크립트로" not in _fetch(tmp_path, "https://a.example.com/b", "text/html", tiny.encode()).text
