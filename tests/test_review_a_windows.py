@@ -222,3 +222,16 @@ def test_web_tools_api_lists_locally_and_keeps_changes_to_this_computer(tmp_path
     assert tools_api(kernel, "view", {"name": "없는도구"}, True)[0] == 404
     assert tools_api(kernel, "delete", {"name": "echo-tool; rm"}, True)[0] == 400  # 빈칸 든 이름은 명령 줄로 만들지 않는다
     assert tools_api(kernel, "모르는일", {"name": "echo-tool"}, True)[0] == 400
+
+
+# ------------------------------------------------------------------ #11 검사 자식 프로세스의 출력 인코딩
+def test_check_runner_reads_korean_output_whatever_the_child_encoding(tmp_path, monkeypatch):
+    """한국어 Windows의 자식 파이썬은 cp949로 출력한다. 검사 실행기는 UTF-8로 풀므로 자식 출력도 UTF-8로 맞춘다."""
+    from ohbuba.checks.runner import run_command, run_module_full
+
+    monkeypatch.setenv("PYTHONIOENCODING", "cp949")
+    ok, summary = run_command([sys.executable, "-c", "print('검사 끝')"], tmp_path, 30, name="한글 출력")
+    assert ok and "검사 끝" in summary
+    (tmp_path / "hangul_print.py").write_text("print('모듈 끝')\n", encoding="utf-8")
+    code, text = run_module_full("hangul_print", [], tmp_path, 30)
+    assert code == 0 and "모듈 끝" in text
