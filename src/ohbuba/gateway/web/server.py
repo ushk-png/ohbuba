@@ -1061,6 +1061,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 return
             view = server.connect_flow.poll_pairing()
             body = view.as_dict()
+            if body.get("active") and body.get("link"):  # 페어링 링크를 폰으로 옮기는 QR(선택 꾸러미 qrcode가 있을 때만)
+                svg = _qr_svg(str(body["link"]))
+                if svg:
+                    body["qr_svg"] = svg
             body["csrf"] = server.csrf_for(self._cookie() or "")
             self._json(HTTPStatus.OK, body)
 

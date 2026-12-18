@@ -459,8 +459,8 @@ class Gateway:
         for fn in list(self.progress_listeners):
             try:
                 fn(step, list(self.progress_steps))
-            except Exception:
-                pass
+            except Exception as exc:  # 화면 하나의 오류가 다른 화면과 작업을 막지 않는다. 원인은 운영 로그에 남긴다
+                self._log(f"진행 표시 전달 실패: {type(exc).__name__}: {exc}")
 
     # ---------------------------------------------------------------- 승인 (Approver)
     def ask(self, card: Card) -> bool:

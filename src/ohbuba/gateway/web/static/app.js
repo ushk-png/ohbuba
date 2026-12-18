@@ -22,7 +22,10 @@
   function api(path, body) {  // 응답이 오면 연결됨, fetch 자체가 실패하면(서버 꺼짐·네트워크 끊김) "연결 끊김"을 보인다
     return fetch(path, body === undefined ? { credentials: "same-origin" } : {
       method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
-    }).then(function (r) { setOffline(false); return r.json().then(function (j) { j.httpStatus = r.status; return j; }); },
+    }).then(function (r) {
+      setOffline(false);
+      return r.json().then(function (j) { j.httpStatus = r.status; if (r.status === 401) sessionEnded(j.error); return j; });
+    },
       function (e) { setOffline(true); throw e; });
   }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -60,6 +63,7 @@
         node.classList.add("stopped");
       }
       node.appendChild(body);
+      if (item.outcome === "paused") node.appendChild(resumeButton());
       node.appendChild(messageActions(node, body));
       (item.memory_notes || []).forEach(function (n) {
         var line = el("div", "mem-note");
@@ -318,15 +322,27 @@
     if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); }
   }
 
-  var esRetry = 0, esTimer = null;
+  var esRetry = 0, esTimer = null, sessionOver = false;
+  // 세션이 끝나면(서버를 다시 켜 쿠키가 무효가 됨 등) 실시간 연결은 다시 붙어도 계속 거절된다. 고정 띠로 알리고 다시 붙지 않는다
+  function sessionEnded(message) {
+    if (sessionOver) return;
+    sessionOver = true;
+    if (es) es.close();
+    if (esTimer) { clearTimeout(esTimer); esTimer = null; }
+    $("session-ended-text").textContent = "세션이 끝났습니다. " + (message || "화면을 새로 고쳐 다시 여세요");
+    $("session-ended").hidden = false;
+  }
+  $("session-reload").onclick = function () { location.reload(); };
   function connect() {
     esTimer = null;
+    if (sessionOver) return;
     es = new EventSource("/events?after=" + lastSeq);
     es.onopen = function () { esRetry = 0; setOffline(false); };
     es.onerror = function () {  // 끊기면 표시를 바꾸고, 점점 길게(최대 30초) 기다렸다가 다시 붙는다
       setOffline(true);
       es.close();
-      if (!esTimer) esTimer = setTimeout(connect, Math.min(30000, 1000 * Math.pow(2, esRetry++)));
+      api("/api/state").catch(function () {});  // EventSource는 응답 코드를 알려 주지 않는다. 401이면 api()가 세션 끝남을 띄운다
+      if (!esTimer && !sessionOver) esTimer = setTimeout(connect, Math.min(30000, 1000 * Math.pow(2, esRetry++)));
     };
     es.addEventListener("item", function (e) {
       var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); if (!items[d.seq]) render(d);
@@ -366,6 +382,21 @@
       .catch(function () { setProgress("파일을 올리지 못했습니다."); });
   }
   var sending = false;
+  // 멈춘 작업 이어 가기(점검 A 중간 15). 어느 명령(/재개 · /계속)인지는 서버가 고른다
+  function resumeButton() {
+    var b = el("button", "primary small", "이어 가기"); b.type = "button";
+    b.onclick = function () {
+      b.disabled = true;
+      api("/api/state").then(function (s) {
+        if (!s.resume) { b.textContent = "이어 갈 작업이 없습니다"; return; }
+        return api("/command", { text: s.resume, attachments: [] }).then(function (r) {
+          if (r.error) { setProgress(r.error); b.disabled = false; return; }
+          b.textContent = "이어 가는 중";
+        });
+      }, function () { b.disabled = false; });
+    };
+    return b;
+  }
   function send() {  // 서버가 받은 것(run·queued)을 확인한 뒤에만 입력창과 첨부를 비운다. 못 보내면 글이 그대로 남는다
     var text = input.value.trim();
     if (!text && !staged.length) { if (!sending) setProgress("내용을 입력하거나 파일을 첨부해 주세요."); return; }
@@ -417,7 +448,7 @@
   function refreshStatus() {
     if ($("panel-settings").hidden) return;
     api("/api/state").then(function (s) {
-      var body = $("status-body"); body.textContent = ""; var dl = el("dl");
+      var dl = $("adv-state"); if (!dl) return; dl.textContent = "";
       function row(k, v) { dl.appendChild(el("dt", "", k)); dl.appendChild(el("dd", "", v)); }
       row("현재 목표", s.goal || "없음");
       row("남은 단계", (s.remaining_steps || []).join(" → ") || "없음");
@@ -430,7 +461,6 @@
       row("승인 대기 카드", (s.pending_cards || []).map(function (c) { return c.title; }).join(", ") || "없음");
       row("채널", Object.keys(s.channels || {}).map(function (k) { return k + ": " + s.channels[k]; }).join(", ") || "-");
       row("최근 경고·오류", (s.warnings || []).join(" / ") || "없음");
-      var adv = $("adv-state"); if (adv) { adv.textContent = ""; adv.appendChild(dl); }
     });
   }
 
@@ -667,6 +697,7 @@
       loadSettings();
     });
   }
+  $("pair-again").onclick = function () { startPairing(); };
   function startPairing() {
     connectPost("/api/connect/telegram/pairing", {}).then(function (r) {
       showConnectResult(r);
@@ -677,6 +708,10 @@
     $("pair-box").hidden = false;
     $("pair-code").textContent = r.code || "";
     var link = $("pair-link"); link.href = r.link || "#"; link.textContent = r.link || "폰에서 열기";
+    var qr = $("pair-qr");
+    if (r.qr_svg && qr.dataset.link !== r.link) { qr.innerHTML = r.qr_svg; qr.dataset.link = r.link; }  // 서버의 qrcode 꾸러미가 만든 SVG만 들어온다
+    if (r.qr_svg) qr.hidden = false;
+    $("pair-again").hidden = true;
     $("pair-left").textContent = "남은 시간 " + (r.remaining_sec || 0) + "초 · 남은 횟수 " + (r.attempts_left == null ? "-" : r.attempts_left);
   }
   function pollPair() {
@@ -685,7 +720,10 @@
       api("/api/connect/pairing").then(function (r) {
         if (r.csrf) csrf = r.csrf;
         if (r.paired) { clearInterval(pairTimer); $("pair-box").hidden = true; var pn = $("connect-note"); pn.textContent = r.message || "연결됐습니다."; if (r.restart) addRestartButton(pn); loadConnections(); }
-        else if (r.discarded || r.active === false) { clearInterval(pairTimer); $("pair-left").textContent = r.message || "코드가 폐기되었습니다."; }
+        else if (r.discarded || r.active === false) {  // 코드가 폐기되면 QR을 거두고 새 코드를 받을 단추를 보인다
+          clearInterval(pairTimer); $("pair-left").textContent = r.message || "코드가 폐기되었습니다.";
+          $("pair-qr").hidden = true; $("pair-qr").textContent = ""; delete $("pair-qr").dataset.link; $("pair-again").hidden = false;
+        }
         else showPair(r);
       });
     }, 2000);
@@ -781,13 +819,23 @@
     if (offline) return;  // 끊긴 동안에는 마지막 값("Ready")으로 덮지 않는다
     drawAgent(a);
   }
-  function drawAgent(a) {
-    var pill = $("agent-state");
-    $("agent-state-label").textContent = a.label;
-    pill.className = "state-pill s-" + (a.cls || String(a.label).toLowerCase());
-    pill.title = a.label + " · " + (a.reason || "");
-    $("agent-state-reason").textContent = a.label + " · " + (a.reason || "");
+  // 서버의 상태 값(Ready·On·Off)은 그대로 두고, 알약에는 한국어로 지금 무엇을 하는지 보인다(On이 "연결됨"으로 읽히지 않게)
+  function agentText(a) {
+    var why = String(a.reason || "");
+    if (a.label === "Ready") return "대기 중";
+    if (a.label === "On") return why.indexOf("승인") === 0 ? "승인 기다림" : why.indexOf("예약 실행") === 0 ? "예약 실행 중" : "작업 중";
+    if (a.label === "Off") return why.indexOf("일시 정지") === 0 ? "일시 정지" : "사용 불가";
+    return String(a.label);
   }
+  function drawAgent(a) {
+    var pill = $("agent-state"), text = agentText(a);
+    $("agent-state-label").textContent = text;
+    pill.className = "state-pill s-" + (a.cls || String(a.label).toLowerCase());
+    pill.title = text + " · " + (a.reason || "");
+    $("agent-state-reason").textContent = text + " · " + (a.reason || "");
+  }
+  var TG_TEXT = { On: "연결됨", Ready: "준비됨", Off: "꺼짐" };  // Telegram 카드의 같은 값은 "연결 상태"를 뜻한다
+  function tgText(label) { return TG_TEXT[label] || String(label || "꺼짐"); }
   function setOffline(on) {
     if (offline === on) return;
     offline = on;
@@ -888,14 +936,14 @@
   var MODE_HINT = { high_only: "되돌릴 수 없는 일만 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다.", medium_up: "파일 수정과 명령 실행처럼 되돌릴 수 있는 일도 에이전트가 만든 것이면 승인을 받습니다." };
   function setLevel(mode, save) {
     connectPost("/api/approvals/level", { mode: mode, save_default: !!save }).then(function (r) {
-      if (r.error) setProgress(r.error);
+      if (r.error) settingsNote("실패: " + r.error);
       loadSettings();
     });
   }
   function sendPreset() {
     var p = $("scope-preset").value; $("scope-test").hidden = p !== "edit_test";
     if (p === "edit_test" && !$("scope-test").value.trim()) return;  // 명령을 적은 뒤에 보낸다
-    connectPost("/api/approvals/preset", { preset: p, test_command: $("scope-test").value }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
+    connectPost("/api/approvals/preset", { preset: p, test_command: $("scope-test").value }).then(function (r) { if (r.error) settingsNote("실패: " + r.error); loadSettings(); });
   }
   $("scope-preset").onchange = sendPreset; $("scope-test").onchange = sendPreset;
   var PRESET_NAMES = { read: "읽기만", edit: "이 폴더 수정까지", edit_test: "수정과 테스트까지" };
@@ -925,7 +973,7 @@
     var v = $("approval-level").value;
     if (v === "auto") {  // 경고 화면을 거친다. 취소하면 이전 선택으로 돌아간다. 서버도 로컬·확인 여부를 다시 검사한다
       if (!window.confirm(AUTO_WARNING)) { $("approval-level").value = levelNow; describeLevel(); return; }
-      connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
+      connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) settingsNote("실패: " + r.error); loadSettings(); });
       return;
     }
     setLevel(v, $("approval-save").checked);  // 다른 모드를 고르면 자동 모드는 바로 꺼진다
@@ -1000,16 +1048,17 @@
 
   var GROUPS = [
     ["자주 쓰는 설정", []],
-    ["연결", ["channels.telegram", "channels.web", "channels.cli"]],
+    ["연결", ["channels.telegram", "channels.web", "channels.cli", "pairing."]],
     ["승인과 안전", ["approvals.", "tools.", "safety.", "commands."]],
     ["대화 기록", ["history."]],
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills."]],
     ["예산과 한도", ["limits."]],
-    ["예산과 모델", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],
-    ["화면", ["ui.", "attachments."]],
+    ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],  // "예산과 한도"와 헷갈리지 않는 이름
+    ["첨부 파일", ["attachments."]],
+    ["화면", ["ui."]],
     ["예약", ["schedule."]],
-    ["고급", ["queue.", "pairing.", "config_version"]]
+    ["고급", ["queue.", "config_version"]]
   ];
   var GRACE = { 0: "끔", 1: "보수적", 2: "보통", 3: "여유" };
   var GRACE_HELP = "한도에 닿았을 때 거의 끝났다면 한도를 조금 늘려 줄지 정합니다. 늘리는 여부는 코드가 정하고, 모델은 근거만 냅니다. 0 끔: 닿으면 바로 멈춤 · 1 보수적: 1회, 1.5배까지 · 2 보통: 2회, 2배까지 · 3 여유: 3회, 비용 3배까지(최악의 경우 비용이 크게 늘 수 있습니다).";
@@ -1036,6 +1085,7 @@
     "history.enabled": ["대화 기록 남기기", "끄면 이후 대화는 목록과 검색에 남지 않습니다. 이미 있는 기록은 그대로 있고, 기억과 감사 기록은 따로입니다."],
     "history.title_chars": ["대화 제목 글자 수", "대화 제목은 첫 사용자 메시지의 앞부분으로 코드가 만듭니다(모델을 부르지 않습니다)."],
     "history.trash_days": ["휴지통 보관 일수", "삭제한 대화를 이 일수 동안 휴지통에 두었다가 영구 삭제합니다."],
+    "skills.enabled": ["스킬 사용", "승인한 스킬을 모델에게 목록으로 알리고 불러오게 합니다. 끄면 스킬을 쓰지 않습니다."],
     "history.retention_days": ["대화 보관 기간", "이 일수 동안 활동이 없는 대화는 시작할 때 휴지통으로 옮깁니다(바로 지우지 않습니다). 0이면 자동으로 정리하지 않습니다. 고정한 대화는 빼 둡니다."],
     "history.allow_lan": ["같은 와이파이에서 대화 기록 보기", "켜면 같은 네트워크의 다른 기기도 대화 기록을 읽을 수 있습니다. 기록에는 비밀이 섞여 있을 수 있어 기본은 꺼짐입니다. 바꾸기는 이 컴퓨터에서만 됩니다."],
     "history.scheduled_group_collapsed": ["예약 실행 대화 묶음 접어 두기", "예약이 만든 대화는 목록 아래 따로 모으고, 처음에는 접어 둡니다."],
@@ -1123,7 +1173,7 @@
   var settingsData = null, currentGroup = "자주 쓰는 설정", advancedOpen = false;
   var CATEGORIES = [  // 화면의 분류 5개. 안의 묶음 이름(GROUPS)은 그대로다
     ["일반", "자주 쓰는 설정 · 화면", ["자주 쓰는 설정", "화면", "고급"]],
-    ["연결과 모델", "Telegram · 웹 · 모델", ["연결", "예산과 모델"]],
+    ["연결과 모델", "Telegram · 웹 · 첨부 · 모델", ["연결", "첨부 파일", "모델 재시도"]],
     ["승인과 예산", "승인 방식 · 비용 한도", ["승인과 안전", "예산과 한도"]],
     ["기억과 기록", "기억 · 대화 기록", ["기억", "대화 기록"]],
     ["도구와 예약", "스킬 · 도구 · 예약 작업", ["스킬과 도구", "예약"]]
@@ -1181,14 +1231,25 @@
       loadSettings();
     });
   }
-  var HIDDEN_KEYS = { "context.working_set_max_tokens": true };  // 컨텍스트 창은 모델 선택 옆에서 [적용]으로만 바꾼다(E2, CSRF 확인)
+  var HIDDEN_KEYS = { "context.working_set_max_tokens": true,  // 컨텍스트 창은 모델 선택 옆에서 [적용]으로만 바꾼다(E2, CSRF 확인)
+    "memory.session_retention_days": true };  // 옛 키(읽기만, history.retention_days로 옮겨짐). "대화 보관 기간"과 이름이 겹쳐 숨긴다
   var TOOLS_WARNING = "도구는 사용자 계정 권한으로 코드를 실행하며 샌드박스가 없어 파일·네트워크를 실제로 막지 못합니다. " +
     "승인한 도구는 파일을 읽고 쓰고 네트워크로 보낼 수 있습니다. 사용자 도구를 켤까요?";
+  // 설정은 화면 전체를 덮으므로, 설정 안에서 한 일의 결과와 오류는 대화창이 아니라 설정 아래 고정 알림 줄에 쓴다
+  function settingsNote(text) { $("connect-note").textContent = text || ""; }
+  function settingsAct(list, path, data, reload) {  // 처리될 때까지 단추를 막아 두고, 작업 대기열을 거치므로 두 번 다시 읽는다
+    Array.prototype.forEach.call(list.querySelectorAll("button"), function (b) { b.disabled = true; });
+    settingsNote("처리 중…");
+    connectPost(path, data).then(function (x) {
+      settingsNote(x.error ? "실패: " + x.error : "요청을 보냈습니다. 목록이 곧 바뀌고, 결과는 대화에도 나옵니다.");
+      setTimeout(reload, 800); setTimeout(reload, 2500);
+    }, function () { settingsNote("실패: 서버와 연결이 끊겼습니다."); reload(); });
+  }
   function appendSkillTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "승인된 스킬"));
     box.appendChild(el("div", "hint", "스킬은 사용자가 이 컴퓨터의 검토 카드에서 승인한 것만 쓰입니다. 목록은 새 대화부터 바뀝니다. 켜기는 사용자만 할 수 있습니다."));
     var list = el("div", "skill-list", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
-    function act(data) { connectPost("/api/skills", data).then(function (x) { if (x.error) setProgress(x.error); else setProgress("요청을 보냈습니다. 결과는 대화에 나옵니다."); setTimeout(load, 800); }); }
+    function act(data) { settingsAct(list, "/api/skills", data, load); }
     function load() {
       api("/api/skills").then(function (r) {
         list.textContent = "";
@@ -1248,7 +1309,7 @@
     box.appendChild(el("div", "hint", "도구는 이 컴퓨터의 검토 카드에서 '코드를 확인했습니다'를 체크하고 승인한 것만 쓰입니다. " +
       "목록은 새 대화부터 바뀝니다. 샌드박스가 없어 승인한 도구는 사용자 권한으로 실행됩니다."));
     var list = el("div", "skill-list", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
-    function act(data) { connectPost("/api/tools", data).then(function (x) { if (x.error) setProgress(x.error); else setProgress("요청을 보냈습니다. 결과는 대화에 나옵니다."); setTimeout(load, 800); }); }
+    function act(data) { settingsAct(list, "/api/tools", data, load); }
     function load() {
       api("/api/tools").then(function (r) {
         list.textContent = "";
@@ -1310,7 +1371,7 @@
         var clear = el("button", "small", "규칙 " + rules.length + "개 모두 지우기");
         clear.onclick = function () {
           if (window.confirm("허용 규칙 " + rules.length + "개를 모두 지웁니다. 지운 뒤에는 같은 요청에 다시 카드가 뜹니다. 계속할까요?"))
-            connectPost("/api/approvals/rules", { op: "clear", count: rules.length }).then(function (x) { if (x.error) setProgress(x.error); load(); });
+            connectPost("/api/approvals/rules", { op: "clear", count: rules.length }).then(function (x) { if (x.error) settingsNote("실패: " + x.error); load(); });
         };
         list.appendChild(clear);
       });
@@ -1445,7 +1506,7 @@
     var tg = settingsData.telegram || {};
     var card = el("div", "set-row");
     card.appendChild(el("div", "set-name", "Telegram 연결"));
-    card.appendChild(el("div", "tg-state s-" + String(tg.label || "off").toLowerCase(), (tg.label || "Off") + " · " + (tg.reason || "")));
+    card.appendChild(el("div", "tg-state s-" + String(tg.label || "off").toLowerCase(), tgText(tg.label || "Off") + " · " + (tg.reason || "")));
     var go = el("button", tg.label === "On" ? "" : "primary", tg.label === "On" ? "연결 관리" : "연결하기");
     go.onclick = function () { currentGroup = "연결"; renderSettings(); $("set-main").scrollTop = 0; };
     card.appendChild(go); box.appendChild(card);
@@ -1519,7 +1580,7 @@
   }
   function showTelegram(tg) {
     if (!tg) return;
-    $("tg-state").textContent = tg.label + " · " + tg.reason;
+    $("tg-state").textContent = tgText(tg.label) + " · " + tg.reason;
     $("tg-state").className = "tg-state s-" + String(tg.label).toLowerCase();
     $("tg-next").textContent = tg.next ? "다음에 할 일: " + tg.next : "";
     Array.prototype.forEach.call($("tg-steps").children, function (li) {
@@ -1622,7 +1683,7 @@
   function openForm(it) {
     var r = sch.data; if (!r) return;
     sch.editing = it ? it.id : null; sch.preview = null;
-    $("sch-preview").hidden = true; $("sch-history").hidden = true; $("sch-form").hidden = false;
+    $("sch-preview").hidden = true; $("sch-history").hidden = true; $("sch-form").hidden = false; formNote("");
     $("sch-form-title").textContent = it ? "예약 수정: " + it.id : "새 예약";
     var d = r.defaults, lim = (it && it.limits) || {};
     $("sf-name").value = it ? it.name : "";
@@ -1651,8 +1712,13 @@
              scope: scope, drop_never: $("sf-drop-never").checked, notify: $("sf-notify").value, memory: $("sf-memory").value,
              on_approval_needed: $("sf-approval").value, timezone: $("sf-tz").value, expires: $("sf-expires").value };
   }
+  function formNote(text) {  // 양식·미리보기의 오류는 양식 바로 아래에 보인다(목록 위 알림 줄은 화면 밖일 수 있다)
+    var n = $("sch-form-note"); n.textContent = text || ""; n.hidden = !text;
+    if (text) n.scrollIntoView({ block: "nearest" });
+  }
   function showPreview(r, save) {
-    if (r.error) return;
+    if (r.error) { formNote(r.error); return; }
+    formNote("");
     sch.preview = { hash: r.hash, id: r.id, save: save, nongit: !!r.needs_nongit_ack };
     $("sp-title").textContent = r.title;
     $("sp-body").textContent = r.card;
@@ -1669,7 +1735,7 @@
     schCall(body).then(function (r) { showPreview(r, "save"); });
   };
   $("sch-form").addEventListener("input", function () { sch.preview = null; $("sp-save").disabled = true; });
-  $("sf-cancel").onclick = function () { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; };
+  $("sf-cancel").onclick = function () { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; formNote(""); };
   $("sp-nongit").onchange = function () { if (sch.preview) $("sp-save").disabled = !$("sp-nongit").checked; };
   $("sp-cancel").onclick = function () { $("sch-preview").hidden = true; sch.preview = null; };
   $("sp-save").onclick = function () {
@@ -1680,8 +1746,8 @@
     if (p.nongit) body.nongit_ack = $("sp-nongit").checked;
     $("sp-save").disabled = true;
     schCall(body).then(function (r) {
-      if (r.ok) { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; sch.preview = null; }
-      else $("sp-save").disabled = false;
+      if (r.ok) { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; sch.preview = null; formNote(""); }
+      else { $("sp-save").disabled = false; formNote(r.error || r.message); }
       loadSchedules();
     });
   };

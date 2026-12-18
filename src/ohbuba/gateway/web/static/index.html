@@ -12,11 +12,12 @@
     <button type="button" id="btn-sidebar" class="icon-btn" aria-label="대화 목록 열기·닫기" title="대화 목록"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     <h1>OhBuba</h1>
     <div class="head-buttons">
-      <button type="button" id="agent-state" class="state-pill" title=""><span class="dot"></span><span id="agent-state-label">Ready</span></button>
+      <button type="button" id="agent-state" class="state-pill" title=""><span class="dot"></span><span id="agent-state-label">대기 중</span></button>
       <span id="agent-state-reason" class="hint" hidden></span>
       <button type="button" id="btn-settings" class="ghost"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>설정</span></button>
     </div>
   </header>
+  <div id="session-ended" class="session-ended" role="alert" hidden><span id="session-ended-text"></span><button type="button" id="session-reload" class="primary">새로 고침</button></div>
   <main>
     <aside id="sidebar" class="sidebar" aria-label="대화 기록" hidden>
       <div class="sb-brand"><span>OhBuba</span>
@@ -136,6 +137,7 @@
         </details>
         <div class="row"><button type="button" id="sf-preview" class="primary">미리보기</button><button type="button" id="sf-cancel">취소</button></div>
       </form>
+      <p id="sch-form-note" class="hint warn" role="alert" hidden></p>
       <div id="sch-preview" class="card sch-card" hidden>
         <div class="title" id="sp-title"></div>
         <pre id="sp-body" class="mono"></pre>
@@ -174,7 +176,9 @@
         <div id="pair-box" hidden>
           <p id="pair-code" class="mono"></p>
           <p><a id="pair-link" href="#" rel="noopener noreferrer">폰에서 열기</a></p>
+          <div id="pair-qr" class="phone-qr" hidden></div>
           <p id="pair-left" class="hint"></p>
+          <button type="button" id="pair-again" hidden>새 코드 받기</button>
         </div>
         <h3>허용 사용자</h3>
         <ul id="tg-users"></ul>

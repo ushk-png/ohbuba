@@ -199,26 +199,36 @@ def _create(text: str, kernel: Any, remote: bool) -> str:
 
 
 # --- 지금 실행, 재개 ---------------------------------------------------------------------
-def _run_now(sid: str) -> str:
+def run_now_result(sid: str) -> tuple[bool, str]:
+    """지금 실행. (성공 여부, 사용자에게 보일 문장). 웹 화면은 문장이 아니라 성공 여부로 가른다."""
     loop = _SERVICE.get("loop")
     if loop is None:
-        return "예약 실행이 켜져 있지 않아(schedule.enabled, ohbuba web·service 실행 중) 지금 실행할 수 없습니다."
+        return False, "예약 실행이 켜져 있지 않아(schedule.enabled, ohbuba web·service 실행 중) 지금 실행할 수 없습니다."
     ok, text = loop.scheduler.run_now(sid)
-    return text if ok else f"지금 실행하지 못했습니다: {text}"
+    return ok, text if ok else f"지금 실행하지 못했습니다: {text}"
+
+
+def _run_now(sid: str) -> str:
+    return run_now_result(sid)[1]
+
+
+def resume_result(store: ScheduleStore, sid: str, check_with: str | None = None) -> tuple[bool, str]:
+    """예약 켜기. (켰는지, 사용자에게 보일 문장). check_with는 파일이 바뀌었을 때 확인하는 방법(웹은 '파일 확인' 단추)."""
+    sched = store.load(sid)
+    if sched.error is not None:
+        return False, sched.error
+    bad = store.verify(sid)
+    if bad is not None:
+        return False, f"{bad}. 켜기 전에 {check_with or f'/예약 수정 {sid}로'} 지금 내용을 확인해 주세요."
+    cap = int((store.cfg.get("schedule") or {}).get("max_schedules", 20)) if isinstance(store.cfg, dict) else 20
+    if not sched.enabled and sum(1 for s in store.load_all() if s.runnable and s.id != sid) >= cap:
+        return False, f"켜진 예약은 최대 {cap}개입니다. 다른 예약을 끈 뒤 다시 켜세요."
+    store.set_enabled(sid, True)
+    return True, f"예약 {sid}을(를) 켰습니다. 다음 실행 시각부터 동작합니다."
 
 
 def _resume(store: ScheduleStore, sid: str) -> str:
-    sched = store.load(sid)
-    if sched.error is not None:
-        return sched.error
-    bad = store.verify(sid)
-    if bad is not None:
-        return f"{bad}. 켜기 전에 /예약 수정 {sid}로 지금 내용을 확인해 주세요."
-    cap = int((store.cfg.get("schedule") or {}).get("max_schedules", 20)) if isinstance(store.cfg, dict) else 20
-    if not sched.enabled and sum(1 for s in store.load_all() if s.runnable and s.id != sid) >= cap:
-        return f"켜진 예약은 최대 {cap}개입니다. 다른 예약을 끈 뒤 다시 켜세요."
-    store.set_enabled(sid, True)
-    return f"예약 {sid}을(를) 켰습니다. 다음 실행 시각부터 동작합니다."
+    return resume_result(store, sid)[1]
 
 
 # --- 기록 --------------------------------------------------------------------------------

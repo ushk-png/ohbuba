@@ -439,6 +439,7 @@ class Kernel:
         self._pending_model: tuple[str, str] | None = None  # 실행 중에 고른 값: 다음 작업부터 적용
         self._retention_migrate: int | None = None
         self._history_notes: list[str] = []
+        self._standing_warnings: tuple[str, ...] = ()  # 기능이 꺼진 채 도는 사실(기록 색인 등). /상태와 설정 패널에 계속 보인다
         self._session_log = self._open_session_log(config)
         self._maintained_at = self._clock.time()  # 하루 한 번 정리(점검 B S9). 기록 정리는 방금 _open_session_log가 했다
         self._clean_old_files()
@@ -544,6 +545,13 @@ class Kernel:
             return "한도로 멈춘 작업은 `/계속`으로 이어 갑니다."
         self.handle("", resume=paused)
         return ""
+
+    def resume_command(self) -> str | None:
+        """멈춘 작업을 이어 갈 명령. 한도로 멈췄으면 `/계속`, 그 밖의 일시 정지는 `/재개`, 멈춘 작업이 없으면 None."""
+        paused = self._paused
+        if paused is None:
+            return None
+        return "/계속" if paused.kind == "limit" else "/재개"
 
     def continue_after_limit(self) -> str:
         """한도로 멈춘 작업을 사용자의 명시적 결정으로 이어 간다(Rev 2.3 W4). 수준 규칙과 상관없이 기본 한도만큼 더 준다.
@@ -669,7 +677,10 @@ class Kernel:
             self._retention_migrate = migrate
             self._history_notes = log.maintain(trash_days=self.history_settings.trash_days, retention_days=days)
             return log
-        except Exception:  # noqa: BLE001 - 보조 장치는 어떤 이유로든 본 작업을 막지 않는다
+        except Exception as exc:  # noqa: BLE001 - 보조 장치는 어떤 이유로든 본 작업을 막지 않는다
+            logging.getLogger("ohbuba").warning("대화 기록(state.db)을 열지 못해 기록과 지난 대화 검색을 끕니다: %s",
+                                                type(exc).__name__)
+            self._standing_warnings = ("대화 기록을 열지 못해 꺼져 있습니다(state.db). `ohbuba doctor`로 확인하세요",)
             return None
 
     # ------------------------------------------------------------ 대화(기록의 단위)
@@ -1294,7 +1305,7 @@ class Kernel:
                 last_input_tokens=session.last_input_tokens, slow_call=False, goal=goal,
                 decisions=tuple(decisions), remaining_steps=plan.remaining if plan else (),
                 instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
-                pending_instructions=pending, warnings=self._last_run_warnings,
+                pending_instructions=pending, warnings=tuple(dict.fromkeys(self._standing_warnings + self._last_run_warnings)),
                 test_command=self._test_label(),
                 **budget,
             )
@@ -1309,7 +1320,7 @@ class Kernel:
             remaining_steps=plan.remaining if plan else (),
             instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
             pending_instructions=pending,
-            warnings=tuple(run.warnings),
+            warnings=tuple(dict.fromkeys(self._standing_warnings + tuple(run.warnings))),
             test_command=self._test_label(),
             **budget,
         )
@@ -1890,7 +1901,7 @@ class Kernel:
             _call(self._approver, "work_event", _tool_step(name, args))
         self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
         self._env.approved_risks = verdict.tags
-        guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot()
+        guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot(run)
         folder = self._unattended.folder_guard if self._unattended is not None else None
         folder_snap = folder.snapshot() if folder is not None else None
         try:
@@ -1898,7 +1909,7 @@ class Kernel:
         finally:
             self._env.grant, self._env.outside_ok = None, False
             self._env.approved_risks = frozenset()
-            restored = self._config_guard_restore(guard)
+            restored = self._config_guard_restore(guard, run)
             changed = folder.restore_if_changed(folder_snap) if folder is not None else []
         if changed:  # 예약 실행은 승인과 상관없이 예약 정의를 바꿀 수 없다
             names = ", ".join(changed)
@@ -1933,23 +1944,27 @@ class Kernel:
             self._note_model_test(args, result)
         return result
 
-    def _config_guard_snapshot(self) -> Any:
+    def _config_guard_snapshot(self, run: _RunState) -> Any:
         try:
             from ohbuba import config_store
             from ohbuba.safety.config_guard import ConfigGuard
 
             return ConfigGuard(config_store.config_file(self.config_path)).snapshot()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 감시를 못 켜도 도구는 돈다. 대신 꺼졌다는 사실을 남긴다
+            logging.getLogger("ohbuba").warning("설정 감시 스냅샷 실패: %s", type(exc).__name__)
+            run.warn("설정 감시를 켜지 못했습니다: 이번 도구가 보호 설정을 바꿔도 되돌리지 못합니다")
             return None
 
-    def _config_guard_restore(self, snap: Any) -> list[str]:
+    def _config_guard_restore(self, snap: Any, run: _RunState) -> list[str]:
         if snap is None:
             return []
         try:
             from ohbuba.safety.config_guard import ConfigGuard
 
             return ConfigGuard(snap.path).restore_if_changed(snap)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger("ohbuba").warning("설정 감시 확인 실패: %s", type(exc).__name__)
+            run.warn("설정 감시가 확인하지 못했습니다: 보호 설정이 바뀌었는지 `/상태`와 설정 파일을 확인하세요")
             return []
 
     def _autocommit(self, run: _RunState, message: str) -> None:
