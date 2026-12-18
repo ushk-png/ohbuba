@@ -25,6 +25,7 @@ SWITCH_NOTE = "대화를 바꾸면 이 컴퓨터의 현재 대화가 바뀌어 T
 CACHE_NOTE = ("이어서 대화합니다. 지난 내용은 인용으로만 전달되고 도구 호출과 결과는 이어지지 않으며, 프롬프트 캐시가 "
               "새로 쓰여 다음 호출이 평소보다 비쌀 수 있습니다.")
 BUSY_TEXT = "작업이 실행 중이거나 승인을 기다리는 중입니다. 먼저 [중지]를 누르거나 /중지로 멈춘 뒤 다시 하세요."
+READ_OPS = frozenset({"list", "trash", "search", "open", "stats"})  # 바꾸지 않는 op. 웹 GET은 이것만 받는다(2F-9)
 
 
 @dataclass(frozen=True)
