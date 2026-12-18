@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from fakes import ScriptedApprover, make_rig
 from gitrepo import make_repo, use_fixture_identity
 from ohbuba.checks.runtime import BoundChecks
@@ -110,3 +112,61 @@ def test_a2_failing_tests_are_still_a_failure_with_plain_message(tmp_path, monke
     assert reply.outcome == "error" and "검사 실패" in reply.text
     assert "테스트" in reply.text and "실패" in reply.text
     assert not _raw_fragments(reply.text)
+
+
+# ---------------------------------------------------------------- A3
+def _check_cards(approver):
+    return [c for c in approver.cards if c.tool == "completion_check"]
+
+
+def test_a3_c_file_only_gets_no_pytest_card(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("scores.c", "#include <stdio.h>\nint main(void) { return 0; }\n")),
+        *[text_response("C 파일을 만들었습니다")] * 3,
+    ], {"app.py": "value = 1\n", "tests/test_a.py": "def test_ok():\n    assert True\n"})
+    rig.kernel.handle("C로 성적 프로그램 만들어 줘")
+    assert not _check_cards(approver)
+    assert rig.sink.responses[0].outcome == "answer"
+
+
+def test_a3_subproject_with_own_tests_gets_command_for_that_folder(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("lanecheck/lane.py", "def lanes():\n    return 2\n")),
+        *[text_response("만들었습니다")] * 3,
+    ], {"app.py": "value = 1\n", "tests/test_a.py": "def test_ok():\n    assert True\n",
+        "lanecheck/tests/test_lane.py": "def test_lane():\n    assert True\n"})
+    rig.kernel.handle("lanecheck 만들어 줘")
+    cards = _check_cards(approver)
+    assert len(cards) == 1 and "lanecheck" in cards[0].command_text and "pytest" in cards[0].command_text
+    assert rig.sink.responses[0].outcome == "answer"
+
+
+def test_a3_subproject_failing_own_tests_are_run_in_that_folder(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("lanecheck/lane.py", "def lanes():\n    return 2\n")),
+        *[text_response("만들었습니다")] * 6,
+    ], {"app.py": "value = 1\n", "tests/test_a.py": "def test_ok():\n    assert True\n",
+        "lanecheck/tests/test_lane.py": "def test_lane():\n    assert False\n"})
+    rig.kernel.handle("lanecheck 만들어 줘")
+    assert rig.sink.responses[0].outcome == "error"  # 루트 테스트가 아니라 하위 폴더 테스트를 돌렸다
+
+
+def test_a3_subfolder_without_own_tests_gets_no_card(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("scripts/make_ppt.py", "x = 1\n")),
+        *[text_response("만들었습니다")] * 3,
+    ], {"app.py": "value = 1\n", "tests/test_a.py": "def test_ok():\n    assert True\n"})
+    rig.kernel.handle("스크립트 만들어 줘")
+    assert not _check_cards(approver)
+
+
+def test_a3_no_card_after_model_already_ran_passing_tests(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("calc.py", "def add(a, b):\n    return a + b\n")),
+        tool_response(("shell_run", {"command": f"{sys.executable} -m pytest -q"})),
+        *[text_response("만들었습니다")] * 3,
+    ], {"app.py": "value = 1\n",
+        "tests/test_calc.py": "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"})
+    rig.kernel.handle("덧셈 함수 만들어 줘")
+    assert not _check_cards(approver)
+    assert rig.sink.responses[0].outcome == "answer"

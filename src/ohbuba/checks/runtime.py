@@ -18,7 +18,7 @@ from ohbuba.checks.judges import (
     judge_scope,
 )
 from ohbuba.checks.runner import TIMED_OUT_NOTE, run_command, run_module, run_module_full
-from ohbuba.checks.testdetect import TestCommand, detect_test_command
+from ohbuba.checks.testdetect import TestCommand, pytest_command_for
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
@@ -173,22 +173,31 @@ class BoundChecks:
                 "pytest", ["-q", "--tb=line", *list(rules.tests)], session.workspace.primary, self._timeout
             )
             return self._tests_result(session, ok, summary, "지정한 테스트")
-        if not any(Path(path).suffix in _CODE_SUFFIXES for path in changed):
+        if getattr(session, "model_tests_passed", None) is not None:  # 모델이 이번 실행에서 테스트를 돌려 통과시켰다
+            session.tests_passed = session.model_tests_passed
+            return None
+        if not any(path.endswith(".py") for path in changed):
+            if any(Path(path).suffix in _CODE_SUFFIXES for path in changed):
+                session.tests_unspecified = True  # 파이썬이 아닌 코드: pytest를 제안하지 않고 확인하지 않았음만 알린다
             return None  # 문서·자료 파일만 바꿨으면 저장소 테스트를 묻지 않는다
-        command = self._auto_command(session)
+        command = self._auto_command(session, changed)
         if command is None:  # 테스트 없음: 실패로 보지 않고 답 끝에 한 줄만 알린다
             session.tests_unspecified = True
             return None
-        ok, summary = run_command(list(command.argv), session.workspace.primary, self._timeout, name=command.label)
+        cwd = session.workspace.primary / command.cwd if command.cwd else session.workspace.primary
+        ok, summary = run_command(list(command.argv), cwd, self._timeout, name=command.label)
         return self._tests_result(session, ok, summary, command.label)
 
-    def _auto_command(self, session: Session) -> TestCommand | None:
+    def _auto_command(self, session: Session, changed: tuple[str, ...]) -> TestCommand | None:
         """승인된 자동 감지 명령. 처음에는 감지해서 확인 카드를 한 번 띄운다. 거절하면 이후 다시 묻지 않는다."""
-        if isinstance(session.auto_test, TestCommand):
-            return session.auto_test
-        if session.auto_test_declined:
+        detected = pytest_command_for(session.workspace.primary, changed)
+        if detected is None:
             return None
-        detected = detect_test_command(session.workspace.primary)
+        approved_before = getattr(session, "auto_tests_approved", None) or []
+        if detected in approved_before or session.auto_test == detected:
+            return detected
+        if session.auto_test_declined and not approved_before:
+            return None
         if detected is None:
             return None
         card = Card(
@@ -205,6 +214,7 @@ class BoundChecks:
         approved = self._approver is not None and self._approver.ask(card)
         if approved:
             session.auto_test = detected
+            session.auto_tests_approved = [*approved_before, detected]
             return detected
         session.auto_test_declined = True
         return None

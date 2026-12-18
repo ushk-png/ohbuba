@@ -133,6 +133,10 @@ def _progress(approver: Any, kind: str, text: str) -> None:
             pass
 
 
+_TEST_COMMAND = re.compile(
+    r"(\bpytest\b|\bunittest\b|\bnpm\s+(run\s+)?test\b|\bcargo\s+test\b|\bgo\s+test\b|\bctest\b|\bmake\s+test\b)"
+)
+_PASSED_COUNT = re.compile(r"(\d+)\s+passed\b")
 MAJOR_TOOLS = frozenset({"files_edit", "files_delete", "shell_run", "web_fetch", "git_push", "schedule_create"})  # 대화창에 보이는 주요 작업
 
 
@@ -1116,6 +1120,8 @@ class Kernel:
             run.granted, run.history = resume.granted, list(resume.history)
         self._run = run
         self.last_run_id = run.run_id
+        if resume is None:
+            self._session.model_tests_passed = None
         if resume is None:  # 완료 검사는 이번 실행에서 바꾼 파일만 본다(/재개로 이어 가면 같은 실행이다)
             self._session.run_baseline = snapshot_changes(self._session)
         self._daily_maintenance()
@@ -1888,6 +1894,8 @@ class Kernel:
         if getattr(tool, "writes_files", False):
             self._autocommit(run, f"ohbuba: {name} {self._source_label(args)}")
         self._count_receipt(run, name, tool, result)  # 여기까지 온 호출만 실제로 실행됐다(거절·인자 오류는 세지 않는다)
+        if name == "shell_run":
+            self._note_model_test(args, result)
         return result
 
     def _config_guard_snapshot(self) -> Any:
@@ -2026,6 +2034,16 @@ class Kernel:
         self._audit.write("check_failed", run_id=run.run_id, tool="completion_check", args=answer,
                           detail=f"{why} {detail}")
         return dataclasses.replace(ending, failed_check=detail, unchecked_answer=answer)
+
+    def _note_model_test(self, args: Any, result: ToolResult) -> None:
+        """모델이 이번 실행에서 테스트 명령을 돌려 통과시켰는지 기록한다(완료 검사 카드와 답의 상태 줄에 쓴다)."""
+        command = str(args.get("command", "")) if isinstance(args, dict) else ""
+        if not result.ok or not _TEST_COMMAND.search(command):
+            return
+        counts = [int(n) for n in _PASSED_COUNT.findall(result.text)]
+        passed = max(counts) if counts else 0
+        previous = self._session.model_tests_passed
+        self._session.model_tests_passed = max(previous or 0, passed)
 
     def _assemble_answer(self, model_text: str) -> str:
         """코드 작업의 답은 검사 결과 아래에 모델의 설명을 붙인다. 이번 턴에 파일을 바꾸지 않았으면 모델의 답을 그대로 쓴다."""
