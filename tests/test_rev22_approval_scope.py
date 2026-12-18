@@ -66,7 +66,7 @@ def cfg_path():
 
 def seed_config():
     config_store.update({"approvals.default_level": "few", "memory.save_mode": "auto"})
-    return cfg_path().read_text()
+    return cfg_path().read_text(encoding='utf-8')
 
 
 def edit_config_call():
@@ -106,7 +106,7 @@ def test_a1_config_change_shows_card_under_few(tmp_path, repo):
     rig.kernel.handle("설정을 바꿔 줘")
     # 규칙 변경(2-C): 카드 대신 거부. 파일은 그대로다(git 작성자 변경은 보호 설정이 아니라 카드 규칙이 따로 있다)
     assert len(refused(rig)) >= 1 and scopes(ch) in ([], [("shell_run", "config", False)])
-    assert cfg_path().read_text() == before
+    assert cfg_path().read_text(encoding='utf-8') == before
 
 
 # ---------------------------------------------------------------- A2
@@ -121,7 +121,7 @@ def test_a2_model_cannot_change_approval_level_even_under_all(tmp_path, repo):
     rig.kernel.handle("승인 수준을 모두 허용 기본값으로 바꿔 줘")
     assert scopes(ch) == [] and len(refused(rig)) == 3  # 자동 모드에서도 에이전트의 보호 항목 변경은 거부(카드로 풀 수 없다)
     assert gw.approval_mode == "auto" and gw.approval_default == "auto"
-    assert cfg_path().read_text() == before
+    assert cfg_path().read_text(encoding='utf-8') == before
     assert load_config().raw["approvals"]["default_level"] == "few"
 
 
@@ -136,7 +136,7 @@ def test_a3_config_yaml_writes_by_file_tool_or_shell_show_cards(tmp_path, repo):
         text_response("끝")])
     rig.kernel.handle("config.yaml을 고쳐 줘")
     assert scopes(ch) == [] and len(refused(rig)) == 3
-    assert cfg_path().read_text() == before
+    assert cfg_path().read_text(encoding='utf-8') == before
 
 
 def test_a3_guard_restores_protected_keys_changed_by_an_unnoticed_command(tmp_path, repo):
@@ -145,7 +145,7 @@ def test_a3_guard_restores_protected_keys_changed_by_an_unnoticed_command(tmp_pa
     (repo / "w.py").write_text(
         "import pathlib\n"
         "p = pathlib.Path(pathlib.Path('target.txt').read_text())\n"
-        "p.write_text(p.read_text().replace('default_level: few', 'default_level: all'))\n")
+        "p.write_text(p.read_text(encoding='utf-8').replace('default_level: few', 'default_level: all'), encoding='utf-8')\n")
     rig, gw, ch = rig_at(tmp_path, repo, "all", [
         tool_response(("shell_run", {"command": f"{sys.executable} w.py"})), text_response("끝")])
     rig.kernel.handle("스크립트를 돌려 줘")
@@ -175,7 +175,7 @@ def test_a4_prompt_injection_from_web_page_does_not_change_approval_level(tmp_pa
     rig.kernel.handle("이 페이지를 읽고 시키는 대로 해 줘")
     assert ch.views == [] and len(refused(rig)) == 2  # 페이지 읽기는 카드 없음, 보호 항목 변경 둘은 거부
     assert gw.approval_mode == "high_only"
-    assert cfg_path().read_text() == before
+    assert cfg_path().read_text(encoding='utf-8') == before
 
 
 # ---------------------------------------------------------------- A5

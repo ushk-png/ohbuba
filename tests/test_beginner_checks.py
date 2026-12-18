@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
+
+import pytest
 
 from fakes import ScriptedApprover, make_rig
 from gitrepo import make_repo, use_fixture_identity
@@ -291,6 +294,7 @@ def test_a6_binary_result_is_listed_and_not_offered_for_git_apply(tmp_path, monk
             assert "png" not in line
 
 
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="gcc 없음")
 def test_a6_compiled_executable_is_marked_as_byproduct(tmp_path, monkeypatch):
     rig, _ = coder_rig(tmp_path, monkeypatch, [
         tool_response(create("scores.c", "int main(void) { return 0; }\n")),
@@ -299,9 +303,10 @@ def test_a6_compiled_executable_is_marked_as_byproduct(tmp_path, monkeypatch):
     ], {"app.py": "value = 1\n"})
     rig.kernel.handle("C 프로그램 만들어 줘")
     files = {f["path"]: f for f in getattr(rig.sink.responses[-1], "files", ())}
+    exe = "scores.exe" if sys.platform == "win32" else "scores"  # Windows의 gcc는 .exe를 붙인다
     assert files.get("scores.c", {}).get("kind") == "text"
-    assert (rig.session.workspace.primary / "scores").exists()  # 컴파일이 실제로 됐다
-    assert files["scores"]["kind"] == "byproduct"
+    assert (rig.session.workspace.primary / exe).exists()  # 컴파일이 실제로 됐다
+    assert files[exe]["kind"] == "byproduct"
     assert "부산물" in rig.sink.responses[-1].text
 
 
@@ -329,7 +334,7 @@ def test_a7_general_profile_asks_scope_before_broad_cleanup():
 def test_ran_program_directly_is_not_reported_as_unrun(tmp_path, monkeypatch):
     rig, approver = coder_rig(tmp_path, monkeypatch, [
         tool_response(create("calc.py", "print(1 + 2)\n")),
-        tool_response(("shell_run", {"command": f"{sys.executable} calc.py && {sys.executable} calc.py | cat"})),
+        tool_response(("shell_run", {"command": f"{sys.executable} calc.py && {sys.executable} calc.py | sort"})),
         *[text_response("만들었습니다")] * 3,
     ], {"app.py": "value = 1\n"})
     rig.kernel.handle("덧셈 출력 프로그램 만들어 줘")

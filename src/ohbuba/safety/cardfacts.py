@@ -132,7 +132,9 @@ _COMPILE = re.compile(r"(?:^|\s)(?:gcc|g\+\+|cc|clang|make)\s")
 _PERSONAL_DIRS = re.compile(r"(?:~|\$HOME|/Users/[^/\s]+)(?:/(?:Downloads|Documents|Desktop|Pictures|Library|Movies|Music)\b|\s|/?$|/\.)")
 
 
-_RUN_FIRST = re.compile(r"^(?:\./\S+|/\S+|python3?\s+(?!-m\b|-c\b)\S+|python3?\s+-c\b|node\s+\S+|ruby\s+\S+|java\s+\S+|php\s+\S+|perl\s+\S+)")
+# Windows 차이: 실행 파일은 `C:\...\python.exe`, `.\a.exe`처럼 쓰고, 파이썬은 `python.exe`나 `py`로도 부른다
+_RUN_FIRST = re.compile(r"^(?:\.[\\/]\S+|/\S+|[A-Za-z]:[\\/]\S+|(?:python3?|py)(?:\.exe)?\s+(?!-m\b|-c\b)\S+"
+                        r"|(?:python3?|py)(?:\.exe)?\s+-c\b|node\s+\S+|ruby\s+\S+|java\s+\S+|php\s+\S+|perl\s+\S+)")
 
 
 def runs_program(command: str) -> bool:
