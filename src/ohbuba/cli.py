@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sqlite3
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -163,6 +164,11 @@ def main(
         observer.log = err  # 사용량 기록 실패는 가려서 이 출력에 남긴다(2F-1 A6)
     except OhbubaError as exc:
         err.write(exc.format() + "\n")
+        return 2
+    except sqlite3.DatabaseError as exc:  # 깨진 기록 파일: 트레이스백 대신 할 일을 알린다(점검 B S5)
+        err.write(OhbubaError("기록 파일(state.db)을 열 수 없음", f"파일이 손상되었거나 데이터베이스가 아닙니다({exc}).",
+                              "OhBuba를 모두 끄고 state.db를 다른 이름으로 옮긴 뒤 다시 켜면 새로 만듭니다. "
+                              "옮긴 파일은 지우지 마세요. `ohbuba doctor`로 점검할 수 있습니다.").format() + "\n")
         return 2
 
     _register_known_secrets()

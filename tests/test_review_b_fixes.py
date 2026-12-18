@@ -58,3 +58,102 @@ def test_c1_new_conversation_forgets_previous_context_size(tmp_path):
     rig.kernel.handle("안녕")
     assert rig.sink.responses[-1].outcome == "answer"
     assert len(rig.model.requests) == 1
+
+
+# ---------------------------------------------------------------- 데이터 안전(점검 B 중간)
+def test_s5_corrupt_state_db_gives_a_guided_error_not_a_traceback(tmp_path, monkeypatch):
+    import io
+
+    from ohbuba.cli import main
+    from ohbuba.config import ohbuba_home
+    from ohbuba.models.fake import FakeModel
+
+    (tmp_path / "ws").mkdir()
+    monkeypatch.chdir(tmp_path / "ws")
+    ohbuba_home().mkdir(parents=True, exist_ok=True)
+    (ohbuba_home() / "state.db").write_bytes(b"not a database" * 200)
+    out, err = io.StringIO(), io.StringIO()
+    code = main(["run", "x"], model_factory=lambda _cfg: FakeModel([text_response("x")]),
+                stdin=io.StringIO(""), stdout=out, stderr=err)
+    assert code == 2
+    assert "state.db" in err.getvalue() and "ohbuba doctor" in err.getvalue()
+    assert "Traceback" not in err.getvalue()
+
+
+def test_s4_secure_delete_is_on_and_wal_is_emptied_after_delete_forever(tmp_path):
+    from ohbuba.sessionlog import SessionLog
+
+    log = SessionLog(tmp_path / "state.db")
+    assert log._db.execute("PRAGMA secure_delete").fetchone()[0] == 1
+    log.record("s1", "/p", "user", "지울 비밀 문장 가나다", ts=1.0, conversation_id="c1", channel="web", kind="chat")
+    log.delete_forever("c1")
+    wal = tmp_path / "state.db-wal"
+    assert not wal.exists() or "지울 비밀 문장".encode() not in wal.read_bytes()
+
+
+def test_s2_snapshot_is_private_names_its_conversation_and_goes_with_delete_forever(tmp_path):
+    import json
+    import os
+
+    from ohbuba.config import ohbuba_home
+    from ohbuba.models.recovery import QUOTA, ProviderError
+
+    def quota(_request):
+        raise ProviderError("한도", "없음", "기다리기", kind=QUOTA, status=429)
+
+    rig = make_rig(tmp_path, [quota])
+    rig.kernel.handle("비밀 일")
+    snap = ohbuba_home() / "paused" / f"{rig.session.session_id}.json"
+    assert snap.is_file()
+    if os.name != "nt":
+        assert snap.stat().st_mode & 0o077 == 0
+    assert json.loads(snap.read_text(encoding="utf-8"))["conversation_id"] == rig.kernel.conversation_id
+    rig.kernel._session_log.delete_forever(rig.kernel.conversation_id)
+    assert not snap.exists()
+
+
+def test_s3_trash_message_names_what_stays(tmp_path):
+    from ohbuba import history
+
+    rig = make_rig(tmp_path, [text_response("답")])
+    rig.kernel.handle("안녕")
+    text = history.delete_one(rig.kernel, None, rig.kernel.conversation_id)
+    assert "검색 기록" in text and "장부" in text
+
+
+def test_s7_first_change_keeps_the_users_original_config(tmp_path):
+    from ohbuba import config_store
+
+    target = tmp_path / "config.yaml"
+    original = "# 내가 쓴 주석\nmodel: {name: grok-4}\n"
+    target.write_text(original, encoding="utf-8")
+    config_store.update({"limits.hard_max_minutes": 20}, path=target)
+    config_store.update({"limits.hard_max_minutes": 21}, path=target)
+    assert (tmp_path / "config.yaml.orig").read_text(encoding="utf-8") == original
+    assert "hard_max_minutes: 21" in target.read_text(encoding="utf-8")
+
+
+def test_s8_corrupt_rules_file_is_kept_aside_before_overwrite(tmp_path):
+    from ohbuba.safety.rules import RuleStore
+
+    path = tmp_path / "approvals" / "rules.yaml"
+    path.parent.mkdir(parents=True)
+    broken = "rules: [ {id: 1, scope: global\n"
+    path.write_text(broken, encoding="utf-8")
+    store = RuleStore(tmp_path)
+    assert store.corrupt
+    store.add("folder", "files_read", "tool", "", "read", str(tmp_path))
+    kept = list(path.parent.glob("rules.yaml.corrupt-*"))
+    assert len(kept) == 1 and kept[0].read_text(encoding="utf-8") == broken
+
+
+def test_s8_two_stores_keep_each_others_rules(tmp_path):
+    from ohbuba.safety.rules import RuleStore
+
+    a, b = RuleStore(tmp_path), RuleStore(tmp_path)
+    a.add("folder", "files_read", "tool", "", "read", str(tmp_path))
+    b.add("folder", "files_write", "tool", "", "read", str(tmp_path))
+    fresh = RuleStore(tmp_path)
+    assert sorted(r.tool for r in fresh.all()) == ["files_read", "files_write"]
+    b.delete(next(r.id for r in b.all() if r.tool == "files_write"))
+    assert [r.tool for r in RuleStore(tmp_path).all()] == ["files_read"]

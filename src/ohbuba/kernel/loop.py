@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import re
 import time
 from collections.abc import Callable
@@ -584,8 +585,13 @@ class Kernel:
             path = ohbuba_home() / "paused" / f"{session.session_id}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             plan = dataclasses.asdict(session.plan) if session.plan is not None and dataclasses.is_dataclass(session.plan) else None
-            path.write_text(json.dumps({"conversation": session.conversation, "plan": plan}, ensure_ascii=False),
-                            encoding="utf-8")
+            text = json.dumps({"conversation_id": session.conversation_id, "conversation": session.conversation,
+                               "plan": plan}, ensure_ascii=False)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # 대화 원문이라 소유자만(점검 B S2)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            if os.name != "nt":
+                os.chmod(path, 0o600)  # 이미 있던 644 파일도 고친다
         except (OSError, TypeError, ValueError):
             pass  # 저장하지 못해도 메모리의 대화로 이어 갈 수 있다
 

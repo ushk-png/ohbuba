@@ -105,7 +105,7 @@
   }
   function pin(item) { post({ op: "pin", id: item.id, pinned: !item.pinned }).then(function () { refresh(); }); }
   function del(item) {
-    if (!window.confirm("이 대화를 삭제합니다. 7일 안에는 복구할 수 있습니다. 기억과 감사 기록은 지워지지 않습니다.")) return;
+    if (!window.confirm("이 대화를 삭제합니다. 7일 안에는 복구할 수 있습니다. 영구 삭제해도 기억, 감사 기록, 작업 장부, 검색 기록에 남은 내용은 지워지지 않습니다.")) return;
     post({ op: "delete", id: item.id }).then(function (r) { note(r.error || r.message || ""); if (state.viewId === item.id) closeView(); refresh(); });
   }
   function newChat() {

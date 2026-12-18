@@ -101,6 +101,7 @@ class RuleStore:
         self._next = 1
         self.warnings: list[str] = []
         self.corrupt = False
+        self._removed: set[tuple[str, ...]] = set()  # 이 저장소에서 지운 규칙(파일에서 다시 합치지 않는다)
         self.load()
 
     def now(self) -> float:
@@ -147,8 +148,49 @@ class RuleStore:
             return None
         return rule
 
-    def _save(self) -> None:
+    @staticmethod
+    def _key(rule: Rule) -> tuple[str, ...]:
+        return (rule.scope, rule.tool, rule.kind, rule.match, rule.tier, rule.folder)
+
+    def _merge_from_disk(self) -> None:
+        """저장 직전에 파일을 다시 읽어 다른 프로세스(서버, CLI)가 더한 규칙을 합친다(점검 B S8).
+        이 저장소에서 지운 규칙, 기한이 지난 규칙, 이미 있는 규칙은 합치지 않는다. 번호가 겹치면 새 번호를 준다."""
+        if self.corrupt or not self.path.exists():
+            return
+        try:
+            data = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
+            items = data.get("rules", []) if isinstance(data, dict) else []
+        except (OSError, ValueError, yaml.YAMLError):
+            return
+        now = self._clock.time()
+        have = {self._key(r) for r in self._file}
+        ids = {r.id for r in [*self._session, *self._file]}
+        for item in items if isinstance(items, list) else []:
+            rule = self._parse(item)
+            if rule is None or self._key(rule) in have or self._key(rule) in self._removed:
+                continue
+            if rule.expires is not None and rule.expires <= now:
+                continue
+            if rule.id in ids:
+                rule.id = self._next
+            self._next = max(self._next, rule.id + 1)
+            ids.add(rule.id)
+            have.add(self._key(rule))
+            self._file.append(rule)
+
+    def _keep_corrupt_file(self) -> None:
+        """읽지 못한 규칙 파일은 덮어쓰기 전에 옆으로 옮겨 둔다(점검 B S8). 깨짐 표시는 그대로 둔다."""
+        if not self.corrupt or not self.path.exists():
+            return
+        aside = self.path.with_name(f"{self.path.name}.corrupt-{int(self._clock.time())}")
+        if not aside.exists():
+            os.replace(self.path, aside)
+
+    def _save(self, *, merge: bool = True) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._keep_corrupt_file()
+        if merge:
+            self._merge_from_disk()
         text = yaml.safe_dump({"version": 1, "rules": [r.to_dict() for r in self._file]}, allow_unicode=True, sort_keys=False)
         fd, tmp = tempfile.mkstemp(dir=str(self.path.parent), prefix=".rules-")
         try:
@@ -241,6 +283,7 @@ class RuleStore:
                     if r.id == rule_id:
                         bucket.remove(r)
                         if bucket is self._file:
+                            self._removed.add(self._key(r))
                             self._save()
                         return True
         return False
@@ -251,6 +294,7 @@ class RuleStore:
             before = len(self._session) + len(self._file)
             self._session = [r for r in self._session if r.tool != tool]
             kept = [r for r in self._file if r.tool != tool]
+            self._removed.update(self._key(r) for r in self._file if r.tool == tool)
             changed = len(kept) != len(self._file)
             self._file = kept
             if changed:
@@ -262,7 +306,7 @@ class RuleStore:
             n = len(self._session) + len(self._file)
             self._session, self._file = [], []
             if self.path.exists() or n:
-                self._save()
+                self._save(merge=False)  # 초기화는 다른 프로세스의 규칙까지 모두 지운다
             return n
 
     def format(self) -> str:
