@@ -7,8 +7,8 @@ from dataclasses import dataclass
 
 from ohbuba.checks.registry import CheckRegistry
 
-_CITE = re.compile(r"「인용: ([^」]+)」")
 _SOURCE_SEP = " | 출처: "
+_CITE_OPEN = "「인용:"
 _FOOTNOTE = re.compile(r"\[\^[^\]]+\]")
 
 _PAGE_URL = "https://docs.example.com/page"
@@ -106,7 +106,7 @@ def judge_citations(item: CitationInput) -> str | None:
     - 이번 턴에 읽은 산출물(파일, 페이지)이 없으면 출처 없는 인용 규칙은 적용하지 않는다(해당 없음).
       읽은 산출물이 있으면 인용이 하나 이상 있어야 하고 모두 실제로 찾아져야 한다.
     """
-    cites = [_split_cite(c) for c in _CITE.findall(item.answer) if c.strip()]
+    cites = [_split_cite(body) for body, closed in _cite_bodies(item.answer) if closed and body]
     pages = {_normalize_url(url): text for url, text in item.pages}
     read_something = bool(item.sources) or bool(pages)
     if not read_something:
@@ -141,13 +141,49 @@ def judge_citations(item: CitationInput) -> str | None:
     return None
 
 
+def _cite_bodies(answer: str) -> list[tuple[str, bool]]:
+    """답 속 「인용: …」의 안쪽 글과 닫혔는지. 인용문 안의 「 」(일본어 따옴표 등)는 닫는 괄호로 보지 않는다:
+    다음 인용이 시작되기 전에 ` | 출처: `가 있으면 닫는 괄호는 그 뒤에서 찾는다."""
+    out: list[tuple[str, bool]] = []
+    start = answer.find(_CITE_OPEN)
+    while start != -1:
+        after = start + len(_CITE_OPEN)
+        nxt = answer.find(_CITE_OPEN, after)
+        limit = nxt if nxt != -1 else len(answer)
+        sep = answer.find(_SOURCE_SEP, after, limit)
+        end = answer.find("」", sep + len(_SOURCE_SEP) if sep != -1 else after)
+        closed = end != -1
+        out.append((answer[after:end if closed else limit].strip(), closed))
+        start = nxt
+    return out
+
+
+def judge_citation_format(answer: str) -> str | None:
+    """`「인용:`으로 시작하는 표기는 모두 「인용: 문장 | 출처: 주소」 형식이어야 한다. 인용을 쓰지 않은 답은 대상이 아니다."""
+    bad: list[str] = []
+    for body, closed in _cite_bodies(answer):
+        ok = closed and _SOURCE_SEP.strip() in body
+        if ok:
+            text, source = body.rsplit(_SOURCE_SEP.strip(), 1)
+            ok = bool(text.strip().rstrip("|").strip()) and bool(source.strip())
+        if not ok:
+            bad.append(body[:40] or "(빈 인용)")
+    if not bad:
+        return None
+    shown = "; ".join(f"「인용: {b}…」" for b in bad[:3])
+    return (
+        f"인용 형식 오류: 출처 누락 {len(bad)}건. 모든 인용은 「인용: 문장 | 출처: 주소(또는 파일 경로)」 형식이어야 합니다. "
+        f"틀린 인용: {shown}"
+    )
+
+
 def judge_web_citations(item: CitationInput) -> str | None:
     """주소가 붙은 인용만 본다: 그 주소를 이번 턴에 web_fetch로 열었고 문장이 보여 준 부분에 그대로 있어야 한다.
 
     인용을 요구하지 않고, 주소 없는 인용(파일 근거)도 보지 않는다. 코더 프로필의 답과 이번 턴에 쓴 문서에 쓴다.
     """
     pages = {_normalize_url(url): text for url, text in item.pages}
-    for text, url in (_split_cite(c) for c in _CITE.findall(item.answer) if c.strip()):
+    for text, url in (_split_cite(body) for body, closed in _cite_bodies(item.answer) if closed and body):
         if not url:
             continue
         key = _normalize_url(url)
@@ -159,32 +195,6 @@ def judge_web_citations(item: CitationInput) -> str | None:
         if not text or text not in pages[key]:
             return f"그 페이지에서 보여 준 부분에 없는 인용: {text} (출처: {url})"
     return None
-
-
-_CITE_OPEN = "「인용:"
-
-
-def judge_citation_format(answer: str) -> str | None:
-    """`「인용:`으로 시작하는 표기는 모두 「인용: 문장 | 출처: 주소」 형식이어야 한다. 인용을 쓰지 않은 답은 대상이 아니다."""
-    bad: list[str] = []
-    start = answer.find(_CITE_OPEN)
-    while start != -1:
-        end = answer.find("」", start)
-        body = answer[start + len(_CITE_OPEN):end if end != -1 else len(answer)].strip()
-        ok = end != -1 and _SOURCE_SEP.strip() in body
-        if ok:
-            text, source = body.rsplit(_SOURCE_SEP.strip(), 1)
-            ok = bool(text.strip().rstrip("|").strip()) and bool(source.strip())
-        if not ok:
-            bad.append(body[:40] or "(빈 인용)")
-        start = answer.find(_CITE_OPEN, start + len(_CITE_OPEN))
-    if not bad:
-        return None
-    shown = "; ".join(f"「인용: {b}…」" for b in bad[:3])
-    return (
-        f"인용 형식 오류: 출처 누락 {len(bad)}건. 모든 인용은 「인용: 문장 | 출처: 주소(또는 파일 경로)」 형식이어야 합니다. "
-        f"틀린 인용: {shown}"
-    )
 
 
 def builtin_registry() -> CheckRegistry:

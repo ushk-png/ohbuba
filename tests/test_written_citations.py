@@ -69,3 +69,13 @@ def test_written_files_do_not_carry_over_to_the_next_turn(tmp_path):
     rig.model._steps = [text_response("다른 질문에 답해요.")]  # 앞 턴에서 남은 응답을 비운다
     rig.kernel.handle("고마워. 오늘 날짜만 알려 줘")
     assert rig.sink.responses[-1].outcome == "answer" and rig.session.written_paths == []
+
+
+def test_web_citation_with_corner_brackets_inside_the_quote_is_read_whole():
+    from ohbuba.checks.judges import CitationInput, judge_web_citations
+
+    page = "駅は「渋谷駅」です。"
+    ok = f"「인용: 駅は「渋谷駅」です。 | 출처: {URL}」"
+    bad = f"「인용: 駅は「新宿駅」です。 | 출처: {URL}」"
+    assert judge_web_citations(CitationInput(ok, (), ((URL, page),))) is None
+    assert judge_web_citations(CitationInput(bad, (), ((URL, page),))) is not None
