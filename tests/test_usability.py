@@ -140,7 +140,7 @@ def test_u1_web_pairing_starts_telegram_without_restart(tmp_path, ohbuba_home, m
         wait_for(lambda: "telegram" not in s.gateway.status, "연결 끊기")
         _, r = _json(s, "POST", "/api/connect/disconnect", {"channel": "web", "confirm": True})
         assert r["restart"] and not r["applied"] and "재시작이 필요합니다" in r["message"]  # 실행 중에는 끄지 않는다
-        assert TOKEN not in (ohbuba_home / "config.yaml").read_text() if (ohbuba_home / "config.yaml").exists() else True
+        assert TOKEN not in (ohbuba_home / "config.yaml").read_text(encoding="utf-8") if (ohbuba_home / "config.yaml").exists() else True
         _, r = _json(s, "POST", "/api/connect/telegram/token", {"token": TOKEN})
         assert r["ok"]
     finally:
