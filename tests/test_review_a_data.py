@@ -90,3 +90,23 @@ def test_write_private_keeps_old_file_when_writing_fails(tmp_path, monkeypatch):
         fileio.write_private(path, "new")
     assert path.read_text(encoding="utf-8") == "old"
     assert [p.name for p in tmp_path.iterdir()] == ["keep.txt"]
+
+
+def test_write_private_retries_a_busy_target_on_windows(tmp_path, monkeypatch):
+    from ohbuba import fileio
+
+    path = tmp_path / "busy.txt"
+    real_replace = os.replace
+    calls = []
+
+    def busy_twice(src, dst):
+        calls.append(dst)
+        if len(calls) <= 2:
+            raise PermissionError(13, "Access is denied")  # Windows: 다른 스레드가 대상을 바꿔 끼우는 중
+        real_replace(src, dst)
+
+    monkeypatch.setattr(fileio.os, "replace", busy_twice)
+    monkeypatch.setattr(fileio.os, "name", "nt")
+    monkeypatch.setattr(fileio.time, "sleep", lambda s: None)
+    fileio.write_private(path, "ok")
+    assert path.read_text(encoding="utf-8") == "ok" and len(calls) == 3
