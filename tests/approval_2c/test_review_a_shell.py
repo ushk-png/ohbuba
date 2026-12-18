@@ -130,3 +130,21 @@ def test_auto_mode_keeps_running_medium_shell_commands_without_a_card(tmp_path, 
     r = Rig2C(tmp_path, monkeypatch, [shell(f'{PY} -c "print(3)"'), text_response("끝")], mode="auto", answers=False)
     r.say("돌려줘")
     assert r.cards == []
+
+
+def test_a_saved_allow_rule_skips_the_new_card_in_the_default_mode(tmp_path, monkeypatch):
+    """새로 생긴 카드도 기존 허용 규칙(같은 명령을 다음부터 허용)으로 건너뛸 수 있다."""
+    same = f'{PY} -c "print(1)"'
+    box: list = []
+
+    def take(card_id):
+        r = box[0]
+        return {"remember": "folder"} if r.cards and r.cards[-1].can_remember else None
+
+    steps = [shell(same) for _ in range(5)] + [shell(f'{PY} -c "print(2)"'), text_response("끝")]
+    r = Rig2C(tmp_path, monkeypatch, steps, mode="high_only", take_choice=take)
+    box.append(r)
+    r.say("돌려줘")
+    shell_cards = [c for c in r.cards if c.tool == "shell_run"]
+    assert len(shell_cards) == 4 + 1  # 세 번 허용한 뒤 네 번째 카드에서 규칙을 만들고, 다섯 번째는 카드 없음. 다른 명령은 다시 묻는다
+    assert any("규칙 #" in n for n in r.notes)
