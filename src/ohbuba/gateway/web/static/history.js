@@ -45,6 +45,10 @@
     b.appendChild(el("span", "sb-sub", when(item.last_ts) + " · " + (chans(item) || "기록 채널 없음")));
     b.onclick = function () { openView(item.id); };
     wrap.appendChild(b);
+    var menu = el("button", "sb-menu-btn", "⋯");  // 터치 화면에서만 보인다(CSS). 이름·고정·삭제 줄을 펼치고 접는다
+    menu.type = "button"; menu.setAttribute("aria-label", "대화 메뉴"); menu.setAttribute("aria-expanded", "false");
+    menu.onclick = function (e) { e.stopPropagation(); menu.setAttribute("aria-expanded", String(wrap.classList.toggle("open"))); };
+    wrap.appendChild(menu);
     var actions = el("div", "sb-actions");
     [["이름", function () { rename(item); }], [item.pinned ? "고정 해제" : "고정", function () { pin(item); }], ["삭제", function () { del(item); }]].forEach(function (a) {
       var x = el("button", "", a[0]); x.type = "button"; x.onclick = function (e) { e.stopPropagation(); a[1](); }; actions.appendChild(x);
