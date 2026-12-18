@@ -28,6 +28,7 @@ from ohbuba.checks.runtime import (
     changed_paths,
     citation_optional_for,
     hide_upload_paths,
+    run_result_files,
     snapshot_changes,
 )
 from ohbuba.clock import Clock, SystemClock
@@ -1172,6 +1173,7 @@ class Kernel:
         self._log_message(run, "assistant", ending.text)
         self._index_turn(run)
         patch, patch_error = self._collect_patch()
+        result_files = run_result_files(self._session)
         self._observer.end_run(run.run_id, ending.run_status)
         self.last_run_status = ending.run_status
         status = self.status_info(run)
@@ -1189,6 +1191,8 @@ class Kernel:
             limit_min=limit_min,
             patch=patch,
             patch_error=patch_error,
+            files=result_files,
+            files_location="작업 복사본" if self._session.workspace.worktree is not None else "작업 폴더",
             checks_cleared=ending.checks_cleared,
             unverified=ending.unverified,
             tools_used=ending.tools_used,
@@ -2235,7 +2239,10 @@ class Kernel:
             return None, None
         self._last_patch_hash = digest
         self._env.artifacts.record(ws.display_original(patch.path), "패치")
-        return PatchInfo(patch.text, patch.files, ws.display_original(patch.path)), None
+        binary = "Binary files " in patch.text or "GIT binary patch" in patch.text
+        sections = [part for part in patch.text.split("diff --git ") if part.strip()]
+        binary_only = binary and all("Binary files " in part or "GIT binary patch" in part for part in sections)
+        return PatchInfo(patch.text, patch.files, ws.display_original(patch.path), binary, binary_only), None
 
 
 def _similar(left: str, right: str) -> bool:

@@ -264,3 +264,55 @@ def test_a5_profiles_tell_when_and_how_to_cite():
     assert "인용은 근거가 필요한 조사 답에만 붙인다" in docs
     assert "조사 답의 인용은 한 문장 이하로 줄이고, 인용 앞에 한국어 설명을 먼저 쓴다" in docs
     assert "첨부한 파일 이름을 쓴다" in docs
+
+
+# ---------------------------------------------------------------- A6
+def _png_command(name):
+    code = f"open({name!r}, 'wb').write(bytes([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]))"
+    return f'{sys.executable} -c "{code}"'
+
+
+def test_a6_binary_result_is_listed_and_not_offered_for_git_apply(tmp_path, monkeypatch):
+    rig, _ = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("calc.py", "x = 1\n")),  # 작업 복사본을 만든다
+        tool_response(("shell_run", {"command": _png_command("성적_평균.png")})),
+        *[text_response("그래프를 만들었습니다. git apply 로 합치세요.")] * 3,
+    ], {"app.py": "value = 1\n"})
+    rig.kernel.handle("성적 평균 그래프 그려 줘")
+    reply = rig.sink.responses[-1]
+    files = getattr(reply, "files", None)
+    assert files is not None
+    entry = [f for f in files if f["path"] == "성적_평균.png"]
+    assert entry and entry[0]["kind"] == "binary"
+    assert "만든 파일:" in reply.text and "성적_평균.png" in reply.text and "위치: 작업 복사본" in reply.text
+    assert "파일 그대로 내보내기 필요" in reply.text
+    for line in reply.text.splitlines():
+        if "git apply" in line:
+            assert "png" not in line
+
+
+def test_a6_compiled_executable_is_marked_as_byproduct(tmp_path, monkeypatch):
+    rig, _ = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("scores.c", "int main(void) { return 0; }\n")),
+        tool_response(("shell_run", {"command": "gcc -o scores scores.c"})),
+        *[text_response("컴파일했습니다")] * 3,
+    ], {"app.py": "value = 1\n"})
+    rig.kernel.handle("C 프로그램 만들어 줘")
+    files = {f["path"]: f for f in getattr(rig.sink.responses[-1], "files", ())}
+    assert files.get("scores.c", {}).get("kind") == "text"
+    assert (rig.session.workspace.primary / "scores").exists()  # 컴파일이 실제로 됐다
+    assert files["scores"]["kind"] == "byproduct"
+    assert "부산물" in rig.sink.responses[-1].text
+
+
+def test_a6_text_only_run_keeps_patch_guidance(tmp_path, monkeypatch):
+    rig, _ = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("hello.py", "print('hi')\n")),
+        *[text_response("만들었습니다")] * 3,
+    ], {"app.py": "value = 1\n"})
+    rig.kernel.handle("파일 만들어 줘")
+    text = rig.sink.responses[-1].text
+    assert "git apply" in text and "변경 패치(파일 1개)" in text
+    assert "파일 그대로 내보내기 필요" not in text
+    files = {f["path"]: f for f in getattr(rig.sink.responses[-1], "files", ())}
+    assert files.get("hello.py", {}).get("kind") == "text"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -89,9 +90,32 @@ def _fingerprint(root: Path, rel: str) -> str:
         return "missing"
 
 
+def _original_changes(session: Session) -> tuple[str, ...]:
+    """작업 복사본이 없을 때 원본 작업 폴더에서 바뀌거나 새로 생긴 파일(git 저장소일 때만)."""
+    ws = session.workspace
+    root = ws.original_root
+    git = SubprocessGit()
+    status = git.run(["status", "--porcelain", "--untracked-files=all", "--", "."], root)
+    if status.rc != 0:
+        return ()
+    paths: list[str] = []
+    for line in status.out.splitlines():
+        if len(line) < 4:
+            continue
+        raw = line[3:].strip().strip('"')
+        if " -> " in raw:
+            raw = raw.split(" -> ", 1)[1].strip()
+        rel = raw.replace("\\", "/")
+        if rel and not rel.startswith(_SKIP) and rel not in paths:
+            paths.append(rel)
+    return tuple(paths)
+
+
 def snapshot_changes(session: Session) -> dict[str, str]:
     """실행을 시작할 때 이미 바뀌어 있던 파일과 그 내용 지문(앞 실행·앞 대화의 변경)."""
     paths = changed_paths(session) or ()
+    if session.workspace.worktree is None:
+        paths = _original_changes(session)
     root = session.workspace.primary
     return {path: _fingerprint(root, path) for path in paths}
 
@@ -326,3 +350,44 @@ _NO_CITATION_REQUEST = re.compile(
 )
 _CODE_REQUEST = re.compile(r"코드|스크립트|함수|프로그램|구현")
 _RESEARCH_REQUEST = re.compile(r"조사|근거|출처|인용|찾아봐|알아봐|research|cite", re.IGNORECASE)
+
+
+_BINARY_SUFFIXES = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".pdf", ".pptx", ".docx", ".xlsx", ".zip",
+    ".gz", ".tar", ".7z", ".exe", ".dll", ".so", ".dylib", ".o", ".a", ".pyc", ".mp3", ".mp4", ".wav",
+})
+_SOURCE_SUFFIXES = _CODE_SUFFIXES | frozenset({".md", ".txt", ".json", ".toml", ".yaml", ".yml", ".csv", ".html", ".css"})
+
+
+def _is_binary(path: Path) -> bool:
+    if path.suffix.lower() in _BINARY_SUFFIXES:
+        return True
+    try:
+        with path.open("rb") as fh:
+            return b"\0" in fh.read(8000)
+    except OSError:
+        return False
+
+
+def run_result_files(session: Session) -> tuple[dict[str, str], ...]:
+    """이번 실행이 만들었거나 바꾼, 지금 남아 있는 파일. kind: text | binary | byproduct."""
+    ws = session.workspace
+    if ws.worktree is None:
+        root = ws.original_root
+        base = getattr(session, "run_baseline", None) or {}
+        changed = tuple(p for p in _original_changes(session) if base.get(p) != _fingerprint(root, p))
+    else:
+        root = ws.primary
+        changed = run_changed_paths(session) or ()
+    out: list[dict[str, str]] = []
+    for rel in changed:
+        path = root / rel
+        if not path.is_file():
+            continue
+        binary = _is_binary(path)
+        kind = "text"
+        if binary:
+            executable = os.access(path, os.X_OK) and path.suffix.lower() not in _BINARY_SUFFIXES
+            kind = "byproduct" if executable or path.suffix.lower() in {".o", ".pyc", ".exe"} else "binary"
+        out.append({"path": rel, "kind": kind})
+    return tuple(out)
