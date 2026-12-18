@@ -46,6 +46,7 @@ class Session:
     notices: set[str] = field(default_factory=set)  # 세션에서 한 번만 알릴 경고
     read_texts: list[str] = field(default_factory=list)  # 이번 턴에 도구가 읽은 파일 산출물
     web_pages: dict[str, list[str]] = field(default_factory=dict)  # 이번 턴에 web_fetch로 연 페이지: 주소 → 보여 준 부분
+    written_paths: list[str] = field(default_factory=list)  # 이번 턴에 files_edit로 쓴 파일(그 안의 주소 인용도 검사한다)
     pending_answer: str = ""  # 완료 검사 중인 모델 답. 대화에는 저장하지 않는다
     review_count: int = 0
     auto_test: Any = None  # 사용자가 확인 카드로 승인한 자동 감지 테스트 명령(checks.testdetect.TestCommand)
