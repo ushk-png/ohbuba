@@ -188,7 +188,7 @@ class Gateway:
         if result == TaskQueue.BUSY:
             self._send(event.channel, ERROR, {"code": "busy", "text": BUSY_TEXT})
         elif result == TaskQueue.QUEUED:
-            self._send(event.channel, PROGRESS, {"text": f"대기열에 넣었습니다({self.queue.waiting()}번째)."})
+            self._send(event.channel, PROGRESS, {"text": f"대기열에 넣었습니다({self.queue.waiting()}번째). 승인 카드가 떠 있으면 먼저 승인하거나 거절해야 앞의 작업이 끝납니다."})
         return result
 
     def run_pending(self, handler: Callable[[QueuedTask], None]) -> None:

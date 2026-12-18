@@ -19,6 +19,100 @@ _SAFE_URL = re.compile(r"^https?://[^\s\"'<>`]+$", re.I)
 _PIPE = re.compile(r"(?<!\\)\|")  # \| 는 칸 안의 글자다
 _DIVIDER_CELL = re.compile(r"^:?-+:?$")
 
+# --- 수식: 라이브러리 없이 자주 쓰는 LaTeX만 읽기 좋은 글자로 바꾼다(\frac, 위·아래 첨자, 그리스 글자 등) ---
+_SUP_O, _SUP_C, _SUB_O, _SUB_C = "\ue000", "\ue001", "\ue002", "\ue003"
+_MATH_SYMBOLS = {
+    "cdot": "·", "times": "×", "div": "÷", "pm": "±", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠",
+    "approx": "≈", "infty": "∞", "sum": "Σ", "prod": "Π", "int": "∫", "sqrt": "√", "to": "→", "rightarrow": "→",
+    "Rightarrow": "⇒", "leftarrow": "←", "in": "∈", "notin": "∉", "subset": "⊂", "cup": "∪", "cap": "∩", "ldots": "…",
+    "dots": "…", "cdots": "⋯", "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "theta": "θ",
+    "lambda": "λ", "mu": "μ", "pi": "π", "sigma": "σ", "phi": "φ", "omega": "ω", "Delta": "Δ", "Sigma": "Σ",
+    "Omega": "Ω", "ln": "ln", "log": "log", "sin": "sin", "cos": "cos", "tan": "tan", "lim": "lim", "max": "max",
+    "min": "min", "binom": "C", "mid": "|", "quad": " ", "qquad": "  ", "left": "", "right": "", "displaystyle": "",
+}
+_MATH_ARG = r"(?:\{([^{}]*)\}|([^\s{}\\]))"
+
+
+def _math(src: str) -> str:
+    """LaTeX 한 덩어리를 읽을 수 있는 글자로 바꾼다. 모르는 명령은 이름만 남긴다. 결과는 이스케이프 전 글자다."""
+    out = src
+    for _ in range(4):  # 중첩된 \frac, \sqrt를 안쪽부터 푼다
+        out = re.sub(r"\\d?frac\s*" + _MATH_ARG + r"\s*" + _MATH_ARG,
+                     lambda m: f"({m.group(1) or m.group(2)})/({m.group(3) or m.group(4)})", out)
+        out = re.sub(r"\\sqrt\s*" + _MATH_ARG, lambda m: f"√({m.group(1) or m.group(2)})", out)
+    out = re.sub(r"\\(?:text|mathrm|mathbf|operatorname)\s*\{([^{}]*)\}", r"\1", out)
+    out = re.sub(r"\\([A-Za-z]+)", lambda m: _MATH_SYMBOLS.get(m.group(1), m.group(1)), out)
+    out = out.replace("\\,", " ").replace("\\;", " ").replace("\\!", "").replace("\\ ", " ")
+    out = re.sub(r"\^\s*\{([^{}]*)\}", lambda m: _SUP_O + m.group(1) + _SUP_C, out)
+    out = re.sub(r"\^\s*([A-Za-z0-9+\-])", lambda m: _SUP_O + m.group(1) + _SUP_C, out)
+    out = re.sub(r"_\s*\{([^{}]*)\}", lambda m: _SUB_O + m.group(1) + _SUB_C, out)
+    out = re.sub(r"_\s*([A-Za-z0-9])", lambda m: _SUB_O + m.group(1) + _SUB_C, out)
+    return out.replace("{", "").replace("}", "")
+
+
+_MATH_SPAN = re.compile(r"\\\((.+?)\\\)|\$\$(.+?)\$\$|\\\[(.+?)\\\]", re.S)
+
+
+def _with_math(text: str) -> str:
+    return _MATH_SPAN.sub(lambda m: _math(m.group(1) or m.group(2) or m.group(3)), text)
+
+
+def _join_display_math(lines: list[str]) -> list[str]:
+    """여러 줄에 걸친 \\[ … \\] 와 $$ … $$ 를 한 줄로 합친다(코드 블록 안은 건드리지 않는다)."""
+    out: list[str] = []
+    in_fence = False
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _FENCE.match(line.strip()):
+            in_fence = not in_fence
+        opener = line.strip()[:2] if not in_fence else ""
+        closer = {"\\[": "\\]", "$$": "$$"}.get(opener)
+        if closer and closer not in line.strip()[2:]:
+            j = i + 1
+            while j < len(lines) and closer not in lines[j] and j - i < 12:
+                j += 1
+            if j < len(lines) and closer in lines[j]:
+                out.append(" ".join(part.strip() for part in lines[i:j + 1]))
+                i = j + 1
+                continue
+        out.append(line)
+        i += 1
+    return out
+
+
+# --- 코드 색칠: 파이썬·자바스크립트·셸만, 주석·글자열·숫자·예약어 ---
+_KEYWORDS = {
+    "py": "and as assert async await break class continue def del elif else except finally for from global if import in is "
+          "lambda nonlocal not or pass raise return try while with yield None True False",
+    "js": "async await break case catch class const continue default else export extends finally for function if import "
+          "in instanceof let new null return switch this throw try typeof undefined var while yield true false",
+    "sh": "if then else elif fi for while do done case esac function in echo cd export",
+}
+_LANG_KIND = {"python": "py", "py": "py", "javascript": "js", "js": "js", "ts": "js", "typescript": "js", "jsx": "js",
+              "bash": "sh", "sh": "sh", "shell": "sh", "zsh": "sh"}
+
+
+def _highlight(code: str, lang: str) -> str:
+    kind = _LANG_KIND.get(lang.lower())
+    if kind is None:
+        return esc(code)
+    comment = r"//[^\n]*|/\*.*?\*/" if kind == "js" else r"#[^\n]*"
+    words = "|".join(sorted(_KEYWORDS[kind].split(), key=len, reverse=True))
+    pattern = re.compile(
+        rf"(?P<c>{comment})|(?P<s>\"\"\".*?\"\"\"|\'\'\'.*?\'\'\'|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`[^`]*`)"
+        rf"|(?P<n>\b\d+(?:\.\d+)?\b)|(?P<k>\b(?:{words})\b)", re.S)
+    parts: list[str] = []
+    last = 0
+    for m in pattern.finditer(code):
+        parts.append(esc(code[last:m.start()]))
+        css = {"c": "tk-c", "s": "tk-s", "n": "tk-n", "k": "tk-k"}[m.lastgroup or "k"]
+        parts.append(f'<span class="{css}">{esc(m.group(0))}</span>')
+        last = m.end()
+    parts.append(esc(code[last:]))
+    return "".join(parts)
+
+
 
 def esc(text: str) -> str:
     return html.escape(text, quote=True)
@@ -33,6 +127,8 @@ def _inline(text: str) -> str:
         return f"\x00{len(holders) - 1}\x00"
 
     text = text.replace("\x00", "")
+    for marker in (_SUP_O, _SUP_C, _SUB_O, _SUB_C):
+        text = text.replace(marker, "")
     text = _CODE.sub(lambda m: hold(f"<code>{esc(m.group(1))}</code>"), text)
     # 이미지는 자동으로 불러오지 않는다(주소에 데이터를 실어 밖으로 보내는 유출 방지). 글자로만 보여 준다.
     text = _IMAGE.sub(lambda m: hold(f'<span class="img-link">[이미지: {esc(m.group(1))}] {esc(m.group(2))}</span>'),
@@ -45,9 +141,10 @@ def _inline(text: str) -> str:
         return hold(esc(f"{label} ({url})"))  # javascript:, data: 같은 주소는 링크로 만들지 않는다
 
     text = _LINK.sub(link, text)
-    out = esc(text)
+    out = esc(_with_math(text))
     out = _BOLD.sub(r"<strong>\1</strong>", out)
     out = _ITALIC.sub(r"<em>\1</em>", out)
+    out = out.replace(_SUP_O, "<sup>").replace(_SUP_C, "</sup>").replace(_SUB_O, "<sub>").replace(_SUB_C, "</sub>")
     return re.sub("\x00(\\d+)\x00", lambda m: holders[int(m.group(1))], out)
 
 
@@ -77,7 +174,7 @@ def _row(tag: str, line: str, aligns: list[str]) -> str:
 
 
 def to_html(text: str) -> str:
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = _join_display_math(text.replace("\r\n", "\n").split("\n"))
     out: list[str] = []
     para: list[str] = []
     list_kind: str | None = None
@@ -107,7 +204,7 @@ def to_html(text: str) -> str:
                 i += 1
             lang = esc(fence.group(1))
             out.append(f'<div class="code" data-lang="{lang}"><button type="button" class="copy">복사</button>'
-                       f"<pre><code>{esc(chr(10).join(code))}</code></pre></div>")
+                       f"<pre><code>{_highlight(chr(10).join(code), fence.group(1))}</code></pre></div>")
             i += 1
             continue
         stripped = line.strip()

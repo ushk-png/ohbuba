@@ -2024,14 +2024,18 @@ class Kernel:
         return dataclasses.replace(ending, failed_check=detail, unchecked_answer=answer)
 
     def _assemble_answer(self, model_text: str) -> str:
-        """코드 작업의 답은 패치와 검사 결과로 조립한다. 마지막 요약 호출은 하지 않는다."""
+        """코드 작업의 답은 검사 결과 아래에 모델의 설명을 붙인다. 이번 턴에 파일을 바꾸지 않았으면 모델의 답을 그대로 쓴다."""
         session = self._session
-        changed = changed_paths(session)
+        wrote = self._run is not None and self._run.receipt.writes_ok > 0
+        changed = changed_paths(session) if wrote else None
         if session.profile == "coder" and changed and self._passed_checks:
             rules = constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
             head = "검사 통과, 화면 확인 대기" if rules.visual else "검사 통과"
             lines = [head, *[f"- {name}: 통과" for name in self._passed_checks]]
-            return "\n".join(lines) + self._unspecified_note()
+            text = "\n".join(lines) + self._unspecified_note()
+            if model_text.strip():
+                text += "\n\n" + model_text.strip()
+            return text
         return model_text + (self._unspecified_note() if session.profile == "coder" and changed else "")
 
     def _unspecified_note(self) -> str:
