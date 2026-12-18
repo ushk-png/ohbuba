@@ -51,6 +51,18 @@ TELEGRAM_CAPABILITIES = Capabilities(
 )
 
 COMMANDS = ("정리", "검토", "프로필", "상태", "중지", "예약", "스킬", "도구", "잠금")
+HELP_TEXT = "\n".join([  # 명령마다 한 줄 설명(점검 B D7)
+    "/정리: 대화를 비우고 새로 시작",
+    "/검토: 방금 한 일을 완료 기준으로 한 번 더 검토",
+    "/프로필: 일하는 방식 보기·바꾸기(coder, general)",
+    "/상태: 지금 작업 상태와 오늘 사용량",
+    "/중지: 지금 하는 작업 멈추기",
+    "/예약: 예약 보기와 관리",
+    "/스킬: 스킬 보기와 관리",
+    "/도구: 사용자 도구 보기와 관리",
+    "/잠금: 이 채팅 잠그기(컴퓨터에서 `ohbuba connect telegram`으로만 다시 열림)",
+    "명령 없이 말로 시켜도 됩니다. 대화 기록은 컴퓨터의 웹 화면에서 봅니다.",
+])
 LOCK_COMMAND = "잠금"
 LOCKED_TEXT = "잠금 중입니다. 컴퓨터에서 `ohbuba connect telegram`으로 다시 여세요."
 LOCKED_NOW_TEXT = "잠갔습니다. 이제 이 채팅의 메시지와 승인 버튼은 실행되지 않습니다. 컴퓨터에서 `ohbuba connect telegram`으로 다시 열 수 있습니다."
@@ -342,8 +354,12 @@ class TelegramAdapter(ChannelAdapter):
 
             self._say(chat_id, REMOTE_REFUSAL)
             return "command"
+        if name in ("help", "도움말"):
+            self._say(chat_id, HELP_TEXT)
+            return "command"
         if name not in COMMANDS:
-            self._say(chat_id, "알 수 없는 명령입니다. 쓸 수 있는 명령: " + " ".join(f"/{c}" for c in COMMANDS))
+            self._say(chat_id, "알 수 없는 명령입니다. 쓸 수 있는 명령: " + " ".join(f"/{c}" for c in COMMANDS)
+                      + " · 설명은 /도움말")
             return "command"
         entry = self.commands.get(name) if self.commands is not None else None
         if entry is None:

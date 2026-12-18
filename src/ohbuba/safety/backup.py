@@ -17,9 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ohbuba.safety.paths import is_sensitive_path
+from ohbuba.safety.secrets import redact
 
 MODES = ("warn_once", "confirm_each", "block")
 MB = 1024 * 1024
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]+")
 _SECRET_NAMES = (".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 
 
@@ -121,7 +123,7 @@ class BackupStore:
             shutil.copy2(path, dest)
             if os.name != "nt":
                 dest.chmod(0o600)
-            self._note("backed_up", rel)
+            self._note("backed_up", rel, secret=_has_secret(dest))
         elif status == "new":
             self._note("created", rel)
         else:
@@ -133,23 +135,43 @@ class BackupStore:
         return self.session_dir / "manifest.json"
 
     def _load(self) -> dict:
+        path = self._manifest_path()
         try:
-            return json.loads(self._manifest_path().read_text(encoding="utf-8"))
+            return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            if path.exists():  # 깨진 목록은 덮어쓰지 않고 옆으로 옮겨 둔다(점검 B S11)
+                try:
+                    path.replace(path.with_name(f"{path.name}.broken-{time.time_ns()}"))
+                except OSError:
+                    pass
             return {"session": self.session_id, "workspaces": {}, "backed_up": [], "created": [], "skipped": []}
 
-    def _note(self, kind: str, rel: str, why: str = "") -> None:
+    def _note(self, kind: str, rel: str, why: str = "", *, secret: bool = False) -> None:
         data = self._load()
         h = workspace_hash(self.workspace)
         data["workspaces"][h] = self.workspace.as_posix()
         entry = {"workspace": h, "path": rel, "ts": time.time()}
         if why:
             entry["why"] = why
+        if secret:
+            entry["secret"] = True  # 내용에 키 모양이 있다. 백업은 하되 목록에 표시한다(점검 B S13)
         data[kind].append(entry)
         _private_dir(self.session_dir)
-        self._manifest_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        if os.name != "nt":
-            self._manifest_path().chmod(0o600)
+        path = self._manifest_path()
+        tmp = path.with_name(path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(data, ensure_ascii=False, indent=2))
+        os.replace(tmp, path)  # 쓰다가 멈춰도 이전 목록이 남는다(점검 B S11)
+
+
+def _has_secret(path: Path) -> bool:
+    """파일 내용에 키 모양이 있는지 본다. 가리기 규칙(safety.secrets)을 그대로 쓴다."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return redact(text) != text
 
 
 # --- 목록·복원·정리(명령과 doctor가 쓴다) -----------------------------------------
@@ -165,27 +187,41 @@ def list_sessions(home: Path) -> list[dict]:
         except (OSError, ValueError):
             continue
         out.append({"session": d.name, "backed_up": len(data["backed_up"]), "created": len(data["created"]),
-                    "skipped": len(data["skipped"])})
+                    "skipped": len(data["skipped"]), "secret": sum(1 for e in data["backed_up"] if e.get("secret"))})
     return out
 
 
 def restore(home: Path, session_id: str) -> str:
     """매니페스트의 원본으로 덮어쓴다. 새로 만든 파일은 목록만 보이고 지우지 않는다."""
+    if not _SESSION_ID.fullmatch(session_id):  # `../` 같은 값으로 백업 폴더 밖을 가리키지 못하게(점검 A S13)
+        return f"백업을 찾지 못했습니다: {session_id}"
     d = home / "backups" / session_id
     try:
         data = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return f"백업을 찾지 못했습니다: {session_id}"
-    restored = []
+    restored, refused = [], []
+    before: dict[str, BackupStore] = {}  # 덮어쓰기 전 지금 파일을 새 백업 세션에 남긴다(점검 B S10)
+    before_id = f"{session_id}-before-restore-{time.strftime('%Y%m%d%H%M%S')}"
     for e in data["backed_up"]:
         root = Path(data["workspaces"][e["workspace"]])
         src = d / e["workspace"] / e["path"]
         dest = root / e["path"]
+        if not (_inside(dest, root) and _inside(src, d)):  # 목록이 작업 폴더 밖을 가리키면 덮어쓰지 않는다(점검 A S13)
+            refused.append(e["path"])
+            continue
         if src.is_file():
+            if dest.is_file() and dest.read_bytes() != src.read_bytes():
+                store = before.setdefault(e["workspace"], BackupStore(home, before_id, root, BackupConfig()))
+                store.prepare(dest)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest)
             restored.append(e["path"])
     lines = [f"복원한 파일 {len(restored)}개: " + (", ".join(restored) or "(없음)")]
+    if before:
+        lines.append(f"복원 전 지금 파일을 백업했습니다. 되돌리려면 `/백업 복원 {before_id}`")
+    if refused:
+        lines.append("작업 폴더 밖을 가리켜 복원하지 않은 항목: " + ", ".join(refused))
     if data["created"]:
         lines.append("이 세션에서 새로 만든 파일(자동으로 지우지 않습니다. 필요하면 직접 지우세요): "
                      + ", ".join(e["path"] for e in data["created"]))
@@ -194,17 +230,28 @@ def restore(home: Path, session_id: str) -> str:
     return "\n".join(lines)
 
 
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (ValueError, OSError):
+        return False
+    return True
+
+
+def expired(home: Path, days: int, *, now: float | None = None) -> list[str]:
+    """days일이 지난 세션 백업 목록(지우지 않는다. doctor가 보여 주기만 할 때 쓴다)."""
+    base = home / "backups"
+    if not base.exists():
+        return []
+    limit = (now if now is not None else time.time()) - days * 86400
+    return [d.name for d in sorted(base.iterdir()) if d.is_dir() and d.stat().st_mtime < limit]
+
+
 def cleanup(home: Path, days: int, *, now: float | None = None) -> list[str]:
     """days일이 지난 세션 백업을 지우고 지운 세션 목록을 돌려준다(호출한 쪽이 로그에 남긴다)."""
-    base = home / "backups"
-    removed: list[str] = []
-    if not base.exists():
-        return removed
-    limit = (now if now is not None else time.time()) - days * 86400
-    for d in sorted(base.iterdir()):
-        if d.is_dir() and d.stat().st_mtime < limit:
-            shutil.rmtree(d, ignore_errors=True)
-            removed.append(d.name)
+    removed = expired(home, days, now=now)
+    for name in removed:
+        shutil.rmtree(home / "backups" / name, ignore_errors=True)
     return removed
 
 

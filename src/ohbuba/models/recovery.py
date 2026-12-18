@@ -18,6 +18,7 @@ from ohbuba.models.base import Model, ModelRequest, ModelResponse
 AUTH, QUOTA, RATE, SERVER, TIMEOUT, CONTEXT, CONTENT, OTHER = (
     "auth", "quota", "rate_limit", "server", "timeout", "context", "content", "other")
 MIN_RETRY_SEC = 5.0  # 남은 시간이 이보다 짧으면 다시 시도하지 않는다
+MAX_TOTAL_ATTEMPTS = 5  # 오류 종류가 섞여도 호출 하나는 이만큼까지만 보낸다(점검 B C12). 한 종류의 설정값이 더 크면 그 값을 따른다
 BILLED_KINDS = (SERVER, TIMEOUT)  # 서버가 요청을 처리했을 수 있어 입력 비용을 예산에 미리 잡는다
 LOGIN_HINT = "다시 로그인이 필요합니다. 터미널에서 `ohbuba login`을 실행한 뒤 `/재개`를 입력하세요."
 
@@ -167,9 +168,10 @@ class RecoveringModel:
                 limit = {RATE: self._policy.max_attempts_429, SERVER: self._policy.max_attempts_5xx,
                          TIMEOUT: self._policy.max_attempts_timeout}.get(kind, 0)
                 counts[kind] = counts.get(kind, 0) + 1
-                if counts[kind] > limit:
+                total_cap = max(MAX_TOTAL_ATTEMPTS, limit + 1)
+                if counts[kind] > limit or attempt >= total_cap:
                     raise ProviderPause(exc.what, exc.why,
-                                        f"{counts[kind] - 1}번 다시 시도했지만 계속 실패했습니다. 잠시 뒤 `/재개`를 입력하세요.",
+                                        f"{attempt - 1}번 다시 시도했지만 계속 실패했습니다. 잠시 뒤 `/재개`를 입력하세요.",
                                         kind=kind) from exc
                 delay = exc.retry_after if exc.retry_after is not None else (
                     self._policy.base_delay_sec * (2 ** (counts[kind] - 1)) + self._jitter())

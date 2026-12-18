@@ -19,7 +19,7 @@
 - `history.` 설정은 보호 항목이라 모델이 바꿀 수 없고, 모델의 파일 도구는 `state.db`도 읽거나 고칠 수 없습니다.
 
 ## 설정 (`history.`, 설정 화면의 "대화 기록")
-`enabled`(기본 켬) · `title_chars`(40) · `trash_days`(7) · `retention_days`(0=자동 정리 안 함. 지난 대화는 휴지통을 거쳐 지우고 고정한 대화는 뺌) · `allow_lan`(꺼짐) · `scheduled_group_collapsed`(켬). 옛 `memory.session_retention_days`는 읽기만 하고 처음 읽을 때 `history.retention_days`로 값을 옮깁니다. `config_version`은 10입니다.
+`enabled`(기본 켬) · `title_chars`(40) · `trash_days`(7) · `retention_days`(0=자동 정리 안 함. 지난 대화는 휴지통을 거쳐 지우고 고정한 대화는 뺌) · `allow_lan`(꺼짐) · `scheduled_group_collapsed`(켬). 옛 `memory.session_retention_days`는 읽기만 하고 처음 읽을 때 `history.retention_days`로 값을 옮깁니다. `config_version`은 13입니다.
 
 ## 색인
 SQLite FTS5 `trigram`을 쓰고, 3글자 미만이나 FTS5가 없는 환경에서는 `LIKE`로 찾습니다(느릴 수 있음, 설정 화면에 안내). 새 메시지는 저장될 때 색인되고, `/기록 색인 다시`나 설정 화면 버튼은 백그라운드에서 나눠 다시 만들며 진행률을 보여 줍니다.
@@ -29,3 +29,12 @@ SQLite FTS5 `trigram`을 쓰고, 3글자 미만이나 FTS5가 없는 환경에�
 - 가장 쉬운 방법: OhBuba(웹 서버, 서비스, CLI)를 모두 끈 뒤 `~/.ohbuba` 폴더를 통째로 복사합니다.
 - 켜 둔 채로 해야 하면 SQLite 백업 명령을 씁니다: `sqlite3 ~/.ohbuba/state.db ".backup '백업할곳/state.db'"`.
 - `~/.ohbuba`에는 로그인 토큰 같은 비밀 파일도 들어 있습니다. 백업본을 다른 사람과 나누지 마세요.
+
+## 자동 정리와 남는 것
+OhBuba는 시작할 때와 그 뒤 하루에 한 번 정리합니다: 휴지통과 보관 기간이 지난 대화, 7일(`safety.backup_retention_days`)이 지난 비git 편집 백업, 30일(`attachments.keep_days`)이 지난 첨부. `ohbuba doctor`는 지울 것을 보여 주기만 합니다.
+
+사용자가 기간을 정하지 않은 것은 자동으로 지우지 않습니다. 필요하면 직접 지웁니다.
+- 예약 실행 기록: `~/.ohbuba/schedules/runs/<예약ID>/`. 예약을 지워도 남습니다. 합계와 알림은 최근 기록만 읽어서, 쌓여도 느려지지 않습니다.
+- 작업 복사본: 저장소의 `.ohbuba/worktrees/<세션>` 폴더와 `ohbuba/<세션>` 브랜치. 지우려면 저장소에서 `git worktree remove .ohbuba/worktrees/<세션>` 다음 `git branch -D ohbuba/<세션>`.
+- 일시 정지 사본: `~/.ohbuba/paused/`.
+- 대화를 영구 삭제해도 사용량 장부, 감사 기록, 검색 기록 속 글은 남습니다(보안 기록).

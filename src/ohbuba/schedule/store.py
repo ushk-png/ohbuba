@@ -35,6 +35,7 @@ from ohbuba.skills.meta import NAME_RE as SKILL_NAME_RE
 
 NOTICE_KEEP = 500
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_RUN_NAME = re.compile(r"^\d{8}T\d{6}Z")  # 실행 기록 파일 이름(실행 칸의 UTC 시각, 수동 실행은 뒤에 M)
 FIELDS = ("id", "name", "schedule", "timezone", "prompt", "workdir", "limits", "approval_scope",
           "on_approval_needed", "memory", "notify", "enabled", "expires", "created_by", "nongit_edit_confirmed", "grace_level",
           "skills", "tools")
@@ -439,20 +440,30 @@ class ScheduleStore:
         write_private(path, json.dumps(record, ensure_ascii=False))
         return record
 
-    def runs(self, sid: str) -> list[dict[str, Any]]:
+    def runs(self, sid: str, *, since: datetime | None = None, last: int | None = None) -> list[dict[str, Any]]:
+        """실행 기록(시각 순). 기록은 지우지 않으므로, 합계와 알림은 필요한 것만 읽는다(점검 B C7).
+
+        since: 이 시각보다 하루 넘게 이른 칸의 기록은 읽지 않는다(늦게 시작한 실행을 놓치지 않게 하루 여유).
+        last: 마지막 N개만 읽는다. 파일 이름이 실행 칸의 UTC 시각이라 이름 순이 시각 순이다."""
         d = self.runs_dir(sid)
         out = []
-        for p in sorted(d.glob("*.json")) if d.is_dir() else []:
+        files = sorted(d.glob("*.json")) if d.is_dir() else []
+        if since is not None:
+            cutoff = (since - timedelta(days=1)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+            files = [p for p in files if not (_RUN_NAME.match(p.stem) and p.stem[:16] < cutoff)]
+        if last is not None:
+            files = files[-last:]
+        for p in files:
             try:
                 out.append(json.loads(p.read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 continue
         return out
 
-    def all_runs(self) -> list[dict[str, Any]]:
+    def all_runs(self, *, since: datetime | None = None) -> list[dict[str, Any]]:
         root = self.root / "runs"
         out: list[dict[str, Any]] = []
         for d in sorted(root.iterdir()) if root.is_dir() else []:
             if d.is_dir():
-                out.extend(self.runs(d.name))
+                out.extend(self.runs(d.name, since=since))
         return out

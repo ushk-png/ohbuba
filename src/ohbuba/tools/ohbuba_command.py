@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 import unicodedata
@@ -121,6 +122,8 @@ class OhbubaCommand:
             row = {"ts": time.time(), "session": env.session_id, **entry}
             with path.open("a", encoding="utf-8") as fh:
                 fh.write(redact(json.dumps(row, ensure_ascii=False, sort_keys=True)) + "\n")
+            if os.name != "nt":
+                os.chmod(path, 0o600)  # 명령 원문이 든 기록이라 소유자만(점검 B S14)
             if path.stat().st_size > 1_000_000:
                 lines = path.read_text(encoding="utf-8").splitlines()[-LOG_KEEP_LINES:]
                 path.write_text("\n".join(lines) + "\n", encoding="utf-8")

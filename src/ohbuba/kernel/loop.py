@@ -7,9 +7,9 @@
 from __future__ import annotations
 
 import dataclasses
-import errno
 import hashlib
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -27,8 +27,8 @@ from ohbuba.checks.runner import TIMED_OUT_NOTE
 from ohbuba.checks.runtime import changed_paths
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
-from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
-from ohbuba.errors import ModelError, OhbubaError, ToolError
+from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens, estimate_tokens
+from ohbuba.errors import DISK_FULL_TEXT, ModelError, OhbubaError, ToolError, is_disk_full
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import limitreview
@@ -99,6 +99,7 @@ NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "�
 
 
 LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작되는 크기(경고 문구용)
+MAINTENANCE_EVERY_SEC = 86400.0  # 하루 한 번 정리(점검 B S9)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
 
@@ -327,10 +328,10 @@ class _Actions:
 
 def _internal_reason(exc: Exception) -> str:
     """잘 알려진 예외는 사용자가 알아듣는 이유로 바꾼다(점검 B D3). 나머지는 예외 이름."""
+    if is_disk_full(exc):  # SQLite의 "disk is full"도 DatabaseError라 먼저 본다(점검 B S12)
+        return DISK_FULL_TEXT
     if isinstance(exc, sqlite3.DatabaseError):
         return "기록 파일(state.db)을 읽거나 쓰지 못했습니다. 손상되었을 수 있습니다."
-    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
-        return "디스크 공간이 부족합니다."
     return type(exc).__name__
 
 
@@ -419,6 +420,8 @@ class Kernel:
         self._retention_migrate: int | None = None
         self._history_notes: list[str] = []
         self._session_log = self._open_session_log(config)
+        self._maintained_at = self._clock.time()  # 하루 한 번 정리(점검 B S9). 기록 정리는 방금 _open_session_log가 했다
+        self._clean_old_files()
         self._env.session_log = self._session_log
         if self._session_log is not None:
             self._session_log.title_chars = self.history_settings.title_chars
@@ -561,7 +564,8 @@ class Kernel:
                 usage=Usage(), tool_calls=0, slow=False, status=status, attempt=attempt,
             )
             return
-        tokens = estimate_messages_tokens(request.messages)
+        tokens = estimate_messages_tokens(request.messages) + estimate_tokens(
+            json.dumps(request.tools, ensure_ascii=False))  # 도구 정의도 입력에 들어간다(점검 B C9)
         table = self._config.price_table()
         cost = None if table is None else call_cost_usd(tokens, 0, 0, table)
         self._observer.record_call(
@@ -606,6 +610,35 @@ class Kernel:
                 os.chmod(path, 0o600)  # 이미 있던 644 파일도 고친다
         except (OSError, TypeError, ValueError):
             pass  # 저장하지 못해도 메모리의 대화로 이어 갈 수 있다
+
+    def _daily_maintenance(self) -> None:
+        """서비스를 며칠씩 켜 두어도 '며칠 뒤 지움' 약속이 지켜지게 하루에 한 번 정리한다(점검 B S9)."""
+        if self._clock.time() - self._maintained_at < MAINTENANCE_EVERY_SEC:
+            return
+        self._maintained_at = self._clock.time()
+        if self._session_log is not None:
+            try:
+                days, _migrate = effective_retention(self._config.raw)
+                notes = self._session_log.maintain(trash_days=self.history_settings.trash_days, retention_days=days)
+                self._prefix_notes = [*getattr(self, "_prefix_notes", []), *notes]
+            except Exception:  # noqa: BLE001 - 정리는 본 작업을 막지 않는다
+                pass
+        self._clean_old_files()
+
+    def _clean_old_files(self) -> None:
+        """보관 기간이 지난 비git 편집 백업과 첨부를 지운다. 지운 백업 목록은 운영 로그에 남긴다."""
+        from ohbuba.attachments.store import cleanup as cleanup_uploads
+        from ohbuba.safety import backup
+
+        raw = self._config.raw
+        try:
+            days = int(raw.get("safety", {}).get("backup_retention_days", 7))
+            removed = backup.cleanup(ohbuba_home(), days)
+            if removed:
+                logging.getLogger("ohbuba").info("오래된 비git 편집 백업 삭제(%d일 초과): %s", days, ", ".join(removed))
+            cleanup_uploads(int(raw.get("attachments", {}).get("keep_days", 30)))
+        except (OSError, ValueError, TypeError):
+            pass
 
     def _open_session_log(self, config: Config) -> SessionLog | None:
         """세션 기록 색인. 열지 못해도 본 작업은 계속한다(fail-open). 보관 기간이 지난 대화는 휴지통을 거쳐 정리한다."""
@@ -1083,6 +1116,7 @@ class Kernel:
             run.granted, run.history = resume.granted, list(resume.history)
         self._run = run
         self.last_run_id = run.run_id
+        self._daily_maintenance()
         for note in getattr(self, "_prefix_notes", []):  # 세션 시작 때 기억을 불러오며 생긴 알림(한 번만)
             run.warn(note)
         self._prefix_notes = []
