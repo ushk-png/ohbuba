@@ -21,6 +21,7 @@ from ohbuba.safety.secrets import redact
 
 MODES = ("warn_once", "confirm_each", "block")
 MB = 1024 * 1024
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]+")
 _SECRET_NAMES = (".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 
 
@@ -192,18 +193,23 @@ def list_sessions(home: Path) -> list[dict]:
 
 def restore(home: Path, session_id: str) -> str:
     """매니페스트의 원본으로 덮어쓴다. 새로 만든 파일은 목록만 보이고 지우지 않는다."""
+    if not _SESSION_ID.fullmatch(session_id):  # `../` 같은 값으로 백업 폴더 밖을 가리키지 못하게(점검 A S13)
+        return f"백업을 찾지 못했습니다: {session_id}"
     d = home / "backups" / session_id
     try:
         data = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return f"백업을 찾지 못했습니다: {session_id}"
-    restored = []
+    restored, refused = [], []
     before: dict[str, BackupStore] = {}  # 덮어쓰기 전 지금 파일을 새 백업 세션에 남긴다(점검 B S10)
     before_id = f"{session_id}-before-restore-{time.strftime('%Y%m%d%H%M%S')}"
     for e in data["backed_up"]:
         root = Path(data["workspaces"][e["workspace"]])
         src = d / e["workspace"] / e["path"]
         dest = root / e["path"]
+        if not (_inside(dest, root) and _inside(src, d)):  # 목록이 작업 폴더 밖을 가리키면 덮어쓰지 않는다(점검 A S13)
+            refused.append(e["path"])
+            continue
         if src.is_file():
             if dest.is_file() and dest.read_bytes() != src.read_bytes():
                 store = before.setdefault(e["workspace"], BackupStore(home, before_id, root, BackupConfig()))
@@ -214,12 +220,22 @@ def restore(home: Path, session_id: str) -> str:
     lines = [f"복원한 파일 {len(restored)}개: " + (", ".join(restored) or "(없음)")]
     if before:
         lines.append(f"복원 전 지금 파일을 백업했습니다. 되돌리려면 `/백업 복원 {before_id}`")
+    if refused:
+        lines.append("작업 폴더 밖을 가리켜 복원하지 않은 항목: " + ", ".join(refused))
     if data["created"]:
         lines.append("이 세션에서 새로 만든 파일(자동으로 지우지 않습니다. 필요하면 직접 지우세요): "
                      + ", ".join(e["path"] for e in data["created"]))
     if data["skipped"]:
         lines.append("백업하지 못해 복원할 수 없는 파일: " + ", ".join(e["path"] for e in data["skipped"]))
     return "\n".join(lines)
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (ValueError, OSError):
+        return False
+    return True
 
 
 def expired(home: Path, days: int, *, now: float | None = None) -> list[str]:

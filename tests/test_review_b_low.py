@@ -310,3 +310,92 @@ def test_c9_failed_attempt_estimate_includes_tool_definitions(tmp_path):
 def test_c11_docs_say_limits_are_checked_before_a_call():
     text = (ROOT / "docs" / "approvals.md").read_text(encoding="utf-8")
     assert "부르기 **전에** 확인" in text
+
+
+# ---------------------------------------------------------------- 점검 A와 겹치는 짝(B가 맡음)
+def _sched_store():
+    from ohbuba.config import ohbuba_home
+    from ohbuba.schedule.store import ScheduleStore
+
+    return ScheduleStore(ohbuba_home(), {})
+
+
+def _run(st, sid, when, cost):
+    from ohbuba.schedule.scheduler import run_id
+
+    rid = run_id(when)
+    st.claim_run(sid, rid, {"schedule_id": sid, "run_id": rid, "slot": when.isoformat(),
+                            "started_at": when.isoformat(), "status": "completed", "cost_usd": cost})
+    return rid
+
+
+def test_c7_budget_reads_only_recent_run_records(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from ohbuba.schedule.limits import Budget
+
+    st = _sched_store()
+    now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)
+    for i in range(1, 200):
+        _run(st, "s1", now - timedelta(days=i), 0.01)
+    _run(st, "s1", now - timedelta(minutes=30), 0.5)
+    read: list[str] = []
+    real = Path.read_text
+
+    def counting(self, *a, **k):
+        if self.suffix == ".json" and "runs" in self.parts:
+            read.append(self.name)
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", counting)
+    budget = Budget(st, {"schedule": {"default_timezone": "UTC"}})
+    assert budget.total_today(now) == pytest.approx(0.5)
+    assert len(read) <= 5  # 2백 개 전부가 아니라 오늘 근처 기록만 읽는다
+    read.clear()
+    assert budget.spent("s1", now - timedelta(days=40)) == pytest.approx(0.5 + 0.01 * 40, abs=0.011)
+    assert len(read) <= 45
+    assert len(list(st.runs_dir("s1").glob("*.json"))) == 200  # 지우지 않는다(사용자가 정하지 않은 자동 삭제는 만들지 않음)
+
+
+def test_c7_runs_last_n_and_since_keep_order():
+    from datetime import UTC, datetime, timedelta
+
+    st = _sched_store()
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    rids = [_run(st, "s1", base + timedelta(hours=i), 0) for i in range(10)]
+    assert [r["run_id"] for r in st.runs("s1", last=3)] == rids[-3:]
+    assert [r["run_id"] for r in st.runs("s1")] == rids
+    manual = rids[0] + "M"
+    st.claim_run("s1", manual, {"schedule_id": "s1", "run_id": manual, "status": "completed"})
+    assert manual in [r["run_id"] for r in st.runs("s1", since=base)]
+
+
+def test_a_s13_restore_refuses_odd_session_id_and_paths_outside_workspace(tmp_path):
+    import json
+
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety import backup
+
+    home = ohbuba_home()
+    assert "찾지 못했습니다" in backup.restore(home, "../x") or "쓸 수 없는" in backup.restore(home, "../x")
+    ws, store = _store(tmp_path)
+    f = ws / "a.txt"
+    f.write_text("원본", encoding="utf-8")
+    store.prepare(f)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("밖", encoding="utf-8")
+    mf = store.session_dir / "manifest.json"
+    data = json.loads(mf.read_text(encoding="utf-8"))
+    h = data["backed_up"][0]["workspace"]
+    (store.session_dir / h / ".." / "evil.txt").parent.mkdir(parents=True, exist_ok=True)
+    (store.session_dir / h / "../outside.txt").write_text("덮어씀", encoding="utf-8")
+    data["backed_up"].append({"workspace": h, "path": "../outside.txt", "ts": 0})
+    mf.write_text(json.dumps(data), encoding="utf-8")
+    out = backup.restore(home, "s1")
+    assert outside.read_text(encoding="utf-8") == "밖"
+    assert "../outside.txt" in out and "작업 폴더 밖" in out
+
+
+def test_cleanup_policy_is_written_down():
+    text = (ROOT / "docs" / "history.md").read_text(encoding="utf-8")
+    assert "자동으로 지우지 않습니다" in text and "git worktree remove" in text and "schedules/runs" in text

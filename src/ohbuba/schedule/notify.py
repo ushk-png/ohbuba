@@ -62,7 +62,7 @@ class Notifier:
             if not d.is_dir():
                 continue
             sid = d.name
-            records = self.store.runs(sid)[-RECENT_PER_SCHEDULE:]
+            records = self.store.runs(sid, last=RECENT_PER_SCHEDULE)
             todo = [r for r in records if r.get("status") in FINAL and "notified" not in r]
             if not todo:
                 continue
@@ -166,7 +166,7 @@ class Notifier:
         root = self.store.root / "runs"
         for d in sorted(root.iterdir()) if root.is_dir() else []:
             if d.is_dir():
-                n = sum(1 for r in self.store.runs(d.name)[-RECENT_PER_SCHEDULE:] if r.get("unread"))
+                n = sum(1 for r in self.store.runs(d.name, last=RECENT_PER_SCHEDULE) if r.get("unread"))
                 if n:
                     out[d.name] = n
         return out

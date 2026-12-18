@@ -85,10 +85,11 @@ class Budget:
         return total
 
     def spent(self, sid: str, start: datetime) -> float:
-        return self._sum(self.store.runs(sid), start)
+        return self._sum(self.store.runs(sid, since=start), start)
 
     def total_today(self, now: datetime) -> float:
-        return self._sum(self.store.all_runs(), day_start(now, self.tz_name))
+        start = day_start(now, self.tz_name)
+        return self._sum(self.store.all_runs(since=start), start)
 
     def check(self, sched: Any, now: datetime) -> Block | None:
         """지금 이 예약을 시작하면 안 되는 상한이 있으면 그 이유."""
