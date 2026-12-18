@@ -203,3 +203,64 @@ def test_a4_no_tests_run_one_line_says_not_confirmed(tmp_path, monkeypatch):
     assert text.count("실행해 확인하지 않음") == 1
     assert UNVERIFIED_OLD not in text and "코드를 실행해 확인함" not in text
     assert "- tests: 통과" not in text
+
+
+# ---------------------------------------------------------------- A5
+def general_rig(tmp_path, steps):
+    rig = make_rig(tmp_path, steps)
+    rig.session.profile = "general"
+    rig.kernel.completion_checks = BoundChecks(rig.ledger, 30).as_list()
+    return rig
+
+
+def _upload(name, text):
+    from ohbuba.attachments.names import uploads_root
+    folder = uploads_root() / "s1"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"1a2b3c4d-{name}.extracted.txt"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_a5_attachment_summary_is_not_retried_for_missing_citations(tmp_path):
+    path = _upload("보고서.txt", "올해 매출은 늘었다.\n비용은 줄었다.\n")
+    rig = general_rig(tmp_path, [
+        tool_response(("files_read", {"path": str(path)})),
+        text_response("요약: 매출은 늘고 비용은 줄었습니다."),
+        text_response("다시 쓴 답"),
+        text_response("또 쓴 답"),
+    ])
+    rig.kernel.handle(f"첨부한 파일을 요약해 줘\n\n[첨부]\n- 파일 보고서.txt — 글자는 files_read로 읽으세요: {path}")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "answer" and "요약: 매출은 늘고 비용은 줄었습니다." in reply.text
+    assert not any("[완료 검사 실패]" in str(m["content"]) for m in rig.session.conversation)
+
+
+def test_a5_attachment_summary_answer_hides_internal_upload_path(tmp_path):
+    path = _upload("보고서.txt", "올해 매출은 늘었다.\n비용은 줄었다.\n")
+    answer = f"요약입니다. 「인용: 올해 매출은 늘었다. | 출처: {path}」"
+    rig = general_rig(tmp_path, [tool_response(("files_read", {"path": str(path)})), text_response(answer)])
+    rig.kernel.handle(f"첨부한 파일을 요약해 줘\n\n[첨부]\n- 파일 보고서.txt — 글자는 files_read로 읽으세요: {path}")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "answer"
+    assert ".ohbuba/" not in reply.text and "uploads" not in reply.text
+    assert "보고서.txt" in reply.text
+
+
+def test_a5_research_answer_still_needs_citations(tmp_path):
+    rig = general_rig(tmp_path, [
+        tool_response(("files_read", {"path": "note.txt"})),
+        *[text_response("조사 결과 합계는 2입니다.")] * 6,
+    ])
+    (rig.workspace_root / "note.txt").write_text("합계는 2다\n", encoding="utf-8")
+    rig.kernel.handle("note.txt를 읽고 합계가 얼마인지 조사해서 근거와 함께 알려 줘")
+    assert rig.sink.responses[0].outcome == "error"
+    assert any("[완료 검사 실패]" in str(m["content"]) for m in rig.session.conversation)
+
+
+def test_a5_profiles_tell_when_and_how_to_cite():
+    from ohbuba.context import profile_documents
+    docs = profile_documents()
+    assert "인용은 근거가 필요한 조사 답에만 붙인다" in docs
+    assert "조사 답의 인용은 한 문장 이하로 줄이고, 인용 앞에 한국어 설명을 먼저 쓴다" in docs
+    assert "첨부한 파일 이름을 쓴다" in docs

@@ -55,7 +55,9 @@ class Session:
     lint_notes: tuple = ()  # 이번 답에 붙일 린트 참고(스타일 지적은 실패가 아니다)
     tests_passed: Any = None
     model_tests_passed: Any = None  # 이번 실행에서 모델이 직접 돌려 통과시킨 테스트 수(0이면 수는 모름, None이면 없음)
-    auto_tests_approved: Any = None  # 이 세션에서 확인 카드로 승인한 자동 감지 명령들  # 이번 실행의 완료 검사 테스트가 통과시킨 테스트 수  # 이번 답에 테스트가 없어 검증하지 못했음(답 끝에 한 줄 알림)
+    auto_tests_approved: Any = None
+    turn_uploads: list = field(default_factory=list)  # 이번 실행에서 읽은 첨부 파일 경로
+    citation_optional: bool = False  # 이번 요청이 첨부 요약·번역·코드 작성이라 인용을 요구하지 않음  # 이 세션에서 확인 카드로 승인한 자동 감지 명령들  # 이번 실행의 완료 검사 테스트가 통과시킨 테스트 수  # 이번 답에 테스트가 없어 검증하지 못했음(답 끝에 한 줄 알림)
     provider: str | None = None  # 이 세션이 쓰는 공급자와 모델. 한 번 정하면 세션 도중에는 바꾸지 않는다
     model_name: str | None = None
 

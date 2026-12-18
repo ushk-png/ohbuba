@@ -24,7 +24,12 @@ from ohbuba import prefetch, worktree
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
 from ohbuba.checks.runner import TIMED_OUT_NOTE
-from ohbuba.checks.runtime import changed_paths, snapshot_changes
+from ohbuba.checks.runtime import (
+    changed_paths,
+    citation_optional_for,
+    hide_upload_paths,
+    snapshot_changes,
+)
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens, estimate_tokens
@@ -1129,6 +1134,8 @@ class Kernel:
             run.warn(note)
         self._prefix_notes = []
         self._session.read_texts.clear()  # 인용 검사는 이번 턴에 읽은 산출물만 본다
+        if resume is None:
+            self._session.turn_uploads = []
         self._session.web_pages.clear()
         ending = _Ending("error", "internal_error")
         try:
@@ -1136,6 +1143,9 @@ class Kernel:
                 self._env.counters.clear()  # 요청마다 도구별 호출 횟수를 새로 센다
                 self._accept(user_message, run, images)
                 self._log_message(run, "user", self._session.user_texts[-1])
+                message = self._session.user_texts[-1]
+                uploads = [".ohbuba/uploads" in message or ".ohbuba" + chr(92) + "uploads" in message]
+                self._session.citation_optional = citation_optional_for(message, uploads)
                 self._memory.note_user_message(self._session.user_texts[-1])
             ending = self._loop(run)
         except KeyboardInterrupt:
@@ -1154,8 +1164,12 @@ class Kernel:
                 ),
             )
         if ending.outcome == "answer" and ending.text:
-            ending = replace(ending, text=self._limit_skill_proposal(ending.text))
-            self._log_message(run, "assistant", ending.text)
+            ending = replace(ending, text=hide_upload_paths(self._limit_skill_proposal(ending.text)))
+        elif ending.text:
+            ending = replace(ending, text=hide_upload_paths(ending.text))
+        if ending.unchecked_answer:
+            ending = replace(ending, unchecked_answer=hide_upload_paths(ending.unchecked_answer))
+        self._log_message(run, "assistant", ending.text)
         self._index_turn(run)
         patch, patch_error = self._collect_patch()
         self._observer.end_run(run.run_id, ending.run_status)
@@ -1757,6 +1771,13 @@ class Kernel:
                     self._session.web_pages.setdefault(key, []).append(shown)
             elif result.ok:
                 self._session.read_texts.append(text)
+        if result.ok and name == "files_read" and prepared is not None:
+            read_path = str(prepared.args.get("path", ""))
+            if ".ohbuba" in read_path and "uploads" in read_path:
+                self._session.turn_uploads.append(read_path)
+                if not self._session.citation_optional:
+                    self._session.citation_optional = citation_optional_for(self._session.turn_message,
+                                                                            self._session.turn_uploads)
         if result.ok and name in ("files_read", "shell_run"):
             self._note_local_read(f"{name}({self._source_label(prepared.args) if prepared else '?'})", text)
         if repeat_n >= self._config.limit("repeat_warn_at"):

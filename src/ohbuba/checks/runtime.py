@@ -257,6 +257,8 @@ class BoundChecks:
         if session.profile != "general":
             return None
         pages = tuple((url, "\n".join(parts)) for url, parts in session.web_pages.items())
+        if getattr(session, "citation_optional", False) and not pages:
+            return None  # 첨부 요약·번역·코드 작성에는 인용을 요구하지 않는다(조사 답은 그대로 검사)
         return judge_citations(CitationInput(session.pending_answer, tuple(session.read_texts), pages))
 
     def citation_format(self, session: Session) -> str | None:
@@ -270,3 +272,57 @@ class BoundChecks:
             NamedCheck("citations", self.citations),
             NamedCheck("citation_format", self.citation_format),
         ]
+
+
+
+
+_UPLOAD_PATH = re.compile('(?:~|[A-Za-z]:)?(?:[^\\s「」|`\'"()<>]*[\\\\/\\\\\\\\])?\\.ohbuba[\\\\/\\\\\\\\]uploads[\\\\/\\\\\\\\][^\\s「」|`\'"()<>]*+')
+_PATH_SEP = re.compile('[\\\\/\\\\\\\\]')
+
+
+def citation_optional_for(message: str, uploads: list) -> bool:
+    """첨부 요약·번역·코드 작성 요청이면 True. 조사·근거·출처를 말하면 항상 False."""
+    text = message.split("[첨부]", 1)[0]
+    if _RESEARCH_REQUEST.search(text):
+        return False
+    if not _NO_CITATION_REQUEST.search(text):
+        return False
+    return bool(uploads) or bool(_CODE_REQUEST.search(text))
+
+
+def _upload_root_pattern() -> re.Pattern | None:
+    """OHBUBA_HOME을 따로 정한 경우의 첨부 폴더 경로(폴더 이름이 .ohbuba가 아닐 수 있다)."""
+    from ohbuba.attachments.names import uploads_root
+
+    try:
+        root = str(uploads_root())
+    except Exception:  # noqa: BLE001 - 경로를 모르면 기본 모양만 바꾼다
+        return None
+    parts = [re.escape(root), re.escape(root.replace(chr(92), "/"))]
+    bs = chr(92)
+    cls = "[^" + bs + "s「」|`'" + '"()<>]*'
+    return re.compile("(?:" + "|".join(dict.fromkeys(parts)) + ")[" + bs + bs + "/" + bs + bs + bs + bs + "]" + cls + "+")
+
+
+def hide_upload_paths(text: str) -> str:
+    """사용자에게 보이는 글에서 첨부 내부 경로를 첨부한 파일 이름으로 바꾼다."""
+    def repl(match: re.Match) -> str:
+        name = _PATH_SEP.split(match.group(0))[-1]
+        if name.endswith(".extracted.txt"):
+            name = name[: -len(".extracted.txt")]
+        head, dash, rest = name.partition("-")
+        if dash and len(head) == 8 and all(c in "0123456789abcdef" for c in head):
+            name = rest
+        return f"첨부한 파일 {name}" if name else "첨부한 파일"
+
+    extra = _upload_root_pattern()
+    if extra is not None:
+        text = extra.sub(repl, text)
+    return _UPLOAD_PATH.sub(repl, text)
+
+_NO_CITATION_REQUEST = re.compile(
+    r"요약|번역|정리해|옮겨|translate|summari[sz]e|summary|코드|스크립트|함수|프로그램|구현|작성해|만들어",
+    re.IGNORECASE,
+)
+_CODE_REQUEST = re.compile(r"코드|스크립트|함수|프로그램|구현")
+_RESEARCH_REQUEST = re.compile(r"조사|근거|출처|인용|찾아봐|알아봐|research|cite", re.IGNORECASE)
