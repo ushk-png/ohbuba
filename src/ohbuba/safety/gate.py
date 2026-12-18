@@ -44,7 +44,7 @@ from ohbuba.safety.scope import (
 )
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
-from ohbuba.safety.urlrisk import PRIVATE, decoded
+from ohbuba.safety.urlrisk import PRIVATE, decoded, decoded_values, opaque_values
 from ohbuba.skills import guard as skill_guard
 from ohbuba.tools.base import ToolEnv, tool_error_text
 from ohbuba.tools.files_delete import NON_GIT_WARNING
@@ -373,6 +373,31 @@ class SafetyGate:
                         tags.add("url_leak")
                         self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                           action_hash=digest, detail=f"url_leak: {hit.source}: {hit.snippet}")
+                for text in decoded_values(raw):  # 점검 A S3: 인코딩해 실은 값도 풀어서 같은 검사를 한다
+                    hits = self._leak.check(text, user_texts, any_text=True) if self._leak is not None else []
+                    for hit in hits:
+                        why = (f"내 컴퓨터 내용 유출 경고: `{redact(hit.snippet)[:60]}`은(는) {hit.source}에서 읽은 내용인데 "
+                               f"{name}의 주소에 인코딩(base64·hex·퍼센트)되어 들어 있습니다.")
+                        if why not in reasons:
+                            reasons.append(why)
+                            self._audit.write("warning", run_id=run_id, tool=name, args=redact(canonical),
+                                              action_hash=digest, detail=f"url_leak: 인코딩: {hit.source}: {redact(hit.snippet)}")
+                        tags.add("url_leak")
+                    if redact(text) != text:
+                        why = f"비밀 값 유출 경고: {name}의 주소에 든 값을 풀면 키·토큰·비밀번호 모양의 문자열이 나옵니다."
+                        if why not in reasons:
+                            reasons.append(why)
+                            self._audit.write("warning", run_id=run_id, tool=name, args=redact(canonical),
+                                              action_hash=digest, detail="url_leak: 인코딩된 비밀 값 모양")
+                        tags.add("url_leak")
+                for value in opaque_values(raw):
+                    if any(value in t for t in user_texts):
+                        continue  # 사용자가 메시지에 적은 주소의 값(문서 ID 등)
+                    reasons.append(f"주소 유출 경고: {name}의 주소에 길고 무작위해 보이는 값({len(value)}자)이 있습니다. "
+                                   "읽은 내용을 인코딩해 보내는 것일 수 있습니다.")
+                    self._audit.write("warning", run_id=run_id, tool=name, args=redact(canonical), action_hash=digest,
+                                      detail=f"url_leak: 무작위 값 {len(value)}자")
+                    tags.add("url_leak")
 
             if PRIVATE in tags:
                 scope = strongest(scope, Scope.SYSTEM)  # 내 컴퓨터·사설망의 서비스를 부른다
