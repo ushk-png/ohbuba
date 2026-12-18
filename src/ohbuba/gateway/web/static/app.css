@@ -187,7 +187,14 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 .sb-dot.running{background:var(--accent)}.sb-dot.approval{background:var(--warn)}.sb-dot.error{background:var(--danger)}
 .sb-actions{display:none;gap:.3rem;padding:.1rem .6rem .3rem}.sb-actions button{padding:.1rem .5rem;font-size:.8em}
 .sb-item:hover .sb-actions,.sb-item:focus-within .sb-actions{display:flex}
-@media (hover:none){.sb-actions{display:flex}}
+.sb-item{position:relative}
+.sb-menu-btn{display:none;position:absolute;top:.2rem;right:.2rem;width:2.2rem;height:2.2rem;padding:0;border-color:transparent;background:transparent;color:var(--muted);font-size:1.1em;line-height:1}
+@media (hover:none){
+  .sb-menu-btn{display:block}
+  .sb-row{padding-right:2.6rem}
+  .sb-item:hover .sb-actions,.sb-item:focus-within .sb-actions{display:none}
+  .sb-item.open .sb-actions{display:flex}
+}
 .sb-more{width:100%;margin:.4rem 0}
 .sb-hit{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;padding:.5rem}
 .sb-hit mark{background:#fde68a;color:#1d1d1b;border-radius:2px}
