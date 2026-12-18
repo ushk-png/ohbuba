@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS events (
     kind TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT ''
 );
+-- 합계 쿼리가 표 전체를 훑지 않게(점검 B C6)
+CREATE INDEX IF NOT EXISTS calls_started_at ON calls(started_at);
+CREATE INDEX IF NOT EXISTS calls_run_id ON calls(run_id);
+CREATE INDEX IF NOT EXISTS calls_session_id ON calls(session_id);
 """
 
 

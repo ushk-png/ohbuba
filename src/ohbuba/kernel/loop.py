@@ -27,7 +27,7 @@ from ohbuba.checks.runner import TIMED_OUT_NOTE
 from ohbuba.checks.runtime import changed_paths
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
-from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
+from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens, estimate_tokens
 from ohbuba.errors import DISK_FULL_TEXT, ModelError, OhbubaError, ToolError, is_disk_full
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
@@ -564,7 +564,8 @@ class Kernel:
                 usage=Usage(), tool_calls=0, slow=False, status=status, attempt=attempt,
             )
             return
-        tokens = estimate_messages_tokens(request.messages)
+        tokens = estimate_messages_tokens(request.messages) + estimate_tokens(
+            json.dumps(request.tools, ensure_ascii=False))  # 도구 정의도 입력에 들어간다(점검 B C9)
         table = self._config.price_table()
         cost = None if table is None else call_cost_usd(tokens, 0, 0, table)
         self._observer.record_call(

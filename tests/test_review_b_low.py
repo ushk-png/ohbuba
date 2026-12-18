@@ -230,3 +230,83 @@ def test_s14_state_db_home_is_created_private(tmp_path, monkeypatch):
     home = tmp_path / "새홈2"
     Observer(home / "state.db")
     assert home.stat().st_mode & 0o777 == 0o700
+
+
+# ---------------------------------------------------------------- 비용
+def test_c6_usage_table_has_indexes(tmp_path):
+    from ohbuba.observe import Observer
+
+    obs = Observer(tmp_path / "state.db")
+    db = sqlite3.connect(tmp_path / "state.db")
+    cols = {db.execute(f"PRAGMA index_info({row[1]})").fetchone()[2] for row in db.execute("PRAGMA index_list(calls)")}
+    db.close()
+    assert {"started_at", "run_id", "session_id"} <= cols
+    assert obs is not None
+
+
+def _rec(steps, policy=None):
+    from ohbuba.models.fake import FakeModel
+    from ohbuba.models.recovery import RecoveringModel, RetryPolicy
+
+    attempts: list[int] = []
+    model = RecoveringModel(FakeModel(steps), policy or RetryPolicy(), sleep=lambda s: None, jitter=lambda: 0.0,
+                            on_failed_attempt=lambda req, err, n: attempts.append(n))
+    return model, attempts
+
+
+def _err(kind):
+    from ohbuba.models.recovery import ProviderError
+
+    def step(_request):
+        raise ProviderError("오류", "이유", "다음", kind=kind)
+    return step
+
+
+def _req():
+    from ohbuba.models.base import ModelRequest
+
+    return ModelRequest(messages=[{"role": "user", "content": "hi"}], tools=[], conv_id="c", model="m")
+
+
+def test_c12_mixed_errors_share_one_attempt_cap():
+    from ohbuba.models.recovery import MAX_TOTAL_ATTEMPTS, RATE, SERVER, TIMEOUT, ProviderPause
+
+    steps = [_err(RATE), _err(RATE), _err(RATE), _err(SERVER), _err(SERVER), _err(TIMEOUT), _err(RATE),
+             _err(SERVER), _err(RATE), text_response("x")]
+    model, attempts = _rec(steps)
+    with pytest.raises(ProviderPause):
+        model.complete(_req())
+    assert len(attempts) == MAX_TOTAL_ATTEMPTS == 5
+
+
+def test_c12_one_kind_keeps_its_own_setting():
+    from ohbuba.models.recovery import RATE, RetryPolicy
+
+    model, attempts = _rec([_err(RATE)] * 7 + [text_response("x")], RetryPolicy(max_attempts_429=8, base_delay_sec=0.01))
+    assert model.complete(_req()).text == "x"
+    assert len(attempts) == 7
+
+
+def test_c9_failed_attempt_estimate_includes_tool_definitions(tmp_path):
+    from ohbuba.models.recovery import SERVER
+
+    def server_then_ok(request):
+        if not hasattr(server_then_ok, "done"):
+            server_then_ok.done = True
+            _err(SERVER)(request)
+        return text_response("x")(request)
+
+    rig = make_rig(tmp_path, [server_then_ok], sleep=lambda s: None)
+    rig.kernel.handle("안녕")
+    from ohbuba.context import estimate_messages_tokens, estimate_tokens
+
+    req = rig.model.requests[-1]
+    row = rig.observer._db.execute("SELECT input_tokens FROM calls WHERE purpose = 'failed'").fetchone()
+    assert req.tools
+    import json
+    assert row[0] >= estimate_messages_tokens(req.messages) + estimate_tokens(json.dumps(req.tools, ensure_ascii=False)) - 5
+
+
+def test_c11_docs_say_limits_are_checked_before_a_call():
+    text = (ROOT / "docs" / "approvals.md").read_text(encoding="utf-8")
+    assert "부르기 **전에** 확인" in text
