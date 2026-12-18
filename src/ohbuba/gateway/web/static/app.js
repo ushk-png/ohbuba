@@ -87,7 +87,11 @@
     else if (item.type === "card") { node = renderCard(item); }
     else return;
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
-    if (item.type === "work") workList().appendChild(node); else chat.appendChild(node);
+    if (item.type === "work") {
+      var list = workList(); list.appendChild(node);
+      var grp = list.parentNode, count = grp.querySelectorAll(".work").length;
+      grp.querySelector("summary").textContent = "작업 과정 · " + count + "단계";  // 누르면 아래로 펼쳐진다(팝업 아님)
+    } else chat.appendChild(node);
     scrollDown();
     if (item.type === "card") updateSettingsAlert();
   }
@@ -825,7 +829,10 @@
     if (kind === "done" || kind === "stopped") {  // 끝난 작업의 "…하는 중" 줄을 지난 일로 바꿔 남은 줄이 진행 중처럼 보이지 않게 한다
       Array.prototype.forEach.call(chat.querySelectorAll(".steps-list .work"), function (w) { w.textContent = w.textContent.replace(/ 중(:|$)/, " 함$1"); });
     }
-    if (kind === "done") { btn.textContent = "작업을 마쳤습니다"; refreshFiles(); }
+    if (kind === "done") {
+      btn.textContent = "작업을 마쳤습니다"; refreshFiles();
+      Array.prototype.forEach.call(chat.querySelectorAll(".steps-group"), function (g) { g.open = false; });  // 끝나면 접어 두고 눌러서 펼친다
+    }
     else if (kind === "stopped") btn.textContent = "중단됨";
     else {
       var label = step.text;

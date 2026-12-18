@@ -132,3 +132,34 @@ def test_changed_files_keeps_korean_names_and_skips_internal_dirs(tmp_path, monk
 
     assert set(names) == {"a.txt", "성적_평균.png"}
     assert {f["name"] for f in exports.list_files(session, names)} == {"a.txt", "성적_평균.png"}
+
+
+def test_git_runner_keeps_korean_file_names_readable(tmp_path, monkeypatch):
+    """git status와 패치가 한글 파일 이름을 "\\352\\262…"로 인용하면 변경 파일을 놓친다(Rev 1.4 B 보고서)."""
+    from gitrepo import git, make_repo, use_fixture_identity
+    from ohbuba.gitutil import SubprocessGit
+
+    use_fixture_identity(monkeypatch)
+    repo = make_repo(tmp_path / "repo", {"a.txt": "one\n"})
+    base = git(repo, "rev-parse", "HEAD").strip()
+    (repo / "성적_평균.txt").write_text("hi\n", encoding="utf-8")
+    runner = SubprocessGit()
+    runner.run(["add", "--intent-to-add", "--all"], repo)
+
+    assert "성적_평균.txt" in runner.run(["status", "--porcelain"], repo).out
+    assert "성적_평균.txt" in runner.run(["diff", "--name-only", base], repo).out
+    assert "b/성적_평균.txt" in runner.run(["diff", "--no-color", base], repo).out
+
+
+def test_ui_polish_rules_present():
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parents[1] / "src" / "ohbuba" / "gateway" / "web" / "static"
+    css = (static / "app.css").read_text(encoding="utf-8")
+    app = (static / "app.js").read_text(encoding="utf-8")
+    hist = (static / "history.js").read_text(encoding="utf-8")
+    assert "--side-w:19.8rem" in css  # 사이드바를 20% 넓힘(16.5rem × 1.2)
+    assert "white-space:pre-wrap" in css.split(".code pre{background:transparent", 1)[1].split("}", 1)[0]  # 코드는 줄바꿈
+    assert "min-width:min(8rem,100%)" in css  # 첫 순간 글자가 세로로 쌓이지 않게
+    assert "작업 과정 · " in app and "g.open = false" in app  # 작업 과정은 눌러서 아래로 펼친다
+    assert "sb-del" in hist and "aria-label" in hist  # 대화 목록 동작은 아이콘 버튼
