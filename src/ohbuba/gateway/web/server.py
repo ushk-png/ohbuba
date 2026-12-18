@@ -32,6 +32,8 @@ MAX_TEXT = 100_000
 CHUNK = 64 * 1024
 MAX_PERSISTED = 20
 MAX_CSRF = 2 * MAX_PERSISTED  # 이번 실행의 쿠키(20)와 해시로 이어진 쿠키(20)만큼
+REMOTE_IDLE_SEC = 12 * 3600  # 다른 기기(원격) 세션은 이만큼 요청이 없으면 끝난다(점검 A S6). 이 컴퓨터 세션은 끝나지 않는다
+SEEN_WRITE_SEC = 60  # 원격 세션의 마지막 사용 시각을 파일에 다시 쓰는 최소 간격(요청마다 파일을 쓰지 않게)
 MAX_FAILS = 1000  # 실패 횟수를 기억하는 접속 주소 수. 넘으면 가장 오래된 것부터 버린다
 FAIL_TTL_SEC = 600  # 마지막 실패 뒤 이만큼 지나면 그 주소의 실패 횟수는 없던 것으로 한다
 BLOCK_AFTER = 5
@@ -85,6 +87,11 @@ def is_loopback(address: str) -> bool:
     return address in ("127.0.0.1", "::1") or address.startswith("127.") or address == "::ffff:127.0.0.1"
 
 
+def _idle_expired(seen: float | None, now: float) -> bool:
+    """원격 세션(마지막 사용 시각이 있음)이 REMOTE_IDLE_SEC 넘게 쓰이지 않았는가. 이 컴퓨터 세션(None)은 끝나지 않는다."""
+    return seen is not None and now - seen > REMOTE_IDLE_SEC
+
+
 class _Httpd(ThreadingHTTPServer):
     # Windows에서는 SO_REUSEADDR이 이미 쓰이는 포트에도 또 묶이게 해서 "다음 빈 포트" 선택이 깨진다.
     allow_reuse_address = os.name != "nt"
@@ -108,11 +115,12 @@ class WebServer:
         add_known(self.token)  # 로그·도구 출력·화면에 섞여도 가려지게(2F-1 A7)
         self._token_used = False
         self._spent: dict[str, str] = {}  # 더 쓸 수 없는 토큰의 해시 → "used"(이미 씀) 또는 "replaced"(새 주소로 바뀜)
-        self._sessions: dict[str, None] = {}  # 쓴 순서(가장 최근에 쓴 것이 맨 뒤). 상한을 넘으면 앞에서부터 밀어낸다
+        # 쿠키 값 → 마지막 사용 시각(원격) 또는 None(이 컴퓨터, 만료 없음). 쓴 순서(가장 최근에 쓴 것이 맨 뒤). 상한을 넘으면 앞에서부터 밀어낸다
+        self._sessions: dict[str, float | None] = {}
         # 개발 실행·서비스에서는 재시작해도 이미 로그인한 브라우저가 이어지게 쿠키의 해시만 파일에 둔다(원본 값은 저장하지 않는다)
         self._session_file = session_file
         self._login_file = login_file
-        self._persisted: list[str] = self._load_hashes()
+        self._persisted: dict[str, float | None] = self._load_hashes()  # 해시 → 마지막 사용 시각(원격) 또는 None
         self._restored: dict[str, str] = {}  # 해시로 이어진 쿠키(해시 → 값). 가림 목록을 맞추는 데만 쓴다
         self._masked: set[str] = set()  # 가림 목록에 올려 둔 쿠키 값
         self._csrf: dict[str, str] = {}
@@ -214,25 +222,27 @@ class WebServer:
         """이 컴퓨터(loopback)에서 화면을 열면 토큰 없이 쿠키를 준다. 쿠키 수는 상한을 둔다."""
         with self._lock:
             value = secrets.token_urlsafe(32)
-            self._add_session(value)
+            self._add_session(value, None)
             return value
 
-    def _add_session(self, value: str) -> None:  # 잠금 안에서 부른다
+    def _add_session(self, value: str, seen: float | None) -> None:  # 잠금 안에서 부른다
         while len(self._sessions) >= MAX_PERSISTED:  # 가장 오래 쓰지 않은 쿠키부터 밀어낸다(지금 쓰는 화면은 맨 뒤에 있다)
             del self._sessions[next(iter(self._sessions))]
-        self._sessions[value] = None
-        self._persist(value)
+        self._sessions[value] = seen
+        self._persist(value, seen)
         self._sync_masked()
 
-    def try_token(self, client: str, token: str) -> str | None:
-        """토큰이 맞으면 새 쿠키 값을 돌려준다(토큰은 한 번만 쓸 수 있다). 틀리면 None, 5번 연속이면 1분 차단."""
+    def try_token(self, client: str, token: str, *, remote: bool | None = None) -> str | None:
+        """토큰이 맞으면 새 쿠키 값을 돌려준다(토큰은 한 번만 쓸 수 있다). 틀리면 None, 5번 연속이면 1분 차단.
+        다른 기기(remote, 기본은 접속 주소로 판단)에서 받은 쿠키는 REMOTE_IDLE_SEC 동안 요청이 없으면 끝난다."""
         with self._lock:
             if not self._token_used and same_secret(token, self.token):
                 self._token_used = True
                 self._retire(self.token, "used")
                 self._fails.pop(client, None)
                 value = secrets.token_urlsafe(32)
-                self._add_session(value)
+                remote = not is_loopback(client) if remote is None else remote
+                self._add_session(value, self._clock.time() if remote else None)
                 if self._login_file is not None:  # 한 번 쓴 접속 주소는 파일에서 지운다
                     self._login_file.unlink(missing_ok=True)
                 return value
@@ -312,15 +322,24 @@ class WebServer:
             if not cookie_value:
                 return False
             digest = hashlib.sha256(cookie_value.encode("utf-8", "replace")).hexdigest()
+            now = self._clock.time()
             match = next((s for s in self._sessions if same_secret(cookie_value, s)), None)
             if match is not None:
-                del self._sessions[match]
-                self._sessions[match] = None  # 지금 쓰는 쿠키는 맨 뒤로: 상한으로 밀어낼 때 남는다
-                self._touch_persisted(digest)
+                seen = self._sessions.pop(match)  # 지금 쓰는 쿠키는 맨 뒤로: 상한으로 밀어낼 때 남는다
+                if _idle_expired(seen, now):  # 오래 쓰지 않은 원격 쿠키는 없는 쿠키와 같다
+                    self._drop_persisted(digest)
+                    self._sync_masked()
+                    return False
+                self._sessions[match] = None if seen is None else now
+                self._touch_persisted(digest, self._sessions[match])
                 return True
             if not any(same_secret(digest, h) for h in self._persisted):
                 return False
-            self._touch_persisted(digest)
+            if _idle_expired(self._persisted[digest], now):
+                self._drop_persisted(digest)
+                self._sync_masked()
+                return False
+            self._touch_persisted(digest, None if self._persisted[digest] is None else now)
             self._restored[digest] = cookie_value
             self._sync_masked()
             return True
@@ -336,27 +355,57 @@ class WebServer:
             add_known(value)
         self._masked = live
 
-    def _load_hashes(self) -> list[str]:
+    def _load_hashes(self) -> dict[str, float | None]:
+        """파일 형식: [{"hash": 해시, "seen": 마지막 사용 시각 또는 null(이 컴퓨터 세션)}]. 만료된 원격 세션은 되살리지 않는다.
+        시각이 없던 옛 형식(해시 문자열)은 원격으로 보고 지금부터 REMOTE_IDLE_SEC를 센다(바로 새 형식으로 다시 쓴다)."""
         if self._session_file is None:
-            return []
+            return {}
         try:
             data = json.loads(self._session_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return []
-        return [h for h in data if isinstance(h, str) and len(h) == 64][-MAX_PERSISTED:] if isinstance(data, list) else []
+            return {}
+        now = self._clock.time()
+        found: dict[str, float | None] = {}
+        legacy = False
+        for item in data if isinstance(data, list) else []:
+            if isinstance(item, str) and len(item) == 64:
+                found[item], legacy = now, True
+            elif isinstance(item, dict) and isinstance(item.get("hash"), str) and len(item["hash"]) == 64:
+                seen = item.get("seen")
+                if seen is None:
+                    found[item["hash"]] = None
+                elif isinstance(seen, (int, float)) and not isinstance(seen, bool) and not _idle_expired(float(seen), now):
+                    found[item["hash"]] = float(seen)
+        found = dict(list(found.items())[-MAX_PERSISTED:])
+        if legacy:
+            self._persisted = found
+            self._write_persisted()
+        return found
 
-    def _persist(self, value: str) -> None:
+    def _persist(self, value: str, seen: float | None) -> None:
         if self._session_file is None:
             return
-        self._persisted = [*self._persisted, hashlib.sha256(value.encode()).hexdigest()][-MAX_PERSISTED:]
+        self._persisted[hashlib.sha256(value.encode()).hexdigest()] = seen
+        while len(self._persisted) > MAX_PERSISTED:
+            del self._persisted[next(iter(self._persisted))]
         self._write_persisted()
 
-    def _touch_persisted(self, digest: str) -> None:
-        """지금 쓰는 쿠키의 해시를 맨 뒤로 옮긴다. 새 쿠키가 많이 생겨도 이 쿠키는 파일에서 밀려나지 않는다."""
-        if self._session_file is None or digest not in self._persisted or self._persisted[-1] == digest:
+    def _touch_persisted(self, digest: str, seen: float | None) -> None:
+        """지금 쓰는 쿠키의 해시를 맨 뒤로 옮기고 마지막 사용 시각을 남긴다. 새 쿠키가 많이 생겨도 이 쿠키는 파일에서
+        밀려나지 않는다. 시각만 바뀐 경우는 SEEN_WRITE_SEC마다 한 번만 쓴다."""
+        if self._session_file is None or digest not in self._persisted:
             return
-        self._persisted = [h for h in self._persisted if h != digest] + [digest]
+        old = self._persisted[digest]
+        if next(reversed(self._persisted)) == digest and (seen is None or old is None or seen - old < SEEN_WRITE_SEC):
+            return
+        del self._persisted[digest]
+        self._persisted[digest] = seen
         self._write_persisted()
+
+    def _drop_persisted(self, digest: str) -> None:
+        if self._session_file is not None and digest in self._persisted:
+            del self._persisted[digest]
+            self._write_persisted()
 
     def _write_persisted(self) -> None:
         try:
@@ -364,7 +413,7 @@ class WebServer:
             tmp = self._session_file.with_name(self._session_file.name + ".tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self._persisted, f)
+                json.dump([{"hash": h, "seen": seen} for h, seen in self._persisted.items()], f)
             os.replace(tmp, self._session_file)
         except OSError:
             pass  # 저장하지 못해도 이번 실행에서는 로그인이 유지된다
@@ -806,7 +855,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if server.blocked(self.client):
                 self._deny(HTTPStatus.TOO_MANY_REQUESTS, "잠시 막았습니다. 1분 뒤에 다시 시도하세요")
                 return
-            value = server.try_token(self.client, token)
+            value = server.try_token(self.client, token, remote=not self._local())
             if value is None:
                 self._refuse_page(HTTPStatus.FORBIDDEN, server.token_problem(token))
                 return
