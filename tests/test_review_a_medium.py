@@ -282,3 +282,51 @@ def test_git_show_hides_the_content_of_sensitive_files_and_keeps_other_files(tmp
     assert "+x = 1" in r.text and "+plain line" in r.text  # 다른 파일은 그대로
     stat = _git_show(repo, stat=True)
     assert stat.ok and "leak-me" not in stat.text and "a.py" in stat.text
+
+
+# ---------------------------------------------------------------- S7 Windows: 상태 폴더가 사용자 프로필 밖이면 doctor 경고
+@pytest.mark.parametrize("state, profile", [
+    (r"C:\ohbuba", r"C:\Users\someone"),
+    (r"D:\data\.ohbuba", r"C:\Users\someone"),
+    (r"C:\Users\someone2\.ohbuba", r"C:\Users\someone"),  # 이름 앞부분만 같은 다른 폴더
+])
+def test_s7_windows_state_folder_outside_the_profile_gets_a_warning(state, profile):
+    from ohbuba.setup_commands import WARN, windows_state_folder_check
+
+    check = windows_state_folder_check("nt", state, profile)
+    assert check is not None and check.level == WARN and "auth.json" in check.hint
+
+
+@pytest.mark.parametrize("state, profile", [
+    (r"C:\Users\someone\.ohbuba", r"C:\Users\someone"),
+    (r"c:/users/SOMEONE/AppData/Local/ohbuba", "C:\\Users\\someone\\"),  # 대소문자·구분자 차이
+])
+def test_s7_windows_state_folder_inside_the_profile_is_fine(state, profile):
+    from ohbuba.setup_commands import windows_state_folder_check
+
+    assert windows_state_folder_check("nt", state, profile) is None
+
+
+def test_s7_other_systems_are_not_checked():
+    from ohbuba.setup_commands import windows_state_folder_check
+
+    assert windows_state_folder_check("posix", "/opt/ohbuba", "/home/someone") is None
+
+
+def test_s7_doctor_runs_the_check_on_this_system(tmp_path, monkeypatch, ohbuba_home):
+    import io
+    import os
+
+    from ohbuba.secret_store import SecretStore
+    from ohbuba.setup_commands import SetupContext, run_doctor
+
+    def names(profile):
+        monkeypatch.setenv("USERPROFILE", str(profile))
+        ctx = SetupContext(out=io.StringIO(), inp=io.StringIO(), store=SecretStore(None, ohbuba_home / "secrets"),
+                           offline=True)
+        return [c.name for c in run_doctor(ctx)]
+
+    assert "상태 폴더 위치" not in names(tmp_path)  # 상태 폴더(임시 OHBUBA_HOME)가 프로필 안
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    assert ("상태 폴더 위치" in names(other)) == (os.name == "nt")  # Windows에서만 경고한다
