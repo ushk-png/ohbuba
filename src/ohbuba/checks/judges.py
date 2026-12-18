@@ -141,6 +141,26 @@ def judge_citations(item: CitationInput) -> str | None:
     return None
 
 
+def judge_web_citations(item: CitationInput) -> str | None:
+    """주소가 붙은 인용만 본다: 그 주소를 이번 턴에 web_fetch로 열었고 문장이 보여 준 부분에 그대로 있어야 한다.
+
+    인용을 요구하지 않고, 주소 없는 인용(파일 근거)도 보지 않는다. 코더 프로필의 답과 이번 턴에 쓴 문서에 쓴다.
+    """
+    pages = {_normalize_url(url): text for url, text in item.pages}
+    for text, url in (_split_cite(c) for c in _CITE.findall(item.answer) if c.strip()):
+        if not url:
+            continue
+        key = _normalize_url(url)
+        if key not in pages:
+            return (
+                f"이번 턴에 web_fetch로 열지 않은 주소의 인용: {url}. "
+                "그 페이지를 web_fetch로 연 뒤 보여 준 부분에서 인용하세요. 검색 결과만으로는 근거가 되지 않습니다."
+            )
+        if not text or text not in pages[key]:
+            return f"그 페이지에서 보여 준 부분에 없는 인용: {text} (출처: {url})"
+    return None
+
+
 _CITE_OPEN = "「인용:"
 
 
@@ -229,6 +249,23 @@ def builtin_registry() -> CheckRegistry:
             CitationInput(f"「인용: {sentences[1]}」", (), ((_PAGE_URL, _SOURCE),)),
             CitationInput("웹에서 찾았습니다.", (), ((_PAGE_URL, _SOURCE),)),
             CitationInput("「인용: 오메가 문장은 파일에 있다. | 출처: 보고서.docx 2쪽」", (_SOURCE,)),  # 첨부에 없는 문장
+        ),
+    )
+    registry.register(
+        "web_citations",
+        judge_web_citations,
+        good=(
+            CitationInput("인용이 없는 답입니다.", ()),
+            CitationInput("「인용: 파일에만 있는 문장」", ()),  # 주소 없는 인용은 보지 않는다
+            CitationInput(f"「인용: {sentences[0]} | 출처: {_PAGE_URL}」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput(f"「인용: {sentences[1]} | 출처: 보고서.docx 2쪽」", ()),
+        ),
+        bad=(
+            CitationInput(f"「인용: {sentences[0]} | 출처: https://other.example.com/x」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput(f"「인용: {sentences[1]} | 출처: {_PAGE_URL}」", ()),  # 열지 않은 페이지
+            CitationInput(f"「인용: 오메가 문장은 파일에 있다. | 출처: {_PAGE_URL}」", (), ((_PAGE_URL, _SOURCE),)),
+            CitationInput(f"「인용: {sentences[0]} | 출처: {_PAGE_URL}」 「인용: 오메가. | 출처: {_PAGE_URL}」", (),
+                          ((_PAGE_URL, _SOURCE),)),  # 하나라도 없으면 실패
         ),
     )
     registry.register(
