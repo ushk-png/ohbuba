@@ -45,4 +45,4 @@
 - 폴더 범위 스킬(저장소 안 스킬)은 아직 구현하지 않았습니다(`skills.folder_skills` 자리만 있음).
 
 ## 설정 (`skills.`, 설정 화면의 "스킬과 도구", 모델이 바꿀 수 없는 보호 항목)
-`enabled`(켬) · `max_skills`(50) · `max_loaded_per_conversation`(5) · `summary_max_chars`(60, 목록 한 줄 길이) · `find_threshold`(20, 이 개수를 넘으면 이름만과 `skill_find`) · `propose_after_task`(켬) · `folder_skills`(꺼짐, 자리만) · `versions_kept`(5) · `trash_days`(7). `tools_enabled`는 사용자 도구 단계에서 쓰는 자리라 화면에 두지 않습니다. `config_version`은 13입니다.
+`enabled`(켬) · `max_skills`(50) · `max_loaded_per_conversation`(5) · `summary_max_chars`(60, 목록 한 줄 길이) · `find_threshold`(20, 이 개수를 넘으면 이름만과 `skill_find`) · `propose_after_task`(켬) · `folder_skills`(꺼짐, 자리만) · `versions_kept`(5) · `trash_days`(7). `tools_enabled`(켬)는 사용자 도구를 켜고 끄며, 화면의 "사용자 도구"에서 바꿉니다. `config_version`은 13입니다.

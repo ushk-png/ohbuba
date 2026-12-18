@@ -135,7 +135,7 @@ class SearchResult:
 
 class SessionLog:
     def __init__(self, db_path: Path, *, use_fts: bool | None = None) -> None:
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # 처음 만드는 상태 폴더는 소유자만(점검 B S14)
         self._db = SharedDb(db_path)
         self._db.executescript(SCHEMA)
         self._add_missing_columns()

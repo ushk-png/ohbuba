@@ -43,7 +43,7 @@ def default_model_factory(config: Config) -> Model:
     if config.provider != "xai":
         raise ConfigError(
             f"지원하지 않는 모델 제공자: {config.provider}",
-            "1단계는 xai만 지원합니다.",
+            "지금은 xai만 지원합니다.",
             "config.yaml의 model.provider를 xai로 두세요.",
         )
     from ohbuba.models.xai import XaiModel
@@ -53,17 +53,17 @@ def default_model_factory(config: Config) -> Model:
 
 def _add_common(parser: argparse.ArgumentParser, suffix: str = "") -> None:
     parser.add_argument("--workspace", type=Path, dest=f"workspace{suffix}", default=None,
-                        help="읽기 범위(기본: 현재 폴더)")
+                        help="작업 폴더: 읽고 고칠 수 있는 범위(기본: 현재 폴더)")
     parser.add_argument("--config", type=Path, dest=f"config{suffix}", default=None,
                         help="설정 파일 경로(기본: ~/.ohbuba/config.yaml)")
     parser.add_argument("--profile", dest=f"profile{suffix}", choices=("coder", "general"), default=None,
-                        help="현재 프로필(기본: coder). 두 지침은 항상 고정 앞부분에 있습니다.")
+                        help="일하는 방식(coder: 코드 작업, general: 일반 질문. 기본: coder)")
 
 
 def build_parser() -> argparse.ArgumentParser:
     # 옵션은 하위 명령 앞뒤 어디에 써도 된다. argparse가 같은 dest의 앞쪽 값을 하위 명령의
     # 기본값으로 덮어쓰므로, 하위 명령용은 다른 dest(_sub)로 받아 main()에서 합친다.
-    parser = argparse.ArgumentParser(prog="ohbuba", description="OhBuba")
+    parser = argparse.ArgumentParser(prog="ohbuba", description="OhBuba: 도구를 써서 일하는 개인용 에이전트. 처음이면 `ohbuba login` 다음 `ohbuba run`.")
     _add_common(parser)
     sub = parser.add_subparsers(dest="command")
     run = sub.add_parser("run", help="메시지 하나를 처리하고 끝냅니다")
@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     service_mod.add_arguments(service)
     sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
     sub.add_parser("logout", help="저장된 xAI 로그인 토큰을 지웁니다")
-    sub.add_parser("replay", help="저장된 실패 사례 검사를 다시 돌립니다")
+    sub.add_parser("replay", help="예전에 실패했던 사례를 다시 돌려 지금은 통과하는지 봅니다")
     sub.add_parser("update", help="새 버전이 있으면 확인을 받고 설치합니다(터미널에서 직접 실행)")
     for entry in LOCAL_COMMANDS.entries():  # 설정 명령은 명령 등록부에서 만든다(C4)
         command = sub.add_parser(entry.name, help=entry.obj.help)

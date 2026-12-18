@@ -285,6 +285,7 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
             if not rows:
                 return "비git 폴더 편집 백업이 없습니다."
             return "\n".join(f"{r['session']}: 백업 {r['backed_up']}개, 새로 만듦 {r['created']}개, 백업 못 함 {r['skipped']}개"
+                             + (f", 키가 든 것 같은 파일 {r['secret']}개" if r["secret"] else "")
                              for r in rows)
         if sub == "복원" and arg.strip():
             remote = channel not in (None, "cli", "web") or user == "web-remote"

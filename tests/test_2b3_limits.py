@@ -28,6 +28,7 @@ from ohbuba.models.xai import XaiModel
 from ohbuba.observe import Observer
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
+from ohbuba.schedule import limits as schedule_limits
 from ohbuba.schedule.limits import (
     Budget,
     consecutive_failures,
@@ -53,6 +54,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PATH", str(fake_bin))
+    # 하루·달 경계는 컴퓨터 시간대 자정이다(점검 B C10). 이 시험들은 서울에 있는 컴퓨터를 가정한다
+    monkeypatch.setattr(schedule_limits, "computer_zone", lambda now: SEOUL)
 
 
 class Reader:
