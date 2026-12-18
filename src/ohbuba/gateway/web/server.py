@@ -814,6 +814,11 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             except ConfigError as exc:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": exc.format().splitlines()[0]})
                 return
+            except OSError as exc:  # 디스크 가득 참 등: 저장하지 못한 이유를 화면에 보인다(점검 B S12)
+                from ohbuba.errors import DISK_FULL_TEXT, is_disk_full
+                why = DISK_FULL_TEXT if is_disk_full(exc) else f"설정 파일을 쓰지 못했습니다({type(exc).__name__})."
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": why})
+                return
             from ohbuba.config_apply import apply_live
             changes = {str(k): v for k, v in changes.items()}
             self._json(HTTPStatus.OK, apply_live(changes, server.live_appliers))

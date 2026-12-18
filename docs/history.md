@@ -19,7 +19,7 @@
 - `history.` 설정은 보호 항목이라 모델이 바꿀 수 없고, 모델의 파일 도구는 `state.db`도 읽거나 고칠 수 없습니다.
 
 ## 설정 (`history.`, 설정 화면의 "대화 기록")
-`enabled`(기본 켬) · `title_chars`(40) · `trash_days`(7) · `retention_days`(0=자동 정리 안 함. 지난 대화는 휴지통을 거쳐 지우고 고정한 대화는 뺌) · `allow_lan`(꺼짐) · `scheduled_group_collapsed`(켬). 옛 `memory.session_retention_days`는 읽기만 하고 처음 읽을 때 `history.retention_days`로 값을 옮깁니다. `config_version`은 10입니다.
+`enabled`(기본 켬) · `title_chars`(40) · `trash_days`(7) · `retention_days`(0=자동 정리 안 함. 지난 대화는 휴지통을 거쳐 지우고 고정한 대화는 뺌) · `allow_lan`(꺼짐) · `scheduled_group_collapsed`(켬). 옛 `memory.session_retention_days`는 읽기만 하고 처음 읽을 때 `history.retention_days`로 값을 옮깁니다. `config_version`은 13입니다.
 
 ## 색인
 SQLite FTS5 `trigram`을 쓰고, 3글자 미만이나 FTS5가 없는 환경에서는 `LIKE`로 찾습니다(느릴 수 있음, 설정 화면에 안내). 새 메시지는 저장될 때 색인되고, `/기록 색인 다시`나 설정 화면 버튼은 백그라운드에서 나눠 다시 만들며 진행률을 보여 줍니다.

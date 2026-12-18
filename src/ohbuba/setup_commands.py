@@ -421,6 +421,19 @@ def _backup_cleanup_check(config: Config) -> Check:
     return Check(OK, "편집 백업", f"{days}일이 지난 백업 {len(removed)}개 정리" + (": " + ", ".join(removed) if removed else ""))
 
 
+def _login_check() -> Check:
+    """xAI 로그인 토큰이 있는지, 쓸 수 있는지 본다. 토큰 값은 보이지 않는다(점검 B D5)."""
+    from ohbuba import auth
+    token = auth.load_token()
+    if token is None:
+        return Check(WARN, "xAI 로그인", "로그인되어 있지 않음", "ohbuba login")
+    if token.is_fresh(auth.now_ms(), margin_ms=0):
+        return Check(OK, "xAI 로그인", "로그인됨")
+    if token.refresh:
+        return Check(OK, "xAI 로그인", "로그인됨(만료된 토큰은 실행할 때 새로 받음)")
+    return Check(WARN, "xAI 로그인", "로그인이 만료됨", "ohbuba login")
+
+
 def run_doctor(ctx: SetupContext) -> list[Check]:
     checks: list[Check] = []
     path = config_store.config_file(ctx.config_path)
@@ -436,6 +449,7 @@ def run_doctor(ctx: SetupContext) -> list[Check]:
         checks.append(Check(FAIL, "설정 검증", exc.format().splitlines()[0], "config.yaml을 고치세요"))
         return checks
     checks.append(Check(OK, "설정 검증", "형식과 범위가 맞음"))
+    checks.append(_login_check())
     checks += [Check(WARN, "설정 경고", w) for w in config.warnings]
     checks.append(_backup_cleanup_check(config))
     for setting in SETTINGS:

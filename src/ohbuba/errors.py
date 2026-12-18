@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+
 
 class OhbubaError(Exception):
     def __init__(self, what: str, why: str, next_step: str) -> None:
@@ -27,3 +29,13 @@ class ModelError(OhbubaError):
 
 class ToolError(OhbubaError):
     pass
+
+
+DISK_FULL_TEXT = "디스크 공간이 부족합니다. 파일을 정리해 공간을 만든 뒤 다시 시도하세요."
+
+
+def is_disk_full(exc: BaseException) -> bool:
+    """디스크가 가득 차서 난 오류인가(OSError ENOSPC, SQLite "disk is full")."""
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return True
+    return "disk is full" in str(exc).lower()

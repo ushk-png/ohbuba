@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ohbuba.clock import Clock, SystemClock
+from ohbuba.errors import DISK_FULL_TEXT, is_disk_full
 from ohbuba.gateway.base import ApprovalReply, ApprovalView, ChannelAdapter
 from ohbuba.gateway.cards import (
     ApprovalPolicy,
@@ -200,7 +201,8 @@ class Gateway:
             except Exception as exc:  # 커널 밖(첨부 준비, 명령 처리 등)의 오류: 이 작업만 실패로 끝내고 다음 작업을 계속한다
                 failed = True
                 self._log(f"작업 처리 중 내부 오류({task.channel}): {type(exc).__name__}: {exc}")
-                self._send(task.channel, ERROR, {"code": "internal", "text": INTERNAL_ERROR_TEXT})
+                text = DISK_FULL_TEXT if is_disk_full(exc) else INTERNAL_ERROR_TEXT  # 점검 B S12
+                self._send(task.channel, ERROR, {"code": "internal", "text": text})
             finally:
                 stopped = self.stop_requested or failed
                 self.queue.finish()

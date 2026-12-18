@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import dataclasses
-import errno
 import hashlib
 import json
 import os
@@ -28,7 +27,7 @@ from ohbuba.checks.runtime import changed_paths
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens
-from ohbuba.errors import ModelError, OhbubaError, ToolError
+from ohbuba.errors import DISK_FULL_TEXT, ModelError, OhbubaError, ToolError, is_disk_full
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import limitreview
@@ -327,10 +326,10 @@ class _Actions:
 
 def _internal_reason(exc: Exception) -> str:
     """잘 알려진 예외는 사용자가 알아듣는 이유로 바꾼다(점검 B D3). 나머지는 예외 이름."""
+    if is_disk_full(exc):  # SQLite의 "disk is full"도 DatabaseError라 먼저 본다(점검 B S12)
+        return DISK_FULL_TEXT
     if isinstance(exc, sqlite3.DatabaseError):
         return "기록 파일(state.db)을 읽거나 쓰지 못했습니다. 손상되었을 수 있습니다."
-    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
-        return "디스크 공간이 부족합니다."
     return type(exc).__name__
 
 
