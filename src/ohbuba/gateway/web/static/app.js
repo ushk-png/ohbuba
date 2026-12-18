@@ -19,10 +19,11 @@
     $("set-theme").value = prefs.theme; $("set-font").value = prefs.font; $("set-enter").checked = prefs.enter;
   }
 
-  function api(path, body) {
+  function api(path, body) {  // 응답이 오면 연결됨, fetch 자체가 실패하면(서버 꺼짐·네트워크 끊김) "연결 끊김"을 보인다
     return fetch(path, body === undefined ? { credentials: "same-origin" } : {
       method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
-    }).then(function (r) { return r.json().then(function (j) { j.httpStatus = r.status; return j; }); });
+    }).then(function (r) { setOffline(false); return r.json().then(function (j) { j.httpStatus = r.status; return j; }); },
+      function (e) { setOffline(true); throw e; });
   }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function scrollDown() { chat.scrollTop = chat.scrollHeight; }
@@ -274,8 +275,16 @@
     if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); }
   }
 
+  var esRetry = 0, esTimer = null;
   function connect() {
+    esTimer = null;
     es = new EventSource("/events?after=" + lastSeq);
+    es.onopen = function () { esRetry = 0; setOffline(false); };
+    es.onerror = function () {  // 끊기면 표시를 바꾸고, 점점 길게(최대 30초) 기다렸다가 다시 붙는다
+      setOffline(true);
+      es.close();
+      if (!esTimer) esTimer = setTimeout(connect, Math.min(30000, 1000 * Math.pow(2, esRetry++)));
+    };
     es.addEventListener("item", function (e) {
       var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); if (!items[d.seq]) render(d);
       if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
@@ -313,13 +322,19 @@
       .then(function (r) { if (r.error) { setProgress(r.error); return; } staged.push(r); renderChips(); })
       .catch(function () { setProgress("파일을 올리지 못했습니다."); });
   }
-  function send() {
-    var text = input.value.trim(); if (!text && !staged.length) return;
-    var ids = staged.map(function (s) { return s.id; });
-    input.value = ""; staged = []; renderChips(); autosize(); hideSlash();
+  var sending = false;
+  function send() {  // 서버가 받은 것(run·queued)을 확인한 뒤에만 입력창과 첨부를 비운다. 못 보내면 글이 그대로 남는다
+    var text = input.value.trim(); if ((!text && !staged.length) || sending) return;
+    var sent = staged.slice(), ids = sent.map(function (s) { return s.id; });
+    sending = true; hideSlash();
     api(text.charAt(0) === "/" ? "/command" : "/message", { text: text, attachments: ids }).then(function (r) {
-      if (r.error) setProgress(r.error);
-    });
+      sending = false;
+      if (r.error) { setProgress(r.error); return; }
+      if (r.result === "run" || r.result === "queued") {
+        if (input.value.trim() === text) { input.value = ""; autosize(); }
+        staged = staged.filter(function (s) { return sent.indexOf(s) < 0; }); renderChips();
+      } else if (r.result !== "busy") setProgress("메시지를 받지 못했습니다. 다시 보내세요.");  // busy는 서버가 이유를 알린다
+    }, function () { sending = false; setProgress("서버와 연결이 끊겨 보내지 못했습니다. 글은 입력창에 남겨 두었습니다."); });
   }
   function loadAttachInfo() {
     api("/api/state").then(function (s) {
@@ -705,13 +720,29 @@
     sec = Math.max(0, Math.round(sec));
     return sec >= 60 ? Math.floor(sec / 60) + "분 " + (sec % 60) + "초" : sec + "초";
   }
+  var offline = false, agentNow = null;
   function setAgent(a) {
     if (!a) return;
+    agentNow = a;
+    if (offline) return;  // 끊긴 동안에는 마지막 값("Ready")으로 덮지 않는다
+    drawAgent(a);
+  }
+  function drawAgent(a) {
     var pill = $("agent-state");
     $("agent-state-label").textContent = a.label;
-    pill.className = "state-pill s-" + String(a.label).toLowerCase();
+    pill.className = "state-pill s-" + (a.cls || String(a.label).toLowerCase());
     pill.title = a.label + " · " + (a.reason || "");
     $("agent-state-reason").textContent = a.label + " · " + (a.reason || "");
+  }
+  function setOffline(on) {
+    if (offline === on) return;
+    offline = on;
+    if (on) drawAgent({ label: "연결 끊김", cls: "offline", reason: "서버와 연결이 끊겼습니다. 다시 연결하는 중입니다" });
+    else {
+      drawAgent(agentNow || { label: "Ready", reason: "대기 중" });
+      api("/api/state").then(function (st) { if (st.agent) setAgent(st.agent); });  // 끊긴 사이에 바뀐 상태를 다시 읽는다
+      if (esTimer) { clearTimeout(esTimer); connect(); }  // 서버가 돌아왔으면 기다리지 않고 바로 다시 붙는다
+    }
   }
   function showProgress(d) {
     progressData = d; progressShownAt = Date.now();

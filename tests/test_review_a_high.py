@@ -124,3 +124,38 @@ def test_settings_offer_open_on_phone_and_show_the_address():
     app = _js("app.js")
     assert 'id="web-phone"' in page and "폰에서 열기" in page and 'id="phone-box"' in page
     assert '"/api/connect/phone"' in app and "phone_urls" in app and "qr_svg" in app
+
+
+# ---------------------------------------------------------------- 2. 서버가 꺼지거나 네트워크가 끊겼을 때
+def _fn(source: str, name: str) -> str:
+    start = source.index(f"  function {name}(")
+    return source[start:source.index("\n  }\n", start)]
+
+
+def test_failed_request_or_stream_shows_disconnected_instead_of_ready():
+    app = _js("app.js")
+    api = _fn(app, "api")
+    assert "setOffline(true)" in api and "setOffline(false)" in api  # 응답이 오면 연결됨, fetch가 실패하면 끊김
+    assert "throw" in api  # 부르는 쪽의 동작은 그대로(실패는 그대로 실패)
+    offline = _fn(app, "setOffline")
+    assert "연결 끊김" in offline and "drawAgent" in offline
+    agent = _fn(app, "setAgent")
+    assert "if (offline) return" in agent  # 끊긴 동안 마지막 "Ready"로 덮지 않는다
+    css = _js("app.css")
+    assert ".s-offline .dot" in css
+
+
+def test_event_stream_retries_with_backoff():
+    connect = _fn(_js("app.js"), "connect")
+    assert "es.onerror" in connect and "es.close()" in connect and "setOffline(true)" in connect
+    assert "Math.min(" in connect and "esRetry" in connect and "setTimeout(connect" in connect
+    assert "es.onopen" in connect and "esRetry = 0" in connect
+
+
+def test_send_clears_the_input_only_after_the_server_accepts():
+    send = _fn(_js("app.js"), "send")
+    accepted = send.index('r.result === "run" || r.result === "queued"')
+    assert send.index('input.value = ""') > accepted  # 받기 전에는 비우지 않는다
+    assert "staged = " in send[accepted:] and "renderChips()" in send[accepted:]
+    assert "sending" in send  # 응답을 기다리는 동안 두 번 보내지 않는다
+    assert "글은 입력창에 남겨 두었습니다" in send  # 연결이 끊겨 보내지 못하면 글이 그대로 남는다고 알린다

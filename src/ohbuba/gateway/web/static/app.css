@@ -39,6 +39,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .state-pill{display:inline-flex;align-items:center;gap:.4rem;border-radius:2rem;padding:.2rem .7rem;font-size:.85em;background:transparent}
 .state-pill .dot{width:.55rem;height:.55rem;border-radius:50%;background:var(--muted)}
 .s-on .dot{background:var(--ok)}.s-ready .dot{background:var(--ok)}.s-off .dot{background:#9ca3af}
+.s-offline .dot{background:#dc2626}
 #app.awaiting .state-pill .dot{background:var(--warn)}
 @media (min-width:701px){
   #app:has(#sidebar:not([hidden])) > header{position:absolute;left:0;bottom:0;width:var(--side-w);z-index:4;padding:.6rem .75rem;border-right:1px solid var(--line)}
