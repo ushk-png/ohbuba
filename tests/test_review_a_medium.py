@@ -330,3 +330,40 @@ def test_s7_doctor_runs_the_check_on_this_system(tmp_path, monkeypatch, ohbuba_h
     other = tmp_path / "elsewhere"
     other.mkdir()
     assert ("상태 폴더 위치" in names(other)) == (os.name == "nt")  # Windows에서만 경고한다
+
+
+# ---------------------------------------------------------------- CI 흔들림: 거부한 POST의 본문
+def test_refused_post_reads_the_sent_body_before_answering(tmp_path):
+    """문지기에서 거부한 POST도 보낸 본문을 다 읽은 뒤 답한다. 읽지 않고 닫으면 Windows에서 답을 받기 전에
+    연결이 끊긴다(WinError 10053). 본문을 처리하지는 않는다(바뀌는 것은 없다)."""
+    import socket
+    import time
+
+    r = Rig()
+    try:
+        body = b'{"card_id": "c1", "approved": true}'
+        s = socket.create_connection(("127.0.0.1", r.port), timeout=5)
+        try:
+            s.sendall((f"POST /approve HTTP/1.1\r\nHost: evil.example:{r.port}\r\n"
+                       f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n").encode())
+            s.settimeout(0.5)
+            early = b""
+            try:
+                early = s.recv(4096)
+            except TimeoutError:
+                pass
+            assert early == b""  # 본문을 받기 전에는 답하고 닫지 않는다
+            s.settimeout(5)
+            s.sendall(body)
+            raw = b""
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                raw += chunk
+            assert raw.startswith(b"HTTP/1.0 403") and "허용되지 않은 Host입니다".encode() in raw
+        finally:
+            s.close()
+    finally:
+        r.close()

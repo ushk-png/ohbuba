@@ -594,10 +594,12 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             self._send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8", extra)
 
         def _refuse_page(self, status: int, kind: str) -> None:
+            self._drain_refused()
             server.record_denied(f"{status} {self.command} {urlsplit(self.path).path}: {REFUSED_PAGES[kind][0]}")
             self._send(status, refused_page(kind), "text/html; charset=utf-8")
 
         def _deny(self, status: int, message: str) -> None:
+            self._drain_refused()
             server.record_denied(f"{status} {self.command} {urlsplit(self.path).path}: {message}")
             self._json(status, {"error": message})
 
@@ -620,6 +622,36 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
 
         def _gate(self, *, post: bool) -> bool:
             """Host → (차단 중인가) → 쿠키 → (POST면) Origin 순으로 검사한다. 통과하면 True."""
+            self._unread_body = post  # 문지기에서 거부하면 답하기 전에 본문을 읽어 버린다(_drain_refused)
+            ok = self._gate_checks(post=post)
+            self._unread_body = False
+            return ok
+
+        def _drain_refused(self) -> None:
+            """거부할 POST가 보낸 본문을 읽어 버린다(처리하지 않음). 읽지 않고 닫으면 Windows에서 클라이언트가 답을 받기 전에
+            연결이 끊긴다(WinError 10053). 크기 상한을 넘거나 크기를 모르면 읽지 않고 끊는다."""
+            if not getattr(self, "_unread_body", False):
+                return
+            self._unread_body = False
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY:
+                self.close_connection = True
+                return
+            if length:
+                previous = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(5)
+                    self.rfile.read(length)
+                except OSError:
+                    self.close_connection = True
+                finally:
+                    self.connection.settimeout(previous)
+
+        def _gate_checks(self, *, post: bool) -> bool:
+            """_gate의 검사 본체. 거부하는 답(_deny, _refuse_page)은 보내기 전에 본문을 읽어 버린다."""
             if not server.host_ok(self.headers.get("Host")):
                 self._deny(HTTPStatus.FORBIDDEN, "허용되지 않은 Host입니다")
                 return False
