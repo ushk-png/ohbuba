@@ -28,6 +28,26 @@
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function scrollDown() { chat.scrollTop = chat.scrollHeight; }
 
+  // 답마다 복사, 파일로 저장, 다시 만들기(바로 앞 사용자 메시지를 입력창에 채워 다시 보냄)
+  function messageActions(node, body) {
+    var bar = el("div", "msg-actions");
+    function act(label, fn) { var b = el("button", "link", label); b.type = "button"; b.onclick = function () { fn(b); }; bar.appendChild(b); }
+    act("복사", function (b) {
+      if (navigator.clipboard) navigator.clipboard.writeText(body.innerText).then(function () { b.textContent = "복사됨"; setTimeout(function () { b.textContent = "복사"; }, 1500); });
+    });
+    act("파일로 저장", function () {
+      var url = URL.createObjectURL(new Blob([body.innerText], { type: "text/markdown" }));
+      var a = document.createElement("a"); a.href = url; a.download = "ohbuba-answer.md"; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    });
+    act("다시 만들기", function () {
+      var prev = node.previousElementSibling;
+      while (prev && !(prev.classList && prev.classList.contains("me"))) prev = prev.previousElementSibling;
+      if (!prev) return;
+      input.value = prev.textContent; autosize(); input.focus();  // 보내기는 직접 누른다
+    });
+    return bar;
+  }
+
   function render(item) {
     var node;
     if (item.type === "user") { node = el("div", "msg me", item.text); }
@@ -35,6 +55,7 @@
       node = el("div", "msg bot");
       var body = el("div", "body"); body.innerHTML = item.html;  // 서버가 이스케이프해 만든 HTML만 들어온다
       node.appendChild(body);
+      node.appendChild(messageActions(node, body));
       (item.memory_notes || []).forEach(function (n) {
         var line = el("div", "mem-note");
         line.appendChild(el("span", "", n.label));
@@ -84,16 +105,19 @@
     if (c.risk_text) node.appendChild(el("div", "meta risk", "위험 표시: " + c.risk_text));
     node.appendChild(el("pre", "", c.command_text));
     if (c.redacted) node.appendChild(el("div", "meta", "비밀 값처럼 보이는 부분은 가렸습니다."));
-    node.appendChild(el("div", "meta", "예상 영향: " + c.impact + " · 되돌릴 수 있나: " + c.reversible));
-    if (c.origin_text) node.appendChild(el("div", "meta", "요청 출처: " + c.origin_text));
+    var more = el("details", "card-more"); more.appendChild(el("summary", "", "자세히 보기(영향, 출처, 확인 코드)"));
+    more.appendChild(el("div", "meta", "예상 영향: " + c.impact + " · 되돌릴 수 있나: " + c.reversible));
+    if (c.origin_text) more.appendChild(el("div", "meta", "요청 출처: " + c.origin_text));
+    (c.reasons || []).forEach(function (r) { more.appendChild(el("div", "meta", "이유: " + r)); });
+    more.appendChild(el("div", "meta", "확인 코드(해시) " + c.hash_prefix));
     if ((c.diff || []).length) {
       node.appendChild(el("div", "meta", "변경 미리보기"));
       node.appendChild(el("pre", "diff", c.diff.join("\n") + (c.diff_more ? "\n… 외 " + c.diff_more + "줄(자세히)" : "")));
     }
-    (c.reasons || []).forEach(function (r) { node.appendChild(el("div", "meta", "이유: " + r)); });
     if (c.dry_run) node.appendChild(el("pre", "", c.dry_run));
     if (c.model_note) node.appendChild(el("div", "meta note", "모델의 설명(참고): " + c.model_note));
-    node.appendChild(el("div", "meta", "확인 코드(해시) " + c.hash_prefix));
+    node.appendChild(el("div", "meta card-ask", "이 작업을 해도 되는지 확인하세요. 무엇인지 모르겠으면 거절하세요."));
+    node.appendChild(more);
     var slot = el("div", "slot"); node.appendChild(slot); fillCard(node, c); return node;
   }
 
@@ -755,6 +779,9 @@
     box.hidden = false;
     var running = ["done", "stopped", "paused_end"].indexOf(kind) < 0;
     $("btn-stop-now").hidden = !running;
+    if (kind === "done" || kind === "stopped") {  // 끝난 작업의 "…하는 중" 줄을 지난 일로 바꿔 남은 줄이 진행 중처럼 보이지 않게 한다
+      Array.prototype.forEach.call(chat.querySelectorAll(".steps-list .work"), function (w) { w.textContent = w.textContent.replace(/ 중(:|$)/, " 함$1"); });
+    }
     if (kind === "done") btn.textContent = "작업을 마쳤습니다";
     else if (kind === "stopped") btn.textContent = "중단됨";
     else {
@@ -774,7 +801,10 @@
     var step = progressData.step || {};
     var extra = (Date.now() - progressShownAt) / 1000;
     var label = String(step.text || "").split("|")[0];
-    if (extra >= 30 && step.kind !== "approval") label = "아직 작업 중입니다";
+    if (extra >= 30 && step.kind !== "approval") {
+      var sec = Math.floor(extra), shown = sec >= 60 ? Math.floor(sec / 60) + "분 " + (sec % 60) + "초" : sec + "초";
+      label = "모델 응답을 기다리는 중입니다 · " + shown + " 경과 (오래 걸리면 중지할 수 있습니다)";
+    }
     $("progress-toggle").textContent = label;
   }
 
@@ -933,6 +963,22 @@
   var GRACE = { 0: "끔", 1: "보수적", 2: "보통", 3: "여유" };
   var GRACE_HELP = "한도에 닿았을 때 거의 끝났다면 한도를 조금 늘려 줄지 정합니다. 늘리는 여부는 코드가 정하고, 모델은 근거만 냅니다. 0 끔: 닿으면 바로 멈춤 · 1 보수적: 1회, 1.5배까지 · 2 보통: 2회, 2배까지 · 3 여유: 3회, 비용 3배까지(최악의 경우 비용이 크게 늘 수 있습니다).";
   var NAMES = {
+    "budget.daily_usd": ["하루 비용 한도(USD)", "오늘 쓴 비용이 이 값에 닿으면 새 모델 호출을 멈춥니다. 예산·비용·하루 한도를 바꾸는 곳입니다."],
+    "skills.tools_schedule_any": ["예약 실행에서 도구 쓰기", "켜면 예약 작업이 사용자 도구를 쓸 수 있습니다."],
+    "skills.tools_remote_any": ["원격 요청에서 도구 쓰기", "켜면 Telegram 같은 원격 요청도 사용자 도구를 쓸 수 있습니다."],
+    "skills.max_skills": ["승인해 둘 수 있는 스킬 수", "넘으면 새 스킬을 승인할 수 없습니다."],
+    "skills.max_loaded_per_conversation": ["한 대화에서 불러올 스킬 수", "한 대화에서 동시에 쓰는 스킬의 최대 개수입니다."],
+    "skills.summary_max_chars": ["스킬 목록 한 줄 길이", "스킬·도구 목록에 보이는 요약의 최대 글자 수입니다."],
+    "skills.find_threshold": ["스킬 찾기 기준", "높일수록 요청과 아주 비슷한 스킬만 찾아 줍니다."],
+    "skills.propose_after_task": ["작업 뒤 스킬 저장 제안", "켜면 작업이 끝날 때 '스킬로 저장할까요?'를 한 번 묻습니다."],
+    "skills.folder_skills": ["폴더별 스킬(준비 중)", "아직 동작하지 않는 자리입니다. 바꿀 필요가 없습니다."],
+    "skills.versions_kept": ["스킬 이전 버전 보관 수", "스킬마다 남겨 두는 지난 버전의 수입니다."],
+    "skills.trash_days": ["삭제한 스킬 보관 일수", "삭제한 스킬·도구를 휴지통에 두는 일수입니다."],
+    "safety.non_git_edit": ["git 없는 폴더에서 파일 고칠 때", "git이 아닌 폴더는 원본이 바로 바뀝니다. 처음 한 번 알릴지 정합니다."],
+    "safety.non_git_backup": ["git 없는 폴더 수정 전 백업", "켜면 처음 고치기 직전에 원본을 백업 폴더에 복사합니다."],
+    "safety.backup_max_file_mb": ["백업 파일 하나 크기 한도(MB)", "이보다 큰 파일은 백업하지 않습니다."],
+    "safety.backup_max_session_mb": ["한 세션 백업 총량 한도(MB)", "이 크기를 넘으면 더 백업하지 않습니다."],
+    "safety.backup_retention_days": ["백업 보관 일수", "이 일수가 지난 백업은 지웁니다."],
     "skills.tools_enabled": ["사용자 도구", "켜면 승인한 도구를 모델이 쓸 수 있습니다. 도구는 사용자 계정 권한으로 코드를 실행하며 샌드박스가 없어 파일·네트워크를 실제로 막지 못합니다. 켤 때 경고를 한 번 더 보여 줍니다."],
     "skills.max_tools": ["켜 둘 수 있는 도구 수", "한 번에 켜 둘 수 있는 사용자 도구의 수입니다."],
     "skills.tool_output_max_kb": ["도구 출력 상한(KB)", "도구 출력이 이보다 길면 잘라서 모델에게 넘기고 잘렸다고 표시합니다."],
@@ -1037,6 +1083,7 @@
   function metaOf(key) { return NAMES[key] || levelName(key) || [fallbackName(key), ""]; }
 
   function groupOf(key) {
+    if (key.indexOf("budget") === 0) return "예산과 한도";  // 하루 비용 한도는 한도 묶음에서 찾는다
     for (var i = 1; i < GROUPS.length; i++) {
       if (GROUPS[i][1].some(function (p) { return key.indexOf(p) === 0; })) return GROUPS[i][0];
     }
@@ -1287,6 +1334,7 @@
     body.textContent = "";
     $("set-title").textContent = query ? "검색 결과" : cat[0];
     $("attach-info").hidden = $("btn-new").hidden = !!query || cat !== CATEGORIES[0];
+    $("set-intro").hidden = !!query || cat !== CATEGORIES[0];  // 안내 문단은 첫 분류에서만 보인다(분류마다 같은 글이 반복되지 않게)
     if (!settingsData) return;
     var values = settingsData.values || {};
     var keys = Object.keys(values).filter(function (k) { return k !== "config_version" && !HIDDEN_KEYS[k] && k !== "channels.telegram.enabled"; });
@@ -1459,7 +1507,7 @@
     var r = sch.data; if (!r) return;
     var st = $("sch-status"); st.textContent = "";
     function warn(text) { st.appendChild(el("p", "hint warn", text)); }
-    if (!r.feature_enabled) warn("예약 기능이 꺼져 있어 실행되지 않습니다. 설정 > 예약 > 예약 작업 사용을 켜고 다시 켜세요.");
+    if (!r.feature_enabled) warn("예약 기능이 꺼져 있어 실행되지 않습니다. 설정 > 도구와 예약 > 예약 작업 사용을 켜고 어부바를 다시 시작하세요.");
     else if (!r.service) warn("예약 실행기가 이 서버에서 돌고 있지 않습니다(다시 켜면 시작). 지금 실행도 할 수 없습니다.");
     if (r.paused) warn("모든 예약이 일시 정지되어 있습니다(사용량 소진 등). /재개로 다시 켭니다.");
     if (r.host_note) st.appendChild(el("p", "hint", r.host_note));

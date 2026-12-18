@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -483,7 +484,7 @@ def test_markdown_links_open_safely_and_formats_work():
     out = to_html("읽기 [문서](https://example.com/a?b=1&c=2) **굵게** *기울임* `코드`\n- 하나\n- 둘\n\n```py\nx = 1\n```")
     assert 'rel="noopener noreferrer"' in out and 'target="_blank"' in out and "&amp;c=2" in out
     assert "<strong>굵게</strong>" in out and "<em>기울임</em>" in out and "<code>코드</code>" in out
-    assert "<ul>" in out and out.count("<li>") == 2 and 'class="copy"' in out and "x = 1" in out
+    assert "<ul>" in out and out.count("<li>") == 2 and 'class="copy"' in out and "x = 1" in re.sub(r"<[^>]+>", "", out)  # 색칠 표시를 빼면 코드 글자가 그대로
 
 
 def test_markdown_quote_in_link_label_cannot_break_out_of_attribute():

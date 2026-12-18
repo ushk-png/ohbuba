@@ -166,7 +166,7 @@ def test_forbidden_path_fails_and_allowed_path_passes(tmp_path, monkeypatch):
     rig.kernel.handle("값을 고쳐")
     assert rig.sink.responses[0].outcome == "answer"
     assert rig.sink.responses[0].text.startswith("검사 통과")
-    assert "고쳤습니다" not in rig.sink.responses[0].text.split("변경 패치")[0]
+    assert "고쳤습니다" in rig.sink.responses[0].text  # 모델의 설명도 함께 보인다
 
 
 def test_general_citation_uses_read_text(tmp_path):

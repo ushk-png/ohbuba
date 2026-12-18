@@ -352,3 +352,14 @@ span.ui-chip.warn{border-color:var(--warn);color:var(--warn)}
 }
 .phone-qr { display: inline-block; background: #fff; padding: 12px; border-radius: 8px; }
 .phone-qr svg { width: 200px; height: 200px; display: block; }
+
+.card-more{margin:6px 0;font-size:.85em}
+.card-more summary{cursor:pointer;color:var(--muted,#667)}
+.card-ask{font-weight:600}
+
+.msg-actions{display:flex;gap:.9rem;margin-top:.35rem;font-size:.8em;opacity:.0;transition:opacity .15s}
+.msg.bot:hover .msg-actions,.msg.bot:focus-within .msg-actions{opacity:1}
+@media (hover:none){.msg-actions{opacity:1}}
+.code pre{max-height:26em;overflow:auto}
+.tk-c{color:#6a737d;font-style:italic}.tk-s{color:#0a7d3e}.tk-n{color:#b45309}.tk-k{color:#7c3aed;font-weight:600}
+sup,sub{font-size:.75em;line-height:0}

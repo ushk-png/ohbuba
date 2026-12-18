@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 from ohbuba.checks.constraints import Constraints, constraints_from
 from ohbuba.checks.judges import (
@@ -22,6 +23,7 @@ from ohbuba.ledger import Ledger
 from ohbuba.safety.approval import Approver, Card
 
 _SKIP = (".ohbuba/",)
+_CODE_SUFFIXES = frozenset({".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".c", ".cc", ".cpp", ".h", ".go", ".rs", ".rb", ".sh", ".kt", ".swift", ".cs"})
 
 
 class NamedCheck:
@@ -105,6 +107,8 @@ class BoundChecks:
                 "pytest", ["-q", "--tb=line", *list(rules.tests)], session.workspace.primary, self._timeout
             )
             return judge_command(CommandInput(True, True, ok, summary))
+        if not any(Path(path).suffix in _CODE_SUFFIXES for path in changed):
+            return None  # 문서·자료 파일만 바꿨으면 저장소 테스트를 묻지 않는다
         command = self._auto_command(session)
         if command is None:  # 테스트 없음: 실패로 보지 않고 답 끝에 한 줄만 알린다
             session.tests_unspecified = True

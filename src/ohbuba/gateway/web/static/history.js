@@ -30,6 +30,11 @@
   // ------------------------------------------------------------ 목록
   var GROUP_ORDER = ["고정", "오늘", "어제", "지난 7일", "이전"];
   function renderRows(container, items, groupSeen) {
+    var seen = {};
+    items.forEach(function (item) {  // 같은 제목이 여러 개면 두 번째부터 (2), (3)을 붙여 구분한다
+      seen[item.title] = (seen[item.title] || 0) + 1;
+      item.shown_title = seen[item.title] > 1 ? item.title + " (" + seen[item.title] + ")" : item.title;
+    });
     items.forEach(function (item) {
       if (item.group && !groupSeen[item.group]) { groupSeen[item.group] = true; container.appendChild(el("div", "sb-head", item.group)); }
       container.appendChild(row(item));
@@ -39,7 +44,7 @@
     var wrap = el("div", "sb-item");
     var b = el("button", "sb-row" + (item.current ? " current" : ""));
     b.type = "button"; b.dataset.id = item.id;
-    var title = el("span", "sb-title"); title.appendChild(el("span", "sb-dot " + (item.status || ""))); title.appendChild(document.createTextNode((item.pinned ? "📌 " : "") + item.title));
+    var title = el("span", "sb-title"); title.appendChild(el("span", "sb-dot " + (item.status || ""))); title.appendChild(document.createTextNode((item.pinned ? "📌 " : "") + (item.shown_title || item.title)));
     if (item.status) title.title = { running: "실행 중", approval: "승인 대기", error: "오류로 끝남" }[item.status] || "";
     b.appendChild(title);
     b.appendChild(el("span", "sb-sub", when(item.last_ts) + " · " + (chans(item) || "기록 채널 없음")));

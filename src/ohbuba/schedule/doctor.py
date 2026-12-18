@@ -70,7 +70,7 @@ def schedule_checks(home: Path, raw: dict[str, Any], *, now: datetime | None = N
     if not enabled:
         if items:
             out.append(("warn", "예약", f"예약 {len(items)}개가 있지만 예약 기능이 꺼져 있어 실행되지 않습니다",
-                        "설정 > 예약 > 예약 작업 사용을 켜세요(schedule.enabled: true)"))
+                        "설정 > 도구와 예약 > 예약 작업 사용을 켜세요(schedule.enabled: true)"))
         else:
             out.append(("ok", "예약", "꺼져 있음(schedule.enabled: false)", ""))
             return out

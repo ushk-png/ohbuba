@@ -110,7 +110,7 @@ def _patch_section(patch: PatchInfo) -> str:
     )
     return (
         f"\n\n변경 패치(파일 {patch.files}개), 패치 파일: {patch.location}\n"
-        f"원본에는 아무것도 바뀌지 않았습니다. 합치는 것은 패치를 검토한 뒤 직접 하세요.\n"
+        f"원본에는 아무것도 바뀌지 않았습니다. 검토한 뒤 합치려면 프로젝트 폴더에서 `git apply {patch.location}`를 실행하세요.\n"
         f"```diff\n{chr(10).join(shown)}{more}\n```"
     )
 

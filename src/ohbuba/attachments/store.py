@@ -34,6 +34,18 @@ _MAGIC = {
 }
 
 
+_FORMAT_HINTS = {
+    "csv": "엑셀에서 xlsx로 저장하거나, 내용을 txt로 바꿔 보내세요.",
+    "pptx": "pdf로 내보내 보내거나, 글만 복사해 txt로 보내세요.",
+    "ppt": "pdf로 내보내 보내거나, 글만 복사해 txt로 보내세요.",
+    "hwp": "한글에서 pdf나 docx로 저장해 보내세요.",
+    "hwpx": "한글에서 pdf나 docx로 저장해 보내세요.",
+    "py": "파일 이름 끝을 .txt로 바꿔 보내거나, 코드를 글로 붙여 넣으세요.",
+    "ipynb": "노트북을 .py나 pdf로 내보낸 뒤 txt로 바꿔 보내세요.",
+    "heic": "사진 앱에서 jpg로 내보내 보내세요.",
+}
+
+
 @dataclass(frozen=True)
 class Limits:
     enabled: bool = True
@@ -93,7 +105,10 @@ def process(att: Attachment, session_id: str, limits: Limits) -> Stored:
     name = clean_name(att.name)
     ext = extension(name)
     if ext not in limits.allowed:
-        raise AttachmentError(f"받지 않는 파일 형식입니다: .{ext or '(없음)'} (허용: {', '.join(limits.allowed)})")
+        raise AttachmentError(
+            f"받지 않는 파일 형식입니다: .{ext or '(없음)'} (허용: {', '.join(limits.allowed)}). "
+            f"{_FORMAT_HINTS.get(ext, '내용을 txt로 저장하거나 글로 붙여 넣어 보내세요.')}"
+        )
     try:
         size = src.stat().st_size
     except OSError as exc:

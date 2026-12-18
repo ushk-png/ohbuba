@@ -42,7 +42,14 @@ def _xml(z: zipfile.ZipFile, name: str) -> ET.Element | None:
 def text_file(data: bytes) -> tuple[str, str]:
     if b"\x00" in data[:8192]:
         raise AttachmentError("글 파일이 아닙니다(이진 데이터가 들어 있음).")
-    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = data.decode("cp949")  # 윈도 메모장 등이 저장한 한글 파일
+        except UnicodeDecodeError:
+            text = data.decode("utf-8", errors="replace")
+    text = text.replace("\r\n", "\n")
     return text, f"{text.count(chr(10)) + 1}줄"
 
 
