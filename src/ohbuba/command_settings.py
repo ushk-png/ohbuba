@@ -15,7 +15,7 @@ from ohbuba.errors import ConfigError
 # 이름 → (설정 키, 허용 값 설명, 값 변환)
 BOOL_WORDS = {"켜기": True, "켬": True, "on": True, "true": True, "끄기": False, "끔": False, "off": False, "false": False}
 SETTINGS: dict[str, tuple[str, str, Any]] = {
-    "승인수준": ("approvals.default_level", "always(매번 확인) · few(적게 확인) · all(모두 허용)",
+    "승인수준": ("approvals.mode", "always(중위험까지 확인) · few(고위험만 확인) · all(고위험만 확인. 자동 모드는 /승인 자동)",
               lambda v: v if v in ("always", "few", "all") else None),
     "자세히": ("ui.details_always_open", "켜기 · 끄기", lambda v: BOOL_WORDS.get(v.lower())),
     "유예수준_지켜보는": ("limits.grace.level_interactive", "0(끔) · 1 · 2 · 3",
@@ -30,7 +30,7 @@ SETTINGS: dict[str, tuple[str, str, Any]] = {
 USAGE = "사용법: /설정 <이름> <값>\n" + "\n".join(f"  {n}: {desc}" for n, (_k, desc, _c) in SETTINGS.items())
 
 
-def settings_command(rest: str, kernel: Any) -> str:
+def settings_command(rest: str, kernel: Any, *, remote: bool = False) -> str:
     name, _, value = rest.strip().partition(" ")
     value = value.strip()
     if not name:
@@ -44,6 +44,8 @@ def settings_command(rest: str, kernel: Any) -> str:
     new = convert(value)
     if new is None:
         return f"{name}의 값이 올바르지 않습니다: {value!r} (가능한 값: {desc})"
+    if name == "승인수준":
+        return _approval_level(new, kernel, remote=remote)
     node: Any = kernel.config.raw
     *parents, leaf = key.split(".")
     for part in parents:
@@ -60,6 +62,34 @@ def settings_command(rest: str, kernel: Any) -> str:
         return {True: "켜기", False: "끄기"}.get(v, v) if isinstance(v, bool) else str(v)
 
     return f"{name}을(를) {show(old)}에서 {show(new)}(으)로 바꿨습니다. {after}\n되돌리려면 /설정 {name} {show(old)}"
+
+
+def _approval_level(level: str, kernel: Any, *, remote: bool) -> str:
+    """옛 승인 수준 이름을 새 승인 모드로 옮겨(LEGACY_LEVELS) approvals.mode에 저장하고, 웹의 승인 방식 저장과 같이
+    지금 세션에도 적용한다. 자동 모드는 저장하지 않는다(대응표에 없다). 옛 키 approvals.default_level은 지우지 않는다."""
+    from ohbuba.safety.modes import LEGACY_LEVELS, MODE_LABELS, legacy_level
+
+    if remote:  # 원격(Telegram, 원격 웹)에서는 승인 모드를 바꿀 수 없다(웹의 승인 방식과 같은 규칙)
+        return "승인 방식은 이 컴퓨터에서 바꾸세요(CLI나 이 컴퓨터의 웹 화면)."
+    mode = LEGACY_LEVELS[level]
+    gw = getattr(kernel, "_approver", None)
+    before = getattr(gw, "approval_mode", None)
+    try:
+        config_store.update({"approvals.mode": mode}, path=getattr(kernel, "config_path", None))
+    except ConfigError as exc:
+        return exc.format().splitlines()[0]
+    _apply_live(kernel.config.raw, "approvals.mode", mode)
+    if hasattr(gw, "set_approval_mode"):
+        gw.set_approval_mode(mode, save_default=True)
+        now = f"지금 적용 중: {MODE_LABELS[gw.approval_mode]}."
+    else:
+        now = "이 세션에는 다음에 시작할 때 적용됩니다."
+    lines = [f"승인 방식을 '{MODE_LABELS[mode]}'(으)로 바꿨습니다(승인수준 {level}). 기본값으로도 저장했습니다. {now}"]
+    if level == "all":
+        lines.append("all은 자동 모드가 아니라 고위험만 확인입니다. 자동 모드는 /승인 자동 켜기로 이 세션에서만 켭니다.")
+    if before in MODE_LABELS and before != "auto":
+        lines.append(f"되돌리려면 /설정 승인수준 {legacy_level(before)}")
+    return "\n".join(lines)
 
 
 def _apply_live(raw: dict[str, Any], key: str, value: Any) -> bool:

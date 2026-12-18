@@ -213,3 +213,58 @@ def test_locked_buttons_say_why_and_token_and_restart_are_not_locked():
     assert '"tg-disconnect", "web-port-save", "web-disconnect"' in load
     assert "lock-note" in load and ".title" in load  # 꺼진 단추 옆과 단추 자체에 이유를 보인다
     assert 'id="tg-lock-note"' in page and 'id="web-lock-note"' in page
+
+
+# ---------------------------------------------------------------- 4. /설정 승인수준이 실제 모드를 바꾼다
+@pytest.fixture
+def cmd_rig(tmp_path):
+    from fakes import FakeClock, make_rig
+    from ohbuba.gateway.cards import ApprovalPolicy
+    from ohbuba.gateway.hub import Gateway
+    from ohbuba.models.fake import text_response
+
+    rig = make_rig(tmp_path, [text_response("답")])
+    gw = Gateway(clock=FakeClock(), policy=ApprovalPolicy())
+    rig.kernel._approver = gw  # 실행 중인 세션처럼 게이트웨이가 승인을 맡는다(웹·CLI와 같다)
+    rig.gw = gw
+    return rig
+
+
+def _settings(rig, line: str, channel: str = "web", user: str = "web-local") -> str:
+    from ohbuba.commands import handle_command
+
+    return handle_command(line, rig.kernel, rig.observer, channel, user)
+
+
+def _saved(rig) -> dict:
+    from ohbuba.config import load_config
+
+    return load_config(getattr(rig.kernel, "config_path", None)).raw["approvals"]
+
+
+def test_approval_level_command_saves_the_mode_and_applies_it_to_this_session(cmd_rig):
+    from ohbuba import config_store
+
+    config_store.update({"approvals.mode": "high_only", "approvals.default_level": "few"})  # 첫 실행 안내로 저장된 모드가 있다
+    out = _settings(cmd_rig, "/설정 승인수준 always")
+    saved = _saved(cmd_rig)
+    assert saved["mode"] == "medium_up" and saved["default_level"] == "few"  # 새 키를 저장하고 옛 키는 지우지 않는다
+    assert cmd_rig.gw.approval_mode == "medium_up" and cmd_rig.gw.approval_default == "medium_up"
+    assert "중위험까지 확인" in out and "지금 적용 중" in out
+    out = _settings(cmd_rig, "/설정 승인수준 few")
+    assert _saved(cmd_rig)["mode"] == "high_only" and cmd_rig.gw.approval_mode == "high_only" and "고위험만 확인" in out
+
+
+def test_all_maps_to_high_only_and_never_saves_auto(cmd_rig):
+    assert cmd_rig.gw.enable_auto_mode(local=True, confirmed=True) is None
+    out = _settings(cmd_rig, "/설정 승인수준 all")
+    assert _saved(cmd_rig)["mode"] == "high_only" and cmd_rig.gw.approval_mode == "high_only"
+    assert "지금 적용 중: 고위험만 확인" in out and "자동" in out  # 자동 모드는 이 명령으로 켜지지 않는다고 알린다
+
+
+def test_other_devices_cannot_change_the_approval_mode_by_command(cmd_rig):
+    before = _saved(cmd_rig).get("mode", "")
+    for channel, user in (("telegram", "42"), ("web", "web-remote")):
+        out = _settings(cmd_rig, "/설정 승인수준 all", channel, user)
+        assert "이 컴퓨터에서" in out and "바꿨습니다" not in out
+    assert _saved(cmd_rig).get("mode", "") == before and cmd_rig.gw.approval_mode == "high_only"
