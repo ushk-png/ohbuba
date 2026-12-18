@@ -11,11 +11,25 @@ from ohbuba.kernel.loop import Kernel
 from ohbuba.observe import Observer
 
 HELP = (
-    "명령: /지시 [내용|금지 경로|허용 경로|테스트 경로|화면|확정 번호|취소 번호] · "
+    "명령(자세한 목록은 /도움말): /지시 [내용|금지 경로|허용 경로|테스트 경로|화면|확정 번호|취소 번호] · "
     "/프로필 [coder|general] · /검토 · /정리 · /평가 성공|실패 · "
     "/고침 잘못된 결과 => tests/경로.py · /재요청 · /재개 · /계속 · /상태 · /예약 [만들기|실행|일시정지|재개|수정|삭제|기록] · /백업 목록|복원 <세션ID> · /스킬 [보기|만들기|검토|점검|끄기|켜기|되돌리기|삭제|가져오기] · /도구 [보기|만들기|검토|끄기|켜기|되돌리기|삭제|가져오기] · /승인 기록 [개수]|규칙|자동 켜기·확인·끄기 · /설정 <이름> <값> · /종료\n"
     "말로도 됩니다. 예: 내일 오전 9시에 저장소 상태 점검해줘 · 내 예약 보여줘 · 기억 자동 저장 꺼줘"
 )
+
+def help_text() -> str:
+    """명령 목록을 명령 등록부에서 만든다(빠짐이 생기지 않게, 점검 B D2)."""
+    from ohbuba.command_registry import COMMANDS, R0
+
+    usable = [c for c in COMMANDS if c.available]
+    see = [f"- {c.slash}: {c.summary}" for c in usable if c.risk == R0]
+    act = [f"- {c.slash}: {c.summary}" for c in usable if c.risk != R0]
+    return "\n".join([
+        "보기", *see, "- /기록: 지난 대화 목록과 검색(웹 화면)",
+        "", "바꾸기·실행", *act, "- /종료: CLI 끝내기",
+        "", "말로도 됩니다. 예: 내일 오전 9시에 저장소 상태 점검해줘 · 내 예약 보여줘 · 기억 자동 저장 꺼줘",
+    ])
+
 
 NOTHING_TO_RESUME = "이어 갈 일시 정지된 작업이 없습니다."
 
@@ -170,6 +184,9 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
     name, _, rest = line.partition(" ")
     rest = rest.strip()
     ledger = kernel.ledger
+
+    if name in ("/도움말", "/help"):
+        return help_text()
 
     if name == "/지시":
         if not rest:

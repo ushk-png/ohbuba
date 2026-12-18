@@ -83,9 +83,16 @@ def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = 
                            known_keys={"limits": frozenset(DEFAULTS["limits"]), "context": frozenset(DEFAULTS["context"])})  # 틀린 값이면 저장하지 않고 ConfigError
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_file():
-        target.with_name(target.name + ".bak").write_bytes(target.read_bytes())
+        before = target.read_bytes()
+        orig = target.with_name(target.name + ".orig")
+        if not orig.exists():  # 처음 바꾸기 전의 원본(주석 포함)을 한 번만 남긴다(점검 B S7)
+            orig.write_bytes(before)
+        target.with_name(target.name + ".bak").write_bytes(before)
     tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(HEADER + yaml.safe_dump(new, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write(HEADER + yaml.safe_dump(new, allow_unicode=True, sort_keys=False))
+        fh.flush()
+        os.fsync(fh.fileno())  # 바꾸기 전에 디스크에 내린다(점검 B S7)
     os.replace(tmp, target)
     note_write()
     return target

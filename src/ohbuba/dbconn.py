@@ -36,6 +36,7 @@ class SharedDb:
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA secure_delete=ON")  # 지운 글을 빌드 기본값에 기대지 않고 덮어 지운다(점검 B S4)
         restrict_permissions(Path(path))
 
     def execute(self, sql: str, params: Any = ()) -> sqlite3.Cursor:

@@ -43,7 +43,7 @@ from ohbuba.safety.secrets import redact
 
 BUSY_TEXT = "작업 중입니다. 대기열이 가득 차서 이 메시지는 받지 못했습니다. 잠시 뒤에 다시 보내세요."
 EXPIRED_TEXT = "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요."
-INTERNAL_ERROR_TEXT = "내부 오류로 이 작업을 끝냈습니다. 다음 작업은 계속합니다."
+INTERNAL_ERROR_TEXT = "내부 오류로 이 작업을 끝냈습니다. 다음 작업은 계속합니다. 되풀이되면 터미널에서 `ohbuba doctor`로 점검하세요."
 POLL_SEC = 0.05
 
 

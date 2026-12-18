@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 import threading
@@ -345,7 +346,21 @@ class SessionLog:
                                      (row["id"], row["text"]))
             self._db.execute("DELETE FROM messages WHERE conversation_id = ?", (cid,))
             self._db.execute("DELETE FROM conversations WHERE id = ?", (cid,))
+        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # 지운 글이 -wal 파일에 남지 않게(점검 B S4)
+        self._drop_paused_snapshots(cid)
         return len(rows)
+
+    def _drop_paused_snapshots(self, cid: str) -> None:
+        """그 대화의 일시 정지 스냅숏(paused/*.json)도 지운다(점검 B S2). 기록 파일과 같은 폴더 아래에 있다."""
+        folder = self.path.parent / "paused"
+        if not folder.is_dir():
+            return
+        for snap in folder.glob("*.json"):
+            try:
+                if json.loads(snap.read_text(encoding="utf-8")).get("conversation_id") == cid:
+                    snap.unlink()
+            except (OSError, ValueError, AttributeError):
+                continue  # 읽지 못한 스냅숏은 건드리지 않는다
 
     def maintain(self, *, trash_days: int, retention_days: int, now: float | None = None) -> list[str]:
         """보관 기간이 지난 대화는 휴지통으로, 휴지통 기간이 지난 대화는 영구 삭제한다(고정한 대화는 자동 정리에서 뺀다).
