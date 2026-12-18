@@ -99,3 +99,41 @@ def test_s6_old_session_file_without_times_gets_the_idle_limit_from_now(tmp_path
     assert server.has_session(old)  # 바로 끊지는 않는다
     clock.advance(web_server.REMOTE_IDLE_SEC + 1)
     assert not WebServer(WebAdapter(), port=0, clock=clock, session_file=sess).has_session(old)
+
+
+# ---------------------------------------------------------------- S4 전달 머리글이 있으면 이 컴퓨터로 보지 않는다
+FORWARDED = ({"X-Forwarded-For": "203.0.113.5"}, {"X-Real-IP": "203.0.113.5"}, {"Forwarded": "for=203.0.113.5"})
+
+
+@pytest.fixture
+def rig():
+    r = Rig()
+    yield r
+    r.close()
+
+
+def test_s4_forwarded_request_gets_no_automatic_cookie_on_this_computer(rig):
+    for headers in FORWARDED:
+        resp, page = rig.req("GET", "/", cookie=None, headers=headers)
+        assert resp.status == 401 and resp.getheader("Set-Cookie") is None, headers  # 프록시·터널 너머는 토큰이 필요하다
+        assert "폰에서 열기" in page.decode()
+    resp, _ = rig.req("GET", "/", cookie=None)  # 머리글이 없으면 지금처럼 바로 열린다
+    assert resp.status == 302 and resp.getheader("Set-Cookie")
+
+
+def test_s4_forwarded_request_is_treated_as_another_device_everywhere(rig):
+    rig.login()
+    assert json.loads(rig.req("GET", "/api/history")[1])["local"] is True
+    for headers in FORWARDED:
+        assert json.loads(rig.req("GET", "/api/history", headers=headers)[1])["local"] is False, headers
+        resp, raw = rig.req("POST", "/api/approvals/level", {"mode": "medium_up"}, headers=headers)
+        assert resp.status == 403 and "이 컴퓨터에서" in json.loads(raw)["error"], headers
+
+
+def test_s4_token_login_through_a_proxy_makes_a_remote_session_that_expires(rig):
+    resp, _ = rig.req("GET", f"/?token={rig.server.token}", cookie=None, headers=FORWARDED[0])
+    assert resp.status == 302
+    cookie = resp.getheader("Set-Cookie").split(";")[0].split("=", 1)[1]
+    assert rig.req("GET", "/api/state", cookie=cookie)[0].status == 200
+    rig.clock.advance(web_server.REMOTE_IDLE_SEC + 1)
+    assert rig.req("GET", "/api/state", cookie=cookie)[0].status == 401

@@ -45,6 +45,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8")}
+FORWARD_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")  # 있으면 이 컴퓨터가 아니라 다른 기기로 본다(점검 A S4)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
@@ -606,7 +607,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             return self.client_address[0]
 
         def _local(self) -> bool:
-            return is_loopback(self.client)
+            """이 컴퓨터에서 온 요청인가. 접속 주소가 loopback이어도 프록시·터널이 붙이는 전달 머리글이 있으면
+            바깥에서 넘어온 요청일 수 있으므로 다른 기기로 본다(점검 A S4)."""
+            return is_loopback(self.client) and not any(self.headers.get(h) is not None for h in FORWARD_HEADERS)
 
         def _cookie(self) -> str | None:
             for part in (self.headers.get("Cookie") or "").split(";"):
