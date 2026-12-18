@@ -64,12 +64,15 @@ def child_env(base: Mapping[str, str], tmp_dir: Path) -> dict[str, str]:
 # Windows 차이: PowerShell의 -Command는 마지막 외부 명령이 실패하면 그 종료 코드 대신 1을 돌려준다.
 # 실제 종료 코드를 모델이 알 수 있도록, 명령 뒤에서 $LASTEXITCODE를 그대로 넘긴다.
 WINDOWS_EXIT_TAIL = "\n$__ok = $?\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nif (-not $__ok) { exit 1 }"
+# Windows 차이: PowerShell은 파이프로 내보내는 글자를 콘솔 코드 페이지(한국어 Windows면 cp949)로 쓰는데, 결과는 UTF-8로 푼다.
+# 명령 앞에서 출력 인코딩을 UTF-8로 맞춘다(콘솔이 없어 바꿀 수 없으면 그대로 둔다).
+WINDOWS_UTF8_HEAD = "try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }\n"
 
 
 def shell_argv(command: str) -> list[str]:
     if sys.platform == "win32":
         exe = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
-        return [exe, "-NoProfile", "-NonInteractive", "-Command", command + WINDOWS_EXIT_TAIL]
+        return [exe, "-NoProfile", "-NonInteractive", "-Command", WINDOWS_UTF8_HEAD + command + WINDOWS_EXIT_TAIL]
     shell = os.path.basename(os.environ.get("SHELL", ""))
     exe = shutil.which(shell) if shell in ("bash", "zsh") else None
     return [exe or shutil.which("bash") or "sh", "-c", command]

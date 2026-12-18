@@ -28,6 +28,7 @@ _FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
 _PUNCT = "\"'`()[]{}<>,;:!?“”‘’「」『』"
 _TAIL_HANGUL = re.compile(r"^(.*?[^가-힣\s])[가-힣]+$")  # "logs/a.tmp를" → "logs/a.tmp"
 _COMPOUND = re.compile(r"\|\||&&|[|;]|\$\(|`|\$\{|\$[A-Za-z_]|\n")
+_DRIVE_PATH = re.compile(r"^[A-Za-z]:(/|$)")  # 정리한 Windows 모양 경로(`D:`, `D:/data`)
 
 
 @dataclass(frozen=True)
@@ -77,10 +78,15 @@ def _strip_particle(word: str) -> str:
 
 
 def _too_broad(real: str, workspace: str) -> bool:
-    """`/`, 홈, 작업 폴더 자신과 그 위쪽은 후보가 될 수 없다(모든 것을 인정하게 되므로)."""
+    """`/`, 홈, 작업 폴더 자신과 그 위쪽은 후보가 될 수 없다(모든 것을 인정하게 되므로).
+
+    루트 바로 아래 한 단계(`/mnt`)도 너무 넓다. Windows 모양 경로는 드라이브 루트(`D:`)와 그 바로 아래(`D:/data`)가
+    같은 경우다(어느 OS에서 판정해도 같다)."""
     home = real_path(Path.home())
     if real in ("", "/", "."):
         return True
+    if _DRIVE_PATH.match(real):
+        return real == home or is_within(workspace, real) or len(real[2:].strip("/").split("/")) <= 1
     return real == home or is_within(workspace, real) or len(real.strip("/").split("/")) <= 1 and real.startswith("/")
 
 

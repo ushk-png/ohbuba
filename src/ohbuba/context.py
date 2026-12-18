@@ -78,6 +78,9 @@ def _tail_lines(tail: TailState, decisions: Sequence[str], artifacts: Sequence[s
     return lines
 
 
+TAIL_HEADER = "[시스템 상태, 사용자 요청 아님]"  # 꼬리 문장의 첫 줄(사용자 역할이지만 코드가 붙인 글)
+
+
 def build_tail_text(tail: TailState) -> tuple[str, int]:
     """꼬리 문장과 예산 때문에 뺀 항목 수. 넘치면 오래된 결정부터 빼고, 그다음 오래된 산출물과 먼 단계."""
     decisions = list(tail.decisions)
@@ -86,8 +89,7 @@ def build_tail_text(tail: TailState) -> tuple[str, int]:
     dropped = 0
 
     def text() -> str:
-        header = "[시스템 상태, 사용자 요청 아님]"
-        return header + "\n" + "\n".join(_tail_lines(tail, decisions, artifacts, steps))
+        return TAIL_HEADER + "\n" + "\n".join(_tail_lines(tail, decisions, artifacts, steps))
 
     while estimate_tokens(text()) > tail.max_tokens:
         if decisions:
@@ -124,5 +126,5 @@ def assemble(
     return Assembled(messages=messages, tools=copy.deepcopy(list(tools)), tail_dropped=dropped)
 
 
-__all__ = ["Assembled", "Plan", "TailState", "assemble", "build_tail_text", "estimate_messages_tokens",
+__all__ = ["TAIL_HEADER", "Assembled", "Plan", "TailState", "assemble", "build_tail_text", "estimate_messages_tokens",
            "estimate_tokens", "profile_documents", "system_prompt_template", "tail_message"]
