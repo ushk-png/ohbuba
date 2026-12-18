@@ -31,7 +31,7 @@ def test_register_rejects_missing_or_wrong_examples():
 
 
 def test_builtin_checks_are_registered_with_examples():
-    assert BUILTIN.names() == ("scope", "command", "citations", "citation_format")
+    assert BUILTIN.names() == ("scope", "command", "citations", "web_citations", "citation_format")
 
 
 def test_citation_examples_cover_five_each():

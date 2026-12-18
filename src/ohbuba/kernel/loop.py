@@ -836,6 +836,7 @@ class Kernel:
         session.user_texts.clear()
         session.read_texts.clear()
         session.web_pages.clear()
+        session.written_paths.clear()
         session.pending_answer = ""
         session.history_block = ""
         session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
@@ -1148,6 +1149,7 @@ class Kernel:
         if resume is None:
             self._session.turn_uploads = []
         self._session.web_pages.clear()
+        self._session.written_paths.clear()
         ending = _Ending("error", "internal_error")
         try:
             if resume is None:
@@ -1792,6 +1794,10 @@ class Kernel:
                 if not self._session.citation_optional:
                     self._session.citation_optional = citation_optional_for(self._session.turn_message,
                                                                             self._session.turn_uploads)
+        if result.ok and name == "files_edit" and prepared is not None:
+            written = str(prepared.args.get("path", ""))
+            if written and written not in self._session.written_paths:
+                self._session.written_paths.append(written)  # 제출 문서 속 주소 인용도 완료 검사에서 본다
         if result.ok and name in ("files_read", "shell_run"):
             self._note_local_read(f"{name}({self._source_label(prepared.args) if prepared else '?'})", text)
         if repeat_n >= self._config.limit("repeat_warn_at"):
