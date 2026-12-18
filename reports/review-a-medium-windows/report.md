@@ -35,11 +35,14 @@
 ## 기존 시험에서 바꾼 것
 
 - `tests/approval_2c/test_auto_remote_misc.py`: 늘 건너뛰던 `test_c17_hard_limits_stay_in_auto_mode`를 실제로 도는 두 시험으로 바꿨다.
-- `test_rev22_approval_scope.py`, `test_rev25_safety_followup.py`, `test_usability.py`: 파일 읽기·쓰기에 `encoding="utf-8"`만 적었다. 검사하는 내용은 같다. 약하게 만든 시험은 없다.
+- `test_rev22_approval_scope.py`, `test_rev25_safety_followup.py`, `test_usability.py`: 파일 읽기·쓰기에 `encoding="utf-8"`만 적었다. 검사하는 내용은 같다.
+- `tests/test_beginner_checks.py`(#73·#72에서 온 시험, 사용자 요청으로 이 PR에서 고침): Windows에서 늘 실패하던 두 시험을 세 OS에서 돌게 했다. `test_a6_compiled_executable_is_marked_as_byproduct`는 Windows의 gcc가 만드는 `scores.exe`를 보고, gcc가 없는 컴퓨터에서는 건너뛴다. `test_ran_program_directly_is_not_reported_as_unrun`은 PowerShell에 없는 `| cat`(PowerShell의 `cat`은 파일 읽기) 대신 어디서나 도는 `| sort`로 파이프를 건다. 검사하는 내용은 같다.
+
+약하게 만든 시험은 없다.
 
 ## 충돌과 한계
 
-- **main이 지금 빨간색이다:** #73(묶음 A)이 병합된 뒤로 `test_a6_binary_result_is_listed_and_not_offered_for_git_apply`가 모든 OS에서 실패한다. git이 한글 파일 이름을 8진수로 인용해(`core.quotepath`) 결과 파일 목록에서 빠진다. #72(fix/web-beginner)의 커밋 2e812d6이 `core.quotepath=false`로 이것을 고치므로 겹치지 않게 여기서는 손대지 않았다. #72가 병합되기 전까지 이 PR의 CI에도 같은 실패가 남는다. Windows에서는 같은 묶음의 `test_a6_compiled_executable_is_marked_as_byproduct`도 실패한다. main(8a45cc4)의 Windows CI에서도 같고, #72 브랜치의 Windows CI에서도 실패해 #72로는 풀리지 않는다. 이 PR 범위 밖이라 손대지 않았다.
+- **main의 실패:** #73이 병합된 뒤로 한글 파일 이름 시험(`test_a6_binary_result…`)이 모든 OS에서 실패했다. #72가 `core.quotepath=false`로 고쳐 병합됐고(2026-12-18 20:13 UTC), 이 PR에 main을 합쳤다. 합친 뒤 이 컴퓨터에서 실패가 없다.
 - PowerShell 한글 시험은 Windows CI에서만 돈다. 한국어 Windows(cp949) 실제 컴퓨터에서는 돌려 보지 못했다.
 
 ## 다음 단계
