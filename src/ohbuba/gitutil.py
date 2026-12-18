@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from ohbuba.proctree import communicate_bounded, group_kwargs
+
 
 @dataclass(frozen=True)
 class GitResult:
@@ -21,21 +23,22 @@ class GitRunner(Protocol):
 
 
 class SubprocessGit:
+    def __init__(self, timeout_sec: float = 120) -> None:
+        self.timeout_sec = timeout_sec
+
     def run(self, args: list[str], cwd: Path) -> GitResult:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
         try:
             proc = subprocess.Popen(
                 ["git", *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group_kwargs(),
             )
         except FileNotFoundError:
             return GitResult(127, "", "git을 찾을 수 없음")
-        try:
-            out, err = proc.communicate(timeout=120)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
+        done = communicate_bounded(proc, self.timeout_sec)  # 시간이 넘으면 자손(ssh 등)까지 끝낸다
+        if done is None:
             return GitResult(124, "", "git 명령이 시간 안에 끝나지 않음")
+        out, err = done
         return GitResult(
             proc.returncode, out.decode("utf-8", errors="replace"), err.decode("utf-8", errors="replace")
         )
