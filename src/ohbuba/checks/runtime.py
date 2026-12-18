@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from pathlib import Path
 
 from ohbuba.checks.constraints import Constraints, constraints_from
@@ -15,7 +17,7 @@ from ohbuba.checks.judges import (
     judge_command,
     judge_scope,
 )
-from ohbuba.checks.runner import run_command, run_module
+from ohbuba.checks.runner import TIMED_OUT_NOTE, run_command, run_module, run_module_full
 from ohbuba.checks.testdetect import TestCommand, detect_test_command
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel.session import Session
@@ -106,6 +108,26 @@ def run_changed_paths(session: Session) -> tuple[str, ...] | None:
     return tuple(path for path in changed if base.get(path) != _fingerprint(root, path))
 
 
+_SYNTAX_CODES = frozenset({"invalid-syntax", "E999"})
+
+
+def _shown_path(root: Path, filename: str) -> str:
+    try:
+        return Path(filename).resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return Path(filename).name
+
+
+def _style_note(style: list[tuple[str, str]]) -> str:
+    codes = ", ".join(dict.fromkeys(code for code, _name in style))
+    names = ", ".join(dict.fromkeys(name for _code, name in style))
+    return (f"참고: 파일 스타일 지적 {len(style)}건({codes}, {names}). "
+            "결과는 만들어졌지만 스타일 검사는 통과하지 못했습니다.")
+
+
+_COUNT = re.compile(r"(\d+) (passed|failed|errors?)\b")
+
+
 class BoundChecks:
     """kernel의 장부와 세션을 읽어 등록된 판정 함수에 넘긴다."""
 
@@ -113,6 +135,19 @@ class BoundChecks:
         self._ledger = ledger
         self._timeout = timeout_sec
         self._approver = approver  # 자동 감지한 테스트 명령을 처음 쓸 때 한 번 묻는다(없으면 물을 수 없음 = 거절)
+
+    def _tests_result(self, session: Session, ok: bool, summary: str, label: str) -> str | None:
+        """테스트 결과를 쉬운 말로. 원시 출력(코드 조각, 중괄호)은 사용자에게 보이지 않는다."""
+        if ok:
+            passed = sum(int(n) for n, kind in _COUNT.findall(summary) if kind == "passed")
+            session.tests_passed = passed or None
+            return None
+        if TIMED_OUT_NOTE in summary:
+            return summary
+        counts = {kind: int(n) for n, kind in _COUNT.findall(summary)}
+        failed = counts.get("failed", 0) + counts.get("error", 0) + counts.get("errors", 0)
+        detail = f" {failed}개 실패" if failed else ""
+        return f"테스트 실패{detail}({label}). 코드를 실행해 확인했지만 통과하지 못했습니다."
 
     def _rules(self, session: Session) -> Constraints:
         return constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
@@ -137,7 +172,7 @@ class BoundChecks:
             ok, summary = run_module(
                 "pytest", ["-q", "--tb=line", *list(rules.tests)], session.workspace.primary, self._timeout
             )
-            return judge_command(CommandInput(True, True, ok, summary))
+            return self._tests_result(session, ok, summary, "지정한 테스트")
         if not any(Path(path).suffix in _CODE_SUFFIXES for path in changed):
             return None  # 문서·자료 파일만 바꿨으면 저장소 테스트를 묻지 않는다
         command = self._auto_command(session)
@@ -145,7 +180,7 @@ class BoundChecks:
             session.tests_unspecified = True
             return None
         ok, summary = run_command(list(command.argv), session.workspace.primary, self._timeout, name=command.label)
-        return judge_command(CommandInput(True, True, ok, summary))
+        return self._tests_result(session, ok, summary, command.label)
 
     def _auto_command(self, session: Session) -> TestCommand | None:
         """승인된 자동 감지 명령. 처음에는 감지해서 확인 카드를 한 번 띄운다. 거절하면 이후 다시 묻지 않는다."""
@@ -183,8 +218,30 @@ class BoundChecks:
         py_files = [path for path in changed if path.endswith(".py")]
         if not py_files:
             return judge_command(CommandInput(False, False, False))
-        ok, summary = run_module("ruff", ["check", *py_files], session.workspace.primary, self._timeout)
-        return judge_command(CommandInput(True, True, ok, summary))
+        rc, out = run_module_full("ruff", ["check", "--output-format", "json", *py_files],
+                                  session.workspace.primary, self._timeout)
+        if rc is None:
+            return out  # 실행하지 못했거나 시간 초과(시간 초과 문구는 커널이 알아본다)
+        if rc == 0:
+            return None
+        try:
+            findings = json.loads(out.strip() or "[]") if rc == 1 else None
+        except ValueError:
+            findings = None
+        if not isinstance(findings, list):
+            return "파일 스타일 검사를 끝내지 못했습니다(검사 도구 오류)."
+        root = session.workspace.primary
+        syntax, style = [], []
+        for item in findings:
+            name = _shown_path(root, str(item.get("filename", "")))
+            code = str(item.get("code") or "")
+            (syntax if code in _SYNTAX_CODES or not code else style).append((code or "문법", name))
+        if syntax:
+            names = ", ".join(dict.fromkeys(name for _code, name in syntax))
+            return f"문법 오류 {len(syntax)}건({names}). 파이썬이 읽을 수 없는 코드라 실행할 수 없습니다."
+        if style:
+            session.lint_notes = (_style_note(style),)
+        return None
 
     def citations(self, session: Session) -> str | None:
         if session.profile != "general":

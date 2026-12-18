@@ -39,3 +39,24 @@ def run_command(argv: list[str], cwd: Path, timeout_sec: int, *, name: str | Non
     lines = (out + "\n" + err).strip().splitlines()
     summary = "\n".join(lines[-8:]) or f"{module} 종료 코드 {proc.returncode}"
     return proc.returncode == 0, summary
+
+
+def run_module_full(module: str, args: list[str], cwd: Path, timeout_sec: int) -> tuple[int | None, str]:
+    """(종료 코드, 출력 전체). 실행하지 못했거나 시간이 넘으면 종료 코드는 None이고 출력 자리에 이유가 온다."""
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", module, *args],
+            cwd=cwd,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **group_kwargs(),
+        )
+    except OSError as exc:
+        return None, f"{module}를 실행하지 못했습니다: {type(exc).__name__}"
+    done = communicate_bounded(proc, timeout_sec)
+    if done is None:
+        return None, f"{module}가 {timeout_sec}{TIMED_OUT_NOTE}"
+    out_b, err_b = done
+    return proc.returncode, out_b.decode("utf-8", errors="replace") + "\n" + err_b.decode("utf-8", errors="replace")

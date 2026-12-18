@@ -1982,6 +1982,8 @@ class Kernel:
     def _first_check_failure(self) -> str | None:
         self._passed_checks = []
         self._session.tests_unspecified = False
+        self._session.lint_notes = ()
+        self._session.tests_passed = None
         for check in self.completion_checks:
             failure = check(self._session)
             if failure is not None:
@@ -2034,11 +2036,17 @@ class Kernel:
             rules = constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
             head = "검사 통과, 화면 확인 대기" if rules.visual else "검사 통과"
             lines = [head, *[f"- {name}: 통과" for name in self._passed_checks]]
-            text = "\n".join(lines) + self._unspecified_note()
+            text = "\n".join(lines) + self._unspecified_note() + self._lint_note()
             if model_text.strip():
                 text += "\n\n" + model_text.strip()
             return text
-        return model_text + (self._unspecified_note() if session.profile == "coder" and changed else "")
+        extra = (self._unspecified_note() + self._lint_note()) if session.profile == "coder" and changed else ""
+        return model_text + extra
+
+    def _lint_note(self) -> str:
+        notes = tuple(self._session.lint_notes or ())
+        self._session.lint_notes = ()
+        return "".join("\n" + note for note in notes)
 
     def _unspecified_note(self) -> str:
         session = self._session

@@ -45,13 +45,13 @@ def test_a1_new_conversation_is_not_checked_against_previous_conversation_files(
         *[text_response("평균을 계산했습니다")] * 3,
     ], {"app.py": "value = 1\n"})
     rig.kernel.handle("PPT 만들어 줘")
-    assert any("coding comment" in m for m in check_messages(rig))  # 대화 1은 린트에 걸린다
-    before = len(check_messages(rig))
+    assert "make_ppt.py" in rig.sink.responses[0].text and "스타일 지적" in rig.sink.responses[0].text  # 대화 1은 린트에 걸린다
     rig.kernel.new_conversation()
     rig.kernel.handle("성적 평균 계산해 줘")
-    later = check_messages(rig)[before:]
-    assert not any("make_ppt" in m or "coding comment" in m for m in later)
-    assert rig.sink.responses[-1].outcome == "answer"
+    reply = rig.sink.responses[-1]
+    assert reply.outcome == "answer"
+    assert "make_ppt" not in reply.text and "UP009" not in reply.text  # 대화 2의 검사·참고에 대화 1의 파일이 없다
+    assert not any("make_ppt" in m for m in check_messages(rig))
 
 
 def test_a1_lint_still_catches_file_made_in_the_same_run(tmp_path, monkeypatch):
@@ -63,4 +63,50 @@ def test_a1_lint_still_catches_file_made_in_the_same_run(tmp_path, monkeypatch):
     ], {"app.py": "value = 1\n"})
     rig.kernel.handle("파일 만들어 줘")
     rig.kernel.handle("하나 더 만들어 줘")
-    assert any("bad.py" in m and "coding comment" in m for m in check_messages(rig))
+    reply = rig.sink.responses[-1]
+    assert reply.outcome == "answer" and "스타일 지적" in reply.text and "bad.py" in reply.text  # 같은 실행의 린트는 여전히 적발
+
+
+# ---------------------------------------------------------------- A2
+def _raw_fragments(text):
+    return [frag for frag in ("{}", "406", "-->", "help:", "Found 1 error") if frag in text]
+
+
+def test_a2_lint_only_finding_is_a_note_and_answer_is_delivered(tmp_path, monkeypatch):
+    rig, _ = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("make_ppt.py", LINT_BAD)),
+        *[text_response("PPT 스크립트를 만들었습니다")] * 6,
+    ], {"app.py": "value = 1\n"})
+    rig.kernel.handle("PPT 만들어 줘")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "answer"
+    assert "PPT 스크립트를 만들었습니다" in reply.text
+    assert "검사 실패" not in reply.text
+    notes = [line for line in reply.text.splitlines() if "스타일" in line]
+    assert len(notes) == 1 and "1건" in notes[0] and "UP009" in notes[0] and "make_ppt.py" in notes[0]
+    assert not _raw_fragments(reply.text)
+
+
+def test_a2_syntax_error_is_still_a_failure_with_plain_message(tmp_path, monkeypatch):
+    rig, _ = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("broken.py", 'x = "abc\n')),
+        *[text_response("만들었습니다")] * 6,
+    ], {"app.py": "value = 1\n"})
+    rig.kernel.handle("파일 만들어 줘")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "error" and "검사 실패" in reply.text
+    assert "문법 오류" in reply.text and "broken.py" in reply.text
+    assert not _raw_fragments(reply.text)
+
+
+def test_a2_failing_tests_are_still_a_failure_with_plain_message(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("calc.py", "def add(a, b):\n    return a - b\n")),
+        *[text_response("만들었습니다")] * 6,
+    ], {"app.py": "value = 1\n",
+        "tests/test_calc.py": "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"})
+    rig.kernel.handle("덧셈 함수 만들어 줘")
+    reply = rig.sink.responses[0]
+    assert reply.outcome == "error" and "검사 실패" in reply.text
+    assert "테스트" in reply.text and "실패" in reply.text
+    assert not _raw_fragments(reply.text)
