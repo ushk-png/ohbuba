@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import re
 from pathlib import Path
 
 from ohbuba.checks.constraints import Constraints, constraints_from
@@ -15,8 +18,8 @@ from ohbuba.checks.judges import (
     judge_command,
     judge_scope,
 )
-from ohbuba.checks.runner import run_command, run_module
-from ohbuba.checks.testdetect import TestCommand, detect_test_command
+from ohbuba.checks.runner import TIMED_OUT_NOTE, run_command, run_module, run_module_full
+from ohbuba.checks.testdetect import TestCommand, pytest_command_for
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
@@ -75,6 +78,80 @@ def changed_paths(session: Session) -> tuple[str, ...] | None:
     return tuple(paths)
 
 
+def _fingerprint(root: Path, rel: str) -> str:
+    """파일 내용의 지문. 없거나 읽을 수 없으면 그 상태를 나타내는 문자열."""
+    path = root / rel
+    try:
+        if path.is_dir():
+            names = sorted(p.name for p in path.iterdir())
+            return "dir:" + hashlib.sha256("\n".join(names).encode("utf-8", "replace")).hexdigest()
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "missing"
+
+
+def _original_changes(session: Session) -> tuple[str, ...]:
+    """작업 복사본이 없을 때 원본 작업 폴더에서 바뀌거나 새로 생긴 파일(git 저장소일 때만)."""
+    ws = session.workspace
+    root = ws.original_root
+    git = SubprocessGit()
+    status = git.run(["status", "--porcelain", "--untracked-files=all", "--", "."], root)
+    if status.rc != 0:
+        return ()
+    paths: list[str] = []
+    for line in status.out.splitlines():
+        if len(line) < 4:
+            continue
+        raw = line[3:].strip().strip('"')
+        if " -> " in raw:
+            raw = raw.split(" -> ", 1)[1].strip()
+        rel = raw.replace("\\", "/")
+        if rel and not rel.startswith(_SKIP) and rel not in paths:
+            paths.append(rel)
+    return tuple(paths)
+
+
+def snapshot_changes(session: Session) -> dict[str, str]:
+    """실행을 시작할 때 이미 바뀌어 있던 파일과 그 내용 지문(앞 실행·앞 대화의 변경)."""
+    paths = changed_paths(session) or ()
+    if session.workspace.worktree is None:
+        paths = _original_changes(session)
+    root = session.workspace.primary
+    return {path: _fingerprint(root, path) for path in paths}
+
+
+def run_changed_paths(session: Session) -> tuple[str, ...] | None:
+    """이번 실행에서 바꾸거나 만든 파일. 실행 시작 때와 내용이 같은, 앞에서 바뀐 파일은 뺀다."""
+    changed = changed_paths(session)
+    if changed is None:
+        return None
+    base = getattr(session, "run_baseline", None)
+    if base is None:  # 실행 시작을 기록하지 않았으면 이전처럼 누적 목록
+        return changed
+    root = session.workspace.primary
+    return tuple(path for path in changed if base.get(path) != _fingerprint(root, path))
+
+
+_SYNTAX_CODES = frozenset({"invalid-syntax", "E999"})
+
+
+def _shown_path(root: Path, filename: str) -> str:
+    try:
+        return Path(filename).resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return Path(filename).name
+
+
+def _style_note(style: list[tuple[str, str]]) -> str:
+    codes = ", ".join(dict.fromkeys(code for code, _name in style))
+    names = ", ".join(dict.fromkeys(name for _code, name in style))
+    return (f"참고: 파일 스타일 지적 {len(style)}건({codes}, {names}). "
+            "결과는 만들어졌지만 스타일 검사는 통과하지 못했습니다.")
+
+
+_COUNT = re.compile(r"(\d+) (passed|failed|errors?)\b")
+
+
 class BoundChecks:
     """kernel의 장부와 세션을 읽어 등록된 판정 함수에 넘긴다."""
 
@@ -83,11 +160,24 @@ class BoundChecks:
         self._timeout = timeout_sec
         self._approver = approver  # 자동 감지한 테스트 명령을 처음 쓸 때 한 번 묻는다(없으면 물을 수 없음 = 거절)
 
+    def _tests_result(self, session: Session, ok: bool, summary: str, label: str) -> str | None:
+        """테스트 결과를 쉬운 말로. 원시 출력(코드 조각, 중괄호)은 사용자에게 보이지 않는다."""
+        if ok:
+            passed = sum(int(n) for n, kind in _COUNT.findall(summary) if kind == "passed")
+            session.tests_passed = passed or None
+            return None
+        if TIMED_OUT_NOTE in summary:
+            return summary
+        counts = {kind: int(n) for n, kind in _COUNT.findall(summary)}
+        failed = counts.get("failed", 0) + counts.get("error", 0) + counts.get("errors", 0)
+        detail = f" {failed}개 실패" if failed else ""
+        return f"테스트 실패{detail}({label}). 코드를 실행해 확인했지만 통과하지 못했습니다."
+
     def _rules(self, session: Session) -> Constraints:
         return constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
 
     def scope(self, session: Session) -> str | None:
-        changed = changed_paths(session)
+        changed = run_changed_paths(session)
         if changed is None:
             return "변경된 파일 목록을 읽지 못했습니다."
         rules = self._rules(session)
@@ -96,7 +186,7 @@ class BoundChecks:
     def tests(self, session: Session) -> str | None:
         if session.profile != "coder":
             return None
-        changed = changed_paths(session)
+        changed = run_changed_paths(session)
         if changed is None:
             return "변경된 파일 목록을 읽지 못해 테스트를 돌리지 못했습니다."
         if not changed:
@@ -106,23 +196,32 @@ class BoundChecks:
             ok, summary = run_module(
                 "pytest", ["-q", "--tb=line", *list(rules.tests)], session.workspace.primary, self._timeout
             )
-            return judge_command(CommandInput(True, True, ok, summary))
-        if not any(Path(path).suffix in _CODE_SUFFIXES for path in changed):
+            return self._tests_result(session, ok, summary, "지정한 테스트")
+        if getattr(session, "model_tests_passed", None) is not None:  # 모델이 이번 실행에서 테스트를 돌려 통과시켰다
+            session.tests_passed = session.model_tests_passed
+            return None
+        if not any(path.endswith(".py") for path in changed):
+            if any(Path(path).suffix in _CODE_SUFFIXES for path in changed):
+                session.tests_unspecified = True  # 파이썬이 아닌 코드: pytest를 제안하지 않고 확인하지 않았음만 알린다
             return None  # 문서·자료 파일만 바꿨으면 저장소 테스트를 묻지 않는다
-        command = self._auto_command(session)
+        command = self._auto_command(session, changed)
         if command is None:  # 테스트 없음: 실패로 보지 않고 답 끝에 한 줄만 알린다
             session.tests_unspecified = True
             return None
-        ok, summary = run_command(list(command.argv), session.workspace.primary, self._timeout, name=command.label)
-        return judge_command(CommandInput(True, True, ok, summary))
+        cwd = session.workspace.primary / command.cwd if command.cwd else session.workspace.primary
+        ok, summary = run_command(list(command.argv), cwd, self._timeout, name=command.label)
+        return self._tests_result(session, ok, summary, command.label)
 
-    def _auto_command(self, session: Session) -> TestCommand | None:
+    def _auto_command(self, session: Session, changed: tuple[str, ...]) -> TestCommand | None:
         """승인된 자동 감지 명령. 처음에는 감지해서 확인 카드를 한 번 띄운다. 거절하면 이후 다시 묻지 않는다."""
-        if isinstance(session.auto_test, TestCommand):
-            return session.auto_test
-        if session.auto_test_declined:
+        detected = pytest_command_for(session.workspace.primary, changed)
+        if detected is None:
             return None
-        detected = detect_test_command(session.workspace.primary)
+        approved_before = getattr(session, "auto_tests_approved", None) or []
+        if detected in approved_before or session.auto_test == detected:
+            return detected
+        if session.auto_test_declined and not approved_before:
+            return None
         if detected is None:
             return None
         card = Card(
@@ -139,6 +238,7 @@ class BoundChecks:
         approved = self._approver is not None and self._approver.ask(card)
         if approved:
             session.auto_test = detected
+            session.auto_tests_approved = [*approved_before, detected]
             return detected
         session.auto_test_declined = True
         return None
@@ -146,19 +246,43 @@ class BoundChecks:
     def lint(self, session: Session) -> str | None:
         if session.profile != "coder":
             return None
-        changed = changed_paths(session)
+        changed = run_changed_paths(session)
         if changed is None:
             return "변경된 파일 목록을 읽지 못해 린트를 돌리지 못했습니다."
         py_files = [path for path in changed if path.endswith(".py")]
         if not py_files:
             return judge_command(CommandInput(False, False, False))
-        ok, summary = run_module("ruff", ["check", *py_files], session.workspace.primary, self._timeout)
-        return judge_command(CommandInput(True, True, ok, summary))
+        rc, out = run_module_full("ruff", ["check", "--output-format", "json", *py_files],
+                                  session.workspace.primary, self._timeout)
+        if rc is None:
+            return out  # 실행하지 못했거나 시간 초과(시간 초과 문구는 커널이 알아본다)
+        if rc == 0:
+            return None
+        try:
+            findings = json.loads(out.strip() or "[]") if rc == 1 else None
+        except ValueError:
+            findings = None
+        if not isinstance(findings, list):
+            return "파일 스타일 검사를 끝내지 못했습니다(검사 도구 오류)."
+        root = session.workspace.primary
+        syntax, style = [], []
+        for item in findings:
+            name = _shown_path(root, str(item.get("filename", "")))
+            code = str(item.get("code") or "")
+            (syntax if code in _SYNTAX_CODES or not code else style).append((code or "문법", name))
+        if syntax:
+            names = ", ".join(dict.fromkeys(name for _code, name in syntax))
+            return f"문법 오류 {len(syntax)}건({names}). 파이썬이 읽을 수 없는 코드라 실행할 수 없습니다."
+        if style:
+            session.lint_notes = (_style_note(style),)
+        return None
 
     def citations(self, session: Session) -> str | None:
         if session.profile != "general":
             return None
         pages = tuple((url, "\n".join(parts)) for url, parts in session.web_pages.items())
+        if getattr(session, "citation_optional", False) and not pages:
+            return None  # 첨부 요약·번역·코드 작성에는 인용을 요구하지 않는다(조사 답은 그대로 검사)
         return judge_citations(CitationInput(session.pending_answer, tuple(session.read_texts), pages))
 
     def citation_format(self, session: Session) -> str | None:
@@ -172,3 +296,98 @@ class BoundChecks:
             NamedCheck("citations", self.citations),
             NamedCheck("citation_format", self.citation_format),
         ]
+
+
+
+
+_UPLOAD_PATH = re.compile('(?:~|[A-Za-z]:)?(?:[^\\s「」|`\'"()<>]*[\\\\/\\\\\\\\])?\\.ohbuba[\\\\/\\\\\\\\]uploads[\\\\/\\\\\\\\][^\\s「」|`\'"()<>]*+')
+_PATH_SEP = re.compile('[\\\\/\\\\\\\\]')
+
+
+def citation_optional_for(message: str, uploads: list) -> bool:
+    """첨부 요약·번역·코드 작성 요청이면 True. 조사·근거·출처를 말하면 항상 False."""
+    text = message.split("[첨부]", 1)[0]
+    if _RESEARCH_REQUEST.search(text):
+        return False
+    if not _NO_CITATION_REQUEST.search(text):
+        return False
+    return bool(uploads) or bool(_CODE_REQUEST.search(text))
+
+
+def _upload_root_pattern() -> re.Pattern | None:
+    """OHBUBA_HOME을 따로 정한 경우의 첨부 폴더 경로(폴더 이름이 .ohbuba가 아닐 수 있다)."""
+    from ohbuba.attachments.names import uploads_root
+
+    try:
+        root = str(uploads_root())
+    except Exception:  # noqa: BLE001 - 경로를 모르면 기본 모양만 바꾼다
+        return None
+    parts = [re.escape(root), re.escape(root.replace(chr(92), "/"))]
+    bs = chr(92)
+    cls = "[^" + bs + "s「」|`'" + '"()<>]*'
+    return re.compile("(?:" + "|".join(dict.fromkeys(parts)) + ")[" + bs + bs + "/" + bs + bs + bs + bs + "]" + cls + "+")
+
+
+def hide_upload_paths(text: str) -> str:
+    """사용자에게 보이는 글에서 첨부 내부 경로를 첨부한 파일 이름으로 바꾼다."""
+    def repl(match: re.Match) -> str:
+        name = _PATH_SEP.split(match.group(0))[-1]
+        if name.endswith(".extracted.txt"):
+            name = name[: -len(".extracted.txt")]
+        head, dash, rest = name.partition("-")
+        if dash and len(head) == 8 and all(c in "0123456789abcdef" for c in head):
+            name = rest
+        return f"첨부한 파일 {name}" if name else "첨부한 파일"
+
+    extra = _upload_root_pattern()
+    if extra is not None:
+        text = extra.sub(repl, text)
+    return _UPLOAD_PATH.sub(repl, text)
+
+_NO_CITATION_REQUEST = re.compile(
+    r"요약|번역|정리해|옮겨|translate|summari[sz]e|summary|코드|스크립트|함수|프로그램|구현|작성해|만들어",
+    re.IGNORECASE,
+)
+_CODE_REQUEST = re.compile(r"코드|스크립트|함수|프로그램|구현")
+_RESEARCH_REQUEST = re.compile(r"조사|근거|출처|인용|찾아봐|알아봐|research|cite", re.IGNORECASE)
+
+
+_BINARY_SUFFIXES = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".pdf", ".pptx", ".docx", ".xlsx", ".zip",
+    ".gz", ".tar", ".7z", ".exe", ".dll", ".so", ".dylib", ".o", ".a", ".pyc", ".mp3", ".mp4", ".wav",
+})
+_SOURCE_SUFFIXES = _CODE_SUFFIXES | frozenset({".md", ".txt", ".json", ".toml", ".yaml", ".yml", ".csv", ".html", ".css"})
+
+
+def _is_binary(path: Path) -> bool:
+    if path.suffix.lower() in _BINARY_SUFFIXES:
+        return True
+    try:
+        with path.open("rb") as fh:
+            return b"\0" in fh.read(8000)
+    except OSError:
+        return False
+
+
+def run_result_files(session: Session) -> tuple[dict[str, str], ...]:
+    """이번 실행이 만들었거나 바꾼, 지금 남아 있는 파일. kind: text | binary | byproduct."""
+    ws = session.workspace
+    if ws.worktree is None:
+        root = ws.original_root
+        base = getattr(session, "run_baseline", None) or {}
+        changed = tuple(p for p in _original_changes(session) if base.get(p) != _fingerprint(root, p))
+    else:
+        root = ws.primary
+        changed = run_changed_paths(session) or ()
+    out: list[dict[str, str]] = []
+    for rel in changed:
+        path = root / rel
+        if not path.is_file():
+            continue
+        binary = _is_binary(path)
+        kind = "text"
+        if binary:
+            executable = os.access(path, os.X_OK) and path.suffix.lower() not in _BINARY_SUFFIXES
+            kind = "byproduct" if executable or path.suffix.lower() in {".o", ".pyc", ".exe"} else "binary"
+        out.append({"path": rel, "kind": kind})
+    return tuple(out)

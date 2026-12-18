@@ -24,7 +24,13 @@ from ohbuba import prefetch, worktree
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
 from ohbuba.checks.runner import TIMED_OUT_NOTE
-from ohbuba.checks.runtime import changed_paths
+from ohbuba.checks.runtime import (
+    changed_paths,
+    citation_optional_for,
+    hide_upload_paths,
+    run_result_files,
+    snapshot_changes,
+)
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.context import Plan, TailState, assemble, estimate_messages_tokens, estimate_tokens
@@ -133,6 +139,10 @@ def _progress(approver: Any, kind: str, text: str) -> None:
             pass
 
 
+_TEST_COMMAND = re.compile(
+    r"(\bpytest\b|\bunittest\b|\bnpm\s+(run\s+)?test\b|\bcargo\s+test\b|\bgo\s+test\b|\bctest\b|\bmake\s+test\b)"
+)
+_PASSED_COUNT = re.compile(r"(\d+)\s+passed\b")
 MAJOR_TOOLS = frozenset({"files_edit", "files_delete", "shell_run", "web_fetch", "git_push", "schedule_create"})  # 대화창에 보이는 주요 작업
 
 
@@ -1116,11 +1126,17 @@ class Kernel:
             run.granted, run.history = resume.granted, list(resume.history)
         self._run = run
         self.last_run_id = run.run_id
+        if resume is None:
+            self._session.model_tests_passed = None
+        if resume is None:  # 완료 검사는 이번 실행에서 바꾼 파일만 본다(/재개로 이어 가면 같은 실행이다)
+            self._session.run_baseline = snapshot_changes(self._session)
         self._daily_maintenance()
         for note in getattr(self, "_prefix_notes", []):  # 세션 시작 때 기억을 불러오며 생긴 알림(한 번만)
             run.warn(note)
         self._prefix_notes = []
         self._session.read_texts.clear()  # 인용 검사는 이번 턴에 읽은 산출물만 본다
+        if resume is None:
+            self._session.turn_uploads = []
         self._session.web_pages.clear()
         ending = _Ending("error", "internal_error")
         try:
@@ -1128,6 +1144,9 @@ class Kernel:
                 self._env.counters.clear()  # 요청마다 도구별 호출 횟수를 새로 센다
                 self._accept(user_message, run, images)
                 self._log_message(run, "user", self._session.user_texts[-1])
+                message = self._session.user_texts[-1]
+                uploads = [".ohbuba/uploads" in message or ".ohbuba" + chr(92) + "uploads" in message]
+                self._session.citation_optional = citation_optional_for(message, uploads)
                 self._memory.note_user_message(self._session.user_texts[-1])
             ending = self._loop(run)
         except KeyboardInterrupt:
@@ -1146,10 +1165,15 @@ class Kernel:
                 ),
             )
         if ending.outcome == "answer" and ending.text:
-            ending = replace(ending, text=self._limit_skill_proposal(ending.text))
-            self._log_message(run, "assistant", ending.text)
+            ending = replace(ending, text=hide_upload_paths(self._limit_skill_proposal(ending.text)))
+        elif ending.text:
+            ending = replace(ending, text=hide_upload_paths(ending.text))
+        if ending.unchecked_answer:
+            ending = replace(ending, unchecked_answer=hide_upload_paths(ending.unchecked_answer))
+        self._log_message(run, "assistant", ending.text)
         self._index_turn(run)
         patch, patch_error = self._collect_patch()
+        result_files = run_result_files(self._session)
         self._observer.end_run(run.run_id, ending.run_status)
         self.last_run_status = ending.run_status
         status = self.status_info(run)
@@ -1167,6 +1191,8 @@ class Kernel:
             limit_min=limit_min,
             patch=patch,
             patch_error=patch_error,
+            files=result_files,
+            files_location="작업 복사본" if self._session.workspace.worktree is not None else "작업 폴더",
             checks_cleared=ending.checks_cleared,
             unverified=ending.unverified,
             tools_used=ending.tools_used,
@@ -1749,6 +1775,13 @@ class Kernel:
                     self._session.web_pages.setdefault(key, []).append(shown)
             elif result.ok:
                 self._session.read_texts.append(text)
+        if result.ok and name == "files_read" and prepared is not None:
+            read_path = str(prepared.args.get("path", ""))
+            if ".ohbuba" in read_path and "uploads" in read_path:
+                self._session.turn_uploads.append(read_path)
+                if not self._session.citation_optional:
+                    self._session.citation_optional = citation_optional_for(self._session.turn_message,
+                                                                            self._session.turn_uploads)
         if result.ok and name in ("files_read", "shell_run"):
             self._note_local_read(f"{name}({self._source_label(prepared.args) if prepared else '?'})", text)
         if repeat_n >= self._config.limit("repeat_warn_at"):
@@ -1886,6 +1919,8 @@ class Kernel:
         if getattr(tool, "writes_files", False):
             self._autocommit(run, f"ohbuba: {name} {self._source_label(args)}")
         self._count_receipt(run, name, tool, result)  # 여기까지 온 호출만 실제로 실행됐다(거절·인자 오류는 세지 않는다)
+        if name == "shell_run":
+            self._note_model_test(args, result)
         return result
 
     def _config_guard_snapshot(self) -> Any:
@@ -1980,6 +2015,8 @@ class Kernel:
     def _first_check_failure(self) -> str | None:
         self._passed_checks = []
         self._session.tests_unspecified = False
+        self._session.lint_notes = ()
+        self._session.tests_passed = None
         for check in self.completion_checks:
             failure = check(self._session)
             if failure is not None:
@@ -2023,6 +2060,16 @@ class Kernel:
                           detail=f"{why} {detail}")
         return dataclasses.replace(ending, failed_check=detail, unchecked_answer=answer)
 
+    def _note_model_test(self, args: Any, result: ToolResult) -> None:
+        """모델이 이번 실행에서 테스트 명령을 돌려 통과시켰는지 기록한다(완료 검사 카드와 답의 상태 줄에 쓴다)."""
+        command = str(args.get("command", "")) if isinstance(args, dict) else ""
+        if not result.ok or not _TEST_COMMAND.search(command):
+            return
+        counts = [int(n) for n in _PASSED_COUNT.findall(result.text)]
+        passed = max(counts) if counts else 0
+        previous = self._session.model_tests_passed
+        self._session.model_tests_passed = max(previous or 0, passed)
+
     def _assemble_answer(self, model_text: str) -> str:
         """코드 작업의 답은 검사 결과 아래에 모델의 설명을 붙인다. 이번 턴에 파일을 바꾸지 않았으면 모델의 답을 그대로 쓴다."""
         session = self._session
@@ -2031,19 +2078,49 @@ class Kernel:
         if session.profile == "coder" and changed and self._passed_checks:
             rules = constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
             head = "검사 통과, 화면 확인 대기" if rules.visual else "검사 통과"
-            lines = [head, *[f"- {name}: 통과" for name in self._passed_checks]]
-            text = "\n".join(lines) + self._unspecified_note()
+            lines = [head, *self._check_lines()]
+            text = "\n".join(lines) + self._unspecified_note() + self._lint_note()
             if model_text.strip():
                 text += "\n\n" + model_text.strip()
             return text
-        return model_text + (self._unspecified_note() if session.profile == "coder" and changed else "")
+        extra = (self._unspecified_note() + self._lint_note()) if session.profile == "coder" and changed else ""
+        return model_text + extra
+
+    def _lint_note(self) -> str:
+        notes = tuple(self._session.lint_notes or ())
+        self._session.lint_notes = ()
+        return "".join("\n" + note for note in notes)
 
     def _unspecified_note(self) -> str:
         session = self._session
         if not session.tests_unspecified:
             return ""
         session.tests_unspecified = False  # 한 번만 붙인다
-        return "\n(테스트 미지정: 코드 변경은 검증되지 않음)"
+        if self._tests_confirmed():
+            return ""  # 확인함 줄이 이미 있다
+        return "\n실행해 확인하지 않음"
+
+    def _tests_confirmed(self) -> str:
+        """이번 실행에서 테스트가 실제로 돌아 통과했으면 그 한 줄, 아니면 빈 문자열."""
+        session = self._session
+        if session.model_tests_passed is None and session.tests_passed is None:
+            return ""
+        count = max(session.model_tests_passed or 0, session.tests_passed or 0)
+        return f"코드를 실행해 확인함(테스트 {count}개 통과)" if count else "코드를 실행해 확인함(테스트 통과)"
+
+    def _check_lines(self) -> list[str]:
+        """검사 결과 줄. 테스트 줄은 실제로 실행해 확인했는지로 바꿔 한 줄만 쓴다."""
+        confirmed = self._tests_confirmed()
+        out = []
+        for name in self._passed_checks:
+            if name == "tests":
+                if confirmed:
+                    out.append(f"- {confirmed}")
+                elif not self._session.tests_unspecified:
+                    out.append("- tests: 통과")
+                continue
+            out.append(f"- {name}: 통과")
+        return out
 
     def _replay_block(self) -> str | None:
         cases = self._observer.rows("failure_cases")
@@ -2162,7 +2239,10 @@ class Kernel:
             return None, None
         self._last_patch_hash = digest
         self._env.artifacts.record(ws.display_original(patch.path), "패치")
-        return PatchInfo(patch.text, patch.files, ws.display_original(patch.path)), None
+        binary = "Binary files " in patch.text or "GIT binary patch" in patch.text
+        sections = [part for part in patch.text.split("diff --git ") if part.strip()]
+        binary_only = binary and all("Binary files " in part or "GIT binary patch" in part for part in sections)
+        return PatchInfo(patch.text, patch.files, ws.display_original(patch.path), binary, binary_only), None
 
 
 def _similar(left: str, right: str) -> bool:

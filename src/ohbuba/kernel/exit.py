@@ -44,6 +44,8 @@ class PatchInfo:
     text: str
     files: int
     location: str  # 사용자에게 알릴 패치 파일 위치(작업 공간 기준)
+    binary: bool = False  # 패치에 이진 파일 변경이 들어 있음
+    binary_only: bool = False  # 패치의 변경이 모두 이진 파일
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ class Response:
     outcome: Outcome
     text: str
     status: str
+    files: tuple[dict[str, str], ...] = ()  # 이번 실행의 결과 파일: {"path": 작업 공간 기준 경로, "kind": text|binary|byproduct}
 
 
 class Sink(Protocol):
@@ -108,11 +111,35 @@ def _patch_section(patch: PatchInfo) -> str:
         if len(lines) > PATCH_PREVIEW_LINES
         else ""
     )
+    if patch.binary_only:
+        guide = ("원본에는 아무것도 바뀌지 않았습니다. 이 변경은 이진 파일뿐이라 패치로는 옮길 수 없습니다. "
+                 "아래 '만든 파일' 목록의 파일을 그대로 내보내야 합니다.")
+    elif patch.binary:
+        guide = (f"원본에는 아무것도 바뀌지 않았습니다. 검토한 뒤 글자 파일만 합치려면 프로젝트 폴더에서 "
+                 f"`git apply {patch.location}`를 실행하세요. 이진 파일은 이 방법으로 옮겨지지 않습니다.")
+    else:
+        guide = ("원본에는 아무것도 바뀌지 않았습니다. 검토한 뒤 합치려면 프로젝트 폴더에서 "
+                 f"`git apply {patch.location}`를 실행하세요.")
     return (
         f"\n\n변경 패치(파일 {patch.files}개), 패치 파일: {patch.location}\n"
-        f"원본에는 아무것도 바뀌지 않았습니다. 검토한 뒤 합치려면 프로젝트 폴더에서 `git apply {patch.location}`를 실행하세요.\n"
+        f"{guide}\n"
         f"```diff\n{chr(10).join(shown)}{more}\n```"
     )
+
+
+def format_result_files(files: tuple[dict[str, str], ...], location: str) -> str:
+    """답 끝의 결과 파일 안내 한 줄(과 이진 파일·부산물 구분)."""
+    results = [f["path"] for f in files if f["kind"] != "byproduct"]
+    binary = [f["path"] for f in files if f["kind"] == "binary"]
+    byproducts = [f["path"] for f in files if f["kind"] == "byproduct"]
+    lines = []
+    if results:
+        lines.append(f"만든 파일: {', '.join(results)} / 위치: {location}")
+    if binary:
+        lines.append(f"파일 그대로 내보내기 필요(패치로는 옮길 수 없는 이진 파일): {', '.join(binary)}")
+    if byproducts:
+        lines.append(f"부산물(컴파일 등으로 생긴 파일): {', '.join(byproducts)}")
+    return "\n".join(lines)
 
 
 RECEIPT_LEAD = "이번 작업에서 실제로 한 일: "
@@ -176,6 +203,8 @@ def finish(
     unchecked_answer: str | None = None,
     memory_notes: tuple[str, ...] = (),
     receipt: str | None = None,
+    files: tuple[dict[str, str], ...] = (),
+    files_location: str = "작업 복사본",
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
 
@@ -209,10 +238,12 @@ def finish(
         body += "\n\n" + receipt
     if memory_notes:  # 기억의 저장·수정·삭제와 설정 변경은 모델이 숨길 수 없게 이 함수가 붙인다
         body += "\n\n" + "\n".join(memory_notes)
+    if files:
+        body += "\n\n" + format_result_files(files, files_location)
     if patch is not None:
         body += _patch_section(patch)
     elif patch_error:
         body += f"\n\n패치를 만들지 못했습니다: {patch_error}"
-    response = Response(outcome=outcome, text=redact(body), status=redact(format_status(status)))
+    response = Response(outcome=outcome, text=redact(body), status=redact(format_status(status)), files=tuple(files))
     sink.deliver(response)
     return response
