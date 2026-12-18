@@ -187,16 +187,20 @@ def test_saved_token_is_absent_from_config_doctor_and_api(rig):
     assert GOOD not in blob
 
 
-def test_enabling_lan_returns_address_then_token_save_is_refused(rig):
+def test_enabling_lan_returns_address_then_disconnect_is_refused_but_this_computer_saves_the_token(rig):
+    """점검 A(높음 3, 사용자 결정): 이 컴퓨터(loopback 소켓)에서는 LAN을 켠 뒤에도 토큰 저장이 된다. 원격 거부는
+    test_non_loopback_refuses_save_delete_and_restart와 tests/test_review_a_high.py가 본다."""
     resp, raw = rig.post("/api/connect/web/lan", {"lan": True})
     body = _body(raw)
     assert resp.status == 200 and body["ok"] is True
     assert body["addresses"] and body["qr_text"]
     assert body["restart"] is True
-    resp, raw = rig.post("/api/connect/telegram/token", {"token": GOOD})
+    resp, raw = rig.post("/api/connect/disconnect", {"channel": "telegram", "confirm": True})
     assert resp.status == 403
+    resp, raw = rig.post("/api/connect/telegram/token", {"token": GOOD})
+    assert resp.status == 200
     assert GOOD not in raw.decode()
-    assert rig.server.connect_flow.ctx.secret_store().load(TELEGRAM_TOKEN)[0] is None
+    assert rig.server.connect_flow.ctx.secret_store().load(TELEGRAM_TOKEN)[0] == GOOD
 
 
 def test_restart_without_m1_explains_it_cannot_restart_itself(rig):

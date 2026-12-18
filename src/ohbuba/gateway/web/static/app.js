@@ -578,13 +578,16 @@
       var tg = (r.channels || []).filter(function (c) { return c.name === "telegram"; })[0];
       if (web) { $("web-lan").checked = !!web.lan; if (web.port) $("web-port").value = web.port; }
       if (tg) { renderUsers(tg.users || []); if (tg.token_hint) $("tg-hint").textContent = "저장됨 · " + tg.token_hint; if (tg.bot_name) $("tg-hint").textContent += " · @" + tg.bot_name; }
-      var locked = !!r.lan_locked;
-      ["tg-save", "tg-disconnect", "web-port-save", "web-disconnect", "btn-restart"].forEach(function (id) {
+      var locked = !!r.lan_locked;  // 토큰 저장·재시작은 이 컴퓨터에서 늘 된다. 지우기·해제·포트만 같은 와이파이가 켜진 동안 막는다
+      ["tg-disconnect", "web-port-save", "web-disconnect"].forEach(function (id) {
         $(id).disabled = locked || !connectLocal;
+        $(id).title = locked ? LAN_LOCK_REASON : "";
       });
+      ["tg-lock-note", "web-lock-note"].forEach(function (id) { $(id).hidden = !locked; $(id).textContent = LAN_LOCK_REASON; });
       $("web-lan").disabled = !connectLocal; $("web-phone").disabled = !connectLocal;
     });
   }
+  var LAN_LOCK_REASON = "같은 와이파이 접속이 켜져 있는 동안에는 연결 끊기·포트 저장·웹 연결 해제를 막아 둡니다. 바꾸려면 먼저 '같은 와이파이에서 접속'을 끄세요.";
   function renderCards(channels) {
     var box = { appendChild: function () {} };
     channels.forEach(function (c) {

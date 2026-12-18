@@ -1125,7 +1125,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
 
         def _connect_post(self, path: str, data: dict[str, Any]) -> None:
-            """변경·삭제·재시작은 loopback + CSRF. LAN이 켜져 있으면 토큰·삭제·해제·포트는 거부한다."""
+            """변경·삭제·재시작은 loopback + CSRF. LAN이 켜져 있으면 삭제·해제·포트는 거부한다."""
             if not self._local():
                 self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
                 return
@@ -1133,10 +1133,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 return
             flow = server.connect_flow
-            sensitive = path in {
-                "/api/connect/telegram/token", "/api/connect/telegram/users/remove",
-                "/api/connect/disconnect", "/api/connect/web/port", "/api/connect/restart",
-            }
+            # "이 컴퓨터"는 위에서 접속한 소켓 주소(loopback)로 이미 가렸다. 토큰 저장과 재시작은 LAN이 켜져 있어도
+            # 이 컴퓨터에서 되게 두고(원격은 위에서 거부), 나머지 지우기·해제·포트는 LAN이 켜져 있는 동안 막는다
+            sensitive = path in {"/api/connect/telegram/users/remove", "/api/connect/disconnect", "/api/connect/web/port"}
             if sensitive and server.lan_locked():
                 self._deny(HTTPStatus.FORBIDDEN, LAN_DENIED)
                 return

@@ -159,3 +159,57 @@ def test_send_clears_the_input_only_after_the_server_accepts():
     assert "staged = " in send[accepted:] and "renderChips()" in send[accepted:]
     assert "sending" in send  # 응답을 기다리는 동안 두 번 보내지 않는다
     assert "글은 입력창에 남겨 두었습니다" in send  # 연결이 끊겨 보내지 못하면 글이 그대로 남는다고 알린다
+
+
+# ---------------------------------------------------------------- 3. 같은 와이파이를 켠 뒤 [지금 재시작]과 Telegram 토큰 저장
+@pytest.fixture
+def connect_rig(tmp_path, monkeypatch):
+    from ohbuba import restart
+    from test_web_connect import ConnectRig
+
+    monkeypatch.delenv(restart.ENV_DEV, raising=False)  # 시험에서는 실제로 다시 켜지 않는다
+    monkeypatch.delenv(restart.ENV_SERVICE, raising=False)
+    r = ConnectRig(tmp_path)
+    r.login()
+    yield r
+    r.close()
+
+
+def test_this_computer_can_restart_and_save_the_telegram_token_with_wifi_access_on(connect_rig):
+    from fake_telegram import FAKE_TOKEN
+    from ohbuba.connect_flow import LAN_DENIED
+    from ohbuba.secret_store import TELEGRAM_TOKEN
+
+    resp, raw = connect_rig.post("/api/connect/web/lan", {"lan": True})
+    assert resp.status == 200 and connect_rig.server.lan_locked()
+    resp, raw = connect_rig.post("/api/connect/restart", {})
+    assert resp.status != 403 and LAN_DENIED not in raw.decode() and "error" not in json.loads(raw)
+    resp, raw = connect_rig.post("/api/connect/telegram/token", {"token": FAKE_TOKEN})
+    assert resp.status == 200 and json.loads(raw)["ok"] is True and FAKE_TOKEN not in raw.decode()
+    assert connect_rig.server.connect_flow.ctx.secret_store().load(TELEGRAM_TOKEN)[0] == FAKE_TOKEN
+    resp, raw = connect_rig.post("/api/connect/disconnect", {"channel": "telegram", "confirm": True})
+    assert resp.status == 403 and json.loads(raw)["error"] == LAN_DENIED  # 나머지 잠금은 그대로
+    assert "이 컴퓨터에서만" not in LAN_DENIED  # 이 컴퓨터에서 눌러도 거부되는 일에 모순된 이유를 달지 않는다
+
+
+def test_other_devices_still_cannot_restart_or_save_the_token_with_wifi_access_on(connect_rig, monkeypatch):
+    from fake_telegram import FAKE_TOKEN
+    from ohbuba.secret_store import TELEGRAM_TOKEN
+
+    connect_rig.post("/api/connect/web/lan", {"lan": True})
+    csrf = connect_rig.csrf()
+    monkeypatch.setattr(web_server, "is_loopback", lambda addr: False)  # 같은 와이파이의 폰에서 온 요청
+    for path, body in (("/api/connect/restart", {}), ("/api/connect/telegram/token", {"token": FAKE_TOKEN})):
+        resp, raw = connect_rig.post(path, {**body, "csrf": csrf})
+        assert resp.status == 403 and "이 컴퓨터에서" in json.loads(raw)["error"], path
+    assert connect_rig.server.connect_flow.ctx.secret_store().load(TELEGRAM_TOKEN)[0] is None
+
+
+def test_locked_buttons_say_why_and_token_and_restart_are_not_locked():
+    app = _js("app.js")
+    page = _js("index.html")
+    load = _fn(app, "loadConnections")
+    assert '"tg-save"' not in load and '"btn-restart"' not in load  # 이 컴퓨터에서는 잠그지 않는다
+    assert '"tg-disconnect", "web-port-save", "web-disconnect"' in load
+    assert "lock-note" in load and ".title" in load  # 꺼진 단추 옆과 단추 자체에 이유를 보인다
+    assert 'id="tg-lock-note"' in page and 'id="web-lock-note"' in page
