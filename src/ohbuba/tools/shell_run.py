@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.errors import ToolError
+from ohbuba.proctree import KILL_WAIT_SEC
+from ohbuba.proctree import kill_tree as _kill_tree
 from ohbuba.restart import ENV_DEV, ENV_SERVICE
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
@@ -26,7 +28,6 @@ from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 HARD_OUTPUT_CAP = 100_000  # 실패한 명령의 출력은 자르지 않지만, 메모리를 지키는 마지막 안전 한도
 READ_CAP_BYTES = 8 * 1024 * 1024  # 읽는 동안의 출력 상한(8MiB). 넘으면 프로세스 묶음을 끝낸다(결과는 위 글자 수로 자른다)
-KILL_WAIT_SEC = 5.0  # 프로세스 묶음을 끝낸 뒤 출력이 닫히기를 기다리는 시간. 넘으면 파이프를 쥔 자손을 두고 돌아온다
 _CHUNK = 64 * 1024
 
 
@@ -57,19 +58,6 @@ def shell_argv(command: str) -> list[str]:
     shell = os.path.basename(os.environ.get("SHELL", ""))
     exe = shutil.which(shell) if shell in ("bash", "zsh") else None
     return [exe or shutil.which("bash") or "sh", "-c", command]
-
-
-def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
-    if sys.platform == "win32":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-    else:
-        import signal
-
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-    proc.kill()
 
 
 def _collect(proc: subprocess.Popen[bytes], fd: int, timeout: float) -> tuple[bytes, bool, bool, bool]:

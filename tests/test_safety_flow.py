@@ -303,7 +303,7 @@ def test_confirming_a_warning_lets_the_command_run(tmp_path, repo, rigs):
 
 def test_read_only_command_gets_no_card(repo, rigs):
     ask = ScriptedApprover(False)
-    rig = rigs([tool_response(("shell_run", {"command": f'{PY} -c "print(7)"'})), text_response("끝")],
+    rig = rigs([tool_response(("shell_run", {"command": "echo 7"})), text_response("끝")],
                approver=ask, workspace_root=repo)
     rig.kernel.handle("무엇이든")
     assert ask.cards == [] and "종료 코드 0" in tool_texts(rig)[0]
@@ -409,7 +409,7 @@ def test_secret_env_vars_are_not_passed_to_child_processes_again(repo, rigs, mon
     monkeypatch.setenv("MY_SECRET_THING", "leak-check-value-2")
     cmd = f'{PY} -c "import os; print([k for k in os.environ if k in (\'XAI_API_KEY\', \'MY_SECRET_THING\')])"'
     rig = rigs([tool_response(("shell_run", {"command": cmd})), text_response("끝")],
-               approver=ScriptedApprover(False), workspace_root=repo)
+               approver=ScriptedApprover(True), workspace_root=repo)  # 파이썬 한 줄은 카드(점검 A S1): 승인하고 실행
     rig.kernel.handle("무엇이든")
     assert "[]" in tool_texts(rig)[0] and "leak-check-value" not in tool_texts(rig)[0]
 

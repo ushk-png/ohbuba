@@ -456,6 +456,36 @@ def test_polling_thread_receives_and_stops(rig, server):
     assert tg.status == "stopped" and gw.queue.running.text == "스레드로"
 
 
+def test_polling_keeps_retrying_through_a_long_network_outage(rig, server):
+    """받기가 열 번 넘게 실패해도(노트북 잠자기·와이파이 끊김) 포기하지 않고, 회복하면 다시 받는다(점검A 5)."""
+    gw, tg, clock = rig(max_backoff_sec=0.05)
+    server.fail_next["getUpdates"] = [(502, "Bad Gateway", None)] * 15
+    tg.start(gw)
+    assert wait_for(lambda: tg.status == "error")  # 다시 시도하는 동안은 오류로 보인다
+    assert wait_for(lambda: len(server.rejected) >= 15 and tg.status == "connected")
+    server.push_message(USER, "다시 연결됨", date=clock.time() + 1)
+    assert wait_for(lambda: gw.queue.running is not None)
+    assert gw.queue.running.text == "다시 연결됨"
+    assert tg._thread is not None and tg._thread.is_alive()
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_polling_stops_only_when_the_token_is_rejected(rig, server, code):
+    gw, tg, _ = rig(max_backoff_sec=0.05)
+    server.fail_next["getUpdates"] = [(code, "Unauthorized", None)]
+    tg.start(gw)
+    assert wait_for(lambda: tg.status == "token_invalid")
+    tg._thread.join(timeout=2.0)
+    assert not tg._thread.is_alive()
+
+
+def test_poll_backoff_is_capped():
+    """다시 시도 간격은 점점 길어지되 상한(기본 60초)을 넘지 않는다."""
+    tg = TelegramAdapter(BotApi(FAKE_TOKEN, base_url="http://127.0.0.1:9"))
+    waits = [tg.poll_backoff(n) for n in range(1, 30)]
+    assert waits[0] == 2.0 and waits == sorted(waits) and max(waits) == 60.0
+
+
 def test_history_command_is_refused_on_telegram_with_a_pointer_to_the_web_screen(rig, server):
     """대화 기록은 채팅 앱에 남지 않게 한다(Rev 2.12): 처리기가 없어도, 기록 내용 없이 웹 화면 안내만 돌려준다."""
     from ohbuba.history import REMOTE_REFUSAL

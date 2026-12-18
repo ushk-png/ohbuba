@@ -136,6 +136,7 @@
       $("panel-memory").hidden = true; $("panel-schedule").hidden = true;  // 가운데에는 하나만 보인다
       $("sb-memory").setAttribute("aria-expanded", "false"); $("sb-schedule").setAttribute("aria-expanded", "false");
       $("conv-view").hidden = false;
+      closeDrawer();  // 좁은 화면: 서랍이 읽기 보기를 가리지 않게 닫는다
       var target = focusId ? body.querySelector('[data-mid="' + focusId + '"]') : null;
       if (target) { target.classList.add("focus"); target.scrollIntoView({ block: "center" }); } else { $("conv-view").scrollTop = 0; }
     });
@@ -194,6 +195,7 @@
     setOpen(stored ? stored === "open" && !narrow : !narrow);
     $("btn-sidebar").onclick = function () { setOpen($("sidebar").hidden); };
     $("sb-close").onclick = function () { setOpen(false); };
+    $("sb-backdrop").onclick = function () { setOpen(false); };  // 좁은 화면: 서랍 바깥을 누르면 닫는다
     $("sb-new").onclick = newChat;
     $("sb-q").oninput = onQuery;
     ["sb-days", "sb-channel", "sb-trash", "sb-from", "sb-to"].forEach(function (id) {

@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 from common import (
-    PY,
     Rig2C,
     call,
     delete,
@@ -88,7 +87,7 @@ def run_cli(tmp_path, monkeypatch, level, steps):
 
 @pytest.mark.parametrize("old,cards,notice", [("few", 1, False), ("always", 2, True), ("all", 1, True)])
 def test_c19_old_levels_map_to_the_new_modes_keep_the_old_key_and_never_start_auto(tmp_path, monkeypatch, old, cards, notice):
-    steps = [shell(f'{PY} -c "print(1)"'), delete("build/o1.txt"), text_response("끝")]
+    steps = [shell("git status"), delete("build/o1.txt"), text_response("끝")]  # 중위험 예시는 안전 목록의 명령(점검 A S1)
     code, out, err, cfg = run_cli(tmp_path, monkeypatch, old, steps)
     assert out.count("┌─ 승인이 필요합니다") == cards, out[:400]  # all은 자동이 아니라 고위험만 확인이라 삭제는 카드가 뜬다
     assert ("승인 모드로 바뀌었습니다" in err) == notice

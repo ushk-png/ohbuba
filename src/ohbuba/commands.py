@@ -304,7 +304,7 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
     if name == "/설정":  # 말 명령도 같은 처리기를 쓴다(Rev 2.4)
         from ohbuba.command_settings import settings_command
 
-        return settings_command(rest, kernel)
+        return settings_command(rest, kernel, remote=channel not in (None, "cli", "web") or user == "web-remote")
 
     if name == "/예약":  # 2B-4: 사용자 입력으로만 예약을 다룬다
         from ohbuba.schedule.commands import schedule_command
