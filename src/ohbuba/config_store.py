@@ -61,6 +61,12 @@ def check_change(path: str, *, remote: bool) -> None:
                           REMOTE_DENIED)
 
 
+def _write_private(path: Path, data: bytes) -> None:
+    path.write_bytes(data)
+    if os.name != "nt":
+        os.chmod(path, 0o600)  # 이미 있던 644 파일도 고친다
+
+
 def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = False) -> Path:
     """항목(점으로 이은 경로) 값을 바꾸고 검증한 뒤 저장한다. 모르는 키와 다른 값은 그대로 둔다."""
     for key in changes:
@@ -81,15 +87,16 @@ def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = 
     new.setdefault("config_version", config_schema.CONFIG_VERSION)
     config_schema.validate(new, known_roots=frozenset(DEFAULTS),
                            known_keys={"limits": frozenset(DEFAULTS["limits"]), "context": frozenset(DEFAULTS["context"])})  # 틀린 값이면 저장하지 않고 ConfigError
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # 처음 만드는 상태 폴더는 소유자만(점검 B S14)
     if target.is_file():
         before = target.read_bytes()
         orig = target.with_name(target.name + ".orig")
         if not orig.exists():  # 처음 바꾸기 전의 원본(주석 포함)을 한 번만 남긴다(점검 B S7)
-            orig.write_bytes(before)
-        target.with_name(target.name + ".bak").write_bytes(before)
+            _write_private(orig, before)
+        _write_private(target.with_name(target.name + ".bak"), before)
     tmp = target.with_name(target.name + ".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # 바꾼 뒤 config.yaml도 600(점검 B S14)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(HEADER + yaml.safe_dump(new, allow_unicode=True, sort_keys=False))
         fh.flush()
         os.fsync(fh.fileno())  # 바꾸기 전에 디스크에 내린다(점검 B S7)

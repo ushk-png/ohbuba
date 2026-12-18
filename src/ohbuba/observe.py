@@ -71,7 +71,7 @@ class Observer:
         self._clock = clock or SystemClock()
         self.log: Any = None  # 운영 로그 출력(비밀 가림). CLI가 오류 출력을 넣는다
         self.record_failures = 0  # 기록하지 못한 호출 수(사용량 합계에서 빠진 호출, 2F-3에서 '미집계'로 보인다)
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # 처음 만드는 상태 폴더는 소유자만(점검 B S14)
         self._db = SharedDb(db_path)
         self._db.executescript(SCHEMA)
         self._migrate()

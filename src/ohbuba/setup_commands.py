@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import getpass as getpass_module
-import logging
 import socket
 import time
 from collections.abc import Callable
@@ -411,14 +410,12 @@ def connect_flow(ctx: SetupContext | None = None):
 
 
 def _backup_cleanup_check(config: Config) -> Check:
-    """보존 기간이 지난 비git 편집 백업을 정리한다. 지우기 전 목록을 로그와 점검 결과에 남긴다."""
+    """보존 기간이 지난 비git 편집 백업을 보여 주기만 한다. 지우는 일은 하루 한 번 도는 정리가 한다(점검 B S9)."""
     from ohbuba.config import ohbuba_home
     from ohbuba.safety import backup
     days = int(config.raw.get("safety", {}).get("backup_retention_days", 7))
-    removed = backup.cleanup(ohbuba_home(), days)
-    if removed:
-        logging.getLogger("ohbuba").info("오래된 비git 편집 백업 삭제(%d일 초과): %s", days, ", ".join(removed))
-    return Check(OK, "편집 백업", f"{days}일이 지난 백업 {len(removed)}개 정리" + (": " + ", ".join(removed) if removed else ""))
+    old = backup.expired(ohbuba_home(), days)
+    return Check(OK, "편집 백업", f"{days}일이 지난 백업 {len(old)}개(다음 정리 때 지움)" + (": " + ", ".join(old) if old else ""))
 
 
 def _login_check() -> Check:

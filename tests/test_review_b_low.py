@@ -95,3 +95,138 @@ def test_s12_kernel_says_disk_is_full(tmp_path):
     rig = make_rig(tmp_path, [full, text_response("x")])
     rig.kernel.handle("안녕")
     assert "디스크 공간이 부족" in rig.sink.responses[-1].text
+
+
+# ---------------------------------------------------------------- 데이터 안전
+def _old_backup(home: Path, sid: str, days: int = 8) -> Path:
+    import os
+    import time
+
+    d = home / "backups" / sid
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text("{}", encoding="utf-8")
+    t = time.time() - days * 86400
+    os.utime(d, (t, t))
+    return d
+
+
+def test_s9_doctor_only_reports_old_backups():
+    from ohbuba.config import Config, ohbuba_home
+    from ohbuba.setup_commands import _backup_cleanup_check
+
+    d = _old_backup(ohbuba_home(), "old")
+    check = _backup_cleanup_check(Config())
+    assert d.exists()  # 점검 명령은 지우지 않는다
+    assert "1개" in check.message
+
+
+def test_s9_kernel_cleans_up_once_a_day(tmp_path):
+    from fakes import FakeClock
+    from ohbuba.config import ohbuba_home
+
+    clock = FakeClock()
+    rig = make_rig(tmp_path, [text_response("a"), text_response("b"), text_response("c")], clock=clock)
+    home = ohbuba_home()
+    d = _old_backup(home, "old")
+    rig.kernel.handle("하나")
+    assert d.exists()  # 하루가 안 지났으면 다시 돌지 않는다
+    clock.advance(86400)
+    rig.kernel.handle("둘")
+    assert not d.exists()
+
+
+def test_s9_kernel_start_cleans_old_backups(tmp_path):
+    from ohbuba.config import ohbuba_home
+
+    d = _old_backup(ohbuba_home(), "old")
+    make_rig(tmp_path, [text_response("a")])
+    assert not d.exists()
+
+
+def _store(tmp_path, sid="s1"):
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety.backup import BackupConfig, BackupStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir(exist_ok=True)
+    return ws, BackupStore(ohbuba_home(), sid, ws, BackupConfig())
+
+
+def test_s11_broken_manifest_is_moved_aside_not_overwritten(tmp_path):
+    ws, store = _store(tmp_path)
+    (ws / "a.txt").write_text("a", encoding="utf-8")
+    store.prepare(ws / "a.txt")
+    mf = store.session_dir / "manifest.json"
+    mf.write_text("{깨짐", encoding="utf-8")
+    (ws / "b.txt").write_text("b", encoding="utf-8")
+    store.prepare(ws / "b.txt")
+    aside = [p for p in store.session_dir.iterdir() if p.name.startswith("manifest.json.broken")]
+    assert len(aside) == 1 and aside[0].read_text(encoding="utf-8") == "{깨짐"
+    assert not list(store.session_dir.glob("*.tmp"))
+
+
+def test_s10_restore_backs_up_current_files_first(tmp_path):
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety import backup
+
+    ws, store = _store(tmp_path)
+    f = ws / "a.txt"
+    f.write_text("원본", encoding="utf-8")
+    store.prepare(f)
+    f.write_text("백업 뒤 고친 내용", encoding="utf-8")
+    out = backup.restore(ohbuba_home(), "s1")
+    assert f.read_text(encoding="utf-8") == "원본"
+    before = [s for s in backup.list_sessions(ohbuba_home()) if s["session"] != "s1"]
+    assert len(before) == 1 and before[0]["backed_up"] == 1
+    assert before[0]["session"] in out
+    backup.restore(ohbuba_home(), before[0]["session"])
+    assert f.read_text(encoding="utf-8") == "백업 뒤 고친 내용"
+
+
+def test_s10_restore_without_changes_makes_no_extra_backup(tmp_path):
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety import backup
+
+    ws, store = _store(tmp_path)
+    f = ws / "a.txt"
+    f.write_text("같음", encoding="utf-8")
+    store.prepare(f)
+    backup.restore(ohbuba_home(), "s1")
+    assert [s["session"] for s in backup.list_sessions(ohbuba_home())] == ["s1"]
+
+
+def test_s13_backup_with_key_inside_is_marked(tmp_path):
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety import backup
+
+    ws, store = _store(tmp_path)
+    (ws / "settings.json").write_text('{"api_key": "' + "x" * 12 + '"}', encoding="utf-8")
+    (ws / "plain.txt").write_text("hello", encoding="utf-8")
+    store.prepare(ws / "settings.json")
+    store.prepare(ws / "plain.txt")
+    rows = backup.list_sessions(ohbuba_home())
+    assert rows[0]["backed_up"] == 2 and rows[0]["secret"] == 1
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Windows에는 권한 비트가 없다")
+def test_s14_new_home_and_config_are_private(tmp_path, monkeypatch):
+    from ohbuba import config_store
+
+    home = tmp_path / "새홈"
+    monkeypatch.setenv("OHBUBA_HOME", str(home))
+    path = config_store.update({"limits.hard_max_minutes": 20})
+    assert path.parent == home
+    assert home.stat().st_mode & 0o777 == 0o700
+    assert path.stat().st_mode & 0o777 == 0o600
+    config_store.update({"limits.hard_max_minutes": 21})
+    for name in ("config.yaml", "config.yaml.bak", "config.yaml.orig"):
+        assert (home / name).stat().st_mode & 0o777 == 0o600, name
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Windows에는 권한 비트가 없다")
+def test_s14_state_db_home_is_created_private(tmp_path, monkeypatch):
+    from ohbuba.observe import Observer
+
+    home = tmp_path / "새홈2"
+    Observer(home / "state.db")
+    assert home.stat().st_mode & 0o777 == 0o700

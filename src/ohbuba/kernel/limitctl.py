@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -301,6 +302,8 @@ class LimitControl:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+            if os.name != "nt":
+                os.chmod(path, 0o600)  # 작업 내용이 든 기록이라 소유자만(점검 B S14)
             if path.stat().st_size > 1_000_000:
                 lines = path.read_text(encoding="utf-8").splitlines()[-LOG_KEEP_LINES:]
                 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
