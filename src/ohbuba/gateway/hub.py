@@ -90,6 +90,7 @@ class Gateway:
         self._remote: dict[str, bool] = {}
         self._allowed: dict[str, set[str]] = {}
         self.status: dict[str, str] = {}  # 채널 이름 → connected / error
+        self._send_failed: set[str] = set()  # 보내기 실패로 오류가 된 채널(다음 보내기가 성공하면 되돌린다)
         self.errors: list[tuple[str, str]] = []  # (채널, 오류 종류)
         self.ignored = 0  # 무시한 이벤트 수(모르는 이벤트, 허용 밖 사용자, 시작 전 메시지)
         self.started_at: float | None = None
@@ -125,6 +126,7 @@ class Gateway:
         self._adapters[name] = adapter
         self._remote[name] = remote
         self.status[name] = "connected"
+        self._send_failed.discard(name)
         return entry
 
     def set_allowed_users(self, channel: str, user_ids: set[str] | None) -> None:
@@ -299,15 +301,25 @@ class Gateway:
         if adapter is None:
             return
         event = Event(kind, self.session_id, channel, payload=payload, ts=self._clock.time())
-        self._safe(channel, lambda: adapter.send(event))
+        self._safe(channel, lambda: adapter.send(event), sending=True)
 
-    def _safe(self, channel: str, fn: Callable[[], Any]) -> Any:
+    def _safe(self, channel: str, fn: Callable[[], Any], *, sending: bool = False) -> Any:
+        """어댑터 호출. 실패하면 채널을 오류로 표시한다. 보내기 실패로 생긴 오류는 다음 보내기가 성공하면 되돌린다."""
         try:
-            return fn()
+            result = fn()
         except Exception as exc:  # 어댑터 오류는 커널을 멈추지 않는다
             self.errors.append((channel, type(exc).__name__))
             self.status[channel] = "error"
+            if sending:
+                self._send_failed.add(channel)
+            else:  # 시작 실패 같은 오류는 보내기 성공으로 지우지 않는다
+                self._send_failed.discard(channel)
             return None
+        if sending and channel in self._send_failed:
+            self._send_failed.discard(channel)
+            if self.status.get(channel) == "error":
+                self.status[channel] = "connected"
+        return result
 
     # ---------------------------------------------------------------- 승인 수준 (U3)
     def set_approval_mode(self, mode: str, *, save_default: bool = False) -> str:

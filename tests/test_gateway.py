@@ -290,6 +290,34 @@ def test_adapter_error_does_not_stop_the_kernel_side():
     assert good.texts("progress") == ["알림"]
 
 
+def test_channel_recovers_after_a_later_send_succeeds():
+    """보내기가 한 번 실패해 오류가 된 채널은, 다음 보내기가 성공하면 다시 알림을 받는다(점검A 4)."""
+    gw, _ = make()
+    phone = FakeChannel(fail_send=True)
+    gw.connect("phone", phone, security=HIGH)
+    gw.notify("첫 알림", "phone")
+    assert gw.status["phone"] == "error" and gw.reachable_channels() == []
+    phone.fail_send = False
+    gw.notify("둘째 알림", "phone")
+    assert gw.status["phone"] == "connected"
+    assert gw.reachable_channels() == [("phone", False)]
+    assert phone.texts("progress") == ["둘째 알림"]
+
+
+def test_failed_start_is_not_cleared_by_an_unrelated_successful_call():
+    """시작 실패처럼 보내기 밖의 실패는 다른 호출이 성공해도 오류로 남는다(잘못 '연결됨'으로 보이지 않게)."""
+    gw, _ = make()
+    phone = FakeChannel()
+    gw.connect("phone", phone, security=HIGH)
+
+    def broken_start():
+        raise RuntimeError("시작 실패")
+
+    gw._safe("phone", broken_start)
+    gw._safe("phone", lambda: True)
+    assert gw.status["phone"] == "error"
+
+
 # ------------------------------------------------------------------ 비밀 가리기와 분할
 def test_secret_straddling_the_split_boundary_is_masked():
     gw, _ = make()
