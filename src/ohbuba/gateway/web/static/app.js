@@ -54,6 +54,11 @@
     else if (item.type === "assistant") {
       node = el("div", "msg bot");
       var body = el("div", "body"); body.innerHTML = item.html;  // 서버가 이스케이프해 만든 HTML만 들어온다
+      var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), first = walker.nextNode();
+      if (first && /^오류: 사용자가 중지함/.test(first.nodeValue)) {  // 사용자가 직접 누른 중지는 오류가 아니다
+        first.nodeValue = first.nodeValue.replace("오류: 사용자가 중지함", "중지했습니다");
+        node.classList.add("stopped");
+      }
       node.appendChild(body);
       node.appendChild(messageActions(node, body));
       (item.memory_notes || []).forEach(function (n) {
@@ -82,7 +87,11 @@
     else if (item.type === "card") { node = renderCard(item); }
     else return;
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
-    if (item.type === "work") workList().appendChild(node); else chat.appendChild(node);
+    if (item.type === "work") {
+      var list = workList(); list.appendChild(node);
+      var grp = list.parentNode, count = grp.querySelectorAll(".work").length;
+      grp.querySelector("summary").textContent = "작업 과정 · " + count + "단계";  // 누르면 아래로 펼쳐진다(팝업 아님)
+    } else chat.appendChild(node);
     scrollDown();
     if (item.type === "card") updateSettingsAlert();
   }
@@ -97,11 +106,21 @@
     return last.querySelector(".steps-list");
   }
 
+  // 중지하면 열려 있던 승인 카드는 더 쓸 수 없다. 버튼을 없애고 "중단됨"으로 바꾼다
+  function closeOpenCards() {
+    Array.prototype.forEach.call(document.querySelectorAll("#chat .card .slot"), function (slot) {
+      if (!slot.querySelector("button")) return;
+      slot.textContent = ""; slot.appendChild(el("div", "done", "중단됨(실행하지 않았습니다)"));
+    });
+  }
+
   function renderCard(c) {
     if (c.skill_review) return renderSkillCard(c);
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
     if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
     node.appendChild(el("h3", "", "승인 요청 · " + c.title));
+    var plain = c.plain || (/작업 세트 상한/.test(c.title) ? "대화가 길어져 AI에게 더 많은 내용을 보냅니다. 비용이 조금 더 듭니다. 모르겠으면 승인해도 됩니다(작업 폴더 밖에는 영향이 없습니다)." : "");
+    if (plain) node.appendChild(el("div", "card-plain", plain));
     if (c.risk_text) node.appendChild(el("div", "meta risk", "위험 표시: " + c.risk_text));
     node.appendChild(el("pre", "", c.command_text));
     if (c.redacted) node.appendChild(el("div", "meta", "비밀 값처럼 보이는 부분은 가렸습니다."));
@@ -237,7 +256,7 @@
     if (c.skill_review) return fillSkillCard(node, c);
     var slot = node.querySelector(".slot"); slot.textContent = "";
     if (c.state !== "pending") {
-      var label = { approved: "승인됨", denied: "거절됨", expired: "만료됨(다시 요청하세요)", used: "처리됨" }[c.state] || c.state;
+      var label = { approved: "승인됨", denied: "거절됨", expired: "만료됨(다시 요청하세요)", used: "이미 닫힌 카드입니다. 실행하지 않았습니다.", stopped: "중단됨(실행하지 않았습니다)" }[c.state] || c.state;
       slot.appendChild(el("div", "done", label)); return;
     }
     var left = Math.max(0, Math.round(c.expires_at - Date.now() / 1000));
@@ -348,7 +367,9 @@
   }
   var sending = false;
   function send() {  // 서버가 받은 것(run·queued)을 확인한 뒤에만 입력창과 첨부를 비운다. 못 보내면 글이 그대로 남는다
-    var text = input.value.trim(); if ((!text && !staged.length) || sending) return;
+    var text = input.value.trim();
+    if (!text && !staged.length) { if (!sending) setProgress("내용을 입력하거나 파일을 첨부해 주세요."); return; }
+    if (sending) return;
     var sent = staged.slice(), ids = sent.map(function (s) { return s.id; });
     sending = true; hideSlash();
     api(text.charAt(0) === "/" ? "/command" : "/message", { text: text, attachments: ids }).then(function (r) {
@@ -356,6 +377,7 @@
       if (r.error) { setProgress(r.error); return; }
       if (r.result === "run" || r.result === "queued") {
         if (input.value.trim() === text) { input.value = ""; autosize(); }
+        if (r.result === "run" && $("files-bar")) $("files-bar").hidden = true;  // 새 실행이 시작되면 앞 실행의 파일 목록은 내려놓는다
         staged = staged.filter(function (s) { return sent.indexOf(s) < 0; }); renderChips();
       } else if (r.result !== "busy") setProgress("메시지를 받지 못했습니다. 다시 보내세요.");  // busy는 서버가 이유를 알린다
     }, function () { sending = false; setProgress("서버와 연결이 끊겨 보내지 못했습니다. 글은 입력창에 남겨 두었습니다."); });
@@ -493,11 +515,15 @@
   }
   function showGuide(step) {
     guideStep = step; guideStore(step > 0 ? "open:" + step : "done");
+    if (window.matchMedia("(max-width:700px)").matches) $("sidebar").hidden = true;  // 좁은 화면: 안내가 대화 목록에 가리지 않게
     $("guide").hidden = false;
     window.OhbubaGuide.render($("guide-box"), step, guideState, { go: showGuide, recheck: function () { loadGuide(true); },
       openTelegram: guideTelegram, pickMode: guidePickMode, finish: closeGuide });
   }
-  function closeGuide() { guideStore("done"); guideStep = 0; $("guide").hidden = true; }
+  function closeGuide() {
+    guideStore("done"); guideStep = 0; $("guide").hidden = true;
+    if (window.matchMedia("(max-width:700px)").matches) $("sidebar").hidden = true;  // 좁은 화면: 끝나면 대화 화면이 바로 보인다
+  }
   function guideTelegram() {  // 기존 3단계 화면(설정 > 연결)으로만 연결한다. 돌아오면 2단계부터 이어진다
     $("guide").hidden = true;
     currentGroup = "연결";
@@ -538,7 +564,8 @@
       var nav = { "panel-memory": "sb-memory", "panel-schedule": "sb-schedule" }[b.dataset.close];
       if (nav) $(nav).setAttribute("aria-expanded", "false");
     }; });
-    $("btn-stop-now").onclick = function () { api("/stop", {}).then(function (r) { if (r.notice) setProgress(r.notice); }); };  // 대기를 취소했으면 개수를 보인다(0이면 없음)
+    $("btn-stop-now").onclick = function () { api("/stop", {}).then(function (r) { if (r.notice) setProgress(r.notice); closeOpenCards(); }); };  // 대기를 취소했으면 개수를 보인다(0이면 없음)
+ // 대기를 취소했으면 개수를 보인다(0이면 없음)
     $("btn-new").onclick = function () { api("/settings", { new: true }); };
     $("set-q").oninput = renderSettings;
     $("set-profile").onchange = function () { api("/settings", { profile: $("set-profile").value }); };
@@ -771,6 +798,27 @@
       if (esTimer) { clearTimeout(esTimer); connect(); }  // 서버가 돌아왔으면 기다리지 않고 바로 다시 붙는다
     }
   }
+  // 만든 파일 내려받기(Rev 1.4 B3). 작업 복사본은 숨김 폴더라 사용자가 직접 찾기 어렵다
+  function refreshFiles() {
+    var bar = $("files-bar"); if (!bar) return;
+    fetch("/api/files", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : { files: [] }; }).then(function (d) {
+      var files = (d.files || []).filter(function (f) { return !f.byproduct && !f.too_big; });
+      bar.textContent = "";
+      if (!files.length) { bar.hidden = true; return; }
+      bar.hidden = false;
+      bar.appendChild(el("div", "files-title", "만든 파일 " + files.length + "개 — 내 폴더는 바뀌지 않았습니다. 필요한 파일을 받아 가세요."));
+      files.slice(0, 12).forEach(function (f) {
+        var row = el("div", "files-row");
+        var a = el("a", "link", f.name + " (" + (f.size < 1024 ? f.size + "B" : Math.round(f.size / 1024) + "KB") + ")");
+        a.href = "/api/files/get?name=" + encodeURIComponent(f.name); a.setAttribute("download", "");
+        row.appendChild(a); bar.appendChild(row);
+      });
+      if (files.length > 12) bar.appendChild(el("div", "meta", "… 외 " + (files.length - 12) + "개는 한꺼번에 받기를 이용하세요."));
+      if (files.length > 1) {
+        var z = el("a", "link", "모두 한꺼번에 받기(zip)"); z.href = "/api/files/zip"; z.setAttribute("download", ""); bar.appendChild(z);
+      }
+    }).catch(function () { bar.hidden = true; });
+  }
   function showProgress(d) {
     progressData = d; progressShownAt = Date.now();
     if (d.agent) setAgent(d.agent);
@@ -782,7 +830,10 @@
     if (kind === "done" || kind === "stopped") {  // 끝난 작업의 "…하는 중" 줄을 지난 일로 바꿔 남은 줄이 진행 중처럼 보이지 않게 한다
       Array.prototype.forEach.call(chat.querySelectorAll(".steps-list .work"), function (w) { w.textContent = w.textContent.replace(/ 중(:|$)/, " 함$1"); });
     }
-    if (kind === "done") btn.textContent = "작업을 마쳤습니다";
+    if (kind === "done") {
+      btn.textContent = "작업을 마쳤습니다"; refreshFiles();
+      Array.prototype.forEach.call(chat.querySelectorAll(".steps-group"), function (g) { g.open = false; });  // 끝나면 접어 두고 눌러서 펼친다
+    }
     else if (kind === "stopped") btn.textContent = "중단됨";
     else {
       var label = step.text;
@@ -992,8 +1043,8 @@
     "commands.confirm_mode": ["말 명령 확인 방식", "기본: 읽기는 바로, 되돌릴 수 있는 변경은 바로 하고 취소 방법을 알리며, 예약 만들기·백업 복원·설정 변경·개선은 항상 확인 카드를 띄웁니다. 항상 확인: 되돌릴 수 있는 변경도 카드를 띄웁니다. 확인 없이 실행하는 선택지는 없습니다.", { smart: "기본", always: "항상 확인" }],
     "commands.max_per_turn": ["한 번에 실행할 말 명령 수", "메시지 하나에서 말 명령을 이만큼까지 실행합니다."],
     "commands.log": ["말 명령 기록 남기기", "실행하거나 거부한 말 명령과 근거 문장을 기록합니다(~/.ohbuba/command_log.jsonl)."],
-    "limits.grace.level_interactive": ["지켜보는 실행의 한도 유예 수준", GRACE_HELP + " 바로 적용됩니다(다음 한도 도달부터).", GRACE],
-    "limits.grace.level_scheduled": ["예약 실행의 한도 유예 수준", GRACE_HELP + " 예약마다 따로 정하지 않으면 이 값을 씁니다.", GRACE],
+    "limits.grace.level_interactive": ["지켜보는 실행의 한도 유예 수준(한도를 넘어도 이어 가는 정도)", GRACE_HELP + " 바로 적용됩니다(다음 한도 도달부터).", GRACE],
+    "limits.grace.level_scheduled": ["예약 실행의 한도 유예 수준(한도를 넘어도 이어 가는 정도)", GRACE_HELP + " 예약마다 따로 정하지 않으면 이 값을 씁니다.", GRACE],
     "limits.hard_max_minutes": ["실행 시간의 절대 상한", "연장해도 한 번 실행이 이 시간을 넘지 않습니다(분)."],
     "limits.interactive_cost_usd": ["지켜보는 실행 1회 비용 상한", "채팅에서 시킨 작업 한 번이 환산 비용으로 이 금액(USD)에 닿으면 멈춥니다. 연장하지 않는 단단한 상한이라, 한 번의 폭주가 하루 예산을 다 쓰지 않게 합니다."],
     "limits.review_call_max_usd": ["한도 재검토 호출 1회 비용 상한", "재검토 질문 한 번에 쓸 수 있는 최대 비용입니다(USD). 넘을 것 같으면 묻지 않고 멈춥니다."],
@@ -1342,6 +1393,10 @@
     if (query) {  // 검색은 이름·설명·설정 키로 값 항목만 찾는다(연결 화면과 목록은 분류에서 연다)
       var found = keys.concat(Object.keys(LOCAL_PREFS).filter(function (k) { return keys.indexOf(k) < 0; }))
         .filter(function (k) { var m = metaOf(k); return window.OhbubaUI.matches(query, [m[0], m[1], k]); });
+      var q = query.toLowerCase();  // 이름에 검색어가 있는 항목을 먼저, 그중 이름이 짧은(= 핵심에 가까운) 것을 앞에 둔다
+      function rank(k) { var n = metaOf(k)[0].toLowerCase(); return n.indexOf(q) < 0 ? 100000 : (n.indexOf(q) === 0 ? 0 : 1000) + n.length; }
+      found = found.map(function (k, i) { return [k, i]; })
+        .sort(function (a, b) { return rank(a[0]) - rank(b[0]) || a[1] - b[1]; }).map(function (p) { return p[0]; });
       var hits = settingSection(body, "");
       found.forEach(function (k) { hits.appendChild(settingRow(k, valueOf(k), groupOf(k))); });
       if (!found.length) hits.appendChild(el("p", "hint", "찾는 설정이 없습니다."));
@@ -1663,6 +1718,7 @@
   }
   window.addEventListener("hashchange", openScheduleFromHash);
   setInterval(loadModel, 5000);
+  refreshFiles();  // 화면을 다시 열어도 만든 파일이 보인다
   setInterval(function () { api("/api/state").then(function (s) { if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
   loadSettings();
   loadModel();

@@ -55,8 +55,21 @@
     menu.onclick = function (e) { e.stopPropagation(); menu.setAttribute("aria-expanded", String(wrap.classList.toggle("open"))); };
     wrap.appendChild(menu);
     var actions = el("div", "sb-actions");
-    [["이름", function () { rename(item); }], [item.pinned ? "고정 해제" : "고정", function () { pin(item); }], ["삭제", function () { del(item); }]].forEach(function (a) {
-      var x = el("button", "", a[0]); x.type = "button"; x.onclick = function (e) { e.stopPropagation(); a[1](); }; actions.appendChild(x);
+    var ICONS = {  // 고정된 그림 경로(사용자 글이 아님). 마크업 문자열 없이 DOM으로 만든다
+      rename: "m5 19 1-4L15.5 5.5a2 2 0 0 1 3 3L9 18z",
+      pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7",
+      del: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"
+    };
+    function icon(d) {
+      var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+      svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none"); svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "1.8"); svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
+      svg.setAttribute("aria-hidden", "true"); path.setAttribute("d", d); svg.appendChild(path); return svg;
+    }
+    [["이름 바꾸기", "rename", function () { rename(item); }], [item.pinned ? "고정 해제" : "고정", "pin", function () { pin(item); }], ["삭제", "del", function () { del(item); }]].forEach(function (a) {
+      var x = el("button", a[1] === "del" ? "sb-del" : ""); x.type = "button"; x.title = a[0]; x.setAttribute("aria-label", a[0]);
+      x.appendChild(icon(ICONS[a[1]]));
+      x.onclick = function (e) { e.stopPropagation(); a[2](); }; actions.appendChild(x);
     });
     wrap.appendChild(actions);
     return wrap;
