@@ -34,12 +34,13 @@ from ohbuba.setup_commands import LOCAL_COMMANDS, SetupContext, run_local_comman
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.shell_run import is_secret_name
 from ohbuba.tools.workspace import Workspace, refuse_unsafe_root
+from ohbuba.update import current_version
 
 ModelFactory = Callable[[Config], Model]
 EXIT_WORDS = {"/exit", "/quit", "/종료"}
 
 
-def default_model_factory(config: Config) -> Model:
+def default_model_factory(config: Config, *, require_login: bool = True) -> Model:
     if config.provider != "xai":
         raise ConfigError(
             f"지원하지 않는 모델 제공자: {config.provider}",
@@ -48,7 +49,7 @@ def default_model_factory(config: Config) -> Model:
         )
     from ohbuba.models.xai import XaiModel
 
-    return XaiModel.from_oauth()
+    return XaiModel.from_oauth(require_login=require_login)
 
 
 def _add_common(parser: argparse.ArgumentParser, suffix: str = "") -> None:
@@ -65,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 기본값으로 덮어쓰므로, 하위 명령용은 다른 dest(_sub)로 받아 main()에서 합친다.
     parser = argparse.ArgumentParser(prog="ohbuba", description="OhBuba: 도구를 써서 일하는 개인용 에이전트. 처음이면 `ohbuba login` 다음 `ohbuba run`.")
     _add_common(parser)
+    parser.add_argument("--version", action="version", version=f"ohbuba {current_version()}")
     sub = parser.add_subparsers(dest="command")
     run = sub.add_parser("run", help="메시지 하나를 처리하고 끝냅니다")
     _add_common(run, "_sub")
@@ -101,9 +103,12 @@ def _login(out: TextIO, stdin: TextIO) -> int:
         out.flush()
         return stdin.readline()
 
-    token = auth.login(print_fn=lambda s: out.write(s + "\n"), prompt_fn=prompt)
-    who = f" ({token.account_id})" if token.account_id else ""
-    out.write(f"로그인 완료{who}. 토큰은 ohbuba 전용 파일에 저장했습니다.\n")
+    def say(text: str) -> None:  # 파이프나 파일로 받아도 안내 주소가 바로 보이게 줄마다 내보낸다
+        out.write(text + "\n")
+        out.flush()
+
+    auth.login(print_fn=say, prompt_fn=prompt)
+    out.write("로그인 완료. 토큰은 ohbuba 전용 파일에 저장했습니다.\n")  # 계정 식별자는 출력에 남기지 않는다
     return 0
 
 
@@ -159,7 +164,10 @@ def main(
         root = (workspace_arg or Path.cwd()).resolve()
         refuse_unsafe_root(root)
         workspace = Workspace([root])
-        model = (model_factory or default_model_factory)(config)
+        if model_factory is not None:
+            model = model_factory(config)
+        else:  # 웹은 로그인 전에도 켠다: 첫 실행 안내가 로그인 방법을 보여 주고, 질문하면 로그인 안내 오류가 답으로 간다
+            model = default_model_factory(config, require_login=args.command != "web")
         observer = Observer(ohbuba_home() / "state.db", clock)
         observer.log = err  # 사용량 기록 실패는 가려서 이 출력에 남긴다(2F-1 A6)
     except OhbubaError as exc:

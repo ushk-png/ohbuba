@@ -183,8 +183,11 @@ def list_sessions(home: Path) -> list[dict]:
             data = json.loads(mf.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        entries = [e for kind in ("backed_up", "created", "skipped") for e in data[kind] if isinstance(e, dict)]
+        last = max((float(e["ts"]) for e in entries if isinstance(e.get("ts"), (int, float))), default=None)
         out.append({"session": d.name, "backed_up": len(data["backed_up"]), "created": len(data["created"]),
-                    "skipped": len(data["skipped"]), "secret": sum(1 for e in data["backed_up"] if e.get("secret"))})
+                    "skipped": len(data["skipped"]), "secret": sum(1 for e in data["backed_up"] if e.get("secret")),
+                    "last": last, "files": list(dict.fromkeys(str(e.get("path", "")) for e in entries if e.get("path")))})
     return out
 
 

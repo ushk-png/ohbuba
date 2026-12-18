@@ -76,6 +76,26 @@ def _is_upload(raw: str) -> bool:
     return is_upload_path(Path(os.path.expanduser(raw)))
 
 
+def _creates_file(name: str, args: dict[str, Any], env: Any) -> bool:
+    """files_edit가 아직 없는 파일을 새로 만드는가(카드에 "새 파일 만들기"로 보인다)."""
+    if name != "files_edit" or args.get("start_line") != 1 or args.get("end_line") != 0 or args.get("old_text"):
+        return False
+    try:
+        return not env.workspace.resolve(str(args.get("path", ""))).exists()
+    except (ToolError, ValueError, OSError):
+        return False
+
+
+def _edit_command(args: dict[str, Any], *, new_file: bool = False) -> str:
+    """files_edit 카드의 명령 줄. 바뀌는 내용 전체는 변경 미리보기(40줄)가 보여 준다."""
+    path, start, end = args["path"], args.get("start_line", "?"), args.get("end_line", "?")
+    if new_file:
+        return f"새 파일 만들기: {path}"
+    if isinstance(start, int) and isinstance(end, int) and end == start - 1:  # 줄을 지우지 않고 끼워 넣기
+        return f"파일 수정: {path} ({start}번째 줄 앞에 끼워 넣기)"
+    return f"파일 수정: {path} ({start}~{end}줄)"
+
+
 @dataclass(frozen=True)
 class RequestPolicy:
     """설정 approvals.user_request.*, approvals.remote.* (요청 출처 인정과 알림 후 진행)."""
@@ -488,12 +508,12 @@ class SafetyGate:
             return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False,
                            tags=frozenset(tags), scope=scope.value)
 
-        card = self._card(tool, args, preview, reasons, digest)
+        card = self._card(tool, args, preview, reasons, digest, in_git=env.workspace.in_git())
         card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning,
                        nongit=nongit_card, user_tool=bool(getattr(tool, "user_tool", False)) and not protected)
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
             card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
-        card = self._with_facts(card, tool, args, scope.value, model_note)
+        card = self._with_facts(card, tool, args, scope.value, model_note, new_file=_creates_file(name, args, env))
         # 에이전트가 만든 민감 읽기의 카드: 줄인 경로와 동작만 보이고, 저장형 허용은 두지 않는다
         sensitive_card = bool(sensitive) and not protected and origin is not None \
             and origin[1] in (modes.Tier.READ, modes.Tier.MEDIUM)
@@ -864,7 +884,7 @@ class SafetyGate:
                        protected=protected)
 
     def _with_facts(self, card: Card, tool: Any, args: dict[str, Any], scope: str, model_note: str | None, *,
-                    batch: int = 0) -> Card:
+                    batch: int = 0, new_file: bool = False) -> Card:
         """카드의 핵심 내용을 코드가 계산한 사실로 채운다. 모델의 말은 `model_note`(참고)로만 붙는다."""
         name = tool.name
         command = str(args.get(getattr(tool, "shell_command_param", None) or "", "")) if hasattr(tool, "shell_command_param") else ""
@@ -881,7 +901,7 @@ class SafetyGate:
             diff, more = cardfacts.diff_preview(name, args, max_lines=self._card_cfg.diff_max_lines)
         card_command = card.command_text
         if name == "files_edit" and isinstance(args.get("path"), str):  # 바뀌는 내용 전체는 변경 미리보기(40줄)가 보여 준다
-            card_command = f"파일 수정: {args['path']} ({args.get('start_line', '?')}~{args.get('end_line', '?')}줄)"
+            card_command = _edit_command(args, new_file=new_file)
         command_text, hid_cmd = cardfacts.shown_text(card_command)
         shown_reasons: list[str] = []
         hid = hid_cmd
@@ -892,7 +912,7 @@ class SafetyGate:
         impact_clean, hid_impact = cardfacts.shown_text(impact)
         return replace(
             card,
-            title=cardfacts.title_for(name, args, batch=batch, scope=scope),
+            title="새 파일 1개를 만듭니다" if new_file else cardfacts.title_for(name, args, batch=batch, scope=scope),
             command_text=command_text, impact=impact_clean, reasons=shown_reasons,
             risk_text=cardfacts.risk_text(scope, unknown_impact=unknown),
             plain=cardfacts.plain_line(name, args, command),
@@ -1161,12 +1181,16 @@ class SafetyGate:
 
     @staticmethod
     def _card(tool: Any, args: dict[str, Any], preview: ActionPreview | None, reasons: list[str],
-              digest: str) -> Card:
+              digest: str, *, in_git: bool = True) -> Card:
         if preview is None:  # 도구 호출 자체가 명령 전문이다. 영향은 분류에 따라 사실대로 적는다
             command_text = f"{tool.name} {json.dumps(args, ensure_ascii=False)}"
             if tool.action_class is ActionClass.READ:
                 preview = ActionPreview(command_text, "읽기만 합니다(파일은 바뀌지 않습니다).", "예(읽기 전용)",
                                         "코드가 본 사실: 읽기 도구 호출.")
+            elif not in_git:  # git이 아닌 폴더에는 작업 복사본이 없어 바로 쓴다
+                preview = ActionPreview(command_text, "이 폴더의 파일을 바로 바꿉니다(작업 복사본이 없습니다).",
+                                        "자동 되돌리기는 없습니다. 백업이 있으면 `/백업 복원 <세션ID>`로 되돌릴 수 있습니다.",
+                                        "코드가 본 사실: git이 아닌 폴더의 파일 수정.")
             else:
                 preview = ActionPreview(command_text, "작업 복사본의 파일을 바꿉니다(원본은 패치를 합칠 때 바뀝니다).",
                                         "작업 복사본이 git이므로 커밋된 상태로는 되돌릴 수 있습니다",

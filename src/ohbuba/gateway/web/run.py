@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, TextIO
 
-from ohbuba import interrupt
+from ohbuba import auth, interrupt
 from ohbuba.attachments.intake import Intake
 from ohbuba.attachments.store import cleanup
 from ohbuba.channel_commands import attach_telegram, register_channel_commands
@@ -445,10 +445,19 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             gateway.notify(previous[0], previous[1])
     if telegram is not None:
         state = gateway.status.get("telegram")
-        out.write("Telegram도 함께 켰습니다.\n" if state == "connected" else
-                  "Telegram을 켜지 못했습니다. ohbuba doctor로 점검하세요.\n")
+        if state == "connected":
+            out.write("Telegram도 함께 켰습니다.\n")
+        else:  # 이유를 한 줄로(토큰 거부, 네트워크 등). 설정 화면의 연결 상태에도 같은 이유를 둔다
+            runtime.last_error = runtime._probe(runtime.token or "") or "원인을 알아내지 못했습니다."
+            out.write(f"Telegram을 켜지 못했습니다: {runtime.last_error} "
+                      "고친 뒤 웹 화면 설정 > 연결에서 [다시 연결]을 누르세요. `ohbuba doctor`로 점검할 수도 있습니다.\n")
     adapter.start(gateway)
     out.write(f"웹 화면이 켜졌습니다: {server.open_url()}\n")
+    from ohbuba.models.xai import XaiModel
+
+    if isinstance(model, XaiModel) and auth.load_token() is None:  # 로그인 전에도 켠다(첫 실행 안내가 방법을 보여 준다)
+        out.write("아직 xAI에 로그인하지 않았습니다. 다른 터미널에서 `ohbuba login`을 실행하세요. "
+                  "다시 시작하지 않아도 로그인한 뒤부터 답합니다.\n")
     if lan:
         out.write("같은 네트워크의 다른 기기에서는 아래 주소를 여세요(이 주소의 토큰은 한 번만 쓸 수 있습니다). "
                   "http라 암호화되지 않으니 믿을 수 있는 망에서만 쓰세요.\n")

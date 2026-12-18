@@ -9,7 +9,10 @@ if [ "$(id -u)" = "0" ]; then
   exit 1
 fi
 if [ "$(uname -s)" != "Darwin" ]; then
-  echo "안내: 이 스크립트는 macOS용으로 만들었습니다. 다른 OS에서는 'python -m venv .venv && .venv/bin/pip install -e .'을 쓰세요." >&2
+  echo "안내: 이 스크립트는 macOS용으로 만들었습니다. 다른 OS에서는 저장소 폴더에서 아래 두 줄을 실행하세요." >&2
+  echo "  python3 -m venv .venv" >&2
+  echo "  .venv/bin/python -m pip install -e '.[channels,attachments]'   (Windows: .venv\\Scripts\\python -m pip ...)" >&2
+  echo "  channels = OS 보안 저장소에 봇 토큰 저장·QR, attachments = PDF 글자 추출. 빼도 되지만 그 기능이 빠집니다." >&2
   exit 1
 fi
 

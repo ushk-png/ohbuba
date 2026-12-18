@@ -244,7 +244,8 @@ class TelegramSetup:
         ctx.say("  - 고위험 작업(삭제, 재시작, 관리자 권한 등): 컴퓨터에서만 승인"
                 + (" — 지금은 원격 승인도 허용(approve_high_risk_remote)" if a["approve_high_risk_remote"] else ""))
         ctx.say("  - 외부 행동(푸시, 발송): " + (f"버튼 뒤 해시 앞 {chars}자 입력" if chars else "버튼 한 번"))
-        ctx.say("Telegram은 `ohbuba web`이 켜져 있는 동안 함께 동작합니다.")
+        ctx.say("Telegram은 `ohbuba web`이 켜져 있는 동안 함께 동작합니다. "
+                "웹 화면이 이미 켜져 있으면 설정 > 연결에서 [다시 연결]을 누르세요(다음에 켤 때는 저절로 함께 켜집니다).")
 
     def status(self, ctx: SetupContext, config: Config) -> str:
         tg = config.raw["channels"]["telegram"]

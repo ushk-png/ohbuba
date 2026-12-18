@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from ohbuba import config_store
 from ohbuba.gateway.events import USER_MESSAGE, Event
 from ohbuba.gateway.registry import SecurityDecl
 from ohbuba.gateway.telegram import BotApi, TelegramAdapter, connect_telegram
+from ohbuba.gateway.telegram.api import API_BASE
 from ohbuba.kernel.exit import format_status_command
 from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
 
@@ -98,7 +100,9 @@ def attach_telegram(config: Any, gateway: Any, err: TextIO, *, config_path: Path
     def persist_lock(locked: bool) -> None:
         config_store.update({"channels.telegram.locked": locked}, path=config_path)
 
-    api = (api_factory or (lambda value: BotApi(value, timeout=40)))(token)
+    # 기본 주소는 [다시 연결]·점검과 같다(시험용 가짜 서버 주소 OHBUBA_TELEGRAM_API_BASE 포함)
+    base = os.environ.get("OHBUBA_TELEGRAM_API_BASE") or API_BASE
+    api = (api_factory or (lambda value: BotApi(value, base_url=base, timeout=40)))(token)
     adapter = TelegramAdapter.from_config(api, config.raw, locked=bool(tg.get("locked")), on_lock=persist_lock,
                                           **adapter_kw)
     connect_telegram(gateway, adapter)

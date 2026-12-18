@@ -175,6 +175,17 @@ def _remote_restore_check(kernel: Kernel, session_id: str) -> str | None:
 REMOTE_RESTORE_REFUSED = "복원은 이 컴퓨터에서만 할 수 있습니다. 웹이나 CLI에서 해 주세요."
 
 
+def _backup_where(row: dict) -> str:
+    """백업 목록 한 줄 뒤에 붙일 마지막 시각과 파일 이름(어느 작업의 백업인지 알아보게)."""
+    parts = []
+    if row.get("last"):
+        parts.append("마지막 " + datetime.fromtimestamp(row["last"]).strftime("%m-%d %H:%M"))
+    files = row.get("files") or []
+    if files:
+        parts.append("파일 " + ", ".join(files[:3]) + (f" 외 {len(files) - 3}개" if len(files) > 3 else ""))
+    return f" ({' · '.join(parts)})" if parts else ""
+
+
 def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str | None = None,
                    user: str | None = None, *, by_model: bool = False) -> str | None:
     """명령이면 안내 문구를, 명령이 아니면 None을 돌려준다. user는 웹의 web-local/web-remote 구분(LAN 기기).
@@ -286,6 +297,7 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
                 return "비git 폴더 편집 백업이 없습니다."
             return "\n".join(f"{r['session']}: 백업 {r['backed_up']}개, 새로 만듦 {r['created']}개, 백업 못 함 {r['skipped']}개"
                              + (f", 키가 든 것 같은 파일 {r['secret']}개" if r["secret"] else "")
+                             + _backup_where(r)
                              for r in rows)
         if sub == "복원" and arg.strip():
             remote = channel not in (None, "cli", "web") or user == "web-remote"

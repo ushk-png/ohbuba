@@ -2163,7 +2163,8 @@ class Kernel:
         if name not in ("coder", "general"):
             return "프로필은 coder 또는 general입니다. 예: /프로필 coder"
         self._session.profile = name
-        return f"현재 프로필: {name}. 고정 앞부분은 그대로이고, 꼬리의 현재 프로필 한 줄만 바뀝니다."
+        what = "코드 작업" if name == "coder" else "일반 질문"
+        return f"현재 프로필: {name}({what}). 다음 메시지부터 이 방식으로 일합니다."
 
     def tidy(self) -> str:
         """장부, 계획, 최근 산출물 참조만 남기고 대화 원문을 비운다."""
