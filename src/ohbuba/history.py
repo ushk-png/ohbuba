@@ -171,7 +171,8 @@ def delete_one(kernel: Any, gateway: Any, cid: str) -> str:
     if cid == kernel.conversation_id:
         kernel.new_conversation()
     days = kernel.history_settings.trash_days
-    return f"휴지통으로 보냈습니다. {days}일 안에는 복구할 수 있고, 검색과 목록에서는 빠집니다. 기억과 감사 기록은 지워지지 않습니다."
+    return (f"휴지통으로 보냈습니다. {days}일 안에는 복구할 수 있고, 검색과 목록에서는 빠집니다. "
+            "영구 삭제해도 기억, 감사 기록, 작업 장부, 검색 기록에 남은 내용은 지워지지 않습니다.")
 
 
 def continue_one(kernel: Any, gateway: Any, cid: str) -> str:
