@@ -2053,7 +2053,7 @@ class Kernel:
         if session.profile == "coder" and changed and self._passed_checks:
             rules = constraints_from(self._ledger.entries(kind="instruction"), session.user_texts)
             head = "검사 통과, 화면 확인 대기" if rules.visual else "검사 통과"
-            lines = [head, *[f"- {name}: 통과" for name in self._passed_checks]]
+            lines = [head, *self._check_lines()]
             text = "\n".join(lines) + self._unspecified_note() + self._lint_note()
             if model_text.strip():
                 text += "\n\n" + model_text.strip()
@@ -2071,7 +2071,31 @@ class Kernel:
         if not session.tests_unspecified:
             return ""
         session.tests_unspecified = False  # 한 번만 붙인다
-        return "\n(테스트 미지정: 코드 변경은 검증되지 않음)"
+        if self._tests_confirmed():
+            return ""  # 확인함 줄이 이미 있다
+        return "\n실행해 확인하지 않음"
+
+    def _tests_confirmed(self) -> str:
+        """이번 실행에서 테스트가 실제로 돌아 통과했으면 그 한 줄, 아니면 빈 문자열."""
+        session = self._session
+        if session.model_tests_passed is None and session.tests_passed is None:
+            return ""
+        count = max(session.model_tests_passed or 0, session.tests_passed or 0)
+        return f"코드를 실행해 확인함(테스트 {count}개 통과)" if count else "코드를 실행해 확인함(테스트 통과)"
+
+    def _check_lines(self) -> list[str]:
+        """검사 결과 줄. 테스트 줄은 실제로 실행해 확인했는지로 바꿔 한 줄만 쓴다."""
+        confirmed = self._tests_confirmed()
+        out = []
+        for name in self._passed_checks:
+            if name == "tests":
+                if confirmed:
+                    out.append(f"- {confirmed}")
+                elif not self._session.tests_unspecified:
+                    out.append("- tests: 통과")
+                continue
+            out.append(f"- {name}: 통과")
+        return out
 
     def _replay_block(self) -> str | None:
         cases = self._observer.rows("failure_cases")

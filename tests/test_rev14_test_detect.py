@@ -65,7 +65,7 @@ def test_card_once_then_tests_run_and_pass(tmp_path, monkeypatch):
     cards = [c for c in approver.cards if c.tool == "completion_check"]
     assert len(cards) == 1 and "pytest" in cards[0].command_text  # 세션에서 한 번만
     assert all(r.outcome == "answer" for r in rig.sink.responses)
-    assert "- tests: 통과" in rig.sink.responses[0].text
+    assert "- 코드를 실행해 확인함(테스트 1개 통과)" in rig.sink.responses[0].text  # 묶음 A4: 테스트 줄은 실제 실행 확인 한 줄
     assert "python -m pytest" in rig.kernel.status_info().test_command
 
 
@@ -90,7 +90,7 @@ def test_decline_is_not_a_failure_and_never_asks_again(tmp_path, monkeypatch):
     assert len([c for c in approver.cards if c.tool == "completion_check"]) == 1
     for response in rig.sink.responses:
         assert response.outcome == "answer"
-        assert response.text.count("(테스트 미지정: 코드 변경은 검증되지 않음)") == 1
+        assert response.text.count("실행해 확인하지 않음") == 1  # 묶음 A4: 문구만 바뀜
 
 
 def test_no_tests_found_adds_the_note_once_without_failing(tmp_path, monkeypatch):
@@ -99,7 +99,7 @@ def test_no_tests_found_adds_the_note_once_without_failing(tmp_path, monkeypatch
                {"app.py": "value = 1\n"}, approver)
     rig.kernel.handle("고쳐")
     reply = rig.sink.responses[0]
-    assert reply.outcome == "answer" and reply.text.count("테스트 미지정") == 1
+    assert reply.outcome == "answer" and reply.text.count("실행해 확인하지 않음") == 1  # 묶음 A4: 문구만 바뀜
     assert not [c for c in approver.cards if c.tool == "completion_check"]  # 감지 실패면 물을 것도 없다
 
 

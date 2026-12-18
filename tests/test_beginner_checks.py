@@ -170,3 +170,36 @@ def test_a3_no_card_after_model_already_ran_passing_tests(tmp_path, monkeypatch)
     rig.kernel.handle("덧셈 함수 만들어 줘")
     assert not _check_cards(approver)
     assert rig.sink.responses[0].outcome == "answer"
+
+
+# ---------------------------------------------------------------- A4
+UNVERIFIED_OLD = "테스트 미지정: 코드 변경은 검증되지 않음"
+
+
+def test_a4_model_ran_tests_one_line_says_confirmed(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("calc.py", "def add(a, b):\n    return a + b\n")),
+        tool_response(("shell_run", {"command": f"{sys.executable} -m pytest -q"})),
+        *[text_response("만들었습니다")] * 3,
+    ], {"app.py": "value = 1\n",
+        "tests/test_calc.py": "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"
+        "\n\ndef test_add_zero():\n    assert add(0, 0) == 0\n"})
+    rig.kernel.handle("덧셈 함수 만들어 줘")
+    text = rig.sink.responses[0].text
+    assert rig.sink.responses[0].outcome == "answer"
+    assert text.count("코드를 실행해 확인함(테스트 2개 통과)") == 1
+    assert UNVERIFIED_OLD not in text and "실행해 확인하지 않음" not in text
+    assert "- tests: 통과" not in text
+
+
+def test_a4_no_tests_run_one_line_says_not_confirmed(tmp_path, monkeypatch):
+    rig, approver = coder_rig(tmp_path, monkeypatch, [
+        tool_response(create("calc.py", "def add(a, b):\n    return a + b\n")),
+        *[text_response("만들었습니다")] * 3,
+    ], {"app.py": "value = 1\n"})
+    rig.kernel.handle("덧셈 함수 만들어 줘")
+    text = rig.sink.responses[0].text
+    assert rig.sink.responses[0].outcome == "answer"
+    assert text.count("실행해 확인하지 않음") == 1
+    assert UNVERIFIED_OLD not in text and "코드를 실행해 확인함" not in text
+    assert "- tests: 통과" not in text
