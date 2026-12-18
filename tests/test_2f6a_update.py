@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import sys
+import time
 
 import pytest
 
@@ -91,6 +92,43 @@ def test_h1_1_ma_already_latest():
         r = Rig("y\n", latest=latest)
         assert r.run() == 0
         assert r.installs == [] and "최신" in r.text
+
+
+def test_h1_pypi_version_lower_than_installed_is_never_offered_as_an_update():
+    """PyPI의 `ohbuba`는 이름만 잡아 둔 0.0.1이다. 설치된 것보다 낮거나 같은 버전은 새 버전이 아니며, 묻지도 설치하지도 않는다."""
+    for latest in ("0.0.1", "0.1", "0.1.0rc1", "0.1.0.dev3", "0.1.0a1"):
+        r = Rig("y\n", latest=latest, versions=("0.1.0",))
+        assert r.run() == 0, latest
+        assert r.installs == [] and "[y/N]" not in r.text and "새 " not in r.text, latest
+        assert "최신" in r.text, latest
+
+
+def test_h1_higher_release_is_still_offered():
+    for latest in ("0.1.1", "0.2.0rc1", "1.0"):
+        r = Rig("n\n", latest=latest, versions=("0.1.0",))
+        r.run()
+        assert f"새 {latest}을 설치합니다" in r.text, latest
+
+
+def test_h1_install_that_hangs_is_stopped_within_the_limit(monkeypatch, tmp_path):
+    """pip가 멈추면 시간 제한 뒤 자손까지 끝내고 돌아온다(예전에는 with Popen이 끝없이 기다렸다). 실제 pip는 돌리지 않는다."""
+    script = tmp_path / "hang.py"
+    script.write_text("import subprocess, sys, time\n"
+                      "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'])\n"
+                      "time.sleep(20)\n", encoding="utf-8")
+    monkeypatch.setattr(upd, "install_command", lambda kind, version: [sys.executable, str(script)])
+    monkeypatch.setattr(upd, "INSTALL_TIMEOUT_SEC", 1)
+    started = time.monotonic()
+    code, detail = upd.pip_install("ohbuba", "0.2.0", "pip")
+    assert time.monotonic() - started < 5
+    assert code != 0 and "1초 안에 끝나지 않아" in detail
+
+
+def test_h1_install_output_is_read_as_utf8(monkeypatch):
+    """설치 명령의 오류 출력은 이 컴퓨터의 기본 인코딩과 상관없이 UTF-8로 읽는다(가짜 명령, 실제 pip 아님)."""
+    code_text = "import sys; sys.stderr.buffer.write('오류 한글'.encode('utf-8')); sys.exit(3)"
+    monkeypatch.setattr(upd, "install_command", lambda kind, version: [sys.executable, "-c", code_text])
+    assert upd.pip_install("ohbuba", "0.2.0", "pip") == (3, "오류 한글")
 
 
 def test_h1_1_ba_install_failure_shows_one_line_and_current_version():

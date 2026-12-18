@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
+from ohbuba.proctree import communicate_bounded, group_kwargs
 from ohbuba.safety.secrets import redact
 
 PACKAGE = "ohbuba"
@@ -87,13 +88,15 @@ def pip_install(package: str, version: str, kind: str) -> tuple[int, str]:
     if package != PACKAGE:
         return 2, "패키지 이름이 다릅니다"
     try:
-        with subprocess.Popen(install_command(kind, version), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True) as proc:
-            normal, problem = proc.communicate(timeout=INSTALL_TIMEOUT_SEC)
-            code = proc.returncode
+        proc = subprocess.Popen(install_command(kind, version), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, **group_kwargs())
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, f"{type(exc).__name__}: {exc}"
-    return code, problem or normal
+    done = communicate_bounded(proc, INSTALL_TIMEOUT_SEC)  # 멈추면 자손까지 끝내고 짧게만 정리를 기다린다
+    if done is None:
+        return 1, f"설치가 {INSTALL_TIMEOUT_SEC}초 안에 끝나지 않아 중단했습니다."
+    normal, problem = (data.decode("utf-8", errors="replace") for data in done)
+    return proc.returncode, problem or normal
 
 
 def _service_installed() -> bool:
@@ -108,17 +111,15 @@ def _service_installed() -> bool:
 
 
 def _key(version: str) -> tuple:
-    """간단한 버전 비교 키. 숫자 마디를 비교하고, 숫자가 아닌 꼬리(사전 배포)는 정식보다 낮게 본다."""
-    parts: list[tuple[int, int | str]] = []
-    for piece in re.split(r"[.+!-]", version):
-        m = re.match(r"^(\d+)(.*)$", piece)
-        if m:
-            parts.append((1, int(m.group(1))))
-            if m.group(2):
-                parts.append((0, m.group(2)))
-        elif piece:
-            parts.append((0, piece))
-    return tuple(parts)
+    """간단한 버전 비교 키. 숫자 마디(끝의 0은 무시: 0.1 == 0.1.0)를 먼저 비교하고, 같으면 꼬리가 붙은 쪽
+    (0.1.0rc1, 0.1.0.dev1 같은 사전 배포)을 정식보다 낮게 본다. 애매하면 낮게 보아 설치를 권하지 않는다."""
+    m = re.match(r"^(\d+(?:\.\d+)*)(.*)$", version)
+    if not m:
+        return ((), 0, version)
+    release = [int(n) for n in m.group(1).split(".")]
+    while release and release[-1] == 0:
+        release.pop()
+    return (tuple(release), 0 if m.group(2) else 1, m.group(2))
 
 
 def _first_line(text: str) -> str:
