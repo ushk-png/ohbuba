@@ -132,6 +132,18 @@ _COMPILE = re.compile(r"(?:^|\s)(?:gcc|g\+\+|cc|clang|make)\s")
 _PERSONAL_DIRS = re.compile(r"(?:~|\$HOME|/Users/[^/\s]+)(?:/(?:Downloads|Documents|Desktop|Pictures|Library|Movies|Music)\b|\s|/?$|/\.)")
 
 
+_RUN_FIRST = re.compile(r"^(?:\./\S+|/\S+|python3?\s+(?!-m\b|-c\b)\S+|python3?\s+-c\b|node\s+\S+|ruby\s+\S+|java\s+\S+|php\s+\S+|perl\s+\S+)")
+
+
+def runs_program(command: str) -> bool:
+    """명령 안에 만든 프로그램을 실제로 실행하는 부분이 있는지(`./a.out`, `python3 파일.py`, `python3 -c` 등). 테스트·설치·컴파일만이면 False."""
+    for seg in _SEGMENT_SPLIT.split(command):
+        for part in seg.split("|"):
+            if _RUN_FIRST.match(part.strip()) and not _TEST_RUN.search(part):
+                return True
+    return False
+
+
 def plain_line(tool: str, args: dict[str, Any], command: str = "") -> str:
     """카드 맨 위에 보일 쉬운 한 줄. 표시 문구일 뿐이고 위험 판정에는 쓰지 않는다. 확신이 없으면 빈 문자열."""
     if tool != "shell_run" or not command.strip():
@@ -154,12 +166,14 @@ def plain_line(tool: str, args: dict[str, Any], command: str = "") -> str:
     if _TEST_RUN.search(cmd):
         return "테스트를 실행합니다(만든 프로그램이 맞게 동작하는지 확인)."
     if _COMPILE.search(cmd):
+        if runs_program(cmd):
+            return "프로그램을 컴파일(번역)한 뒤 바로 실행해 결과를 봅니다."
         return "프로그램을 컴파일(번역)해 실행 파일을 만듭니다."
+    m = _PY_FILE.search(cmd)
+    if m:  # 파일 실행이 `python -c` 확인과 이어져 있어도 파일 실행을 먼저 알린다
+        return f"파이썬 프로그램을 실행합니다: {m.group(1)}"
     if _PY_LINE.search(cmd):
         return "파이썬 한 줄을 실행해 결과를 봅니다. 무엇을 하는지는 아래 명령을 확인하세요."
-    m = _PY_FILE.search(cmd)
-    if m:
-        return f"파이썬 프로그램을 실행합니다: {m.group(1)}"
     return ""
 
 

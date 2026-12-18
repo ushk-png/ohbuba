@@ -195,3 +195,36 @@ def test_hub_deliver_carries_files_on_last_part():
     from ohbuba.gateway import hub
 
     assert '"files": [dict(f) for f in response.files]' in inspect.getsource(hub.Gateway.deliver)
+
+
+def test_code_words_after_key_are_not_masked_as_secrets():
+    from ohbuba.safety.secrets import redact
+
+    code = "top = max(avgs, key=lambda x: x[5])"
+    assert redact(code) == code  # `key=lambda`는 비밀이 아니다
+    assert "[비밀]" in redact("API_KEY=abcdef123456")  # 진짜 값은 그대로 가린다
+    assert "[비밀]" in redact("password=hunter2hunter2")
+
+
+def test_runs_program_and_plain_line_for_compound_commands():
+    from ohbuba.safety.cardfacts import plain_line, runs_program
+
+    compile_run = "clang -Wall -o scores scores.c && printf '3\\n70\\n' | ./scores; echo exit:$?"
+    assert runs_program(compile_run)
+    assert "바로 실행" in plain_line("shell_run", {}, compile_run)
+    assert not runs_program("clang -o scores scores.c")
+    assert not runs_program("python3 -m pytest -q")
+    assert not runs_program("python3 -m pip install --user x")
+    assert not runs_program("ls -la")
+    file_then_check = "python3 build.py && python3 -c \"print(1)\""
+    assert runs_program(file_then_check)
+    assert plain_line("shell_run", {}, file_then_check) == "파이썬 프로그램을 실행합니다: build.py"
+
+
+def test_answer_says_program_was_run_instead_of_not_run():
+    import inspect
+
+    from ohbuba.kernel.loop import Kernel
+
+    src = inspect.getsource(Kernel._unspecified_note)
+    assert "program_ran" in src and "실행해 확인하지 않음" in src  # 직접 실행했으면 "확인하지 않음"을 붙이지 않는다
