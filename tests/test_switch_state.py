@@ -124,3 +124,63 @@ def test_switching_again_drops_the_pending_old_requests(tmp_path):
     assert "old.txt" in k._session.history_requests_pending
     k.new_conversation()
     assert k._session.history_requests_pending == "" and k._session.past_requests == ""
+
+
+def test_telegram_gets_its_own_conversation_and_keeps_it(tmp_path):
+    from ohbuba.history import ChannelConversation
+
+    _, k = _kernel(tmp_path, [text_response("웹 답"), text_response("폰 답"), text_response("폰 답2"), text_response("웹 답2")])
+    seen: list[str] = []
+    k.conversation_listeners.append(lambda cid, why: seen.append(why))
+    tg = ChannelConversation()
+    k.handle("웹에서 시작")
+    web_cid = k.conversation_id
+    tg.enter(k)  # 서버를 시작한 뒤 첫 텔레그램 메시지: 새 대화
+    assert k.conversation_id != web_cid and seen[-1] == "telegram"
+    k.handle("폰에서 보냄")
+    tg.leave(k)
+    tele_cid = k.conversation_id
+    assert tg.cid == tele_cid
+    history.continue_one(k, None, web_cid)  # 웹에서 다른 대화로 옮겨 감
+    assert k.conversation_id == web_cid
+    tg.enter(k)  # 다음 텔레그램 메시지는 텔레그램 대화로 돌아온다
+    assert k.conversation_id == tele_cid
+    k.handle("폰에서 또")
+    tg.leave(k)
+    assert [m["text"] for m in k._session_log.messages_of(tele_cid) if m["role"] == "user"] == ["폰에서 보냄", "폰에서 또"]
+    assert [m["text"] for m in k._session_log.messages_of(web_cid) if m["role"] == "user"] == ["웹에서 시작"]
+
+
+def test_a_new_server_start_makes_a_new_telegram_conversation(tmp_path):
+    from ohbuba.history import ChannelConversation
+
+    _, k = _kernel(tmp_path)
+    first, second = ChannelConversation(), ChannelConversation()  # 서버를 다시 시작하면 새 객체
+    first.enter(k)
+    first.leave(k)
+    second.enter(k)
+    second.leave(k)
+    assert first.cid != second.cid
+
+
+def test_telegram_tidy_command_makes_the_new_conversation_the_telegram_one(tmp_path):
+    from ohbuba.history import ChannelConversation
+
+    _, k = _kernel(tmp_path)
+    tg = ChannelConversation()
+    tg.enter(k)
+    k.tidy()  # 텔레그램에서 /정리
+    tg.leave(k)
+    assert tg.cid == k.conversation_id
+
+
+def test_telegram_message_is_not_lost_when_the_conversation_cannot_be_switched(tmp_path):
+    from ohbuba.history import ChannelConversation
+
+    _, k = _kernel(tmp_path)
+    tg = ChannelConversation()
+    before = k.conversation_id
+    k._run = object()
+    tg.enter(k)  # 작업 중이라 바꾸지 못해도 오류 없이 지금 대화로 처리한다
+    assert k.conversation_id == before
+    k._run = None

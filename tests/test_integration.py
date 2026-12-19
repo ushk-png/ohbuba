@@ -204,13 +204,15 @@ def test_each_channel_attachment_is_read_by_the_agent(stack_factory):
     web_bytes, tg_bytes = "웹으로 올린 파일 내용".encode(), "텔레그램으로 보낸 파일 내용".encode()
     s.web_say("이 파일 읽어줘", [s.web_upload("web-note.txt", web_bytes)])
     wait_for(lambda: answered(s, "웹 첨부 확인"), "웹 첨부 처리")
+    web_tools = [m["content"] for m in s.session.conversation if m["role"] == "tool"]  # 웹 대화에서 읽은 것
     s.fake.files["file-1"] = tg_bytes
     s.tg_say("이 파일도 읽어줘", document={"file_id": "file-1", "file_name": "tg-note.txt", "file_size": len(tg_bytes),
                                           "mime_type": "text/plain"})
     wait_for(lambda: any("텔레그램 첨부 확인" in t for t in s.tg_texts()), "Telegram 첨부 처리")
-    tool_texts = [m["content"] for m in s.session.conversation if m["role"] == "tool"]
-    assert any("웹으로 올린 파일 내용" in t for t in tool_texts)
+    tool_texts = [m["content"] for m in s.session.conversation if m["role"] == "tool"]  # Telegram 전용 대화
+    assert any("웹으로 올린 파일 내용" in t for t in web_tools)
     assert any("텔레그램으로 보낸 파일 내용" in t for t in tool_texts)
+    assert not any("웹으로 올린 파일 내용" in t for t in tool_texts)  # 웹 대화의 도구 결과가 Telegram 대화로 섞이지 않는다
     first_prompt = "".join(str(m["content"]) for m in s.model.requests[0].messages)
     assert hashlib.sha256(web_bytes).hexdigest()[:8] in first_prompt  # 모델에는 저장 이름(해시 앞 8자)과 경로가 간다
     assert "웹으로 올린 파일 내용" not in first_prompt  # 내용은 모델이 읽기 도구로 읽는다

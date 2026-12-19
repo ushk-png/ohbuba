@@ -973,20 +973,20 @@ class Kernel:
                 except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
                     pass
 
-    def new_conversation(self) -> str:
+    def new_conversation(self, reason: str = "new") -> str:
         """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 장부와 계획, 최근 산출물 참조는 그대로다. 실행 중이면 ConversationBusy."""
         cid = new_session_id()
-        self._switch_conversation(cid, "new", keep_plan=True)
+        self._switch_conversation(cid, reason, keep_plan=True)
         return cid
 
-    def continue_conversation(self, cid: str) -> None:
+    def continue_conversation(self, cid: str, reason: str = "continue") -> None:
         """지난 대화에서 이어간다. 지난 내용은 다음 사용자 메시지에 인용 블록 하나로만 붙고 진짜 대화 턴으로 넣지 않는다.
         그 대화에서 마지막에 쓴 모델도 되돌린다. 실행 중이면 ConversationBusy."""
         log = self._session_log
         block, requests = continuation_parts(log, cid) if log is not None else ("", "")
         conv = log.conversation(cid) if log is not None else None
         saved = (conv["model"], conv["effort"]) if conv else None
-        self._switch_conversation(cid, "continue", restore_model=saved, history_block=block, history_requests=requests)
+        self._switch_conversation(cid, reason, restore_model=saved, history_block=block, history_requests=requests)
 
     def persist_history_migration(self) -> None:
         """옛 memory.session_retention_days 값을 history.retention_days로 한 번 옮긴다(옛 키는 지우지 않는다)."""
