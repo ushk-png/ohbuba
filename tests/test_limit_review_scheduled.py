@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
+import pytest
+
 from fakes import FakeClock  # noqa: F401
 from ohbuba.config import ohbuba_home
 from ohbuba.models.fake import FakeModel, text_response, tool_response
@@ -25,6 +27,7 @@ def costly():
     return tool_response(("fake_read", {}), input_tokens=100_000, output_tokens=20_000)  # 약 $0.32(맥락 상한 120k 아래)
 
 
+@pytest.mark.usefixtures("legacy_limits")
 def test_scheduled_cost_limit_is_extended_within_the_schedules_grace_level(tmp_path, clock):
     reader = Reader()
     status, record, model = run_direct(tmp_path, clock, [costly(), review(cost=0.2), text_response("끝")],
@@ -35,6 +38,7 @@ def test_scheduled_cost_limit_is_extended_within_the_schedules_grace_level(tmp_p
     assert record["cost_usd"] > 0.3
 
 
+@pytest.mark.usefixtures("legacy_limits")
 def test_scheduled_run_stops_and_saves_state_when_extensions_are_used_up(tmp_path, clock):
     reader = Reader()
     steps = [costly(), review(cost=0.2), tool_response(("fake_read", {"x": 1}), input_tokens=100_000, output_tokens=20_000),

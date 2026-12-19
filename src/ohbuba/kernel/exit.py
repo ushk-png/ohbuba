@@ -204,6 +204,7 @@ def finish(
     memory_notes: tuple[str, ...] = (),
     receipt: str | None = None,
     files: tuple[dict[str, str], ...] = (),
+    unverified_notes: tuple[str, ...] = (),
     files_location: str = "작업 복사본",
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
@@ -223,7 +224,7 @@ def finish(
         body = (
             f"실행 시간 상한({limit_min:g}분)에 닿아 코드가 실행을 멈췄습니다. "
             f"기록: run #{status.run_id}.\n"
-            "다음: 요청을 더 작게 나누어 다시 시키거나, 필요하면 설정의 run_time_limit_min을 조정하세요."
+            "지금까지 만든 파일은 아래 목록에서 받을 수 있습니다. 이어서 하려면 \"이어서 해줘\"라고 보내세요."
         )
         if text:  # 한도 재검토가 정한 멈춘 이유(반복 중, 연장 횟수 소진 등)
             body = f"{text}\n기록: run #{status.run_id}. 요청을 더 작게 나누어 다시 시키거나 설정의 유예 수준을 조정하세요."
@@ -234,6 +235,8 @@ def finish(
             body += f"\n\n{FAILED_CHECK_LABEL}: {failed_check}\n{FAILED_CHECK_NOTE}"
             if unchecked_answer and unchecked_answer.strip():
                 body += f"\n--- 모델의 답(검증되지 않음) ---\n{unchecked_answer.strip()}\n--- 끝 ---"
+    if unverified_notes and outcome in ("answer", "time_limit", "paused"):  # 만든 파일을 보고 코드가 정한 "확인하지 못한 것"(모델이 빼먹지 못한다)
+        body += "\n\n확인하지 못한 것\n" + "\n".join("- " + n for n in unverified_notes)
     if receipt:  # 코드가 센 영수증(D1): 답 바로 아래에 붙고, 모델의 대화 기록에는 들어가지 않는다
         body += "\n\n" + receipt
     if memory_notes:  # 기억의 저장·수정·삭제와 설정 변경은 모델이 숨길 수 없게 이 함수가 붙인다
