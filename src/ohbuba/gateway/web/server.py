@@ -45,6 +45,7 @@ PORT_TRIES = 20
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8"),
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
+          "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8")}
 FORWARD_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")  # 있으면 이 컴퓨터가 아니라 다른 기기로 본다(점검 A S4)
@@ -817,6 +818,12 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     q = {k: v[0] for k, v in query.items()}
                     status, body = fn(q.get("op", "list") if q.get("op") in ("list", "view") else "list", q, self._local())
                     self._json(status, body)
+            elif path == "/api/apps":  # 외부 앱 목록(읽기만, 바꾸기는 /외부앱 명령)
+                fn = adapter.apps_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "외부 앱 화면을 쓸 수 없습니다"})
+                else:
+                    self._json(HTTPStatus.OK, fn(self._local()))
             elif path in ("/api/schedules", "/api/schedules/history"):
                 q = {k: v[0] for k, v in query.items()}
                 self._schedules({"op": "history" if path.endswith("history") else "list", "id": q.get("id", "")},

@@ -306,6 +306,10 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 .skill-card pre.numbered .no{display:inline-block;min-width:2.5em;color:var(--muted);user-select:none}
 .skill-card pre.numbered .ln.flash{background:rgba(255,200,0,.35)}
 .skill-row{border-top:1px solid var(--line);padding:.4rem 0}
+.tv-list{list-style:none;margin:0;padding:0}
+.tv-row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;border-top:1px solid var(--line);padding:.4rem 0}
+.tv-row .hint{flex-basis:100%}
+.tv-name{font-weight:600}
 
 /* 공용 부품(2F-5 E7): 칩, 옵션 카드, 페이지 머리말 */
 .ui-chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:var(--card);cursor:pointer;font:inherit;color:inherit}

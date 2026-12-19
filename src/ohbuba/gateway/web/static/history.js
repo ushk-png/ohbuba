@@ -155,8 +155,9 @@
       var go = $("cv-continue");
       go.disabled = !!r.busy || !!r.conversation.deleted_ts || r.current;
       go.title = r.busy ? "작업이 실행 중입니다. 먼저 중지하세요." : (r.conversation.deleted_ts ? "먼저 복구하세요." : (r.current ? "이미 이 대화입니다." : ""));
-      $("panel-memory").hidden = true; $("panel-schedule").hidden = true;  // 가운데에는 하나만 보인다
+      $("panel-memory").hidden = true; $("panel-schedule").hidden = true; $("panel-tools").hidden = true;  // 가운데에는 하나만 보인다
       $("sb-memory").setAttribute("aria-expanded", "false"); $("sb-schedule").setAttribute("aria-expanded", "false");
+      $("sb-tools").setAttribute("aria-expanded", "false");
       $("conv-view").hidden = false;
       closeDrawer();  // 좁은 화면: 서랍이 읽기 보기를 가리지 않게 닫는다
       var target = focusId ? body.querySelector('[data-mid="' + focusId + '"]') : null;

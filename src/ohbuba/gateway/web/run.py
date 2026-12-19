@@ -139,6 +139,27 @@ def _skill_unusable(item: dict[str, Any], feature_on: bool) -> str:
     return why
 
 
+def apps_api(kernel: Any, local: bool) -> dict[str, Any]:
+    """사이드바 '연결된 도구'의 외부 앱 목록(읽기만). 원격은 켜진 앱의 이름과 상태만."""
+    from ohbuba.apps.commands import _state
+
+    ctx = kernel.apps()
+    rows = []
+    for item in ctx.store.entries():
+        usable = item.get("enabled") and item.get("status") != "mismatch"
+        if not local and not usable:
+            continue
+        row: dict[str, Any] = {"name": item["name"], "state": _state(item), "enabled": bool(item.get("enabled")),
+                               "mismatch": item.get("status") == "mismatch"}
+        if local:
+            row.update({"version": item.get("version"), "package": item.get("package"),
+                        "tools": [t.get("model_name") for t in item.get("tools") or [] if t.get("enabled")]})
+        rows.append(row)
+    from ohbuba.apps.names import LABEL
+
+    return {"apps": rows, "local": local, "enabled": ctx.settings.enabled, "label": LABEL}
+
+
 def tools_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
     """설정 화면 "스킬과 도구"의 도구 목록(2-E 도구). 목록은 읽기. 바꾸는 일은 슬래시 명령으로 작업 순서에 넣는다(이 컴퓨터에서만)."""
     from ohbuba.skills.commands import state_of
@@ -378,6 +399,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
+    adapter.apps_fn = lambda local: apps_api(kernel, local)
 
     def on_conversation(cid: str, reason: str) -> None:
         """대화가 바뀌면(/정리, [새 대화], 이어가기) 화면의 대화를 비우고 한 줄로 알린다."""

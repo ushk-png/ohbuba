@@ -154,6 +154,7 @@
     var r = c.skill_review, node = el("div", "card skill-card");
     node.appendChild(hintBand(r, "sticky"));
     var isTool = r.kind === "도구";
+    if (r.rows) return renderRowsCard(c, r, node);  // 외부 앱 설치·도구 검토 카드
     node.appendChild(el("h3", "", (isTool ? "도구 검토 · " : "스킬 검토 · ") + r.name + " (" + r.mode_label + ")"));
     if (!r.requested) node.appendChild(el("div", "warn strong", "⚠ " + r.request_text));
     if (isTool && r.no_sandbox) node.appendChild(el("div", "warn strong", "⚠ " + r.no_sandbox));
@@ -201,6 +202,24 @@
       node.appendChild(risks);
       if (r.new_conversation) node.appendChild(el("div", "meta", r.new_conversation));
     }
+    node.appendChild(el("div", "meta", "확인 코드(해시) " + c.hash_prefix));
+    var slot = el("div", "slot"); node.appendChild(slot); fillSkillCard(node, c); return node;
+  }
+  function renderRowsCard(c, r, node) {  // 코드가 만든 (이름, 값) 줄과 남은 위험, 전문(app.yaml)
+    node.appendChild(el("h3", "", r.kind + " · " + r.name + " (" + r.mode_label + ")"));
+    (r.warnings || []).forEach(function (w) { node.appendChild(el("div", "warn strong", "⚠ " + w)); });
+    if (r.no_sandbox) node.appendChild(el("div", "warn strong", "⚠ " + r.no_sandbox));
+    var dl = el("dl", "skill-meta");
+    r.rows.forEach(function (kv) { dl.appendChild(el("dt", "", kv[0])); dl.appendChild(el("dd", "", kv[1] || "")); });
+    node.appendChild(dl);
+    Object.keys(r.files || {}).sort().forEach(function (rel) {
+      var full = el("details", "skill-full"); full.appendChild(el("summary", "", rel + " 펼치기"));
+      full.appendChild(el("pre", "", String(r.files[rel]))); node.appendChild(full);
+    });
+    var risks = el("div", "warn"); risks.appendChild(el("div", "", "남은 위험"));
+    var ul = el("ul"); (r.remaining_risks || []).forEach(function (t) { ul.appendChild(el("li", "", t)); }); risks.appendChild(ul);
+    node.appendChild(risks);
+    if (r.new_conversation) node.appendChild(el("div", "meta", r.new_conversation));
     node.appendChild(el("div", "meta", "확인 코드(해시) " + c.hash_prefix));
     var slot = el("div", "slot"); node.appendChild(slot); fillSkillCard(node, c); return node;
   }
@@ -485,16 +504,18 @@
   $("set-alert").onclick = function () { var c = pendingCard(); $("panel-settings").hidden = true; if (c) c.node.scrollIntoView({ block: "center" }); };
 
   function toggle(id) {
-    var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; p.hidden = !open;
+    var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; $("panel-tools").hidden = true; p.hidden = !open;
+    $("sb-tools").setAttribute("aria-expanded", String(id === "panel-tools" && open));
     $("sb-memory").setAttribute("aria-expanded", String(id === "panel-memory" && open));
     $("sb-schedule").setAttribute("aria-expanded", String(id === "panel-schedule" && open));
     if (open && id !== "panel-settings" && window.OhbubaHistory) { OhbubaHistory.closeView(); OhbubaHistory.closeDrawer(); }  // 가운데에 하나만, 좁은 화면은 서랍을 닫고 전체 화면으로
     if (id === "panel-settings") { $("set-q").value = ""; updateSettingsAlert(); refreshStatus(); loadSettings(); }
     if (id === "panel-memory") loadMemory();
     if (id === "panel-schedule" && open) loadSchedules();
+    if (id === "panel-tools" && open) loadToolsView();
     if (open) { var head = p.querySelector("[data-close]"); if (head) head.focus(); }  // 연 패널로 초점을 옮긴다(점검 A 낮음 4-20)
   }
-  var OPENERS = { "panel-settings": "btn-settings", "panel-memory": "sb-memory", "panel-schedule": "sb-schedule" };
+  var OPENERS = { "panel-settings": "btn-settings", "panel-memory": "sb-memory", "panel-schedule": "sb-schedule", "panel-tools": "sb-tools" };
   function closePanel(id) {  // 닫기 단추와 Esc가 같이 쓴다. 닫으면 연 단추로 초점을 돌려준다
     $(id).hidden = true;
     if (id !== "panel-settings") $(OPENERS[id]).setAttribute("aria-expanded", "false");
@@ -559,6 +580,15 @@
     api("/api/model").then(function (r) { homeState.model = r.error ? "" : r.model; updateHome(); });
     api("/api/tools").then(function (r) { homeState.tools = r.error ? null : OhbubaHome.count(r.tools, r.enabled); updateHome(); });
     api("/api/skills").then(function (r) { homeState.skills = r.error ? null : OhbubaHome.count(r.skills, r.enabled); updateHome(); });
+  }
+
+  function loadToolsView() {  // 사이드바 '연결된 도구'(읽기 전용): 이미 있는 읽기 엔드포인트 두 개만 부른다
+    var data = { tools: null, skills: null, apps: null };
+    function draw() { OhbubaTools.render($("tools-view"), data); }
+    draw();
+    api("/api/tools").then(function (r) { data.tools = r; draw(); }, function () { data.tools = { error: "서버와 연결이 끊겼습니다" }; draw(); });
+    api("/api/skills").then(function (r) { data.skills = r; draw(); }, function () { data.skills = { error: "서버와 연결이 끊겼습니다" }; draw(); });
+    api("/api/apps").then(function (r) { data.apps = r.error ? null : r; draw(); }, function () { data.apps = null; draw(); });
   }
 
   // ---------------------------------------------------------------- 첫 실행 안내(E1)
@@ -640,6 +670,7 @@
     $("agent-state").onclick = function () { var r = $("agent-state-reason"); r.hidden = !r.hidden; };
     $("sb-memory").onclick = function () { toggle("panel-memory"); };
     $("sb-schedule").onclick = function () { toggle("panel-schedule"); };
+    $("sb-tools").onclick = function () { toggle("panel-tools"); };
     $("mem-q").addEventListener("input", function () { loadMemory(); });
     $("mem-kind").onchange = function () { loadMemory(); };
     $("mem-mode").onchange = function () { memCall({ op: "mode", mode: $("mem-mode").value }); };
@@ -1077,7 +1108,7 @@
     ["승인과 안전", ["approvals.", "tools.", "safety.", "commands."]],
     ["대화 기록", ["history."]],
     ["기억", ["memory."]],
-    ["스킬과 도구", ["skills."]],
+    ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
     ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
@@ -1092,6 +1123,14 @@
     "skills.tools_schedule_any": ["예약 실행에서 도구 쓰기", "켜면 예약 작업이 사용자 도구를 쓸 수 있습니다."],
     "skills.tools_remote_any": ["원격 요청에서 도구 쓰기", "켜면 Telegram 같은 원격 요청도 사용자 도구를 쓸 수 있습니다."],
     "skills.max_skills": ["승인해 둘 수 있는 스킬 수", "넘으면 새 스킬을 승인할 수 없습니다."],
+    "apps.enabled": ["외부 앱 사용", "끄면 외부 앱 도구를 모델에게 보이지 않고 설치도 하지 않습니다."],
+    "apps.relay_enabled": ["외부 앱 릴레이(구독 로그인 중계)", "켜져 있으면 model: relay인 외부 앱의 모델 호출을 어부바 로그인으로 보냅니다(로그인 정보는 앱에 넘기지 않고 실행마다 임시 키만 줍니다). 기본 켜짐."],
+    "apps.relay_port": ["외부 앱 릴레이 포트", "127.0.0.1에만 엽니다."],
+    "apps.relay_daily_requests": ["외부 앱 릴레이 하루 요청 수 상한", "앱마다 셉니다. 0이면 제한 없음."],
+    "apps.relay_daily_tokens": ["외부 앱 릴레이 하루 토큰 상한", "앱마다 셉니다. 0이면 제한 없음."],
+    "apps.ollama_url": ["외부 앱용 Ollama 주소", "model: ollama인 외부 앱에 넘기는 주소입니다."],
+    "apps.idle_minutes": ["외부 앱 자동 끄기(분)", "이 시간 동안 쓰지 않은 앱은 다음 호출 때 끄고 다시 띄웁니다."],
+    "apps.output_max_kb": ["외부 앱 출력 한도(KB)", "넘으면 자르고 표시합니다."],
     "skills.max_loaded_per_conversation": ["한 대화에서 불러올 스킬 수", "한 대화에서 동시에 쓰는 스킬의 최대 개수입니다."],
     "skills.summary_max_chars": ["스킬 목록 한 줄 길이", "스킬·도구 목록에 보이는 요약의 최대 글자 수입니다."],
     "skills.find_threshold": ["스킬 찾기 기준", "높일수록 요청과 아주 비슷한 스킬만 찾아 줍니다."],

@@ -25,6 +25,7 @@
       <div class="sb-top"><button type="button" id="sb-new" class="sb-new"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>새 대화</span></button></div>
       <input id="sb-q" type="search" placeholder="기록 검색" autocomplete="off" aria-label="기록 검색">
       <nav id="sb-nav" class="sb-nav" aria-label="기능">
+        <button type="button" id="sb-tools" class="sb-nav-item" aria-controls="panel-tools"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a3.5 3.5 0 0 0 4.6 4.6L13 17.2a2 2 0 0 1-2.8-2.8z"/><path d="M14.5 6.5 16.8 4.2M19.1 11.1l1.7-1.7"/><path d="M4 20l4.5-4.5"/></svg><span>연결된 도구</span></button>
         <button type="button" id="sb-schedule" class="sb-nav-item" aria-controls="panel-schedule"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>예약작업</span><span id="sb-sch-badge" class="badge" hidden></span></button>
         <button type="button" id="sb-memory" class="sb-nav-item" aria-controls="panel-memory"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h11a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z"/><path d="M5 16.5a3 3 0 0 1 3-3h11"/></svg><span>기억</span></button>
       </nav>
@@ -97,6 +98,11 @@
     </footer>
     <template id="home-icons"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.500h7l4 4v13H7z"/><path d="M14 3.500v4h4"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7h11M9 12h11M9 17h11M4.500 7h.01M4.500 12h.01M4.500 17h.01"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 19 1-4L15.500 5.500a2 2 0 0 1 3 3L9 18z"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></template>
     </div>
+    <aside id="panel-tools" class="panel main-panel" aria-label="연결된 도구" hidden>
+      <div class="panel-head"><h2>연결된 도구</h2><button type="button" class="close" data-close="panel-tools">닫기</button></div>
+      <p class="hint">승인해서 붙인 도구와 스킬입니다. 보기만 하는 화면이고, 켜기·끄기·삭제는 설정의 '스킬과 도구'에서 합니다. 어부바에 들어 있는 기본 도구는 넣지 않았습니다.</p>
+      <div id="tools-view"></div>
+    </aside>
     <aside id="panel-memory" class="panel main-panel" aria-label="기억" hidden>
       <div class="panel-head"><h2>기억</h2><button type="button" class="close" data-close="panel-memory">닫기</button></div>
       <p class="hint">모델이 저장한 기억입니다. 참고 자료로만 쓰이며 언제든 지우거나 되돌릴 수 있습니다.</p>
@@ -228,6 +234,7 @@
 </div>
 <script src="/ui.js"></script>
 <script src="/home.js"></script>
+<script src="/toolsview.js"></script>
 <script src="/guide.js"></script>
 <script src="/history.js"></script>
 <script src="/app.js"></script>
