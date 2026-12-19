@@ -18,7 +18,7 @@ from typing import Any
 from ohbuba import config_store
 from ohbuba.config import load_config
 from ohbuba.gateway.telegram import BotApi, TelegramError
-from ohbuba.gateway.telegram.api import API_BASE
+from ohbuba.gateway.telegram.api import API_BASE, BOT_IN_USE_TEXT
 from ohbuba.secret_store import LABELS, TELEGRAM_TOKEN, SecretStore
 
 OFF, READY, ON = "Off", "Ready", "On"
@@ -29,7 +29,7 @@ def explain(exc: TelegramError) -> str:
     if exc.code in (401, 404):
         return "토큰이 올바르지 않습니다(Telegram이 거부함). 토큰을 다시 입력하세요."
     if exc.code == 409:
-        return "다른 곳에서 같은 봇을 이미 쓰고 있습니다. 그 프로그램을 끈 뒤 다시 시도하세요."
+        return BOT_IN_USE_TEXT
     if exc.code == 0:
         return "인터넷에서 Telegram에 닿지 않습니다. 네트워크(프록시, 방화벽)를 확인하세요."
     return "Telegram이 요청을 처리하지 못했습니다(오류 " + str(exc.code) + "). 잠시 뒤 다시 시도하세요."

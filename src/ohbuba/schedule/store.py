@@ -320,6 +320,8 @@ class ScheduleStore:
         sched = self.load(sid)
         if sched.error is None:
             trusted = self.verify(sid) is None
+            if enabled and not sched.enabled:  # 다시 켜면 지금부터 센다(꺼 둔 사이의 칸을 놓침으로 보지 않음, 점검 A 낮음 5-11)
+                self.write_state(sid, {"next": None})
             sched.enabled = enabled
             write_private(self.path(sid), sched.to_yaml())
             if trusted:  # 기록과 같던 파일만 새 해시로 옮긴다

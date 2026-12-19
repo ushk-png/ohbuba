@@ -20,6 +20,7 @@ from typing import Any
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.command_registry import slash_heads
 from ohbuba.gateway.base import ApprovalView, ChannelAdapter, Inbox
+from ohbuba.gateway.cards import EXPIRED_TEXT, HIGH_RISK_REMOTE_TEXT
 from ohbuba.gateway.events import (
     AGENT_RESPONSE,
     APPROVAL_RESPONSE,
@@ -85,11 +86,11 @@ APPROVE, DENY = "a", "d"
 RESULT_TEXT = {
     "approved": "승인했습니다.",
     "denied": "거절했습니다.",
-    "expired": "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요.",
+    "expired": EXPIRED_TEXT,
     "used": "이미 처리된 카드입니다.",
     "unknown": "알 수 없는 카드입니다.",
     "not_allowed": "허용되지 않은 사용자의 응답입니다.",
-    "high_risk_remote": "고위험 작업은 이 채널에서 승인할 수 없습니다. 이 컴퓨터에서 확인해 주세요.",
+    "high_risk_remote": HIGH_RISK_REMOTE_TEXT,
     "confirm_wrong": "입력한 해시 앞자리가 맞지 않습니다. 다시 하려면 [승인]을 누르세요.",
 }
 OUTCOME_TEXT = {"approved": "승인됨", "denied": "거절됨", "expired": "만료됨(승인되지 않음)", "used": "이미 처리됨"}
@@ -233,6 +234,11 @@ class TelegramAdapter(ChannelAdapter):
                     self.status = "token_invalid"
                     return
                 self._stop.wait(self.poll_backoff(failures))  # 네트워크 오류는 상한까지 점점 길게 기다리며 계속 시도
+            except Exception as exc:  # 그 밖의 예외로 스레드가 끝나 "연결됨"인 채 멈추지 않게 기록하고 다시 시도(점검 A 낮음 7-16)
+                failures += 1
+                self.status = "error"
+                self.errors.append(f"poll:{type(exc).__name__}")
+                self._stop.wait(self.poll_backoff(failures))
 
     def poll_backoff(self, failures: int) -> float:
         """연속 실패 횟수에 따른 다음 시도까지의 대기(2, 4, 8 … 초, 상한 max_backoff_sec)."""

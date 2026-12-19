@@ -1067,7 +1067,8 @@ class Kernel:
         for item in sorted(store.entries(), key=lambda i: i["name"]):
             name = item["name"]
             if len(name) >= 3 and item.get("enabled") and name not in names and name not in ctx.loaded \
-                    and re.search(rf"(?<![a-z0-9-]){re.escape(name)}(?![a-z0-9-])", lowered):
+                    and re.search(rf"(?<![a-z0-9_./\\-]){re.escape(name)}(?![a-z0-9_-]|[./\\][a-z0-9])", lowered):
+                # 경로·파일 이름 안의 낱말(src/review/x, review.md)은 스킬 이름으로 보지 않는다(점검 A 낮음 5-13)
                 names.append(name)
         texts = []
         for name in names:

@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from ohbuba.command_registry import LOCAL_ONLY_TEXT
 from ohbuba.errors import ToolError
 from ohbuba.memory import rules
 from ohbuba.memory.manager import MemoryManager
@@ -32,7 +33,7 @@ def handle(rest: str, manager: MemoryManager, session_log: SessionLog | None, *,
     store = manager.store
     if remote:  # 원격 채널(Telegram): 보기·검색·삭제·되돌리기만. 수정, 모드, 새로고침, 연결은 이 컴퓨터에서
         if sub in ("수정", "모드", "새로고침", "프로젝트"):
-            return "이 명령은 이 컴퓨터(CLI나 웹 화면)에서만 쓸 수 있습니다."
+            return LOCAL_ONLY_TEXT
         if not manager.settings.remote_view and sub in ("", "검색"):
             return "원격에서 기억을 보여 주지 않도록 설정되어 있습니다(memory.remote_view: false)."
     if not sub:

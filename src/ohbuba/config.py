@@ -200,10 +200,11 @@ def read_problem(exc: Exception) -> str:
     return "파일을 열 수 없습니다(권한이나 경로를 확인하세요)."
 
 
-def load_config(path: Path | None = None) -> Config:
-    path = path if path is not None else ohbuba_home() / "config.yaml"
+def read_config_file(path: Path) -> dict[str, Any]:
+    """config.yaml을 읽어 표로 돌려준다(없으면 빈 표). 시작할 때와 설정을 저장할 때가 같은 안내를 쓰도록 한 곳에 둔다
+    (점검 A 낮음 7-22)."""
     if not path.is_file():
-        return Config()
+        return {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
@@ -218,6 +219,14 @@ def load_config(path: Path | None = None) -> Config:
             f"{type(data).__name__} 형식입니다.",
             "config.yaml을 `키: 값` 형식으로 고치세요.",
         )
+    return data
+
+
+def load_config(path: Path | None = None) -> Config:
+    path = path if path is not None else ohbuba_home() / "config.yaml"
+    if not path.is_file():
+        return Config()
+    data = read_config_file(path)
     warnings = config_schema.validate(data, known_roots=frozenset(DEFAULTS),
                                       known_keys={"limits": frozenset(DEFAULTS["limits"]), "context": frozenset(DEFAULTS["context"])})
     config = Config(_merge(DEFAULTS, data), tuple(warnings))
