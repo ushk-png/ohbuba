@@ -18,7 +18,7 @@
 
 ## 시험 결과
 
-- 새 시험 `tests/test_external_apps.py` 31개 통과.
+- 새 시험 `tests/test_external_apps.py` 30개 통과.
 - 로컬 전체 `pytest -q`(Linux, Python 3.11 가상환경): 3,148개 통과, 1개 건너뜀(Windows 전용), 4분 58초.
 - `ruff check .`: main에 원래 있던 I001 2개만(`tests/test_limit_review_scheduled.py`, `tests/tools_2e/tools2e_helpers.py`).
 - macOS·Windows는 로컬에서 못 돌림(CI에서 확인).

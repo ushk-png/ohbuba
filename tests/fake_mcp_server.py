@@ -23,6 +23,9 @@ def send(msg):
 
 
 def main():
+    # MCP stdio는 UTF-8이다. Windows의 UTF-8이 아닌 로캘에서도 같게 읽고 쓴다
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     print("시작 글은 표준 출력에 섞일 수 있다")  # 클라이언트는 JSON이 아닌 줄을 버려야 한다
     sys.stdout.flush()
     for line in sys.stdin:
