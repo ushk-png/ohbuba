@@ -228,3 +228,40 @@ def test_answer_says_program_was_run_instead_of_not_run():
 
     src = inspect.getsource(Kernel._unspecified_note)
     assert "program_ran" in src and "실행해 확인하지 않음" in src  # 직접 실행했으면 "확인하지 않음"을 붙이지 않는다
+
+
+def test_progress_lines_say_what_the_command_does():
+    from ohbuba.kernel.loop import _tool_step
+    from ohbuba.safety.cardfacts import step_phrase
+
+    assert _tool_step("shell_run", {"command": "pwd"}) == "현재 위치 확인 중"
+    assert _tool_step("shell_run", {"command": "which rustc"}) == "rustc 설치 확인 중"
+    assert _tool_step("shell_run", {"command": "rustc --version"}) == "rustc 버전 확인 중"
+    assert _tool_step("shell_run", {"command": "python3 make_pptx.py"}) == "파이썬 프로그램 실행: make_pptx.py 중"
+    assert _tool_step("shell_run", {"command": "pip install python-pptx"}) == "프로그램 설치 중"
+    assert _tool_step("shell_run", {"command": "pytest -q"}) == "테스트 실행 중"
+    assert _tool_step("shell_run", {"command": "pwd && ls"}) == "현재 위치 확인 · 폴더 내용 확인 중"
+    assert _tool_step("shell_run", {"command": "rm -rf build"}) == "⚠ 삭제 명령 실행 중"  # 삭제 경고는 그대로
+    assert _tool_step("shell_run", {"command": "./weird --flag"}) == "명령 실행 중: weird"  # 모르면 이전처럼 이름만
+    assert step_phrase("echo hi | sed s/h/j/") == "글 출력"
+    assert step_phrase("customtool arg") == ""
+
+
+def test_web_progress_line_shows_only_the_domain():
+    from ohbuba.kernel.loop import _tool_step
+
+    line = _tool_step("web_fetch", {"url": "https://docs.rs/pptx/latest/x?token=abc#frag"})
+    assert line == "웹 페이지 여는 중: docs.rs" and "token" not in line
+    assert _tool_step("web_fetch", {"url": "not a url"}) == "웹 페이지 여는 중"
+
+
+def test_card_and_auto_mode_styles_have_no_red_and_plain_code_boxes():
+    import pathlib
+
+    css = pathlib.Path("src/ohbuba/gateway/web/static/app.css").read_text(encoding="utf-8")
+    js = pathlib.Path("src/ohbuba/gateway/web/static/app.js").read_text(encoding="utf-8")
+    tail = css[css.index("카드 다듬기"):]
+    assert "var(--danger)" not in tail and "185,28,28" not in tail
+    assert ".card pre,.card .code{background:transparent" in tail
+    assert ".auto-banner,.chip-btn.auto-on,.auto-indicator{background:transparent}" in tail
+    assert "renderAutoCard" in js and "자동 승인됨" in js and "번째" in js
