@@ -33,7 +33,10 @@ def _card(title: str, tool: str, impact: str, reversible: str, args: dict[str, A
                 skill_review=review)
 
 
-def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: str = "") -> Card:
+MODEL_STARTED = "이 설치는 대화 중에 모델이 시작했습니다. 직접 원한 설치가 아니면 거절하세요."
+
+
+def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: str = "", by_model: bool = False) -> Card:
     env = ", ".join(meta.env) + ("" if not meta.set_env else " · 정해 둔 값: " + ", ".join(k for k, _ in meta.set_env))
     rows = [
         ["앱 이름", meta.name], ["설명", meta.description], ["패키지", f"{facts.package} {facts.version}"],
@@ -46,9 +49,10 @@ def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: st
         ["넘기는 환경 변수", env], ["모델", MODEL_LABELS[meta.model] + (f" · {meta.model_name}" if meta.model_name else "")],
         ["모델 설명", MODEL_NOTES[meta.model]], ["위험", RISK_LABELS[meta.risk] + "(외부 앱은 최소 중위험)"],
     ]
-    warns = list(facts.warnings)
+    rows.append(["시작한 쪽", "모델(말 명령)" if by_model else "사용자(직접 입력)"])
+    warns = ([MODEL_STARTED] if by_model else []) + list(facts.warnings)
     review = {"kind": LABEL, "name": meta.name, "mode_label": rows[3][1], "rows": rows, "warnings": warns,
-              "files": {"app.yaml": meta_text}, "hash": facts.sha256, "requested": True, "band": " · ".join(warns) or "경고 없음",
+              "files": {"app.yaml": meta_text}, "hash": facts.sha256, "requested": not by_model, "band": " · ".join(warns) or "경고 없음",
               "hints": [], "hint_lines": [f"⚠ {w}" for w in warns], "checks_required": ["code"], "checks_optional": [],
               "code_check_text": "출처(패키지·버전·저장소·라이선스)를 확인했습니다", "no_sandbox": REMAINING_RISKS[0],
               "remaining_risks": list(REMAINING_RISKS), "buttons": ["승인", "거절"]}

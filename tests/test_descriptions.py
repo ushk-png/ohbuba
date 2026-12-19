@@ -84,7 +84,7 @@ def test_every_parameter_is_explained_in_the_description(name):
 
 
 # ---- 매 호출에 실리는 도구 정의의 크기(개선 검토 2번): 줄인 크기를 지키고, 줄이면서 규칙 문장을 빼지 않았는지 본다
-DEFINITIONS_MAX_CHARS = 24_800  # 줄이기 전 25,924자(main 81188cf). 새 도구·설명을 더하면 이 값을 함께 고친다
+DEFINITIONS_MAX_CHARS = 24_950  # 줄이기 전 25,924자(main 81188cf). 말 명령 "외부 앱 설치" +103자(24,800→24,903). 새 도구·설명을 더하면 이 값을 함께 고친다
 
 
 def test_tool_definitions_stay_within_the_size_budget():

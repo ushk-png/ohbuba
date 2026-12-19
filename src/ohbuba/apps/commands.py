@@ -2,6 +2,8 @@
 
 - 읽기: `/외부앱`(목록), `/외부앱 보기 <앱>`. 원격에서는 이름 목록만.
 - 바꾸기(이 컴퓨터에서만): 설치·업데이트 <app.yaml 경로>, 검토 <앱>, 켜기·끄기 <앱>, 삭제 <앱> 확인.
+  설치는 사용자 결정으로 모델도 말 명령(`외부 앱 설치`)으로 시작할 수 있다. 그 턴이 끝난 뒤 `설치 @모델 <경로>`로 돌고,
+  설치 카드에 "모델이 시작함"이 보인다. 카드 승인은 여전히 사용자만 한다(원격·예약에서는 시작할 수 없다).
   설치는 설치 카드('출처를 확인했습니다' 체크)와 도구 검토 카드('도구 목록을 확인했습니다' 체크)를 거친다.
   예약·원격·자동 모드에서는 설치할 수 없다(카드가 이 컴퓨터에서만 승인되고 자동 모드도 대신하지 못한다)."""
 
@@ -23,7 +25,8 @@ USAGE = (f"사용법: {COMMAND} · {COMMAND} 보기 <앱> · {COMMAND} 설치 <{
          f"{COMMAND} 검토 <앱> · {COMMAND} 켜기|끄기 <앱> · {COMMAND} 삭제 <앱> 확인")
 SUBS = ("목록", "보기", "설치", "업데이트", "검토", "켜기", "끄기", "삭제")
 REMOTE_REFUSED = f"{LABEL} 설치·검토·켜기·끄기·삭제는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
-MODEL_REFUSED = f"{LABEL} 명령은 사용자가 직접 입력해야 합니다. 모델은 설치를 제안만 할 수 있습니다."
+MODEL_REFUSED = f"{LABEL} 명령은 사용자가 직접 입력해야 합니다. 모델은 말 명령 '{LABEL} 설치'로 설치만 시작할 수 있습니다."
+MODEL_MARK = "@모델"  # 말 명령으로 시작한 설치(카드에 표시만 바꾼다. 승인 규칙은 같다)
 
 
 def _state(item: dict[str, Any]) -> str:
@@ -79,7 +82,7 @@ def _read_meta_file(raw: str, cwd: Path) -> tuple[str, Path]:
     return path.read_text(encoding="utf-8"), path
 
 
-def install(kernel: Any, raw: str) -> str:
+def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
     ctx: AppContext = kernel.apps()
     text, _ = _read_meta_file(raw, kernel.workspace_root())
     meta, problems = parse(text)
@@ -89,7 +92,7 @@ def install(kernel: Any, raw: str) -> str:
     if old is not None and old.get("package") != meta.package:
         return f"이미 다른 패키지({old.get('package')})로 설치된 이름입니다. 먼저 `{COMMAND} 삭제 {meta.name} 확인`을 하세요."
     facts = installer.pypi_facts(meta.package, meta.version)
-    card = install_card(meta, facts, text, update_from=str(old.get("version")) if old else "")
+    card = install_card(meta, facts, text, update_from=str(old.get("version")) if old else "", by_model=by_model)
     outcome, checks = kernel.ask_review_card(card)
     if outcome != "approved":
         return f"{LABEL} {meta.name} 설치를 하지 않았습니다."
@@ -160,7 +163,9 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False) -> s
         return f"{LABEL} 기능이 꺼져 있습니다(apps.enabled). 켜는 것은 사용자가 설정에서 합니다."
     try:
         if sub in ("설치", "업데이트"):
-            return install(kernel, arg) if arg else f"사용법: {COMMAND} {sub} <{META_FILE} 경로>"
+            started_by_model = arg.startswith(MODEL_MARK + " ")
+            path = arg[len(MODEL_MARK):].strip() if started_by_model else arg
+            return install(kernel, path, by_model=started_by_model) if path else f"사용법: {COMMAND} {sub} <{META_FILE} 경로>"
         if sub == "검토":
             return review(kernel, arg) if arg else f"사용법: {COMMAND} 검토 <앱>"
         item = ctx.store.entry(arg.split(" ")[0]) if arg else None
