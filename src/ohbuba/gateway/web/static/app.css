@@ -69,7 +69,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .code .copy{position:absolute;top:.4rem;right:.4rem;padding:.15rem .55rem;font-size:.75em}
 code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}
 .img-link{color:var(--muted)}
-.notice{align-self:center;color:var(--muted);font-size:.9em;max-width:90%;text-align:center}
+.notice{align-self:center;color:var(--muted);font-size:.9em;max-width:90%;text-align:center;width:fit-content;min-width:min(16rem,100%);overflow-wrap:anywhere}  /* 폭이 줄어도 글자가 세로로 쌓이지 않게 */
 .notice.error{color:var(--danger)}
 .steps-group{border:1px solid var(--line);border-radius:.9rem;overflow:hidden}
 .steps-group summary{cursor:pointer;padding:.55rem .9rem;background:var(--side);font-size:.87em;font-weight:600}
