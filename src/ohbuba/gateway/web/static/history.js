@@ -73,7 +73,7 @@
     if (item.status) title.title = { running: "실행 중", approval: "승인 대기", error: "오류로 끝남" }[item.status] || "";
     b.appendChild(title);
     b.appendChild(el("span", "sb-sub", when(item.last_ts) + ((item.channels || []).length ? (chans(item) ? " · " + chans(item) : "") : " · 기록 채널 없음")));
-    b.onclick = function () { openView(item.id); };
+    b.onclick = function () { selectRow(item.id); };
     wrap.appendChild(b);
     var menu = el("button", "sb-menu-btn", "⋯");  // 터치 화면에서만 보인다(CSS). 이름·고정·삭제 줄을 펼치고 접는다
     menu.type = "button"; menu.setAttribute("aria-label", "대화 메뉴"); menu.setAttribute("aria-expanded", "false");
@@ -160,16 +160,29 @@
   function newChat() {
     post({ op: "new" }).then(function (r) { note(r.error || ""); closeView(); refresh(); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); });
   }
-  function continueChat() {
-    var id = state.viewId; if (!id) return;
-    post({ op: "continue", id: id }).then(function (r) { note(r.error || ""); if (!r.error) { closeView(); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); } refresh(); });
+  function continueChat(id, messages) {  // 이어가기: 대화를 바꾸고, 지난 메시지를 채팅 화면에 다시 보인다(안 그리면 초기 화면처럼 보인다)
+    id = typeof id === "string" ? id : state.viewId; if (!id) return;
+    messages = messages || state.viewMessages || [];
+    var startedAt = Date.now();
+    post({ op: "continue", id: id }).then(function (r) {
+      note(r.error || "");
+      if (!r.error) { closeView(); if (window.OhbubaChat) window.OhbubaChat.showPast(messages, startedAt); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); }
+      refresh();
+    });
+  }
+  function selectRow(id) {  // 목록에서 고르면 바로 이어간다. 이어갈 수 없을 때(실행 중·휴지통·이미 지금 대화)만 읽기 보기를 연다
+    get({ op: "open", id: id }).then(function (r) {
+      if (r.error) { note(r.error); return; }
+      if (r.busy || r.conversation.deleted_ts || r.current) { openView(id); return; }
+      continueChat(id, r.messages);
+    });
   }
 
   // ------------------------------------------------------------ 읽기 전용 보기
   function openView(id, focusId) {
     get({ op: "open", id: id }).then(function (r) {
       if (r.error) { note(r.error); return; }
-      state.viewId = id;
+      state.viewId = id; state.viewMessages = r.messages;
       $("cv-title").textContent = r.conversation.title;
       $("cv-meta").textContent = (r.conversation.channels || []).map(function (c) { return CHAN[c] || c; }).join(", ") + " · 메시지 " + r.messages.length + "개" +
         (r.conversation.deleted_ts ? " · 휴지통에 있음" : "") + (r.current ? " · 지금 대화" : "");
@@ -251,7 +264,7 @@
     ["sb-days", "sb-channel", "sb-trash", "sb-from", "sb-to"].forEach(function (id) {
       $(id).onchange = function () { $("sb-range").hidden = $("sb-days").value !== "custom"; if (state.query) search(false); };
     });
-    $("cv-close").onclick = closeView; $("cv-continue").onclick = continueChat;
+    $("cv-close").onclick = closeView; $("cv-continue").onclick = function () { continueChat(); };
     $("sb-list").addEventListener("scroll", function (e) {
       var l = e.target; if (!state.query && l.scrollTop + l.clientHeight >= l.scrollHeight - 40) loadMore();
     });
