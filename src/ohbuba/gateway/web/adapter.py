@@ -46,6 +46,7 @@ class WebAdapter(ChannelAdapter):
         self.skills_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 '스킬' 묶음(2-E)
         self.tools_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # '스킬과 도구'의 도구 목록
         self.apps_fn: Callable[[bool], dict[str, Any]] | None = None  # 사이드바 '연결된 도구'의 외부 앱 목록(읽기)
+        self.connected_fn: Callable[[bool], dict[str, Any]] | None = None  # 사이드바 '연결된 도구' 전체 목록(읽기, 2F-10B)
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
         self.result_files: list[dict[str, str]] = []  # 마지막 실행이 만든 파일: {"path", "kind"}(kernel.exit.Response.files)
         self.files_fn: Callable[[], list[dict[str, Any]]] | None = None  # 결과 파일 목록(Rev 1.4 B3)

@@ -582,14 +582,13 @@
     api("/api/skills").then(function (r) { homeState.skills = r.error ? null : OhbubaHome.count(r.skills, r.enabled); updateHome(); });
   }
 
-  function loadToolsView() {  // 사이드바 '연결된 도구'(읽기 전용): 이미 있는 읽기 엔드포인트 두 개만 부른다
-    var data = { tools: null, skills: null, apps: null };
-    function draw() { OhbubaTools.render($("tools-view"), data); }
-    draw();
-    api("/api/tools").then(function (r) { data.tools = r; draw(); }, function () { data.tools = { error: "서버와 연결이 끊겼습니다" }; draw(); });
-    api("/api/skills").then(function (r) { data.skills = r; draw(); }, function () { data.skills = { error: "서버와 연결이 끊겼습니다" }; draw(); });
-    api("/api/apps").then(function (r) { data.apps = r.error ? null : r; draw(); }, function () { data.apps = null; draw(); });
+  function loadToolsView() {  // 사이드바 '연결된 도구'(읽기 전용, 2F-10B): 읽기 엔드포인트 하나만 부른다
+    var box = $("tools-view");
+    OhbubaTools.render(box, null);
+    api("/api/connected-tools").then(function (r) { OhbubaTools.render(box, r); },
+      function () { OhbubaTools.render(box, { error: "서버와 연결이 끊겼습니다" }); });
   }
+
 
   // ---------------------------------------------------------------- 첫 실행 안내(E1)
   // 브라우저에 한 값("ohbuba.onboarding": "done" 또는 "open:단계")만 둔다. 서버 설정·모델이 읽고 쓰는 범위 밖이다

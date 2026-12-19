@@ -139,6 +139,106 @@ def _skill_unusable(item: dict[str, Any], feature_on: bool) -> str:
     return why
 
 
+CONNECTED_LIMIT = 500  # 구역(종류)마다 응답에 넣는 최대 개수. 넘으면 목록 없이 개수만 준다(2F-10B)
+CONNECTED_DESC_MAX = 200  # 설명은 잘라서 준다(화면에서도 글자로만 그린다)
+_BUILTIN_KINDS = (("files_", "파일"), ("shell_", "셸"), ("git_", "git"), ("web_", "웹"), ("memory_", "기억"),
+                 ("session_", "대화"), ("plan_", "대화"), ("ledger_", "대화"), ("schedule_", "예약"),
+                 ("skill_", "스킬·도구 보조"), ("tool_", "스킬·도구 보조"), ("app_", "스킬·도구 보조"))
+
+
+def _cut(text: Any) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= CONNECTED_DESC_MAX else text[:CONNECTED_DESC_MAX - 1] + "…"
+
+
+def _builtin_rows(kernel: Any) -> list[dict[str, Any]]:
+    """내장 도구: 기본 도구 목록(default_registry)에서 이름, 설명 첫 줄, 읽기 전용/쓰기, 승인 분류를 읽는다."""
+    from ohbuba.safety.scope import LABELS, Scope
+    from ohbuba.tools.registry import default_registry
+
+    registry = default_registry()
+    rows = []
+    for name in sorted(registry._tools):
+        tool = registry.get(name)
+        scope = getattr(tool, "approval_scope", Scope.UNKNOWN)
+        scope = getattr(scope, "value", scope)
+        kind = next((label for prefix, label in _BUILTIN_KINDS if name.startswith(prefix)), "기타")
+        first = (tool.description() or "").strip().splitlines()
+        rows.append({"name": name, "kind": kind, "description": _cut(first[0] if first else ""),
+                     "access": "읽기 전용" if scope == Scope.READ else "쓰기",
+                     "risk": LABELS.get(scope, str(scope))})
+    return rows
+
+
+def _state_label(row: dict[str, Any]) -> str:
+    state = str(row.get("state") or "")
+    return "사용 중" if state == "켜짐" else state
+
+
+def _section(rows: list[dict[str, Any]], drafts: list[dict[str, Any]], *, local: bool, enabled: bool,
+             skills: bool) -> dict[str, Any]:
+    """사용자 도구나 스킬 구역: 이미 있는 목록 응답(/api/tools, /api/skills)의 줄에서 보일 칸만 고른다."""
+    items = []
+    for row in rows:
+        item = {"name": row.get("name", ""), "state": _state_label(row)}
+        if local:
+            item["description"] = _cut(row.get("description", ""))
+            item["mismatch"] = bool(row.get("mismatch"))
+            if "risk" in row:
+                item["risk"] = row["risk"]
+            if skills and row.get("origin"):
+                item["origin"] = row["origin"]
+        items.append(item)
+    for d in drafts if local else []:
+        item = {"name": d.get("name", ""), "state": "검토 대기", "description": "", "draft": True}
+        if skills and d.get("origin"):
+            item["origin"] = d["origin"]
+        items.append(item)
+    out: dict[str, Any] = {"count": len(items), "enabled": enabled}
+    if len(items) > CONNECTED_LIMIT:
+        out.update({"items": [], "over_limit": True})
+    else:
+        out["items"] = items
+    return out
+
+
+def connected_api(kernel: Any, local: bool) -> dict[str, Any]:
+    """사이드바 '연결된 도구'(2F-10B): 내장 도구, 사용자 도구, 스킬, 외부 앱을 읽기만 해서 한 번에 준다.
+
+    사용자 도구·스킬·외부 앱은 이미 있는 목록 함수(tools_api, skills_api, apps_api)를 그대로 불러 원격 규칙도 같다.
+    이름·설명·상태·등급·구분만 내보내고 코드, 환경 변수, 경로, 비밀 값은 넣지 않는다. 어떤 값으로도 상태를 바꾸지 않는다.
+    """
+    builtin = _builtin_rows(kernel)
+    builtin_out: dict[str, Any] = {"count": len(builtin)}
+    if len(builtin) > CONNECTED_LIMIT:
+        builtin_out.update({"groups": [], "over_limit": True})
+    else:
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for row in builtin:
+            groups.setdefault(row["kind"], []).append({k: v for k, v in row.items() if k != "kind"})
+        order = list(dict.fromkeys([label for _, label in _BUILTIN_KINDS] + ["기타"]))  # 종류 순서는 정해 둔 순서대로
+        builtin_out["groups"] = [{"kind": kind, "tools": groups[kind]} for kind in order if kind in groups]
+    _, tools = tools_api(kernel, "list", {}, local)
+    _, skills = skills_api(kernel, "list", {}, local)
+    apps = apps_api(kernel, local)
+    app_rows = []
+    for a in apps.get("apps") or []:
+        row: dict[str, Any] = {"name": a.get("name", ""), "state": a.get("state", ""), "mismatch": bool(a.get("mismatch"))}
+        if local:  # 이전 화면과 같이 버전과 켜진 도구 이름을 보인다(원격은 이름·상태만)
+            row["version"] = a.get("version")
+            row["description"] = _cut((f"{a['package']} · " if a.get("package") else "")
+                                     + "도구: " + (", ".join(a.get("tools") or []) or "없음")) if "tools" in a else ""
+        app_rows.append(row)
+    apps_out: dict[str, Any] = {"count": len(app_rows), "enabled": apps.get("enabled", True), "label": apps.get("label", "")}
+    apps_out.update({"items": [], "over_limit": True} if len(app_rows) > CONNECTED_LIMIT else {"items": app_rows})
+    return {"local": local, "builtin": builtin_out,
+            "tools": _section(tools.get("tools") or [], tools.get("drafts") or [], local=local,
+                              enabled=bool(tools.get("enabled", True)), skills=False),
+            "skills": _section(skills.get("skills") or [], skills.get("drafts") or [], local=local,
+                               enabled=bool(skills.get("enabled", True)), skills=True),
+            "apps": apps_out}
+
+
 def apps_api(kernel: Any, local: bool) -> dict[str, Any]:
     """사이드바 '연결된 도구'의 외부 앱 목록(읽기만). 원격은 켜진 앱의 이름과 상태만."""
     from ohbuba.apps.commands import _state
@@ -400,6 +500,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
     adapter.apps_fn = lambda local: apps_api(kernel, local)
+    adapter.connected_fn = lambda local: connected_api(kernel, local)
 
     def on_conversation(cid: str, reason: str) -> None:
         """대화가 바뀌면(/정리, [새 대화], 이어가기) 화면의 대화를 비우고 한 줄로 알린다."""

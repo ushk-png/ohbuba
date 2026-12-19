@@ -824,6 +824,12 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "외부 앱 화면을 쓸 수 없습니다"})
                 else:
                     self._json(HTTPStatus.OK, fn(self._local()))
+            elif path == "/api/connected-tools":  # 사이드바 '연결된 도구' 전체 목록(읽기만, 2F-10B). 질의 값은 보지 않는다
+                fn = adapter.connected_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "연결된 도구 화면을 쓸 수 없습니다"})
+                else:
+                    self._json(HTTPStatus.OK, fn(self._local()))
             elif path in ("/api/schedules", "/api/schedules/history"):
                 q = {k: v[0] for k, v in query.items()}
                 self._schedules({"op": "history" if path.endswith("history") else "list", "id": q.get("id", "")},
