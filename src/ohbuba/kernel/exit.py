@@ -37,6 +37,8 @@ class StatusInfo:
     uncounted: int = 0  # 오늘 합계에 들어가지 못한 호출 수(알 수 없음 + 이번 실행의 기록 실패)
     failed_attempts: int = 0  # 오늘 실패한 시도 수(/상태에만 보인다)
     test_command: str | None = None  # 자동 감지해 승인된 완료 검사 테스트 명령(`/지시 테스트`로 바꿀 수 있음)
+    requirements: tuple[dict[str, str | int], ...] = ()
+    plan_status: str = "open"
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,9 @@ def format_status(info: StatusInfo) -> str:
         lines.append("   결정: " + " / ".join(info.decisions))
     if info.remaining_steps:
         lines.append("   남은 단계: " + " → ".join(info.remaining_steps))
+    if info.requirements:
+        req_summary = " / ".join(f"#{r['id']}[{r['status']}] {r['text']}" for r in info.requirements)
+        lines.append(f"   요구사항({info.plan_status}): {req_summary}")
     if info.instructions:
         lines.append("   지시: " + " / ".join(info.instructions))
     if info.test_command:
@@ -206,6 +211,7 @@ def finish(
     files: tuple[dict[str, str], ...] = (),
     unverified_notes: tuple[str, ...] = (),
     files_location: str = "작업 복사본",
+    stop_report: str | None = None,
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
 
@@ -235,6 +241,8 @@ def finish(
             body += f"\n\n{FAILED_CHECK_LABEL}: {failed_check}\n{FAILED_CHECK_NOTE}"
             if unchecked_answer and unchecked_answer.strip():
                 body += f"\n--- 모델의 답(검증되지 않음) ---\n{unchecked_answer.strip()}\n--- 끝 ---"
+    if stop_report and outcome != "answer":
+        body = stop_report + "\n\n" + body
     if unverified_notes and outcome in ("answer", "time_limit", "paused"):  # 만든 파일을 보고 코드가 정한 "확인하지 못한 것"(모델이 빼먹지 못한다)
         body += "\n\n확인하지 못한 것\n" + "\n".join("- " + n for n in unverified_notes)
     if receipt:  # 코드가 센 영수증(D1): 답 바로 아래에 붙고, 모델의 대화 기록에는 들어가지 않는다

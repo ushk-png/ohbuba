@@ -58,6 +58,7 @@ from ohbuba.kernel.exit import (
     finish,
     format_receipt,
 )
+from ohbuba.kernel import contract_hooks
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger
@@ -293,6 +294,10 @@ class _RunState:
     nudge_allowed: bool = True  # 약속만 한 턴 재촉(D2): 슬래시 명령이 연 실행과 재개에는 쓰지 않는다
     nudged: bool = False  # 이 요청에서 이미 한 번 재촉했다
     nudge_next: bool = False  # 다음 모델 호출이 재촉 뒤의 호출이다(호출 기록의 용도 "nudge")
+    stream_guard_fired: bool = False
+    scope_nudged: bool = False
+    req_check_nudged: bool = False
+    stop_reason_detail: str = ""
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -336,10 +341,16 @@ class _Actions:
     def plan_calls_this_turn(self) -> int:
         return self._k._run.plan_calls if self._k._run else 0
 
-    def set_plan(self, goal: str, steps: list[str], completed: int) -> None:
+    def set_plan(self, goal: str, steps: list[str], completed: int, *, requirements: Any = None) -> None:
         if self._k._run:
             self._k._run.plan_calls += 1
         self._k._session.plan = Plan(goal, tuple(steps), completed)
+        if requirements is not None:
+            self._k._session.requirements = tuple(requirements)
+            self._k._session.plan_status = "open"
+
+    def propose_plan_grant(self, proposal: Any) -> str:
+        return contract_hooks.propose_plan_grant(self._k, proposal)
 
     def plan_blocked_reason(self) -> str | None:
         k = self._k
@@ -1290,6 +1301,8 @@ class Kernel:
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
         limit_notes = (*run.command_notes, *run.limit_notes)
         receipt = self._receipt_line(run)  # 말 명령 실행 줄, 연장·중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
+        stop_report = contract_hooks.build_stop_report(self, run, ending)
+        self._gate.clear_plan_grant()
         self._run = None
         finish(
             self._sink,
@@ -1311,6 +1324,7 @@ class Kernel:
             memory_notes=(*limit_notes, *self._memory.drain_events(), *self._gate.drain_notes(),
                           *self.drain_skill_notices()),
             receipt=receipt,
+            stop_report=stop_report,
         )
         pending, self._deferred = self._deferred, []
         for line in pending:  # 대화를 비우거나 새 실행을 시작하는 말 명령은 이 턴이 끝난 뒤에 돈다
@@ -1396,6 +1410,8 @@ class Kernel:
                 instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
                 pending_instructions=pending, warnings=tuple(dict.fromkeys(self._standing_warnings + self._last_run_warnings)),
                 test_command=self._test_label(),
+                requirements=tuple({"id": r.id, "text": r.text, "status": r.status, "evidence": r.evidence} for r in session.requirements),
+                plan_status=session.plan_status,
                 **budget,
             )
         return StatusInfo(
@@ -1411,6 +1427,8 @@ class Kernel:
             pending_instructions=pending,
             warnings=tuple(dict.fromkeys(self._standing_warnings + tuple(run.warnings))),
             test_command=self._test_label(),
+            requirements=tuple({"id": r.id, "text": r.text, "status": r.status, "evidence": r.evidence} for r in session.requirements),
+            plan_status=session.plan_status,
             **budget,
         )
 
@@ -1470,6 +1488,9 @@ class Kernel:
         """승인을 기다린 누적 시간. 게이트웨이가 알려 준다(없으면 0)."""
         value = getattr(self._approver, "waited_sec", 0.0)
         return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+    def _wall_elapsed(self, run: _RunState) -> float:
+        return self._clock.monotonic() - run.started
 
     def _elapsed(self, run: _RunState) -> float:
         """실행 시간. 승인을 기다린 시간은 25분 상한에서 뺀다(대신 게이트웨이가 대기 합계·건수 상한을 둔다)."""
@@ -1695,6 +1716,7 @@ class Kernel:
                 return _Ending("error", "model_error", error=exc)
             latency = self._clock.monotonic() - mono_start
             if was_cut(response.text or ""):
+                run.stream_guard_fired = True
                 self._observer.note_event(run.run_id, "stream_guard_fired", "cuts=1")  # 반복 출력 차단이 글을 잘랐다(횟수만)
 
             slow = latency >= self._config.slow_call_sec
@@ -1796,8 +1818,11 @@ class Kernel:
                 if ending is not None:
                     return ending
                 continue
+            if contract_hooks.maybe_nudge_or_check_requirements(self, run, response.text):
+                continue
+            final_text = contract_hooks.finalize_answer_contract(self, run, self._assemble_answer(response.text))
             return _Ending(
-                "answer", "answered", text=redact(self._assemble_answer(response.text)), checks_cleared=True,
+                "answer", "answered", text=redact(final_text), checks_cleared=True,
                 unverified=session.profile == "general" and not session.read_texts and not session.web_pages,
                 tools_used=run.tools_used,
             )

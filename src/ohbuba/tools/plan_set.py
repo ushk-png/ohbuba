@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ohbuba.errors import ToolError
+from ohbuba.kernel.work_contract import VALID_REQ_STATUSES, parse_requirements
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
@@ -20,6 +21,16 @@ class PlanSet:
             "goal": {"type": "string"},
             "steps": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 12},
             "completed_steps": {"type": "integer", "minimum": 0},
+            "requirements": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 30,
+            },
+            "grant_proposal": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["read_queries", "build_test", "workspace_scripts"]},
+                "maxItems": 3,
+            },
         },
         "required": ["goal", "steps"],
     }
@@ -57,6 +68,24 @@ class PlanSet:
                 f"단계는 {len(steps)}개인데 완료 {completed}개입니다.",
                 "완료한 단계 수를 단계 수 이하로 고치세요.",
             )
-        actions.set_plan(args["goal"].strip(), steps, completed)
-        remaining = len(steps) - completed
-        return ToolResult(True, f"계획을 저장했습니다(전체 {len(steps)}단계, 남은 {remaining}단계).")
+        reqs = None
+        if "requirements" in args and args["requirements"] is not None:
+            try:
+                reqs = parse_requirements(args["requirements"])
+            except ValueError as exc:
+                raise ToolError("요구사항 목록 형식이 올바르지 않음", str(exc), "항목 형식을 고쳐 다시 호출하세요.") from exc
+        set_plan_fn = actions.set_plan
+        try:
+            set_plan_fn(args["goal"].strip(), steps, completed, requirements=reqs)
+        except TypeError:
+            set_plan_fn(args["goal"].strip(), steps, completed)
+        notes = [f"계획을 저장했습니다(전체 {len(steps)}단계, 남은 {len(steps) - completed}단계)."]
+        if reqs is not None:
+            notes.append(f"요구사항 {len(reqs)}개 저장됨.")
+        if args.get("grant_proposal"):
+            propose = getattr(actions, "propose_plan_grant", None)
+            if callable(propose):
+                grant_note = propose(args["grant_proposal"])
+                if grant_note:
+                    notes.append(grant_note)
+        return ToolResult(True, " ".join(notes))
