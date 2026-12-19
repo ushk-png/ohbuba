@@ -4,11 +4,28 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var CHAN = { web: "웹", cli: "CLI", telegram: "Telegram", schedule: "예약" };
-  var ICON = { web: "🌐", cli: "⌨", telegram: "✈", schedule: "⏰" };
+  var ICON = { cli: "⌨", telegram: "✈", schedule: "⏰" };
   var state = { chatNext: 0, chatMore: false, schedNext: 0, schedMore: false, schedOpen: null, query: "", searchNext: 0,
                 searchMore: false, loading: false, current: "", timer: null, poll: null, viewId: "" };
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  // 화면 가운데에 뜨는 확인 창. window.confirm은 브라우저가 위쪽에 띄워서 직접 만든다(글은 textContent로만)
+  function ask(message, okText) {
+    return new Promise(function (resolve) {
+      var back = el("div", "oh-confirm-back"), box = el("div", "oh-confirm");
+      box.setAttribute("role", "alertdialog"); box.setAttribute("aria-modal", "true");
+      var actions = el("div", "oh-actions"), no = el("button", "", "취소"), yes = el("button", "primary", okText || "삭제");
+      no.type = "button"; yes.type = "button";
+      function done(v) { document.removeEventListener("keydown", key, true); back.remove(); resolve(v); }
+      function key(e) { if (e.key === "Escape") { e.preventDefault(); done(false); } }
+      no.onclick = function () { done(false); }; yes.onclick = function () { done(true); };
+      back.onclick = function (e) { if (e.target === back) done(false); };
+      document.addEventListener("keydown", key, true);
+      actions.appendChild(no); actions.appendChild(yes);
+      box.appendChild(el("p", "", message)); box.appendChild(actions); back.appendChild(box);
+      document.body.appendChild(back); no.focus();
+    });
+  }
   function get(params) {
     var q = Object.keys(params).filter(function (k) { return params[k] !== "" && params[k] != null; })
       .map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
@@ -25,7 +42,7 @@
     return d.toDateString() === now.toDateString() ? d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })
       : d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
   }
-  function chans(item) { return (item.channels || []).map(function (c) { return ICON[c] || "·"; }).join(" "); }
+  function chans(item) { return (item.channels || []).filter(function (c) { return c !== "web"; }).map(function (c) { return ICON[c] || "·"; }).join(" "); }
 
   // ------------------------------------------------------------ 목록
   var GROUP_ORDER = ["고정", "오늘", "어제", "지난 7일", "이전"];
@@ -47,7 +64,7 @@
     var title = el("span", "sb-title"); title.appendChild(el("span", "sb-dot " + (item.status || ""))); title.appendChild(document.createTextNode((item.pinned ? "📌 " : "") + (item.shown_title || item.title)));
     if (item.status) title.title = { running: "실행 중", approval: "승인 대기", error: "오류로 끝남" }[item.status] || "";
     b.appendChild(title);
-    b.appendChild(el("span", "sb-sub", when(item.last_ts) + " · " + (chans(item) || "기록 채널 없음")));
+    b.appendChild(el("span", "sb-sub", when(item.last_ts) + ((item.channels || []).length ? (chans(item) ? " · " + chans(item) : "") : " · 기록 채널 없음")));
     b.onclick = function () { openView(item.id); };
     wrap.appendChild(b);
     var menu = el("button", "sb-menu-btn", "⋯");  // 터치 화면에서만 보인다(CSS). 이름·고정·삭제 줄을 펼치고 접는다
@@ -127,8 +144,10 @@
   }
   function pin(item) { post({ op: "pin", id: item.id, pinned: !item.pinned }).then(function () { refresh(); }); }
   function del(item) {
-    if (!window.confirm("이 대화를 삭제합니다. 7일 안에는 복구할 수 있습니다. 영구 삭제해도 기억, 감사 기록, 작업 장부, 검색 기록에 남은 내용은 지워지지 않습니다.")) return;
-    post({ op: "delete", id: item.id }).then(function (r) { note(r.error || r.message || ""); if (state.viewId === item.id) closeView(); refresh(); });
+    ask("이 대화를 삭제합니다. 7일 안에는 복구할 수 있습니다. 영구 삭제해도 기억, 감사 기록, 작업 장부, 검색 기록에 남은 내용은 지워지지 않습니다.").then(function (ok) {
+      if (!ok) return;
+      post({ op: "delete", id: item.id }).then(function (r) { note(r.error || r.message || ""); if (state.viewId === item.id) closeView(); refresh(); });
+    });
   }
   function newChat() {
     post({ op: "new" }).then(function (r) { note(r.error || ""); closeView(); refresh(); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); });
@@ -255,7 +274,7 @@
           var line = el("div", "row"); line.appendChild(el("span", "", it.title + " · " + when(it.deleted_ts)));
           var back = el("button", "", "복구"); back.type = "button"; back.onclick = function () { post({ op: "restore", id: it.id }).then(function () { load(); refresh(); }); };
           var gone = el("button", "", "영구 삭제"); gone.type = "button";
-          gone.onclick = function () { if (window.confirm("이 대화를 영구 삭제합니다. 되돌릴 수 없습니다.")) post({ op: "purge", id: it.id }).then(function () { load(); }); };
+          gone.onclick = function () { ask("이 대화를 영구 삭제합니다. 되돌릴 수 없습니다.", "영구 삭제").then(function (ok) { if (ok) post({ op: "purge", id: it.id }).then(function () { load(); }); }); };
           line.appendChild(back); line.appendChild(gone); tl.appendChild(line);
         });
         empty.hidden = !(r.items || []).length;
@@ -263,7 +282,7 @@
     }
     re.onclick = function () { post({ op: "reindex" }).then(function (r) { prog.textContent = r.error || "색인을 다시 만드는 중입니다."; setTimeout(load, 500); }); };
     empty.onclick = function () {
-      if (window.confirm("휴지통의 모든 대화를 영구 삭제합니다. 되돌릴 수 없습니다.")) post({ op: "empty_trash" }).then(function () { load(); });
+      ask("휴지통의 모든 대화를 영구 삭제합니다. 되돌릴 수 없습니다.", "모두 영구 삭제").then(function (ok) { if (ok) post({ op: "empty_trash" }).then(function () { load(); }); });
     };
     load();
   }

@@ -434,3 +434,19 @@ sup,sub{font-size:.75em;line-height:0}
 .session-ended{position:sticky;top:0;z-index:20;display:flex;gap:.6rem;align-items:center;justify-content:center;padding:.5rem .8rem;background:var(--warn-bg);color:var(--warn-fg);border-bottom:1px solid var(--warn)}
 .session-ended[hidden]{display:none}
 .link-host{color:var(--muted);font-size:.85em}
+
+/* 소소한 수정: 멈추기는 검은 동그라미 + 네모, 카드는 파란 계열 */
+#btn-stop-now{width:2.5rem;height:2.5rem;padding:0;gap:0;border-radius:50%;justify-content:center;font-size:0;background:#111;color:#fff;box-shadow:0 1px 6px rgba(0,0,0,.3)}
+#btn-stop-now::before{width:.85rem;height:.85rem}
+body.theme-dark #btn-stop-now{background:#ececea;color:#111}
+@media (prefers-color-scheme:dark){body.theme-system #btn-stop-now{background:#ececea;color:#111}}
+#chat>.card{--warn:#2457d6;--warn-bg:#e8efff;--warn-fg:#173a8f}
+body.theme-dark #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}
+@media (prefers-color-scheme:dark){body.theme-system #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}}
+/* 예약작업 찾기 칸은 버튼 줄의 오른쪽 끝에 둔다 */
+#panel-schedule .row .sch-search{width:auto;flex:0 1 18rem;min-width:9rem;margin:0 0 0 auto}
+/* 가운데에 뜨는 확인 창(대화 삭제) */
+.oh-confirm-back{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(0,0,0,.4);padding:1rem}
+.oh-confirm{max-width:26rem;width:100%;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1.2rem 1.3rem}
+.oh-confirm p{margin:0 0 1rem;line-height:1.55;white-space:pre-wrap}
+.oh-confirm .oh-actions{display:flex;justify-content:flex-end;gap:.5rem}

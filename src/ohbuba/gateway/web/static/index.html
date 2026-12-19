@@ -80,7 +80,7 @@
             </div>
           </div>
           <span class="spacer"></span>
-          <button type="button" id="btn-stop-now" class="chip-btn" hidden>멈추기</button>
+          <button type="button" id="btn-stop-now" class="chip-btn" aria-label="멈추기" title="멈추기" hidden>멈추기</button>
           <div class="pop-wrap">
             <button type="button" id="model-chip" class="chip-btn quiet" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-bar"><span id="model-chip-label">모델</span><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg></button>
             <div id="model-bar" class="model-bar popover end" role="dialog" aria-label="모델" hidden>
@@ -118,8 +118,7 @@
       <p class="hint">정한 시각마다 사용자가 없을 때 실행하는 작업입니다. 실행마다 저장한 지시문 그대로 실행하고, 상한(시간·비용·단계)에 닿으면 멈춥니다.</p>
       <div id="sch-status"></div>
       <p id="sch-note" class="hint" role="status"></p>
-      <div class="row"><button type="button" id="sch-new" class="primary">새 예약</button><button type="button" id="sch-refresh">새로 고침</button></div>
-      <input type="search" id="sch-search" class="sch-search" placeholder="이름이나 일정으로 찾기" aria-label="예약 작업 찾기" autocomplete="off">
+      <div class="row"><button type="button" id="sch-new" class="primary">새 예약</button><button type="button" id="sch-refresh">새로 고침</button><input type="search" id="sch-search" class="sch-search" placeholder="이름이나 일정으로 찾기" aria-label="예약 작업 찾기" autocomplete="off"></div>
       <ul id="sch-list" class="sch-list"></ul>
       <form id="sch-form" class="sch-form" hidden>
         <h3 id="sch-form-title">새 예약</h3>
