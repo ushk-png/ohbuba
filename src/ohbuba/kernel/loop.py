@@ -47,7 +47,7 @@ from ohbuba.errors import DISK_FULL_TEXT, ModelError, OhbubaError, ToolError, is
 from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
-from ohbuba.kernel import limitreview
+from ohbuba.kernel import contract_hooks, limitreview
 from ohbuba.kernel.exit import (
     START_LINE,
     Outcome,
@@ -58,7 +58,6 @@ from ohbuba.kernel.exit import (
     finish,
     format_receipt,
 )
-from ohbuba.kernel import contract_hooks
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
 from ohbuba.ledger import Ledger

@@ -25,6 +25,7 @@ def cfg(minutes: float = 5, level: int = 1, **limits: Any) -> Config:
     c = Config()
     c.raw["run_time_limit_min"] = minutes
     c.raw["limits"]["grace"]["level_interactive"] = level
+    c.raw["limits"]["time_extension_mode"] = "review"
     c.raw["limits"].update(limits)
     return c
 

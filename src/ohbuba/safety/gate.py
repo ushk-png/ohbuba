@@ -19,8 +19,8 @@ from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
 from ohbuba.safety import cardfacts, modes, shellrisk
 from ohbuba.safety import origin as origin_mod
-from ohbuba.safety import rules as rules_mod
 from ohbuba.safety import plan_grant as plan_grant_mod
+from ohbuba.safety import rules as rules_mod
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
 from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog

@@ -173,7 +173,7 @@ def build_plan_grant_card(
         f"작업 폴더: {shown_ws}",
         f"유지 시간: 작업 종료까지(최대 {max_minutes}분) · 최대 {max_runs}회",
         "허용 대상(체크한 항목만): 읽기 도구 조회 / 프로젝트 빌드·시험 / (선택) 폴더 안 스크립트",
-        "항상 계속 묻는 항목: 고위험 명령, sudo, 네트워크 전송, git push, 패키지 설치, 폴더 밖 쓰기, 보호 항목, 외부 문장 경고, 파이프-셸, 명령 치환, 인라인 인터프리터",
+        "항상 계속 묻는 항목: 고위험 명령, sudo, 네트워크 전송, git 원격 푸시, 패키지 설치, 폴더 밖 쓰기, 보호 항목, 외부 문장 경고, 파이프-셸, 명령 치환, 인라인 인터프리터",
     ]
     args = {
         "workspace": norm_ws,
@@ -332,10 +332,9 @@ def match_plan_grant(
         raw_cmd = words[i]
         cmd = shellrisk._base(raw_cmd)
         args = words[i + 1:]
-        low = [a.lower() for a in args]
         if cmd in _SUDO_TOOLS or cmd in _NETWORK_TOOLS:
             return None
-        if cmd == "git" and "push" in low:
+        if cmd == "git" and args not in (["--version"], ["-V"], ["-v"], ["version"]):
             return None
         if cmd == "cd":
             if not vetter.inside_all([a for a in args if not a.startswith("-")]):

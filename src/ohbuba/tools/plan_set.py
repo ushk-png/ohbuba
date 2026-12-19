@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ohbuba.errors import ToolError
-from ohbuba.kernel.work_contract import VALID_REQ_STATUSES, parse_requirements
+from ohbuba.kernel.work_contract import parse_requirements
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
@@ -21,16 +21,8 @@ class PlanSet:
             "goal": {"type": "string"},
             "steps": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 12},
             "completed_steps": {"type": "integer", "minimum": 0},
-            "requirements": {
-                "type": "array",
-                "items": {"type": "string"},
-                "maxItems": 30,
-            },
-            "grant_proposal": {
-                "type": "array",
-                "items": {"type": "string", "enum": ["read_queries", "build_test", "workspace_scripts"]},
-                "maxItems": 3,
-            },
+            "requirements": {"type": "array", "items": {"type": "string"}},
+            "grant_proposal": {"type": "array", "items": {"type": "string"}},
         },
         "required": ["goal", "steps"],
     }

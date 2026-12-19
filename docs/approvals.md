@@ -51,3 +51,10 @@
 ## 원격(Telegram) 승인
 
 카드는 이 컴퓨터와 같은 요약(미리보기는 짧게)이 [승인] [거절] 두 버튼과 함께 옵니다. 규칙 버튼은 없습니다. 고위험 카드는 "이 컴퓨터에서 확인해 주세요"로 막힙니다. 두 설정을 구분하세요: `approvals.approve_high_risk_remote`(폰에 뜬 고위험 카드를 폰에서 눌러 승인), `approvals.remote.allow_high_risk_requests`(폰에서 시킨 고위험 작업을 알림 후 진행). 10분(`approvals.card_ttl_min`) 안에 답이 없으면 그 요청만 거절되고 모델은 이어서 작업합니다.
+
+## 계획 단위 승인과 시간 한도 코드 연장 설정 (2F-13)
+
+- `approvals.plan_grant_enabled` (기본 `true`): 이 컴퓨터에서 시작한 작업에 계획 단위 승인 카드를 띄웁니다(원격·예약 실행 불가, 메모리 전용).
+- `approvals.plan_grant_max_minutes` (기본 `240`, 범위 `1~480`): 계획 단위 허용의 최대 유지 시간(분).
+- `approvals.plan_grant_max_runs` (기본 `200`, 범위 `1~1000`): 계획 단위 허용으로 실행할 수 있는 최대 명령 횟수.
+- `limits.time_extension_mode` (기본 `rule`, 선택 `rule` | `review`): 시간 한도 도달 시 연장 판단 방식(`rule`은 모델 호출 없이 코드 규칙으로 15분씩 연장, `review`는 기존 재검토 호출 경로).
