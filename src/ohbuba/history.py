@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from ohbuba.context import estimate_tokens
+from ohbuba.errors import ConversationBusy
 from ohbuba.sessionlog import PAGE, SessionLog, make_title
 
 CONTINUE_MAX_TURNS = 20  # 이어가기에 넣는 최근 대화(사용자 발화 기준 턴 수)
@@ -24,6 +25,7 @@ LAN_REFUSAL = ("같은 네트워크의 다른 기기에서는 대화 기록을 �
 SWITCH_NOTE = "대화를 바꾸면 이 컴퓨터의 현재 대화가 바뀌어 Telegram에서 보내는 메시지도 같은 대화로 들어갑니다."
 CACHE_NOTE = ("이어서 대화합니다. 지난 내용은 인용으로만 전달되고 도구 호출과 결과는 이어지지 않으며, 프롬프트 캐시가 "
               "새로 쓰여 다음 호출이 평소보다 비쌀 수 있습니다.")
+PAUSED_NOTE = " 멈춰 둔 작업은 이전 대화의 것이라 이어갈 수 없게 됐습니다."
 BUSY_TEXT = "작업이 실행 중이거나 승인을 기다리는 중입니다. 먼저 [중지]를 누르거나 /중지로 멈춘 뒤 다시 하세요."
 READ_OPS = frozenset({"list", "trash", "search", "open", "stats"})  # 바꾸지 않는 op. 웹 GET은 이것만 받는다(2F-9)
 
@@ -157,6 +159,10 @@ def resolve(kernel: Any, ref: str) -> str | None:
     return None
 
 
+def _is_paused(kernel: Any) -> bool:
+    return getattr(kernel, "paused_kind", None) is not None
+
+
 def is_busy(kernel: Any, gateway: Any) -> bool:
     return (gateway is not None and gateway.queue.running is not None) or kernel.is_busy()
 
@@ -169,7 +175,10 @@ def delete_one(kernel: Any, gateway: Any, cid: str) -> str:
     if not log.trash(cid):
         return "삭제할 대화를 찾지 못했습니다(이미 삭제했을 수 있습니다)."
     if cid == kernel.conversation_id:
-        kernel.new_conversation()
+        try:
+            kernel.new_conversation()
+        except ConversationBusy:
+            pass  # 막 시작된 작업이 있으면 현재 대화를 그대로 둔다(휴지통에는 이미 들어갔다)
     days = kernel.history_settings.trash_days
     return (f"휴지통으로 보냈습니다. {days}일 안에는 복구할 수 있고, 검색과 목록에서는 빠집니다. "
             "영구 삭제해도 기억, 감사 기록, 작업 장부, 검색 기록에 남은 내용은 지워지지 않습니다.")
@@ -184,15 +193,23 @@ def continue_one(kernel: Any, gateway: Any, cid: str) -> str:
         return "휴지통에 있는 대화입니다. 먼저 복구하세요."
     if is_busy(kernel, gateway):
         return BUSY_TEXT
-    kernel.continue_conversation(cid)
-    return CACHE_NOTE + " " + SWITCH_NOTE
+    paused = _is_paused(kernel)
+    try:
+        kernel.continue_conversation(cid)
+    except ConversationBusy:  # 확인한 뒤 작업이 막 시작된 경우
+        return BUSY_TEXT
+    return CACHE_NOTE + " " + SWITCH_NOTE + (PAUSED_NOTE if paused else "")
 
 
 def new_one(kernel: Any, gateway: Any) -> str:
     if is_busy(kernel, gateway):
         return BUSY_TEXT
-    kernel.new_conversation()
-    return "새 대화를 시작했습니다. " + SWITCH_NOTE
+    paused = _is_paused(kernel)
+    try:
+        kernel.new_conversation()
+    except ConversationBusy:
+        return BUSY_TEXT
+    return "새 대화를 시작했습니다. " + SWITCH_NOTE + (PAUSED_NOTE if paused else "")
 
 
 # ---------------------------------------------------------------- 명령 /기록

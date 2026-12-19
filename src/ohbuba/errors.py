@@ -39,3 +39,7 @@ def is_disk_full(exc: BaseException) -> bool:
     if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
         return True
     return "disk is full" in str(exc).lower()
+
+
+class ConversationBusy(Exception):
+    """작업이 실행 중이라 대화를 바꿀 수 없다."""

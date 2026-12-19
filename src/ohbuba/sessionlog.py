@@ -44,7 +44,9 @@ CREATE TABLE IF NOT EXISTS conversations (
     created_ts REAL NOT NULL,
     last_ts REAL NOT NULL,
     pinned INTEGER NOT NULL DEFAULT 0,
-    deleted_ts REAL                          -- 휴지통에 들어간 시각(없으면 NULL)
+    deleted_ts REAL,                         -- 휴지통에 들어간 시각(없으면 NULL)
+    model TEXT NOT NULL DEFAULT '',          -- 이 대화에서 마지막으로 쓴 모델(이어갈 때 되돌린다)
+    effort TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS conversations_last ON conversations(last_ts);
 CREATE TABLE IF NOT EXISTS search_log (
@@ -164,6 +166,10 @@ class SessionLog:
                 self._db.execute("ALTER TABLE messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''")
             if "channel" not in have:
                 self._db.execute("ALTER TABLE messages ADD COLUMN channel TEXT NOT NULL DEFAULT ''")
+            conv_have = {r["name"] for r in self._db.execute("PRAGMA table_info(conversations)")}
+            for col in ("model", "effort"):
+                if col not in conv_have:
+                    self._db.execute(f"ALTER TABLE conversations ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
 
     def migrate_legacy(self) -> int:
         """대화 번호가 없는 옛 메시지를 session_id별로 모으고, 시각 기준 6시간 이상 쉰 곳에서 나눠 대화로 만든다. 만든 대화 수."""
@@ -284,6 +290,11 @@ class SessionLog:
                 "INSERT OR IGNORE INTO conversations (id, session_id, kind, title, created_ts, last_ts) VALUES (?,?,?,?,?,?)",
                 (cid, session_id, kind if kind in ("chat", "scheduled") else "chat", "", stamp, stamp))
 
+    def set_model(self, cid: str, model: str, effort: str) -> None:
+        """이 대화에서 쓴 모델을 적어 둔다(이어갈 때 되돌리는 데 쓴다). 대화가 없으면 아무것도 하지 않는다."""
+        with self._db:
+            self._db.execute("UPDATE conversations SET model = ?, effort = ? WHERE id = ?", (model or "", effort or "", cid))
+
     def conversation(self, cid: str) -> dict[str, Any] | None:
         row = self._db.execute("SELECT * FROM conversations WHERE id = ?", (cid,)).fetchone()
         return self._conv_dict(row) if row else None
@@ -294,7 +305,8 @@ class SessionLog:
         count = self._db.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (row["id"],)).fetchone()[0]
         return {"id": row["id"], "title": row["title"] or "(제목 없음)", "kind": row["kind"], "last_ts": row["last_ts"],
                 "created_ts": row["created_ts"], "pinned": bool(row["pinned"]), "deleted_ts": row["deleted_ts"],
-                "channels": channels, "messages": count, "custom_title": bool(row["title_custom"])}
+                "channels": channels, "messages": count, "custom_title": bool(row["title_custom"]),
+                "model": row["model"], "effort": row["effort"]}
 
     def list_conversations(self, *, kind: str = "chat", offset: int = 0, limit: int = PAGE,
                            trash: bool = False) -> tuple[list[dict[str, Any]], bool]:
