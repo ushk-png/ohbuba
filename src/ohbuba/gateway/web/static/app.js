@@ -654,7 +654,8 @@
     guideStore("done"); guideStep = 0; $("guide").hidden = true;
     if (window.matchMedia("(max-width:700px)").matches) $("sidebar").hidden = true;  // 좁은 화면: 끝나면 대화 화면이 바로 보인다
   }
-  function guideTelegram() {  // 기존 3단계 화면(설정 > 연결)으로만 연결한다. 돌아오면 2단계부터 이어진다
+  function guideTelegram() {  // 기존 3단계 화면(설정 > 연결)으로만 연결한다. 화면을 다시 불러와도 Telegram 단계로 돌아오지 않게 다음(3단계)으로 넘겨 둔다
+    guideStep = 3; guideStore("open:3");
     $("guide").hidden = true;
     currentGroup = "연결";
     if ($("panel-settings").hidden) toggle("panel-settings"); else renderSettings();

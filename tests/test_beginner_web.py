@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pathlib
+
 import pytest
 
 from ohbuba.safety import cardfacts
@@ -329,3 +331,9 @@ def test_exe_is_a_byproduct_only_when_it_was_compiled_from_a_source_next_to_it()
     assert _compiled_from_source("scores.exe", changed)  # gcc가 만든 실행 파일(Windows)은 부산물
     assert not _compiled_from_source("dist/NeatFolder-Setup.exe", changed)  # 설치 파일은 받을 수 있는 결과 파일
     assert not _compiled_from_source("app.py", changed)
+
+def test_leaving_the_guide_for_the_telegram_screen_moves_the_saved_step_on():
+    """안내 2/3에서 [Telegram 연결 화면 열기]를 누르면 저장된 단계를 3으로 넘겨, 토큰 저장 뒤 화면을 다시 불러와도 2/3이 다시 뜨지 않는다."""
+    js = pathlib.Path("src/ohbuba/gateway/web/static/app.js").read_text(encoding="utf-8")
+    body = js[js.index("function guideTelegram()"):js.index("function guidePickMode")]
+    assert 'guideStore("open:3")' in body and "guide\").hidden = true" in body
