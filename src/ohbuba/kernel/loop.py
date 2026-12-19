@@ -54,7 +54,7 @@ from ohbuba.errors import (
 )
 from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
-from ohbuba.history import HistorySettings, continuation_block, effective_retention
+from ohbuba.history import HistorySettings, continuation_parts, effective_retention
 from ohbuba.kernel import limitreview
 from ohbuba.kernel.exit import (
     START_LINE,
@@ -440,6 +440,7 @@ class Kernel:
             policy=RequestPolicy.from_raw(config.raw),
             default_mode=resolve_mode(config.raw)[0],
             message_fn=lambda: session.turn_message,
+            history_message_fn=lambda: session.past_requests,
             remote_fn=lambda: self._turn_remote(),
             rules=self._rules,
             batch=_batch_from(config.raw),
@@ -933,7 +934,7 @@ class Kernel:
         return outcome, reason
 
     def _switch_conversation(self, cid: str, reason: str, *, restore_model: tuple[str, str] | None = None,
-                             history_block: str = "", keep_plan: bool = False) -> None:
+                             history_block: str = "", history_requests: str = "", keep_plan: bool = False) -> None:
         """대화를 바꾼다. 작업이 실행 중이면 ConversationBusy. 멈춰 둔 작업은 이전 대화의 것이라 버린다.
         작업 계획은 지난 대화로 옮겨 갈 때 버리고, /정리·새 대화에서는 설계대로 남긴다(keep_plan)."""
         with self._run_lock:
@@ -947,6 +948,7 @@ class Kernel:
             session.written_paths.clear()
             session.pending_answer = ""
             session.history_block = ""
+            session.history_requests_pending = session.past_requests = ""
             if not keep_plan:
                 session.plan = None  # 지난 대화로 옮겨 가면 다른 대화의 계획은 가져오지 않는다
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다
@@ -964,6 +966,7 @@ class Kernel:
                 if model and check_model_choice(self._config.provider, model, effort) is None:
                     self._apply_model(model, effort)  # 이 대화에서 쓰던 모델(목록에 아직 있을 때만)
             session.history_block = history_block
+            session.history_requests_pending = history_requests
             for listener in list(self.conversation_listeners):
                 try:
                     listener(cid, reason)
@@ -980,10 +983,10 @@ class Kernel:
         """지난 대화에서 이어간다. 지난 내용은 다음 사용자 메시지에 인용 블록 하나로만 붙고 진짜 대화 턴으로 넣지 않는다.
         그 대화에서 마지막에 쓴 모델도 되돌린다. 실행 중이면 ConversationBusy."""
         log = self._session_log
-        block = continuation_block(log, cid) if log is not None else ""
+        block, requests = continuation_parts(log, cid) if log is not None else ("", "")
         conv = log.conversation(cid) if log is not None else None
         saved = (conv["model"], conv["effort"]) if conv else None
-        self._switch_conversation(cid, "continue", restore_model=saved, history_block=block)
+        self._switch_conversation(cid, "continue", restore_model=saved, history_block=block, history_requests=requests)
 
     def persist_history_migration(self) -> None:
         """옛 memory.session_retention_days 값을 history.retention_days로 한 번 옮긴다(옛 키는 지우지 않는다)."""
@@ -1466,6 +1469,7 @@ class Kernel:
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         session.user_texts.append(user_message)
         session.turn_message = user_message  # 요청 출처 판정 전용 필드(첨부 안내 블록과 코드 블록은 판정이 뺀다)
+        session.past_requests, session.history_requests_pending = session.history_requests_pending, ""  # 이어간 뒤 첫 작업에만
         content = user_message
         snippets = prefetch.collect(
             user_message, session.workspace, max_chars=self._env.limits.output_max_chars

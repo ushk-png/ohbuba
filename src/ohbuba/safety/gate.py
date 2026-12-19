@@ -162,6 +162,7 @@ class SafetyGate:
         policy: RequestPolicy | None = None,
         default_mode: str = modes.DEFAULT_MODE,
         message_fn: Callable[[], str] | None = None,
+        history_message_fn: Callable[[], str] | None = None,
         remote_fn: Callable[[], bool] | None = None,
         rules: rules_mod.RuleStore | None = None,
         batch: tuple[bool, int] = (True, 20),
@@ -169,6 +170,7 @@ class SafetyGate:
         self._batch = batch  # (묶음 승인 사용, 한 묶음의 최대 항목 수)
         self._policy = policy or RequestPolicy()
         self._default_mode = default_mode if default_mode in modes.MODES else modes.DEFAULT_MODE
+        self._history_message_fn = history_message_fn  # 이어간 대화의 인용에 든 사용자 글(보호 항목 판정에는 쓰지 않는다)
         self._message_fn = message_fn  # 이번 작업의 사용자 메시지(요청 출처 판정 전용 필드). 없으면 판정하지 못한다(에이전트가 만든 작업)
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
@@ -590,6 +592,9 @@ class SafetyGate:
             got = hook(args, env)
             override = origin_mod.Origin(True, str(got)) if isinstance(got, str) and got else origin_mod.AGENT_MADE
         message = self._message_fn() if self._message_fn is not None else ""
+        past = self._history_message_fn() if self._history_message_fn is not None else ""
+        if past and tier is not modes.Tier.PROTECTED:  # 이어간 대화에서 사용자가 쓴 글도 요청으로 본다. 설정·보안 변경은 이번 메시지만
+            message = f"{message}\n{past}"
         found = origin_mod.judge(tool, args, message, workspace=env.workspace.primary.as_posix(),
                                  high_risk=strict or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED),
                                  exclude_code_blocks=self._policy.exclude_code_blocks, override=override)
