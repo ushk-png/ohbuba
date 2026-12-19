@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+from ohbuba.auth import login_command
 from ohbuba.errors import ModelError, OhbubaError
 from ohbuba.models.base import Model, ModelRequest, ModelResponse
 
@@ -20,7 +21,6 @@ AUTH, QUOTA, RATE, SERVER, TIMEOUT, CONTEXT, CONTENT, OTHER = (
 MIN_RETRY_SEC = 5.0  # 남은 시간이 이보다 짧으면 다시 시도하지 않는다
 MAX_TOTAL_ATTEMPTS = 5  # 오류 종류가 섞여도 호출 하나는 이만큼까지만 보낸다(점검 B C12). 한 종류의 설정값이 더 크면 그 값을 따른다
 BILLED_KINDS = (SERVER, TIMEOUT)  # 서버가 요청을 처리했을 수 있어 입력 비용을 예산에 미리 잡는다
-LOGIN_HINT = "다시 로그인이 필요합니다. 터미널에서 `ohbuba login`을 실행한 뒤 `/재개`를 입력하세요."
 
 
 class ProviderError(ModelError):
@@ -50,7 +50,8 @@ def classify_http(status: int, body: str, retry_after: float | None = None) -> P
     text = body[:300]
     low = body.lower()
     if status == 401:
-        return ProviderError("모델 호출이 인증에 실패함(HTTP 401)", "토큰을 갱신해도 거절됐습니다.", LOGIN_HINT,
+        return ProviderError("모델 호출이 인증에 실패함(HTTP 401)", "토큰을 갱신해도 거절됐습니다.",
+                             f"다시 로그인이 필요합니다. 터미널에서 `{login_command()}`을 실행한 뒤 `/재개`를 입력하세요.",
                              kind=AUTH, status=status)
     if status == 402:
         return ProviderError("xAI 사용량이 소진됨(HTTP 402)", text,

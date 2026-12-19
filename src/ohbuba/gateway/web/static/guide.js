@@ -36,11 +36,11 @@
       var loginBtn = button("브라우저에서 로그인", "primary", function () { hooks.login(note, loginBtn); });
       actions(box, [loginBtn, button("다시 확인", "", hooks.recheck), button("건너뛰기", "", function () { hooks.go(2); }),
                     button("다음", "", function () { hooks.go(2); })]);
-      box.appendChild(UI.node("p", "hint", "버튼이 안 되면 터미널(맥에서 ⌘+스페이스를 누르고 ‘터미널’ 입력)에서 ohbuba login을 실행해도 같습니다. 그 뒤 [다시 확인]을 누르세요."));
+      box.appendChild(UI.node("p", "hint", "버튼이 안 되면 터미널(맥에서 ⌘+스페이스를 누르고 ‘터미널’ 입력)에서 ohbuba login을 실행해도 같습니다. 그 뒤 [다시 확인]을 누르세요. ‘ohbuba를 찾을 수 없다’고 나오면 어부바를 설치한 폴더에서 source .venv/bin/activate 를 먼저 실행하세요."));
     } else if (step === 2) {
       box.appendChild(UI.pageHead({ step: "2 / 3", title: "Telegram 연결(선택)", hint: "폰에서 쓰려면 연결합니다. 나중에 해도 됩니다." }));
       box.appendChild(state(steps.telegram));
-      box.appendChild(UI.node("p", "hint", "설정 > 연결의 기존 3단계(봇 토큰 입력, 봇 확인, 폰과 페어링)로 연결합니다. 토큰은 그 화면에서만 받고 다시 보여 주지 않습니다."));
+      box.appendChild(UI.node("p", "hint", "설정 > 연결의 3단계(봇 토큰 입력, 봇 확인, 폰과 페어링)로 연결합니다. 토큰은 그 화면에서만 받고 다시 보여 주지 않습니다."));
       actions(box, [button("Telegram 연결 화면 열기", "", hooks.openTelegram), button("건너뛰기", "", function () { hooks.go(3); }),
                     button("다음", "primary", function () { hooks.go(3); })]);
     } else if (step === 3) {
