@@ -659,7 +659,9 @@ _RG_VALUE_OPTS = frozenset({"-e", "-f", "-g", "--glob", "--iglob", "-t", "--type
                             "-M", "--max-columns", "-j", "--threads", "--type-add", "-r", "--replace", "--sort", "--sortr",
                             "-d", "--max-depth", "--max-filesize", "--color", "--colors"})
 _VERSION_TOOLS = frozenset({"node", "npm", "pip", "pip3", "git", "ruff", "pytest", "mypy", "uv", "cargo", "rustc", "deno",
-                            "bun", "java", "go"})
+                            "bun", "java", "go", "swift", "swiftc", "xcodebuild", "xcrun", "xcode-select", "clang",
+                            "clang++", "gcc", "g++", "cc", "make", "cmake", "dotnet", "ruby", "perl", "php",
+                            "pkg-config", "brew", "sw_vers"})
 _PYTHON = re.compile(r"python[0-9.]*|py")
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "fish", "csh", "tcsh"})
 _STDIN_RUNNERS = _SHELLS | {"perl", "ruby", "node", "php", "deno", "bun", "pwsh", "powershell", "iex", "invoke-expression",
@@ -752,8 +754,18 @@ class _Vetter:
             return True
         cmd, args = _base(words[i]), words[i + 1:]
         low = [a.lower() for a in args]
-        if args in (["--version"], ["-V"], ["version"]) and (cmd in _VERSION_TOOLS or _PYTHON.fullmatch(cmd)):
+        if args in (["--version"], ["-V"], ["-v"], ["version"], ["-version"]) and (cmd in _VERSION_TOOLS or _PYTHON.fullmatch(cmd)):
             return True
+        if cmd == "xcrun" and low[:1] and low[0] in ("--show-sdk-path", "--show-sdk-version", "--show-sdk-platform-path", "--show-sdk-build-version", "--find"):
+            return self.inside_all(args[1:])
+        if cmd == "xcode-select" and low in (["-p"], ["--print-path"], ["-v"], ["--version"]):
+            return True
+        if cmd == "xcodebuild" and low in (["-version"], ["-showsdks"]):
+            return True
+        if cmd == "sw_vers" and all(a in ("-productName", "-productVersion", "-buildVersion", "-productVersionExtra") for a in args):
+            return True
+        if cmd == "pkg-config" and any(a in ("--version", "--modversion", "--exists", "--cflags", "--libs", "--list-all") for a in args):
+            return self.inside_all(args)
         if cmd in _SAFE_ANYWHERE:
             if cmd == "sort":
                 return not any(a.startswith(("--compress-program", "--output")) or (

@@ -201,6 +201,7 @@ class WebAdapter(ChannelAdapter):
                       for i in (card.items or [])][:100],
             "remember_scopes": list(card.remember_scopes or ()),
             "skill_review": _skill_review_payload(card.skill_review) if getattr(card, "skill_review", None) else None,
+            "plan_grant": dict(card.plan_grant) if isinstance(getattr(card, "plan_grant", None), dict) else None,
         })
         return None  # 응답은 화면에서 POST /approve로 오고 서버가 게이트웨이로 전달한다
 
