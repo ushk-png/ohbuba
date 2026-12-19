@@ -486,7 +486,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         info = kernel.status_info()
         cap = config.context_max_tokens
         pct = None if info.last_input_tokens is None else round(100 * info.last_input_tokens / cap)
-        return {"goal": info.goal, "remaining_steps": list(info.remaining_steps), "decisions": list(info.decisions),
+        return {"goal": info.goal, "remaining_steps": list(info.remaining_steps), "decisions": list(info.decisions), "requirements": list(info.requirements), "plan_status": info.plan_status,
                 "spend_usd": info.spend_usd, "daily_cap_usd": info.daily_cap_usd, "context_pct": pct,
                 "uncounted_note": uncounted_note(info.uncounted) if info.spend_usd is not None else "",
                 "profile": kernel.profile, "model": kernel.model_name, "warnings": list(info.warnings),

@@ -114,6 +114,11 @@ class LimitControl:
         return max(soft, self.grace.hard_max_sec) if self.grace.enabled else soft
 
     def hit(self, run: _RunState) -> Hit | None:
+        wall_fn = getattr(self.k, "_wall_elapsed", None)
+        if callable(wall_fn) and self.grace.hard_max_sec > 0:
+            wall = float(wall_fn(run))
+            if wall >= self.grace.hard_max_sec:
+                return Hit("time", wall, self.grace.hard_max_sec)
         for kind in lr.KINDS:
             cap = self.limit(run, kind)
             if cap is None:
@@ -160,8 +165,10 @@ class LimitControl:
                 if digest not in run.seen_results:
                     run.seen_results.add(digest)
                     progress, detail = "new_info", k._source_label(args) if args else name
-        run.history.append(lr.Step(name, key, bool(result.ok), None if result.ok else lr.error_key(text),
-                                   progress, detail))
+        run.history.append(lr.Step(
+            name, key, bool(result.ok), None if result.ok else lr.error_key(text),
+            progress, detail, ts=k._clock.monotonic(), result_digest=lr.result_key(text),
+        ))
 
     def facts(self, run: _RunState) -> lr.Facts:
         plan = self.k._session.plan
@@ -176,6 +183,8 @@ class LimitControl:
         k, grace, kind = self.k, self.grace, hit.kind
         if not grace.enabled:
             return k._limit_ending(run, kind, None, resumable=False)
+        if kind == "time" and grace.time_extension_mode == "rule":
+            return self._on_time_limit_by_rule(run, hit)
         base = self.base(kind) or 0.0
         facts = self.facts(run)
         log: dict[str, Any] = {"ts": k._clock.time(), "run_id": run.run_id, "session": k._session.session_id,
@@ -218,6 +227,60 @@ class LimitControl:
     def _budget_gone(self) -> bool:
         spent = self.k._spent_today()
         return spent is not None and spent >= self.k._config.daily_usd
+
+    def _pending_approval_wait_sec(self) -> float:
+        """응답 없는 승인 대기 중 가장 오래된 대기 시간(초). 없으면 0."""
+        approver = self.k._approver
+        fn = getattr(approver, "longest_pending_wait_sec", None)
+        if callable(fn):
+            try:
+                return max(0.0, float(fn()))
+            except Exception:
+                return 0.0
+        val = getattr(approver, "pending_wait_sec", 0.0)
+        return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else 0.0
+
+    def _on_time_limit_by_rule(self, run: _RunState, hit: Hit) -> Any:
+        """2F-13 §2-1: 재검토 모델 호출 없이 코드 규칙으로 시간 한도 연장을 판단한다."""
+        k, grace = self.k, self.grace
+        base = self.base("time") or 0.0
+        wall_fn = getattr(k, "_wall_elapsed", None)
+        wall_elapsed = float(wall_fn(run)) if callable(wall_fn) else self.used(run, "time")
+        res = lr.evaluate_time_extension_rules(
+            run.history,
+            now_mono=k._clock.monotonic(),
+            run_cost=self.used(run, "cost"),
+            run_cost_cap=self.base("cost"),
+            spent_today=k._spent_today(),
+            daily_usd=k._config.daily_usd,
+            stream_repeat_triggered=bool(getattr(run, "stream_guard_fired", False)),
+            pending_approval_wait_sec=self._pending_approval_wait_sec(),
+            base_sec=base,
+            granted_sec=run.granted.time_sec,
+            wall_elapsed_sec=wall_elapsed,
+            hard_max_sec=grace.hard_max_sec,
+        )
+        log: dict[str, Any] = {
+            "ts": k._clock.time(), "run_id": run.run_id, "session": k._session.session_id,
+            "kind": "time", "mode": "rule", "used": round(hit.used, 4), "limit": round(hit.cap, 4),
+            "scheduled": self.scheduled, "extensions_before": run.granted.extensions, "metrics": res.metrics,
+        }
+        if res.allowed:
+            run.granted.add("time", res.extend_sec)
+            run.granted.extensions += 1
+            k._observer.record_event(run.run_id, "limit_extended_by_rule", json.dumps(res.metrics, ensure_ascii=False))
+            note = f"한도 연장(코드 규칙): 시간 +{res.extend_sec / 60:.1f}분 (누적 한도 {(base + run.granted.time_sec) / 60:.1f}분 / 최대 {grace.hard_max_sec / 60:g}분)"
+            run.limit_notes.append(note)
+            run.warn(note)
+            k._progress("limit_extend", note)
+            log.update({"result": "extended", "granted": {"kind": "time", "amount": round(res.extend_sec, 4)}})
+            self._write_log(log)
+            return None
+        reason = "시간 한도 코드 규칙 미충족 — " + "; ".join(res.failed_reasons)
+        can_grow = (grace.hard_max_sec - (base + run.granted.time_sec) > 0) and (grace.hard_max_sec - wall_elapsed > 0) and not self._budget_gone()
+        resumable = (not self.scheduled) and can_grow
+        run.stop_reason_detail = reason
+        return self._stop(run, "time", log, "rule_stop", reason, resumable)
 
     def _review(self, run: _RunState, messages: list[dict[str, Any]], facts: lr.Facts, kind: str,
                 log: dict[str, Any]) -> tuple[lr.Review | None, str]:

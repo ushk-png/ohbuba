@@ -1,0 +1,170 @@
+"""2F-13 커널 연동 훅: loop.py에는 호출 한 줄씩만 두고, 계획 승인·작업 계약 흐름을 여기에 모은다."""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+
+from ohbuba.kernel.work_contract import (
+    SCOPE_NUDGE_TEXT,
+    format_requirements_table,
+    format_stop_report,
+    open_requirements_count,
+    open_requirements_notice,
+    plan_final_status,
+    should_scope_nudge,
+)
+from ohbuba.safety import modes as modes_mod
+from ohbuba.safety.plan_grant import (
+    GROUP_IDS,
+    build_plan_grant_card,
+    create_plan_grant,
+    normalize_proposed_groups,
+)
+
+
+def _plan_grant_cfg(kernel: Any) -> tuple[bool, int, int]:
+    raw = getattr(kernel._config, "raw", {}) or {}
+    ap = raw.get("approvals") if isinstance(raw.get("approvals"), dict) else {}
+    enabled = bool(ap.get("plan_grant_enabled", True))
+    max_min = int(ap.get("plan_grant_max_minutes", 240))
+    max_runs = int(ap.get("plan_grant_max_runs", 200))
+    return enabled, max_min, max_runs
+
+
+def propose_plan_grant(kernel: Any, proposal: Any) -> str:
+    """모델의 plan_set 제안으로만 호출된다. 로컬 대화 실행에서만 카드를 띄워 사용자 확인을 받는다."""
+    enabled, max_min, max_runs = _plan_grant_cfg(kernel)
+    if not enabled:
+        return "계획 단위 승인이 설정에서 꺼져 있습니다(명령마다 확인합니다)."
+    if kernel._unattended is not None or kernel._session.kind == "scheduled":
+        return "예약 실행에서는 계획 단위 허용을 만들 수 없습니다(명령마다 확인합니다)."
+    if kernel._turn_remote():
+        return "원격 채널에서 시작한 작업에서는 계획 단위 허용을 만들 수 없습니다(명령마다 확인합니다)."
+    if kernel._gate._mode() == modes_mod.AUTO:
+        return "자동 모드에서는 계획 단위 승인 카드를 띄우지 않습니다."
+    if kernel._gate.plan_grant is not None:
+        return "이미 이 작업의 계획 단위 허용이 설정되어 있습니다(변경·연장은 할 수 없습니다)."
+
+    proposed = normalize_proposed_groups(proposal)
+    if not proposed:
+        return "제안된 유효 명령군이 없어 계획 단위 승인 카드를 띄우지 않았습니다."
+    workspace = kernel._session.workspace.original_root.as_posix()
+    card = build_plan_grant_card(workspace, proposed, max_minutes=max_min, max_runs=max_runs)
+    outcome, checks = kernel.ask_review_card(card)
+    if outcome not in ("approve", "approved"):
+        return "사용자가 계획 단위 승인을 거절했습니다(명령마다 확인합니다)."
+    # 사용자가 체크한 그룹만 허용. 체크박스를 지원하지 않는 단순 승인자(예: CLI)는 workspace_scripts 제외 제안값 사용
+    selected = {g for g in checks if g in GROUP_IDS}
+    if not selected and not getattr(kernel._approver, "supports_checks", False):
+        selected = {g for g in proposed if g != "workspace_scripts"}
+    if not selected:
+        return "선택된 명령군이 없어 계획 단위 허용을 만들지 않았습니다(명령마다 확인합니다)."
+    run_id = kernel._run.run_id if kernel._run is not None else None
+    grant = create_plan_grant(
+        workspace,
+        selected,
+        now=kernel._clock.time(),
+        max_minutes=max_min,
+        max_runs=max_runs,
+    )
+    kernel._gate.set_plan_grant(grant, run_id=run_id)
+    return f"계획 단위 허용이 승인되었습니다(허용 번호: {grant.grant_id}, 명령군: {', '.join(sorted(grant.groups))})."
+
+
+def _pending_info(kernel: Any) -> tuple[int, float]:
+    approver = kernel._approver
+    count_fn = getattr(approver, "pending_approval_count", None)
+    wait_fn = getattr(approver, "longest_pending_wait_sec", None)
+    count = int(count_fn()) if callable(count_fn) else int(getattr(approver, "pending_count", 0) or 0)
+    wait = float(wait_fn()) if callable(wait_fn) else float(getattr(approver, "pending_wait_sec", 0.0) or 0.0)
+    return max(0, count), max(0.0, wait)
+
+
+def maybe_nudge_or_check_requirements(kernel: Any, run: Any, text: str) -> bool:
+    """최종 답 직전에 되묻기 알림과 미표시 요구사항 알림을 검사한다. True면 루프를 한 번 더 진행한다."""
+    session = kernel._session
+    reqs = session.requirements
+    if not reqs:
+        return False
+    pending_count, _ = _pending_info(kernel)
+    stopped_or_limited = (
+        getattr(kernel._approver, "stop_requested", False) is True
+        or bool(getattr(kernel._approver, "limit_reached", None))
+        or kernel._limits.hit(run) is not None
+        or (kernel._spent_today() is not None and kernel._spent_today() >= kernel._config.daily_usd)
+    )
+    scheduled = kernel._unattended is not None or session.kind == "scheduled"
+    if should_scope_nudge(
+        text=text,
+        requirements=reqs,
+        already_nudged=run.scope_nudged,
+        pending_approvals=pending_count,
+        stopped_or_limited=stopped_or_limited,
+        scheduled=scheduled,
+    ):
+        run.scope_nudged = True
+        session.conversation.append({"role": "user", "content": SCOPE_NUDGE_TEXT})
+        kernel._observer.record_event(run.run_id, "scope_nudge", "")
+        return True
+    open_n = open_requirements_count(reqs)
+    if open_n > 0 and not run.req_check_nudged and not stopped_or_limited:
+        run.req_check_nudged = True
+        session.conversation.append({"role": "user", "content": open_requirements_notice(open_n)})
+        kernel._observer.record_event(run.run_id, "requirements_open_notice", f"open={open_n}")
+        return True
+    return False
+
+
+def finalize_answer_contract(kernel: Any, run: Any, assembled_text: str) -> str:
+    """요구사항 목록이 있으면 완료 대조표를 답 끝에 붙이고 계획을 닫거나 partial로 표시한다."""
+    session = kernel._session
+    grant = kernel._gate.plan_grant
+    grant_runs = grant.used_runs if grant is not None else 0
+    reqs = session.requirements
+    if reqs:
+        session.plan_status = plan_final_status(reqs)
+        if session.plan_status == "done" and session.plan is not None:
+            session.plan = dataclasses.replace(session.plan, completed=len(session.plan.steps))
+        table = format_requirements_table(reqs, include_disclaimer=True, plan_grant_runs=grant_runs)
+        return assembled_text.rstrip() + "\n\n" + table
+    if grant_runs > 0:
+        return assembled_text.rstrip() + f"\n\n계획 단위 허용으로 실행한 명령: {grant_runs}건"
+    return assembled_text
+
+
+def build_stop_report(kernel: Any, run: Any, ending: Any) -> str | None:
+    """실행이 한도·승인 대기 한도·중지·오류로 끝나면 코드가 정지 보고(호출 0회)를 생성한다."""
+    if ending.outcome == "answer":
+        return None
+    reason = getattr(run, "stop_reason_detail", "") or ""
+    if not reason:
+        if ending.error is not None:
+            reason = ending.error.what
+            if ending.error.why and ending.run_status in ("approval_limit", "stopped", "cost_limit", "step_limit"):
+                reason = f"{ending.error.what} ({ending.error.why})"
+        elif ending.run_status == "time_limit":
+            reason = "실행 시간 한도 도달"
+        elif ending.run_status == "limit_paused":
+            reason = "한도 도달로 일시 정지"
+        else:
+            reason = ending.run_status or ending.outcome
+    changed = len(set(kernel._session.written_paths)) or run.receipt.writes_ok
+    plan = kernel._session.plan
+    remaining_steps = len(plan.remaining) if plan is not None else 0
+    pending_count, longest_wait = _pending_info(kernel)
+    grant = kernel._gate.plan_grant
+    grant_runs = grant.used_runs if grant is not None else 0
+    how = ("`/계속`을 입력해 한도를 늘려 이어 가세요." if ending.run_status == "limit_paused"
+           else "이어서 하려면 `/재개` 또는 `이어서 해줘`라고 입력하세요.")
+    return format_stop_report(
+        reason=reason,
+        tool_calls=run.tool_uses,
+        changed_files=changed,
+        requirements=kernel._session.requirements,
+        remaining_steps=remaining_steps,
+        pending_approvals=pending_count,
+        longest_wait_sec=longest_wait,
+        plan_grant_runs=grant_runs,
+        how_to_continue=how,
+    )

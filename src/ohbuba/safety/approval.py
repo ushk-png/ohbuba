@@ -57,6 +57,7 @@ class Card:
     remember_scopes: tuple[str, ...] = ()  # 카드에 보일 규칙 버튼(session·folder·global). 비면 버튼 없음(2C-4)
     can_remember: bool = False  # 규칙 버튼(이번 세션/이 폴더 허용)을 보일 수 있는 등급인가(2C-4)
     skill_review: dict[str, Any] | None = None  # 스킬 검토 카드(2-E)의 내용: 힌트 띠, 메타, 파일 전문, 차이
+    plan_grant: dict[str, Any] | None = None  # 계획 단위 승인 카드(2F-13): 코드 생성 허용 범위·체크박스
 
     def render(self) -> str:
         lines = ["┌─ 승인이 필요합니다 ─────────────────────────"]
