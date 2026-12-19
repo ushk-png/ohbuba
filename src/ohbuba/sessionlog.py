@@ -449,9 +449,13 @@ class SessionLog:
             self._db.execute("INSERT INTO messages_fts(messages_fts) VALUES ('integrity-check')")
         except sqlite3.Error as exc:
             return f"색인이 깨졌습니다({type(exc).__name__}). 재생성이 필요합니다."
-        if indexed != total:
+        if indexed != total and indexed + self.waiting() != total:  # 색인을 기다리는 기록은 다음 대화 때 저절로 채워진다
             return f"색인 {indexed}건이 기록 {total}건과 다릅니다. 재생성이 필요합니다."
         return None
+
+    def waiting(self) -> int:
+        """아직 색인하지 않은 기록 수(다음 대화를 시작할 때 index_pending이 채운다, 점검 A 낮음 I3)."""
+        return int(self._db.execute("SELECT COUNT(*) FROM messages WHERE indexed = 0").fetchone()[0])
 
     def purge(self, days: int) -> int:
         """days일이 지난 기록과 색인을 함께 지운다(0이면 지우지 않음)."""

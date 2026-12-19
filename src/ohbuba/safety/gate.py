@@ -348,7 +348,8 @@ class SafetyGate:
                     reasons.append(f"작업 공간 밖 {what}: {raw}")
                     self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"작업 공간 밖 {what}: {raw}")
-                if under_ohbuba_home(raw, ohbuba_home=oh_home, home=home) and is_auth_file(raw):
+                full = raw if (raw.startswith(("/", "~", "$")) or os.path.isabs(raw)) else f"{ws_root}/{raw}"  # 상대 경로는 작업 폴더 기준(점검 A 낮음 21)
+                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) and is_auth_file(full):
                     protected_read.append(f"OhBuba의 토큰·인증·세션 파일을 읽습니다: {raw}")
                 if is_sensitive_path(raw, base=ws_root, home=home):
                     reasons.append(f"경고({shellrisk.LABELS['sensitive_read']}): {raw}")

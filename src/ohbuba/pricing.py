@@ -68,7 +68,8 @@ def call_cost_usd(
 ) -> float | None:
     """프롬프트 토큰(입력, 캐시 포함)이 기준 이상이면 그 호출의 모든 토큰에 long_context 요금을 쓴다.
 
-    공급자 내장 검색은 보고된 호출 횟수에 1회당 환산액(공개 단가)을 곱해 더한다."""
+    공급자 내장 검색은 보고된 호출 횟수에 1회당 환산액(공개 단가)을 곱해 더한다.
+    출력 토큰을 모르면 0으로 넣어 하한을 낸다. 장부는 그 호출을 미집계로 함께 센다(observe.record_call)."""
     if isinstance(input_tokens, bool) or not isinstance(input_tokens, int) or input_tokens < 0:
         return None
     cached = 0 if cached_tokens is None else cached_tokens

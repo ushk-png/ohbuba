@@ -26,6 +26,7 @@ MESSAGE_MAX_CHARS = 4096
 CALLBACK_DATA_MAX_BYTES = 64
 FILE_DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024
 MIN_SEND_INTERVAL_SEC = 1.0
+BOT_IN_USE_TEXT = "다른 곳에서 같은 봇을 이미 쓰고 있습니다. 그 프로그램을 끈 뒤 다시 시도하세요."  # 409(점검 A 낮음 7-21)
 # 채팅에 메시지를 만들거나 바꾸는 호출만 속도 제한을 받는다(입력 중 표시, 버튼 응답은 메시지가 아니다)
 _RATE_LIMITED = frozenset({"sendMessage", "editMessageText"})
 

@@ -15,6 +15,7 @@ from ohbuba.config import Config
 from ohbuba.config_schema import BY_PATH
 from ohbuba.errors import ConfigError, OhbubaError
 from ohbuba.gateway.telegram import Pairing, TelegramAdapter, TelegramError, deep_link
+from ohbuba.gateway.telegram.api import BOT_IN_USE_TEXT
 from ohbuba.safety.secrets import redact
 from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore, mask
 from ohbuba.setup_commands import CHANNEL_SETUPS, Check, SetupContext, run_doctor
@@ -55,7 +56,7 @@ def _reason_for_token(exc: TelegramError) -> str:
     if exc.code == 0:
         return "인터넷에서 Telegram에 닿지 않습니다. 네트워크(프록시, 방화벽)를 확인한 뒤 다시 시도하세요."
     if exc.code == 409:
-        return "다른 곳에서 같은 봇을 이미 쓰고 있습니다. 그 프로그램을 끈 뒤 다시 시도하세요."
+        return BOT_IN_USE_TEXT
     return "봇 토큰을 확인하지 못했습니다. 잠시 뒤 다시 시도하세요."
 
 

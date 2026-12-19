@@ -5,9 +5,7 @@
   var prefs = { theme: "system", font: "normal", enter: true };
   var detailsOpen = false;
   var csrf = "", pairTimer = null, lanTimer = null, connectLocal = true;
-  var COMMANDS = [["/정리", "대화 원문을 비웁니다"], ["/검토", "검토합니다"], ["/상태", "현재 상태"],
-                  ["/프로필", "프로필을 보거나 바꿉니다"], ["/지시", "지시를 추가합니다"], ["/예약", "예약을 보거나 만듭니다"],
-                  ["/계속", "한도로 멈춘 작업을 이어 갑니다"], ["/설정", "승인 수준 등을 바꿉니다"], ["/스킬", "승인된 스킬을 보거나 관리합니다"], ["/도구", "승인된 사용자 도구를 보거나 관리합니다"]];
+  var COMMANDS = [];  // 입력창의 `/` 제안. 서버의 명령 등록부에서 받는다(/api/commands)
 
   function loadPrefs() {
     try { var raw = localStorage.getItem("ohbuba.prefs"); if (raw) Object.assign(prefs, JSON.parse(raw)); } catch (e) { /* 저장이 막히면 기본값 */ }
@@ -210,7 +208,7 @@
   function fillSkillCard(node, c) {
     var slot = node.querySelector(".slot"), r = c.skill_review; slot.textContent = "";
     if (c.state !== "pending") {
-      var label = { approved: "승인됨", denied: "처리됨(수정 요청 또는 거절)", expired: "만료됨(설정 → 스킬 → 검토에서 다시 열 수 있습니다)", used: "처리됨" }[c.state] || c.state;
+      var label = { approved: "승인됨", denied: "처리됨(수정 요청 또는 거절)", expired: "만료됨(설정 → 도구와 예약 → 스킬과 도구의 [검토]로 다시 열 수 있습니다)", used: "처리됨" }[c.state] || c.state;
       slot.appendChild(el("div", "done", label)); return;
     }
     if (!c.can_approve) {
@@ -260,11 +258,11 @@
     if (c.skill_review) return fillSkillCard(node, c);
     var slot = node.querySelector(".slot"); slot.textContent = "";
     if (c.state !== "pending") {
-      var label = { approved: "승인됨", denied: "거절됨", expired: "만료됨(다시 요청하세요)", used: "이미 닫힌 카드입니다. 실행하지 않았습니다.", stopped: "중단됨(실행하지 않았습니다)" }[c.state] || c.state;
+      var label = { approved: "승인됨", denied: "거절됨", expired: "만료됨. 같은 요청을 다시 보내면 새 카드가 뜹니다", used: "이미 닫힌 카드입니다. 실행하지 않았습니다.", stopped: "중단됨(실행하지 않았습니다)" }[c.state] || c.state;
       slot.appendChild(el("div", "done", label)); return;
     }
-    var left = Math.max(0, Math.round(c.expires_at - Date.now() / 1000));
-    slot.appendChild(el("div", "meta", Math.ceil(left / 60) + "분 남음"));
+    var leftEl = el("div", "meta card-left"); leftEl.dataset.expires = String(c.expires_at); showLeft(leftEl);
+    slot.appendChild(leftEl);
     if (!c.can_approve) {
       slot.appendChild(el("div", "blocked", c.blocked_reason || "컴퓨터에서 승인"));
       var dis = el("button", "", "컴퓨터에서 승인"); dis.disabled = true; slot.appendChild(dis); return;
@@ -308,12 +306,26 @@
     }
   }
 
+  function showLeft(node) {  // 남은 시간은 그릴 때와 30초마다 다시 센다(만료되면 서버가 카드를 '만료됨'으로 바꾼다)
+    var left = Math.max(0, Math.round(Number(node.dataset.expires) - Date.now() / 1000));
+    node.textContent = left > 0 ? Math.ceil(left / 60) + "분 남음" : "곧 만료됩니다";
+  }
+  setInterval(function () { Array.prototype.forEach.call(document.querySelectorAll(".card-left"), showLeft); }, 30000);
   function excludedOf(checks) { var out = []; checks.forEach(function (cb, i) { if (!cb.checked) out.push(i); }); return out; }
   function decide(c, approved, confirm, remember, choice, reason, excluded, checks) {
+    var entry = items[c.seq], slot = entry && entry.node.querySelector(".slot");
+    var locked = slot ? Array.prototype.filter.call(slot.querySelectorAll("button"), function (b) { return !b.disabled; }) : [];
+    locked.forEach(function (b) { b.disabled = true; });  // 답이 올 때까지 단추를 잠근다(두 번 눌러 두 번 보내지 않게)
+    if (slot) slot.appendChild(el("div", "meta card-busy", "처리 중…"));
+    function unlock() {
+      locked.forEach(function (b) { b.disabled = false; });
+      var busy = slot && slot.querySelector(".card-busy"); if (busy) busy.remove();
+    }
     api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, remember: remember || "", excluded: excluded || [], choice: choice || "", reason: reason || "", checks: checks || [] }).then(function (r) {
-      if (r.result === "approved" || r.result === "denied" || r.result === "expired" || r.result === "used") return;
-      var entry = items[c.seq]; if (entry) { var s = entry.node.querySelector(".slot"); s.appendChild(el("div", "blocked", r.message || r.error || r.result)); }
-    });
+      if (r.result === "approved" || r.result === "denied" || r.result === "expired" || r.result === "used") return;  // 카드는 서버의 갱신으로 다시 그려진다
+      unlock();
+      if (slot) slot.appendChild(el("div", "blocked", r.message || r.error || r.result));
+    }, unlock);
   }
 
   function applyUpdate(u) {
@@ -478,6 +490,13 @@
     if (id === "panel-settings") { $("set-q").value = ""; updateSettingsAlert(); refreshStatus(); loadSettings(); }
     if (id === "panel-memory") loadMemory();
     if (id === "panel-schedule" && open) loadSchedules();
+    if (open) { var head = p.querySelector("[data-close]"); if (head) head.focus(); }  // 연 패널로 초점을 옮긴다(점검 A 낮음 4-20)
+  }
+  var OPENERS = { "panel-settings": "btn-settings", "panel-memory": "sb-memory", "panel-schedule": "sb-schedule" };
+  function closePanel(id) {  // 닫기 단추와 Esc가 같이 쓴다. 닫으면 연 단추로 초점을 돌려준다
+    $(id).hidden = true;
+    if (id !== "panel-settings") $(OPENERS[id]).setAttribute("aria-expanded", "false");
+    $(OPENERS[id]).focus();
   }
 
   function memCall(body) {
@@ -489,14 +508,28 @@
       var ul = $("mem-list"); ul.textContent = "";
       if (!keepNote) $("mem-note").textContent = r.note || (r.problems || []).join(" / ");
       if (r.mode) $("mem-mode").value = r.mode;
-      (r.items || []).forEach(function (it) {
-        var li = el("li", "", "[" + it.id + "] " + it.kind + " · " + it.ts + " · " + it.scope + " — " + it.text);
-        var del = el("button", "", "삭제"); del.onclick = function () { memCall({ op: "delete", id: it.id }); }; li.appendChild(del);
-        if (r.editable) {
-          var ed = el("button", "", "수정");
-          ed.onclick = function () { var t = window.prompt("새 내용", it.text); if (t) memCall({ op: "update", id: it.id, text: t }); };
-          li.appendChild(ed);
+      (r.items || []).forEach(function (it) {  // 내용(굵게) 한 줄, 종류·날짜·범위·번호 한 줄(점검 A 낮음 4-19)
+        var li = el("li", "mem-item"), body = el("div", "mem-body");
+        body.appendChild(el("strong", "mem-text", it.text));
+        body.appendChild(el("div", "meta", [it.kind, String(it.ts || "").slice(0, 10), it.scope, "#" + it.id].filter(Boolean).join(" · ")));
+        li.appendChild(body);
+        var acts = el("div", "row");
+        var del = el("button", "small", "삭제");
+        del.onclick = function () { memCall({ op: "delete", id: it.id }); };  // 서버 답이 되돌리는 방법을 함께 알린다
+        acts.appendChild(del);
+        if (r.editable) {  // 줄 안에서 고친다(여러 줄도 볼 수 있게)
+          var ed = el("button", "small", "수정");
+          ed.onclick = function () {
+            var box = el("div", "mem-edit"), ta = el("textarea"); ta.value = it.text; ta.rows = 3; ta.setAttribute("aria-label", "새 내용");
+            var save = el("button", "small ok", "저장"), cancel = el("button", "small", "취소");
+            save.onclick = function () { var t = ta.value.trim(); if (t && t !== it.text) memCall({ op: "update", id: it.id, text: t }); else loadMemory(true); };
+            cancel.onclick = function () { loadMemory(true); };
+            box.appendChild(ta); var row = el("div", "row"); row.appendChild(save); row.appendChild(cancel); box.appendChild(row);
+            li.replaceChild(box, acts); ta.focus();
+          };
+          acts.appendChild(ed);
         }
+        li.appendChild(acts);
         ul.appendChild(li);
       });
       if (!(r.items || []).length) ul.appendChild(el("li", "", "저장된 기억이 없습니다."));
@@ -549,6 +582,7 @@
     $("guide").hidden = false;
     window.OhbubaGuide.render($("guide-box"), step, guideState, { go: showGuide, recheck: function () { loadGuide(true); },
       openTelegram: guideTelegram, pickMode: guidePickMode, finish: closeGuide });
+    var firstButton = $("guide-box").querySelector("button"); if (firstButton) firstButton.focus();  // 열리면 안내로 초점을 옮긴다
   }
   function closeGuide() {
     guideStore("done"); guideStep = 0; $("guide").hidden = true;
@@ -573,6 +607,7 @@
       if (window.MutationObserver) new MutationObserver(updateHome).observe(chat, { childList: true });
       updateHome(); loadHome();
       loadGuide(false);
+      api("/api/commands").then(function (r) { if (r.commands) COMMANDS = r.commands; });
       connectLocal = !!h.local;
       if (!connectLocal) { $("conn-remote").hidden = false; setConnectEnabled(false); }
     });
@@ -590,12 +625,9 @@
     $("mem-undo").onclick = function () { memCall({ op: "undo" }); };
     $("btn-settings").onclick = function () { toggle("panel-settings"); };
     Array.prototype.forEach.call(document.querySelectorAll("[data-close]"), function (b) { b.onclick = function () {
-      $(b.dataset.close).hidden = true;
-      var nav = { "panel-memory": "sb-memory", "panel-schedule": "sb-schedule" }[b.dataset.close];
-      if (nav) $(nav).setAttribute("aria-expanded", "false");
+      if (OPENERS[b.dataset.close]) closePanel(b.dataset.close); else $(b.dataset.close).hidden = true;
     }; });
-    $("btn-stop-now").onclick = function () { api("/stop", {}).then(function (r) { if (r.notice) setProgress(r.notice); closeOpenCards(); }); };  // 대기를 취소했으면 개수를 보인다(0이면 없음)
- // 대기를 취소했으면 개수를 보인다(0이면 없음)
+    $("btn-stop-now").onclick = function () { api("/stop", {}).then(function (r) { if (r.notice) setProgress(r.notice); closeOpenCards(); }); };  // 대기를 취소했으면 개수를 보인다(0이면 없음). 채팅 알림은 서버가 웹에 따로 보내지 않는다
     $("btn-new").onclick = function () { api("/settings", { new: true }); };
     $("set-q").oninput = renderSettings;
     $("set-profile").onchange = function () { api("/settings", { profile: $("set-profile").value }); };
@@ -915,10 +947,21 @@
   Object.keys(POPS).forEach(function (k) { $(POPS[k]).onclick = function () { openPop($(k).hidden ? k : ""); }; });
   document.addEventListener("pointerdown", function (e) { if (!(e.target.closest && e.target.closest(".pop-wrap, .home-pills"))) openPop(""); });
   document.addEventListener("keydown", function (e) {
+    if (e.key === "Tab" && !$("guide").hidden) { trapFocus(e, $("guide")); return; }
     if (e.key !== "Escape") return;
+    var popOpen = Object.keys(POPS).filter(function (k) { return !$(k).hidden; })[0];
+    if (popOpen) { openPop(""); $(POPS[popOpen]).focus(); return; }  // 팝업이 먼저, 그다음 안내, 그다음 패널을 닫는다
     if (!$("guide").hidden) { closeGuide(); return; }  // 첫 실행 안내는 Esc로 닫는다(건너뜀과 같다. 설정에서 다시 열 수 있다)
-    Object.keys(POPS).forEach(function (k) { if (!$(k).hidden) { openPop(""); $(POPS[k]).focus(); } });
+    var panel = Object.keys(OPENERS).filter(function (k) { return !$(k).hidden; })[0];
+    if (panel) closePanel(panel);
   });
+  function trapFocus(e, box) {  // 안내(모달)가 열려 있으면 Tab이 그 안에서만 돈다
+    var f = Array.prototype.filter.call(box.querySelectorAll("button, input, select, textarea, a[href]"), function (n) { return !n.disabled && n.offsetParent !== null; });
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1], at = document.activeElement;
+    if (e.shiftKey && (at === first || !box.contains(at))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (at === last || !box.contains(at))) { e.preventDefault(); first.focus(); }
+  }
   function renderApproval() {  // 선택 상자(#approval-level)의 값을 버튼 목록과 입력창의 칩에 그대로 보인다
     var select = $("approval-level"), list = $("approval-options"); list.textContent = "";
     Array.prototype.forEach.call(select.options, function (o) {
@@ -1120,7 +1163,7 @@
     "schedule.min_interval_min": ["간격 예약의 최소 간격", "30분보다 짧게는 할 수 없습니다."],
     "schedule.catchup_grace_min": ["놓친 실행의 늦은 실행 유예", "컴퓨터가 꺼져 있다 켜졌을 때 이 시간 안이면 한 번 늦게 실행합니다."],
     "schedule.tick_sec": ["예약 확인 주기", "실행 시각이 지난 예약을 찾는 주기입니다."],
-    "approvals.mode": ["승인 모드 기본값", "새 세션을 시작할 때 쓰는 승인 모드입니다. 자동 모드는 저장하지 않고 켤 때마다 경고가 나옵니다.", { "": "정하지 않음(옛 설정 또는 고위험만 확인)", high_only: "고위험만 확인", medium_up: "중위험까지 확인" }],
+    "approvals.mode": ["승인 방식 기본값", "새 세션을 시작할 때 쓰는 승인 방식입니다. 자동 모드는 저장하지 않고 켤 때마다 경고가 나옵니다.", { "": "정하지 않음(옛 설정 또는 고위험만 확인)", high_only: "고위험만 확인", medium_up: "중위험까지 확인" }],
     "approvals.default_level": ["옛 승인 수준(읽기만 함)", "예전 설정 값입니다. 승인 모드가 정해져 있지 않을 때만 새 모드로 옮겨 읽습니다.", { always: "매번 확인", few: "적게 확인", all: "모두 허용" }],
     "approvals.user_request.skip_approval": ["직접 요청한 작업은 다시 묻지 않기", "대상을 메시지에 적은 작업은 승인 카드 없이 알림만 하고 진행합니다."],
     "approvals.user_request.notice_delay_sec": ["알림 뒤 취소 대기(초)", "0이면 바로 진행합니다. 1~10초를 두면 그동안 [중지]로 취소할 수 있습니다."],
@@ -1326,7 +1369,8 @@
           var item = el("div", "skill-row");
           item.appendChild(el("div", "set-name", t.name + " v" + t.version + " · " + (t.mismatch ? "⚠ " : "") + t.state + " · 위험 " + (t.risk || "")));
           if (t.description) item.appendChild(el("div", "hint", t.description));
-          item.appendChild(el("div", "hint", "사용 " + t.use_count + "회 · 실패 " + t.fail_count + "회" + (t.last_used ? " · 마지막 " + t.last_used : "") + " · 승인 " + (t.approved_at || "")));
+          var runs = el("div", "hint", "실행 " + t.use_count + "회(그중 실패 " + t.fail_count + "회)" + (t.last_used ? " · 마지막 " + t.last_used : "") + " · 승인 " + (t.approved_at || ""));
+          runs.title = "모델이 이 도구를 실행한 횟수입니다(스킬의 '불러온 횟수'와 다름)"; item.appendChild(runs);
           if (!r.local) { list.appendChild(item); return; }
           var acts = el("div", "row");
           var view = el("button", "small", "보기");
@@ -1394,6 +1438,7 @@
     var meta = metaOf(key);
     var row = el("div", "set-row field");
     var name = el("div", "set-name", meta[0] === "기타 설정" ? key : meta[0]);
+    name.id = "set-name-" + key.replace(/[^A-Za-z0-9_-]/g, "-");
     row.appendChild(name);
     if (meta[1]) row.appendChild(el("div", "hint", meta[1]));
     var ctl;
@@ -1424,6 +1469,7 @@
     } else {
       row.appendChild(el("div", "", Array.isArray(value) ? value.join(", ") : String(value)));
     }
+    if (ctl) ctl.setAttribute("aria-labelledby", name.id);  // 화면 읽기 프로그램이 "켜짐/꺼짐" 대신 설정 이름을 읽는다
     if (restartPending[key]) {  // 재시작이 필요한 항목은 그 옆에 사실과 [지금 재시작]을 둔다
       var rh = el("div", "hint restart-hint", "저장됨, 재시작 후 적용. 재시작이 필요합니다.");
       addRestartButton(rh); row.appendChild(rh);

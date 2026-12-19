@@ -7,10 +7,26 @@ Windows에서는 다른 스레드의 바꿔 끼우기나 백신 검사가 대상
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import time
 from pathlib import Path
+
+from ohbuba.safety.secrets import redact
+
+
+def append_jsonl(path: Path, row: dict, *, keep_lines: int, max_bytes: int = 1_000_000) -> None:
+    """JSONL 기록에 한 줄을 덧붙인다(비밀은 가리고, 소유자만 읽게). 파일이 max_bytes를 넘으면 마지막 keep_lines줄만
+    원자적으로 남긴다. 한도 재검토 기록과 말 명령 기록이 같이 쓴다(점검 A 낮음 7-23)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(redact(json.dumps(row, ensure_ascii=False, sort_keys=True)) + "\n")
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+    if path.stat().st_size > max_bytes:
+        lines = path.read_text(encoding="utf-8").splitlines()[-keep_lines:]
+        write_private(path, "\n".join(lines) + "\n")
 
 
 def write_private(path: Path, data: bytes | str) -> None:

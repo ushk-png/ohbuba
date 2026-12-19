@@ -171,6 +171,7 @@ _ASSIGN_WORD = re.compile(r"^(?:\$env:)?[A-Za-z_][A-Za-z0-9_]*=")
 
 _ADMIN = {"sudo", "su", "doas", "runas", "gsudo", "pkexec"}
 _KILL = {"kill", "pkill", "killall", "taskkill", "stop-process", "spps", "xkill"}
+_SEARCH_CMDS = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}  # 첫 인자가 찾을 낱말인 명령
 _DELETE = {"rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri", "trash"}
 _COPYMOVE = {"cp", "mv", "install", "copy", "copy-item", "cpi", "move", "move-item", "mi", "ln", "rename-item", "ren", "rni"}
 _WRITERS = {"tee", "set-content", "add-content", "out-file", "new-item", "ni", "sc", "truncate", "touch", "mkdir", "md"}
@@ -333,11 +334,23 @@ class _Assessor:
         values = [word, word.split("=", 1)[1]] if "=" in word else [word]  # `--file=링크`
         return any(is_sensitive_path(v, base=self.workspace, home=self.home) for v in values if v)
 
+    @staticmethod
+    def _search_pattern(seg: _Segment) -> int | None:
+        """grep·rg 같은 찾기 명령의 찾을 낱말(경로가 아님)의 위치. -e·-f로 따로 주면 None(점검 A 낮음 24)."""
+        i = _first_cmd(seg.words)
+        if i >= len(seg.words) or _base(seg.words[i]) not in _SEARCH_CMDS:
+            return None
+        rest = seg.words[i + 1:]
+        if any(a in ("-e", "-f", "--regexp", "--file") or a.startswith(("--regexp=", "--file=")) for a in rest):
+            return None
+        return next((i + 1 + k for k, a in enumerate(rest) if not _is_option(a)), None)
+
     def _sensitive_reads(self, seg: _Segment) -> tuple[str, ...]:
         """이 조각이 내용을 읽는 민감한 낱말. 지우기·만들기 명령과 복사·이동의 목적지, 출력 리다이렉션은 뺀다."""
         i = _first_cmd(seg.words)
         args, cmd = seg.words[i + 1:], _base(seg.words[i]) if i < len(seg.words) else ""
-        sources = [a for a in args if not (_is_option(a) and "=" not in a)]
+        pattern = self._search_pattern(seg)
+        sources = [a for k, a in enumerate(args, start=i + 1) if k != pattern and not (_is_option(a) and "=" not in a)]
         if cmd in _DELETE or cmd in _WRITERS or cmd in ("chmod", "chown") or (cmd == "find" and "-delete" in args) \
                 or (cmd == "sed" and any(a.startswith("-i") for a in args)):
             sources = []
@@ -359,7 +372,9 @@ class _Assessor:
     # ---- 조각 하나
     def segment(self, seg: _Segment) -> None:
         words = seg.words
-        if any(self._sensitive(text) for text in [*words, *(t for _, t in seg.redirects)]):
+        pattern = self._search_pattern(seg)
+        checked = [w for k, w in enumerate(words) if k != pattern]  # `grep -r credentials .`의 credentials는 찾을 낱말이다
+        if any(self._sensitive(text) for text in [*checked, *(t for _, t in seg.redirects)]):
             self.add("sensitive_read", seg.raw, self._sensitive_reads(seg))
         self._identity(seg)
         for op, target in seg.redirects:

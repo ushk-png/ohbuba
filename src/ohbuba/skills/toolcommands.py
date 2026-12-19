@@ -43,7 +43,7 @@ def _list(kernel: Any, *, remote: bool) -> str:
     for item in items:
         meta = store.read_meta(item["name"])
         desc = meta.description if meta else "(읽을 수 없음)"
-        used = f", 사용 {item.get('use_count') or 0}회·실패 {item.get('fail_count') or 0}회"
+        used = f", 실행 {item.get('use_count') or 0}회(그중 실패 {item.get('fail_count') or 0}회)"
         if item.get("last_used"):
             used += f"(마지막 {item['last_used']})"
         lines.append(f"- {item['name']} v{item.get('version')} [{state_of(item)}, 위험 {_risk(item)}]: {desc}{used}")

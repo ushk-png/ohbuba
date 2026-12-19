@@ -13,6 +13,10 @@ from enum import StrEnum
 
 from ohbuba.gateway.registry import TRUST_LEVELS
 
+# 채널마다 같은 문장을 쓰도록 한 곳에 둔다(점검 A 낮음 7-21)
+EXPIRED_TEXT = "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요."
+HIGH_RISK_REMOTE_TEXT = "고위험 작업은 이 채널에서 승인할 수 없습니다. 이 컴퓨터에서 확인해 주세요."
+
 
 class Risk(StrEnum):
     WARNING = "warning"  # 경고(밖 재귀 탐색, 사설 주소 열기 등)
@@ -50,7 +54,7 @@ class ApprovalPolicy:
         if risk is Risk.LOCAL:
             return False, 0, "이 카드는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서만 승인할 수 있습니다."
         if risk is Risk.HIGH and not self.approve_high_risk_remote and not (user_tool and self.approve_user_tools_remote):
-            return False, 0, "고위험 작업은 이 채널에서 승인할 수 없습니다. 이 컴퓨터에서 확인해 주세요."
+            return False, 0, HIGH_RISK_REMOTE_TEXT
         if risk is Risk.EXTERNAL:
             return True, max(0, self.confirm_hash_chars), ""
         return True, 0, ""
@@ -129,7 +133,7 @@ class CardBroker:
             return Reply("used", "이미 처리된 카드입니다.")
         self.expire_due()
         if record.state is CardState.EXPIRED:
-            return Reply("expired", "승인 시간이 지나 거절되었습니다. 계속하려면 요청을 다시 보내세요.")
+            return Reply("expired", EXPIRED_TEXT)
         if approved:
             can, chars, why = self.policy.decide(record.risk, trust, user_tool=record.user_tool)
             if not can:

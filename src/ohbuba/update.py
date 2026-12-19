@@ -105,7 +105,8 @@ def _service_installed() -> bool:
     try:
         from ohbuba import service
 
-        return service.Service(open(os.devnull, "w", encoding="utf-8")).installed()
+        with open(os.devnull, "w", encoding="utf-8") as sink:  # 닫지 않던 핸들(점검 A 낮음 7-24)
+            return service.Service(sink).installed()
     except Exception:
         return False
 
