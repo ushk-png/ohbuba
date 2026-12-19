@@ -56,6 +56,7 @@ from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import limitreview
+from ohbuba.kernel.compact import SUMMARY_HEAD, Compactor
 from ohbuba.kernel.exit import (
     START_LINE,
     Outcome,
@@ -184,7 +185,7 @@ NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 �
 PROMISE_MAX_CHARS = 200
 CHECK_RETRY_HEAD = "[완료 검사 실패]"
 # 사용자 역할로 들어가지만 코드가 붙인 글(꼬리 상태, 재촉, 완료 검사 재시도). 문맥을 줄일 때 턴의 시작으로 보지 않는다.
-CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD)
+CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD)
 # 끝맺음: "-겠습니다"(만들겠습니다, 진행하겠습니다, 드리겠습니다), "-ㄹ게요"(할게요, 만들게요, 드릴게요), "진행합니다", "시작합니다".
 # "-겠습니다" 가운데 일을 약속하지 않는 말(알겠습니다 등)은 뺀다.
 PROMISE_ENDINGS = ("겠습니다", "진행합니다", "시작합니다")
@@ -408,6 +409,9 @@ class Kernel:
         # 예약 실행(2B-2)의 무인 실행 정책(schedule.unattended.UnattendedApprover). None이면 사용자가 보는 대화 실행
         self._unattended = unattended
         self._paused: _Paused | None = None  # 일시 정지한 작업(/재개로 이어 감)
+        self._exec_sec = 0.0  # 직전 도구 호출의 실행 시간(승인 대기 제외)
+        self._batch_wait = 0.0  # 묶음 승인 카드를 기다린 시간(첫 호출에 더한다)
+        self._compactor = Compactor()  # 크기 기준 자동 압축(2F-14)
         self._runless_call_id: int | None = None  # 실행(_run) 밖 모델 호출(/검토)이 연 기록 번호. 실패한 시도를 여기에 남긴다
         self._model = RecoveringModel(
             model, RetryPolicy.from_raw(config.raw), sleep=sleep or time.sleep,
@@ -1699,6 +1703,8 @@ class Kernel:
             stop = self._guards(run, assembled.messages)
             if stop is not None:
                 return stop
+            if self._compactor.maybe_compact(self, run):  # 한도 검사를 지난 뒤에만 압축(요약도 모델 호출이다). 다시 조립·검사한다
+                continue
 
             request = ModelRequest(
                 messages=assembled.messages,
@@ -1785,7 +1791,9 @@ class Kernel:
             self._model_note = response.text or None  # 승인 카드에는 참고로만 붙는다
 
             if response.tool_calls:
+                wait0 = self._approval_wait()
                 batched = self._batch_verdicts(run, response.tool_calls)
+                self._batch_wait = max(0.0, self._approval_wait() - wait0)
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
                 for index, call in enumerate(response.tool_calls):
                     if self._over_limit(run, in_turn=True):
@@ -1888,6 +1896,8 @@ class Kernel:
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str,
                   verdict: Verdict | None = None) -> dict[str, Any]:
         started = self._clock.monotonic()
+        wait0 = self._approval_wait()
+        self._exec_sec = 0.0
         run.tools_used = True
         prepared: Prepared | None = None
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
@@ -1911,6 +1921,8 @@ class Kernel:
             else:
                 result = self._gated_run(run, prepared, verdict)
         latency = self._clock.monotonic() - started
+        approval_wait = max(0.0, self._approval_wait() - wait0) + self._batch_wait
+        self._batch_wait = 0.0  # 묶음 카드의 대기는 그 묶음의 첫 호출에 한 번만 센다
 
         if name not in NON_WORK_TOOLS:
             run.tool_uses += 1
@@ -1957,6 +1969,9 @@ class Kernel:
             reread=bool(result.meta.get("reread")),
             repeat_n=repeat_n,
             latency_sec=latency,
+            approval_wait_sec=approval_wait,
+            exec_sec=self._exec_sec,
+            fail_reason=result.meta.get("fail_reason") if not result.ok else None,
         )
         return {"role": "tool", "tool_call_id": call_id, "content": text}
 
@@ -2052,9 +2067,11 @@ class Kernel:
         guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot(run)
         folder = self._unattended.folder_guard if self._unattended is not None else None
         folder_snap = folder.snapshot() if folder is not None else None
+        exec_start = self._clock.monotonic()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
+            self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
             self._env.grant, self._env.outside_ok = None, False
             self._env.approved_risks = frozenset()
             restored = self._config_guard_restore(guard, run)
@@ -2167,9 +2184,11 @@ class Kernel:
             return exc.format()
         # 사용자가 방금 이 정확한 내용을 승인했으므로 같은 해시의 증표를 만든다
         self._env.grant = Grant(intent.tool, intent.action_hash)
+        exec_start = self._clock.monotonic()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
+            self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
             self._env.grant = None
         self._audit.write("recovery", run_id=run_id, tool=intent.tool, args=intent.args,
                           action_hash=intent.action_hash, ok=result.ok, detail=result.text)
