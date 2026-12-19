@@ -245,11 +245,12 @@ class Gateway:
                 self.stop_requested = False
             self._stop_task = None
 
-    def request_stop(self) -> int:
+    def request_stop(self, *, shown_to: str | None = None) -> int:
         """중지 버튼: 대기 중인 승인 카드는 거절하고, 커널은 다음 호출 전에 작업을 멈춘다.
 
         같은 시점에 사용자 메시지 대기열을 비우고(예약 작업은 건드리지 않는다) 비운 개수를 알린다. 중지 뒤에 온 메시지는
-        지우지 않는다. 비운 개수를 돌려준다."""
+        지우지 않는다. 비운 개수를 돌려준다. shown_to 채널은 부른 쪽이 개수를 직접 보이므로 알림을 보내지 않는다(같은 줄이
+        두 번 보이지 않게, 점검 A 낮음 5-9)."""
         with self._cond:
             self.stop_requested = True
             self._stop_task = self.queue.running
@@ -258,7 +259,8 @@ class Gateway:
         if dropped:
             text = f"대기 중이던 {len(dropped)}개를 취소했습니다."
             for channel in dict.fromkeys(t.channel for t in dropped):
-                self.notify(text, channel)
+                if channel != shown_to:
+                    self.notify(text, channel)
         return len(dropped)
 
     def reachable_channels(self) -> list[tuple[str, bool]]:
@@ -334,7 +336,7 @@ class Gateway:
         self.approval_mode = mode
         if save_default:
             self.approval_default = mode
-        self.notify(f"승인 모드를 '{MODE_LABELS[mode]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
+        self.notify(f"승인 방식을 '{MODE_LABELS[mode]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
         return mode
 
     AUTO_WARNING = ("자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 "
@@ -357,7 +359,7 @@ class Gateway:
     def disable_auto_mode(self) -> None:
         if self.approval_mode == modes_mod.AUTO:
             self.approval_mode = self.approval_default if self.approval_default != modes_mod.AUTO else modes_mod.DEFAULT_MODE
-            self.notify(f"자동 모드를 껐습니다. 승인 모드: {MODE_LABELS[self.approval_mode]}.")
+            self.notify(f"자동 모드를 껐습니다. 승인 방식: {MODE_LABELS[self.approval_mode]}.")
 
     SCOPE_PRESETS = ("", "read", "edit", "edit_test")
 

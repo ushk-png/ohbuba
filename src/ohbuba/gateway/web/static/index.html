@@ -100,8 +100,8 @@
     <aside id="panel-memory" class="panel main-panel" aria-label="기억" hidden>
       <div class="panel-head"><h2>기억</h2><button type="button" class="close" data-close="panel-memory">닫기</button></div>
       <p class="hint">모델이 저장한 기억입니다. 참고 자료로만 쓰이며 언제든 지우거나 되돌릴 수 있습니다.</p>
-      <div class="row"><input id="mem-q" placeholder="검색" autocomplete="off">
-        <select id="mem-kind"><option value="">전체</option><option value="확인됨">확인됨</option><option value="관찰, 미확인">관찰, 미확인</option></select></div>
+      <div class="row"><input id="mem-q" placeholder="검색" aria-label="기억 검색" autocomplete="off">
+        <select id="mem-kind" aria-label="기억 종류"><option value="">전체</option><option value="확인됨">확인됨</option><option value="관찰, 미확인">관찰, 미확인</option></select></div>
       <div class="row"><label>저장 방식 <select id="mem-mode"><option value="auto">저장한 뒤 알림</option><option value="confirm">저장하기 전에 확인</option><option value="off">저장하지 않음</option></select></label>
         <button type="button" id="mem-undo">마지막 변경 되돌리기</button></div>
       <ul id="mem-list"></ul>

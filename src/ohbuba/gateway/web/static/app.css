@@ -218,6 +218,8 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 .panel dl{margin:0}.panel dt{color:var(--muted);font-size:.85em;margin-top:.6rem}.panel dd{margin:.1rem 0}
 #mem-list{padding-left:0;list-style:none}
 #mem-list li{border-top:1px solid var(--line);padding:.6rem 0;display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.mem-body{flex:1 1 16rem;min-width:0}.mem-text{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
+.mem-edit{flex:1 1 100%}.mem-edit textarea{width:100%;box-sizing:border-box;font:inherit}
 
 /* 설정: 전체 화면, 왼쪽 분류와 오른쪽 항목 */
 .panel.settings{position:fixed;inset:0;z-index:10;display:flex;padding:0;overflow:hidden}

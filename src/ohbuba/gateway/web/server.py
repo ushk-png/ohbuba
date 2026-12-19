@@ -754,7 +754,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._login(query["token"][0])
                 return
             if split.path == "/" and self._local() and server.host_ok(self.headers.get("Host")) \
-                    and not server.has_session(self._cookie()):
+                    and not server.has_session(self._cookie()) \
+                    and self.headers.get("Sec-Fetch-Dest", "document") == "document":
+                # 그림·iframe·fetch로 부른 요청은 새 세션을 만들지 않는다(다른 사이트가 세션을 밀어내지 못하게, 점검 A 낮음 5-7)
                 self._auto_login()  # 이 컴퓨터에서는 토큰 없이 바로 열린다(Rev 2.13 이후). 다른 기기(LAN)는 토큰이 필요하다
                 return
             if not self._gate(post=False):
@@ -825,6 +827,10 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._files(path, {k: v[0] for k, v in query.items()})
             elif path == "/api/state":
                 self._json(HTTPStatus.OK, self._state())
+            elif path == "/api/commands":  # 입력창의 `/` 제안 목록(명령 등록부에서 만든다, 점검 A 낮음 4-18)
+                from ohbuba.commands import slash_menu
+
+                self._json(HTTPStatus.OK, {"commands": slash_menu()})
             elif path == "/api/limit-reviews":  # 설정 화면의 "한도 재검토 기록"(파일 이름이 들어 있어 이 컴퓨터에서만)
                 if not self._local():
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
@@ -900,11 +906,11 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             """세션 승인 모드를 바꾼다(2-C). 자동 모드는 이 길로 켤 수 없다(경고 화면을 거치는 로컬 전용 경로, 2C-3)."""
             gw = adapter.gateway
             mode = str(data.get("mode", ""))
-            if gw is None or mode not in ("high_only", "medium_up", "off_auto"):
-                self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 모드는 고위험만 확인, 중위험까지 확인 중 하나입니다"})
-                return
-            if not self._local():  # 원격 웹에서는 세션의 승인 모드를 바꿀 수 없다(승인을 낮추는 길을 막는다)
+            if not self._local():  # 원격 웹에서는 세션의 승인 모드를 바꿀 수 없다(값 검사보다 먼저, 점검 A 낮음 5-26)
                 self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            if gw is None or mode not in ("high_only", "medium_up", "off_auto"):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 방식은 고위험만 확인, 중위험까지 확인 중 하나입니다"})
                 return
             if mode == "off_auto":  # 자동 모드 끄기(표시를 한 번 눌러 끈다)
                 gw.disable_auto_mode()
@@ -1153,7 +1159,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 adapter.unstage(str(data.get("id", "")))
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/stop":
-                cancelled = gw.request_stop() if gw is not None else 0  # 비운 대기 메시지 수(2F-1 A1이 센다)
+                cancelled = gw.request_stop(shown_to="web") if gw is not None else 0  # 비운 대기 메시지 수(2F-1 A1이 센다)
                 adapter.close_pending_cards()
                 self._json(HTTPStatus.OK, {"result": "stopping", "cancelled": cancelled,
                                            "notice": f"대기 중이던 {cancelled}개를 취소했습니다." if cancelled else ""})
