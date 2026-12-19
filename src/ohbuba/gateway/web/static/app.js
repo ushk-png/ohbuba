@@ -399,12 +399,25 @@
     });
     es.addEventListener("reset", function () {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
       chat.textContent = ""; items = {}; progressNode = null; modelDirty = false; loadModel(); loadHome();  // 새 대화는 기본 모델로 돌아가므로 [적용] 전의 고름은 버린다
+      lastResetAt = Date.now(); if (pastPending) { var p = pastPending; pastPending = null; drawPast(p); }
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
     });
     es.addEventListener("update", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, +e.lastEventId || 0); applyUpdate(d); });
     es.addEventListener("progress", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); setProgress(d.text); });
     es.addEventListener("progress_state", function (e) { showProgress(JSON.parse(e.data)); });
   }
+  var lastResetAt = 0, pastPending = null;
+  function drawPast(messages) {  // 지난 대화를 읽기용으로 다시 그린다(저장된 기록이 그대로. 새 항목이 아니라서 번호를 두지 않는다)
+    chat.appendChild(el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."));
+    messages.forEach(function (m) {
+      if (m.role === "user") chat.appendChild(el("div", "msg me", m.text));
+      else { var n = el("div", "msg bot"); n.appendChild(el("div", "body", m.text)); chat.appendChild(n); }
+    });
+    scrollDown();
+  }
+  window.OhbubaChat = { showPast: function (messages, startedAt) {  // 대화 바꾸기(reset)가 이미 왔으면 바로, 아직이면 오는 대로 그린다
+    if (lastResetAt >= startedAt) drawPast(messages); else pastPending = messages;
+  } };
   var progressNode = null;
   function setProgress(text) {
     if (!progressNode) { progressNode = el("div", "notice"); chat.appendChild(progressNode); }
