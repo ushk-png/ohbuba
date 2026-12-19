@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import posixpath
 import re
 
 from ohbuba.safety.pathcheck import is_within
@@ -38,14 +37,6 @@ SENSITIVE = [
     re.compile(r"^(?:/private)?/etc/(?:shadow|sudoers)"),  # /private: macOS에서 링크를 푼 /etc
     re.compile(r"ntuser\.dat$"),
 ]
-
-
-def normalize(path: str) -> str:
-    """역슬래시를 `/`로, 소문자로, 중복·`..`를 정리한다(디스크를 읽지 않는다)."""
-    text = path.strip().replace("\\", "/").lower()
-    if not text:
-        return text
-    return posixpath.normpath(text) if text not in ("/", "~") else text
 
 
 MAX_LINK_DEPTH = 40  # 링크를 이만큼 넘게 따라가면 풀기를 그만두고 입력 글자 판정만 한다(순환 포함)

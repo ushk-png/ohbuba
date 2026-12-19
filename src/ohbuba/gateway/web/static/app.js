@@ -3,7 +3,6 @@
   var $ = function (id) { return document.getElementById(id); };
   var chat = $("chat"), input = $("input"), items = {}, lastSeq = 0, local = true, es = null;
   var prefs = { theme: "system", font: "normal", enter: true };
-  var detailsOpen = false;
   var csrf = "", pairTimer = null, lanTimer = null, connectLocal = true;
   var COMMANDS = [];  // 입력창의 `/` 제안. 서버의 명령 등록부에서 받는다(/api/commands)
 
@@ -707,7 +706,6 @@
     api("/api/connections").then(function (r) {
       if (r.error) { $("conn-remote").hidden = false; $("conn-remote").textContent = r.error; setConnectEnabled(false); return; }
       if (r.csrf) csrf = r.csrf;
-      renderCards(r.channels || []);
       if (r.telegram) { if (settingsData) settingsData.telegram = r.telegram; showTelegram(r.telegram); }
       var web = (r.channels || []).filter(function (c) { return c.name === "web"; })[0];
       var tg = (r.channels || []).filter(function (c) { return c.name === "telegram"; })[0];
@@ -723,15 +721,6 @@
     });
   }
   var LAN_LOCK_REASON = "같은 와이파이 접속이 켜져 있는 동안에는 연결 끊기·포트 저장·웹 연결 해제를 막아 둡니다. 바꾸려면 먼저 '같은 와이파이에서 접속'을 끄세요.";
-  function renderCards(channels) {
-    var box = { appendChild: function () {} };
-    channels.forEach(function (c) {
-      var card = el("div", "card");
-      card.appendChild(el("div", "state", (c.title || c.name) + " · " + (c.state || "")));
-      card.appendChild(el("div", "hint", c.reason || ""));
-      box.appendChild(card);
-    });
-  }
   function renderUsers(users) {
     var ul = $("tg-users"); ul.textContent = "";
     if (!users.length) { ul.appendChild(el("li", "hint", "아직 없습니다.")); return; }
@@ -833,39 +822,9 @@
   function requestRestart() {
     connectPost("/api/connect/restart", {}).then(showConnectResult);
   }
-  function drawQr(canvas, text) {
-    if (!canvas || !text) return;
-    canvas.hidden = false;
-    var ctx = canvas.getContext("2d");
-    var n = 21, size = canvas.width, cell = Math.floor(size / n), off = Math.floor((size - cell * n) / 2);
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = "#111";
-    var bits = qrBits(text, n * n);
-    for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) {
-      if (finder(n, x, y) || bits[(y * n + x) % bits.length] === "1") ctx.fillRect(off + x * cell, off + y * cell, cell, cell);
-    }
-  }
-  function finder(n, x, y) {
-    return inFinder(x, y) || inFinder(x - (n - 7), y) || inFinder(x, y - (n - 7));
-  }
-  function inFinder(x, y) {
-    if (x < 0 || y < 0 || x > 6 || y > 6) return false;
-    return x === 0 || y === 0 || x === 6 || y === 6 || (x >= 2 && x <= 4 && y >= 2 && y <= 4);
-  }
-  function qrBits(text, need) {
-    var out = "", i, h = 2166136261;
-    for (i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
-    var x = h >>> 0;
-    while (out.length < need) { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; out += (x & 1) ? "1" : "0"; }
-    return out;
-  }
 
   // ---------------------------------------------------------------- U3~U6
   var progressTimer = null, progressData = null, progressShownAt = 0;
-  function fmtElapsed(sec) {
-    sec = Math.max(0, Math.round(sec));
-    return sec >= 60 ? Math.floor(sec / 60) + "분 " + (sec % 60) + "초" : sec + "초";
-  }
   var offline = false, agentNow = null;
   function setAgent(a) {
     if (!a) return;
@@ -1293,7 +1252,6 @@
       if (r.restart) addRestartButton(note);
       (r.pending_keys || []).forEach(function (k) { restartPending[k] = true; });
       (r.applied_keys || []).forEach(function (k) { delete restartPending[k]; });
-      if (key === "ui.details_always_open") detailsOpen = !!value;
       loadSettings();
     });
   }
@@ -1634,7 +1592,6 @@
     api("/api/config").then(function (r) {
       if (r.error) return;
       settingsData = r;
-      detailsOpen = !!(r.values && r.values["ui.details_always_open"]);
       $("approval-level").querySelector('option[value="auto"]').disabled = r.local === false;
       $("approval-level").title = r.local === false ? "자동 모드는 이 컴퓨터의 화면에서만 고를 수 있습니다" : "";
       if (r.mode) levelNow = r.mode === "auto" ? "auto" : r.mode;
