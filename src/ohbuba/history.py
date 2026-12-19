@@ -26,6 +26,8 @@ SWITCH_NOTE = "대화를 바꾸면 이 컴퓨터의 현재 대화가 바뀌어 T
 CACHE_NOTE = ("이어서 대화합니다. 지난 내용은 인용으로만 전달되고 도구 호출과 결과는 이어지지 않으며, 프롬프트 캐시가 "
               "새로 쓰여 다음 호출이 평소보다 비쌀 수 있습니다.")
 PAUSED_NOTE = " 멈춰 둔 작업은 이전 대화의 것이라 이어갈 수 없게 됐습니다."
+TELEGRAM_SWITCH_NOTE = ("Telegram 메시지가 와서 Telegram 전용 대화로 바꿨습니다. 이전 대화는 왼쪽 목록에서 다시 열 수 있습니다. "
+                        "지난 내용은 인용으로만 전달됩니다.")
 BUSY_TEXT = "작업이 실행 중이거나 승인을 기다리는 중입니다. 먼저 [중지]를 누르거나 /중지로 멈춘 뒤 다시 하세요."
 READ_OPS = frozenset({"list", "trash", "search", "open", "stats"})  # 바꾸지 않는 op. 웹 GET은 이것만 받는다(2F-9)
 
@@ -398,3 +400,29 @@ def api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], *, local: bool
 
 
 __all__ = ["HistorySettings", "api", "continuation_block", "effective_retention", "handle", "make_title"]
+
+
+class ChannelConversation:
+    """한 채널(Telegram)이 쓰는 전용 대화. 서버를 새로 시작하면(세션 시작) 그 채널의 첫 메시지에서 새 대화를 만들고,
+    다음부터는 웹에서 다른 대화를 보고 있었어도 그 채널의 메시지는 이 대화로 들어간다. 메모리에만 두고 저장하지 않는다."""
+
+    REASON = "telegram"
+
+    def __init__(self) -> None:
+        self.cid: str | None = None
+
+    def enter(self, kernel: Any) -> None:
+        """그 채널의 작업을 처리하기 직전에 부른다. 대화를 바꾸지 못하면(작업 중) 그대로 처리한다."""
+        if self.cid is not None and kernel.conversation_id == self.cid:
+            return
+        try:
+            if self.cid is None:
+                kernel.new_conversation(self.REASON)
+            else:
+                kernel.continue_conversation(self.cid, self.REASON)
+        except ConversationBusy:
+            pass
+
+    def leave(self, kernel: Any) -> None:
+        """처리가 끝난 뒤 부른다. 그 채널에서 /정리로 새 대화를 만들었다면 그 대화가 이 채널의 대화가 된다."""
+        self.cid = kernel.conversation_id

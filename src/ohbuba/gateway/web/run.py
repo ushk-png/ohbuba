@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from ohbuba import auth, interrupt
+from ohbuba import history as history_mod
 from ohbuba.attachments.intake import Intake
 from ohbuba.attachments.store import cleanup
 from ohbuba.channel_commands import attach_telegram, register_channel_commands
@@ -506,7 +507,13 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         """대화가 바뀌면(/정리, [새 대화], 이어가기) 화면의 대화를 비우고 한 줄로 알린다."""
         from ohbuba import history
 
-        adapter.reset_view("새 대화를 시작했습니다. " + history.SWITCH_NOTE if reason == "new" else history.CACHE_NOTE + " " + history.SWITCH_NOTE)
+        if reason == history.ChannelConversation.REASON:
+            note = history.TELEGRAM_SWITCH_NOTE
+        elif reason == "new":
+            note = "새 대화를 시작했습니다. " + history.SWITCH_NOTE
+        else:
+            note = history.CACHE_NOTE + " " + history.SWITCH_NOTE
+        adapter.reset_view(note)
 
     kernel.conversation_listeners.append(on_conversation)
     from ohbuba.schedule.web_api import ScheduleWeb
@@ -602,8 +609,17 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     cleanup(intake.limits.keep_days)
 
     cut: dict[str, Any] = {}
+    telegram_chat = history_mod.ChannelConversation()  # Telegram 전용 대화(서버를 새로 시작할 때마다 새로 만든다)
 
     def handler(task: Any) -> None:
+        if task.channel != "telegram":
+            return handle_task(task)
+        try:
+            return handle_task(task, telegram_chat)
+        finally:
+            telegram_chat.leave(kernel)
+
+    def handle_task(task: Any, own: Any = None) -> None:
         notice = handle_command(task.text, kernel, observer, task.channel,
                                 user=getattr(task, "user_id", None)) if task.text.startswith("/") else None
         if notice is not None:
@@ -613,6 +629,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         text, images = intake.prepare(task)
         if text:
             kernel.turn_origin = (task.channel, getattr(task, "user_id", None))  # 말 명령이 원격 규칙을 따르려고 읽는다
+            if own is not None:
+                own.enter(kernel)  # Telegram 메시지는 Telegram 전용 대화로 들어간다
             try:
                 kernel.handle(text, images)
             except KeyboardInterrupt:  # 재시작·종료로 작업이 끊김: 표시를 남겨 다음 시작 때 알린다
