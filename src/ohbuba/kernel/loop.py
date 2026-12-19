@@ -2184,11 +2184,9 @@ class Kernel:
             return exc.format()
         # 사용자가 방금 이 정확한 내용을 승인했으므로 같은 해시의 증표를 만든다
         self._env.grant = Grant(intent.tool, intent.action_hash)
-        exec_start = self._clock.monotonic()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
-            self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
             self._env.grant = None
         self._audit.write("recovery", run_id=run_id, tool=intent.tool, args=intent.args,
                           action_hash=intent.action_hash, ok=result.ok, detail=result.text)
