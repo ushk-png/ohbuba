@@ -39,6 +39,7 @@ DEFAULTS: dict[str, Any] = {
     "context": {
         "working_set_max_tokens": 120_000,  # 사용자 결정(작업 8이 40,000에 걸려 120,000으로 올림). 경고는 70%
         "warn_at": 0.7,
+        "auto_compact_tokens": 100_000,  # 2F-14: 직전 입력이 이 값(또는 가격 구간 경계의 75%) 이상이면 자동 압축. 맥락 상한보다 낮게(사용자 결정)
         "tool_output_max_chars": 8000,
         "tool_output_max_lines": 200,
     },
@@ -135,6 +136,10 @@ class Config:
     @property
     def context_max_tokens(self) -> int:
         return int(self.raw["context"]["working_set_max_tokens"])
+
+    @property
+    def auto_compact_tokens(self) -> int:
+        return int(self.raw["context"].get("auto_compact_tokens", 100_000))
 
     @property
     def context_warn_at(self) -> float:

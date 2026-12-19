@@ -28,7 +28,10 @@ def costly():
 
 
 @pytest.mark.usefixtures("legacy_limits")
-def test_scheduled_cost_limit_is_extended_within_the_schedules_grace_level(tmp_path, clock):
+def test_scheduled_cost_limit_is_extended_within_the_schedules_grace_level(tmp_path, clock, monkeypatch):
+    from ohbuba import config as cfg
+
+    monkeypatch.setitem(cfg.DEFAULTS["context"], "auto_compact_tokens", 1_000_000)  # 한도 시험: 자동 압축(2F-14)이 끼지 않게
     reader = Reader()
     status, record, model = run_direct(tmp_path, clock, [costly(), review(cost=0.2), text_response("끝")],
                                        extra_tools=[reader], limits={"max_cost_usd": 0.25}, grace_level=2)

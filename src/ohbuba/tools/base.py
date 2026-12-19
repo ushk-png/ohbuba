@@ -273,8 +273,9 @@ class ToolRegistry:
                 )
             result = tool.run(prepared.args, env)
         except ToolError as exc:
+            code = getattr(exc, "code", None)  # 실패 이유 코드(있으면 기록에 남긴다. 내용은 남기지 않는다)
             return ToolResult(ok=False, text=tool_error_text(exc, approved=env.grant is not None), keep_full=True,
-                              tool_error=True)
+                              tool_error=True, meta={"fail_reason": code} if isinstance(code, str) else {})
         if result.ok and not result.keep_full and not result.truncated:
             cut = truncate_text(
                 result.text,

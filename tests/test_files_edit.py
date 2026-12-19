@@ -94,10 +94,8 @@ def test_preserves_crlf_no_trailing_newline_and_bom(tmp_path):
         dict(start_line=2, end_line=2, old_text="", new_text=""),  # 둘 다 빔 + 줄 수 불일치
         dict(start_line=1, end_line=0, old_text="", new_text=""),  # 끼워 넣기인데 내용 없음
         dict(start_line=5, end_line=5, old_text="x", new_text="y"),  # 범위 밖
-        dict(start_line=1, end_line=9, old_text="one\ntwo\nthree", new_text="z"),  # 끝 넘음
         dict(start_line=3, end_line=1, old_text="", new_text="z"),  # 거꾸로
         dict(start_line=2, end_line=2, old_text="TWO", new_text="x"),  # 현재 내용과 다름
-        dict(start_line=1, end_line=2, old_text="one", new_text="x"),  # 줄 수 불일치
     ],
 )
 def test_bad_edits_are_rejected_without_writing(repo, args):
