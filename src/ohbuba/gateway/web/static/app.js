@@ -132,6 +132,7 @@
   }
   function renderCard(c) {
     if (c.skill_review) return renderSkillCard(c);
+    if (c.plan_grant) return renderPlanGrantCard(c);
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
     if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
     node.appendChild(el("h3", "", "승인 요청 · " + c.title));
@@ -164,6 +165,44 @@
     band.appendChild(el("span", "hb-icon", hints.length ? (warn ? "⚠" : "ⓘ") : "✓"));
     band.appendChild(el("span", "hb-text", r.band));
     return band;
+  }
+  function renderPlanGrantCard(c) {
+    var pg = c.plan_grant, node = el("div", "card");
+    node.appendChild(el("div", "warn", "⚠ " + (pg.warning || "")));
+    node.appendChild(el("h3", "", "승인 요청 · 계획 단위 승인"));
+    node.appendChild(el("div", "meta", "작업 폴더: " + (pg.workspace || "") + " · 최대 " + (pg.max_minutes || 240) + "분 / " + (pg.max_runs || 200) + "회"));
+    var list = el("div", "pg-groups");
+    (pg.groups || []).forEach(function (g) {
+      var lbl = el("label", "check");
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.value = g.id;
+      cb.checked = !!g.default_checked;
+      lbl.appendChild(cb);
+      lbl.appendChild(document.createTextNode(" " + g.label + " — " + g.detail));
+      list.appendChild(lbl);
+    });
+    node.appendChild(list);
+    node.appendChild(el("div", "slot"));
+    fillPlanGrantCard(node, c);
+    return node;
+  }
+  function fillPlanGrantCard(node, c) {
+    var slot = node.querySelector(".slot"); slot.textContent = "";
+    if (c.state !== "pending") {
+      slot.appendChild(el("div", "done", ({ approved: "승인됨", denied: "거절됨", expired: "만료됨", stopped: "중지됨" })[c.state] || c.state));
+      return;
+    }
+    var row = el("div", "row");
+    var ok = el("button", "primary", "선택한 명령군 허용");
+    var no = el("button", "danger", "거절(명령마다 묻기)");
+    ok.onclick = function () {
+      var checked = Array.prototype.slice.call(node.querySelectorAll(".pg-groups input[type=checkbox]:checked")).map(function (i) { return i.value; });
+      sendApprove(c, true, "", "", [], "approve", "", checked);
+    };
+    no.onclick = function () { sendApprove(c, false, "", "", [], "deny", "", []); };
+    row.appendChild(ok); row.appendChild(no);
+    slot.appendChild(row);
   }
   function renderSkillCard(c) {
     var r = c.skill_review, node = el("div", "card skill-card");
@@ -289,6 +328,7 @@
 
   function fillCard(node, c) {
     if (c.skill_review) return fillSkillCard(node, c);
+    if (c.plan_grant) return fillPlanGrantCard(node, c);
     var slot = node.querySelector(".slot"); slot.textContent = "";
     if (c.state !== "pending") {
       var label = { approved: "승인됨", denied: "거절됨", expired: "만료됨. 같은 요청을 다시 보내면 새 카드가 뜹니다", used: "이미 닫힌 카드입니다. 실행하지 않았습니다.", stopped: "중단됨(실행하지 않았습니다)" }[c.state] || c.state;
@@ -515,6 +555,7 @@
       function row(k, v) { dl.appendChild(el("dt", "", k)); dl.appendChild(el("dd", "", v)); }
       row("현재 목표", s.goal || "없음");
       row("남은 단계", (s.remaining_steps || []).join(" → ") || "없음");
+      if ((s.requirements || []).length) row("요구사항 (" + (s.plan_status || "open") + ")", s.requirements.map(function (r) { return "#" + r.id + "[" + r.status + "] " + r.text; }).join(" / "));
       row("최근 결정", (s.decisions || []).join(" / ") || "없음");
       row("오늘 환산 비용", s.spend_usd == null ? "상한 미적용" : "$" + s.spend_usd.toFixed(2) + " / $" + s.daily_cap_usd.toFixed(2) + (s.uncounted_note ? " · " + s.uncounted_note : ""));
       var pct = s.context_pct; var ctx = el("dd", pct != null && pct >= 70 ? "warn" : "", pct == null ? "알 수 없음" : pct + "%");
@@ -1251,6 +1292,9 @@
     "approvals.auto.confirm_by_speech": ["말로 자동 모드를 켜 달라고 할 때", "경고 화면을 엽니다. 말만으로는 켜지지 않습니다.", { warn_screen: "경고 화면 열기" }],
     "safety.remote_restore": ["Telegram에서 백업 복원 허용", "켜면 Telegram이나 다른 기기에서도 /백업 복원을 할 수 있습니다(확인 카드는 그대로). 끄면 이 컴퓨터(웹·CLI)에서만 됩니다."],
     "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업에서 승인 카드를 띄우는 최대 횟수입니다."],
+    "approvals.plan_grant_enabled": ["계획 단위 승인 카드", "작업 시작 때 이 컴퓨터에서 명령군을 한 번 승인해 작업 끝까지 묻지 않고 실행합니다(메모리 전용)."],
+    "approvals.plan_grant_max_minutes": ["계획 단위 허용 유지 시간(분)", "계획 단위 허용이 유지되는 최대 시간(분)입니다."],
+    "approvals.plan_grant_max_runs": ["계획 단위 허용 실행 횟수", "계획 단위 허용으로 실행할 수 있는 최대 명령 횟수입니다."],
     "approvals.max_total_wait_min": ["승인 대기 시간 합계 한도", "한 작업에서 승인을 기다리는 시간의 합계 상한입니다."],
     "approvals.card_ttl_min": ["승인 카드 유효 시간", "이 시간이 지나면 카드가 만료됩니다."],
     "memory.enabled": ["기억 사용", "기억 기능을 켜거나 끕니다."],

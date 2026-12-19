@@ -31,7 +31,7 @@ def test_default_interactive_time_limit_can_now_be_extended_up_to_22_and_a_half_
         reader(clock, "a.txt", 8), reader(clock, "b.txt", 8),   # 16분 → 한도 15분 도달
         review(minutes=10),                                      # 10분을 청해도 1.5배(+7.5분)까지만
         text_response("끝냈습니다"),
-    ], Config())
+    ], (lambda c: (c.raw["limits"].__setitem__("time_extension_mode", "review"), c)[1])(Config()))
     rig.kernel.handle("읽어줘")
     assert last(rig).outcome == "answer" and len(reviews(rig)) == 1
     assert "시간 +7.5분" in last(rig).text  # 22.5분까지, 25분은 넘지 않는다

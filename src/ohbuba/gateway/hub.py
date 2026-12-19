@@ -383,7 +383,7 @@ class Gateway:
         `checks`는 도구 검토 카드의 확인 상자(code: 코드를 확인했습니다, read: 읽기 선언 확인). 이 컴퓨터에서만 받는다."""
         entry: dict[str, Any] = {}
         if checks and local:
-            entry["checks"] = sorted({c for c in checks if c in ("code", "read")})
+            entry["checks"] = sorted({c for c in checks if c in ("code", "read", "read_queries", "build_test", "workspace_scripts")})
         if remember in ("session", "folder", "global") and (local or allow_remote_rules):
             entry["remember"] = remember
         if excluded:
@@ -552,6 +552,24 @@ class Gateway:
         if approved and card.action_hash:  # 실행 직전 해시 대조
             approved = self.broker.verify_before_run(record.card_id, action_hash(card.tool, card.args))
         return "approved" if approved else "denied"
+
+    def pending_approval_count(self) -> int:
+        """현재 응답을 기다리는 승인 카드 건수."""
+        with self._cond:
+            pending = getattr(self.broker, "pending", None)
+            if callable(pending):
+                return len(pending())
+            records = getattr(self.broker, "_records", {})
+            return sum(1 for r in records.values() if getattr(r, "state", "") == "pending")
+
+    def longest_pending_wait_sec(self) -> float:
+        """현재 응답 없는 승인 카드 중 가장 오래 기다린 시간(초)."""
+        with self._cond:
+            now = self._clock.time()
+            records = getattr(self.broker, "_records", {})
+            waits = [max(0.0, now - float(getattr(r, "created", now)))
+                     for r in records.values() if getattr(r, "state", "") == "pending"]
+            return max(waits, default=0.0)
 
     def can_reach(self, risk: str | None) -> bool:
         """지금 이 위험 수준의 카드를 승인할 수 있는 채널이 열려 있는가(예약 실행의 wait가 쓴다).

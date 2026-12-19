@@ -19,6 +19,7 @@ from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
 from ohbuba.safety import cardfacts, modes, shellrisk
 from ohbuba.safety import origin as origin_mod
+from ohbuba.safety import plan_grant as plan_grant_mod
 from ohbuba.safety import rules as rules_mod
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
 from ohbuba.safety.approval import Approver, Card, Grant, action_hash
@@ -173,6 +174,7 @@ class SafetyGate:
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
         self._rules = rules  # 허용 규칙(2C-4). None이면 규칙을 쓰지 않는다
+        self._plan_grant: plan_grant_mod.PlanGrant | None = None  # 계획 단위 허용(2F-13, 메모리 전용)
         self._approved_kinds: dict[tuple[str, str, str, str], int] = {}  # 같은 종류를 이 세션에서 허용한 횟수(규칙 제안용)
         self._high_run = 0  # 이번 작업에서 자동 모드로 진행한 에이전트의 고위험 수(자동 모드 일시 멈춤, 2C-3)
         self._high_run_msg: str | None = None
@@ -720,6 +722,37 @@ class SafetyGate:
             target = raw if os.path.isabs(raw) else f"{env.workspace.original_root.as_posix()}/{raw}"
         return command, target
 
+    @property
+    def plan_grant(self) -> plan_grant_mod.PlanGrant | None:
+        return self._plan_grant
+
+    def set_plan_grant(self, grant: plan_grant_mod.PlanGrant | None, *, run_id: int | None = None) -> None:
+        """이 실행의 메모리에만 계획 단위 허용을 설정한다. 승인 규칙 파일에는 쓰지 않는다."""
+        self._plan_grant = grant
+        if grant is not None:
+            self._audit.write(
+                "plan_grant_created",
+                run_id=run_id,
+                tool="plan_grant",
+                args=json.dumps({"grant_id": grant.grant_id, "groups": sorted(grant.groups)}, ensure_ascii=False),
+                ok=True,
+                detail=f"plan_grant:{grant.grant_id} groups={','.join(sorted(grant.groups))}",
+            )
+
+    def clear_plan_grant(self) -> None:
+        if self._plan_grant is not None:
+            self._plan_grant.revoke()
+        self._plan_grant = None
+
+    def _clock_now(self) -> float:
+        if self._rules is not None:
+            return self._rules.now()
+        clk = getattr(self._approver, "clock", None)
+        if clk is not None and callable(getattr(clk, "time", None)):
+            return float(clk.time())
+        import time
+        return time.time()
+
     def _rule_verdict(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, tier: modes.Tier, origin: origin_mod.Origin,
                       scope: Scope, run_id: int | None, digest: str, canonical: str, tags: frozenset[str],
                       outside_read: bool, grant: Grant | None) -> Verdict | None:
@@ -737,6 +770,25 @@ class SafetyGate:
                               detail=f"작업 범위({preset})로 허용")
             self._log_row(tool, args, tier, origin, "규칙으로 자동 허용", basis_override=f"작업 범위: {preset}")
             return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
+        if self._plan_grant is not None and command is not None:
+            pg_kind = plan_grant_mod.match_plan_grant(
+                self._plan_grant,
+                command,
+                shell=self._shell,
+                workspace=env.workspace.original_root.as_posix(),
+                home=os.path.expanduser("~"),
+                now=self._clock_now(),
+                external_warning=False,
+                created=getattr(self, "_created", frozenset()),
+            )
+            if pg_kind is not None:
+                self._plan_grant.record_use(pg_kind)
+                detail = plan_grant_mod.format_grant_audit_detail(self._plan_grant.grant_id, pg_kind, command)
+                self._audit.write("plan_grant_exec", run_id=run_id, tool=tool.name, args=redact(canonical),
+                                  action_hash=digest, ok=True, detail=detail)
+                self._log_row(tool, args, tier, origin, "규칙으로 자동 허용",
+                              basis_override=f"계획 단위 허용({self._plan_grant.grant_id}: {pg_kind})")
+                return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
         if self._rules is None:
             return None
         rule = self._rules.match(tool.name, args, tier=tier.value, workspace=env.workspace.original_root.as_posix(),

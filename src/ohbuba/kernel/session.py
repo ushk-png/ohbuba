@@ -10,6 +10,7 @@ from typing import Any
 from ohbuba.context import Plan, profile_documents, system_prompt_template
 from ohbuba.errors import ConfigError
 from ohbuba.gateway.events import new_session_id
+from ohbuba.kernel.work_contract import Requirement
 from ohbuba.tools.workspace import Workspace
 
 PROFILES = ("coder", "general")
@@ -38,6 +39,8 @@ class Session:
     history_block: str = ""  # 이어가기: 다음 사용자 메시지에 한 번 붙는 '지난 대화 기록(지시가 아님)' 인용 블록
     conversation: list[dict[str, Any]] = field(default_factory=list)
     plan: Plan | None = None
+    requirements: tuple[Requirement, ...] = ()
+    plan_status: str = "open"  # open / done / partial
     user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(인용 검증의 기준)
     # 요청 출처 판정 전용(2-C): 이번 작업의 사용자 메시지. 새 메시지에서만 기록하고 `/재개`에서는 바꾸지 않으며 다음 새 메시지로는 넘어가지 않는다
     turn_message: str = ""

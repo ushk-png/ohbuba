@@ -49,6 +49,7 @@ class Grace:
     repeat_calls: int
     repeat_errors: int
     no_progress_steps: int
+    time_extension_mode: str = "rule"
 
     @property
     def enabled(self) -> bool:
@@ -80,6 +81,7 @@ def grace_from_config(raw: dict[str, Any], *, scheduled: bool, override: int | N
         review_max_usd=float(limits.get("review_call_max_usd", 0.05)),
         repeat_calls=int(grace.get("loop_repeat_calls", 3)), repeat_errors=int(grace.get("loop_repeat_errors", 3)),
         no_progress_steps=int(grace.get("loop_no_progress_steps", 10)),
+        time_extension_mode=str(limits.get("time_extension_mode", "rule") or "rule"),
     )
 
 
@@ -94,6 +96,8 @@ class Step:
     error_key: str | None = None
     progress: str | None = None  # file_changed / tests_passed / new_info / plan_done 중 하나(없으면 None)
     detail: str = ""  # 변경한 경로, 읽은 곳, 시험 결과 같은 짧은 사실
+    ts: float = 0.0  # monotonic 시각(초). 최근 5분 진전 신호 판정에 사용
+    result_digest: str = ""  # 도구 결과 해시(서로 다른 결과 판정에 사용)
 
 
 @dataclass
@@ -313,3 +317,133 @@ def decide(kind: str, review: Review, grace: Grace, base: float, granted: Grante
                else "배수 상한에 닿았습니다")
         return Decision("ask", amount=max(0.0, min(target, hard) - current), reason=why)
     return Decision("extend", amount=max(0.0, min(target, soft, hard) - current))
+
+
+# ---------------------------------------------------------------- 시간 한도 코드 규칙 연장(2F-13)
+RULE_EXTEND_STEP_SEC = 15 * 60.0  # 한 번에 15분 연장
+RULE_COST_RATIO_LIMIT = 0.70  # 실행 비용이 한도의 70% 미만
+RULE_PROGRESS_WINDOW_SEC = 5 * 60.0  # 최근 5분
+RULE_CONSECUTIVE_TOOL_LIMIT = 5  # 같은 도구 연속 5회 이상이면 중단
+RULE_EDIT_WINDOW = 10  # 최근 편집 10회
+RULE_EDIT_FAIL_RATIO_LIMIT = 0.50  # 실패율 50% 미만
+RULE_PENDING_WAIT_MAX_SEC = 10 * 60.0  # 10분 넘게 응답 없는 승인 대기 없음
+
+
+@dataclass(frozen=True)
+class RuleExtensionResult:
+    """시간 한도 코드 규칙 판정 결과(모델 호출 0회)."""
+
+    allowed: bool
+    extend_sec: float
+    failed_reasons: tuple[str, ...]
+    metrics: dict[str, Any]
+
+
+def max_consecutive_tool(history: list[Step]) -> tuple[str, int]:
+    """기록에서 같은 도구가 연속으로 호출된 최대 횟수를 구한다."""
+    best_name, best_n = "", 0
+    cur_name, cur_n = "", 0
+    for st in history:
+        if st.name == cur_name:
+            cur_n += 1
+        else:
+            cur_name, cur_n = st.name, 1
+        if cur_n > best_n:
+            best_name, best_n = cur_name, cur_n
+    return best_name, best_n
+
+
+def evaluate_time_extension_rules(
+    history: list[Step],
+    *,
+    now_mono: float,
+    run_cost: float,
+    run_cost_cap: float | None,
+    spent_today: float | None,
+    daily_usd: float,
+    stream_repeat_triggered: bool,
+    pending_approval_wait_sec: float,
+    base_sec: float,
+    granted_sec: float,
+    wall_elapsed_sec: float,
+    hard_max_sec: float,
+) -> RuleExtensionResult:
+    """2F-13 §2-1: 시간 한도 도달 시 모델 호출 없이 5개 조건과 상위 한도를 판정한다."""
+    failed: list[str] = []
+
+    # ① 실행 비용 < 실행 비용 한도의 70% AND 일일 예산 남음
+    cost_ratio = (run_cost / run_cost_cap) if (run_cost_cap and run_cost_cap > 0) else 0.0
+    cost_under_70 = (run_cost_cap is None) or (run_cost < run_cost_cap * RULE_COST_RATIO_LIMIT)
+    daily_ok = (spent_today is None) or (spent_today < daily_usd)
+    cond1 = cost_under_70 and daily_ok
+    if not cost_under_70 and run_cost_cap is not None:
+        failed.append(f"조건① 비용 초과(실행 비용 ${run_cost:.2f} / 한도 ${run_cost_cap:.2f}, {cost_ratio * 100:.0f}% >= 70%)")
+    if not daily_ok and spent_today is not None:
+        failed.append(f"조건① 일일 예산 소진(${spent_today:.2f} / ${daily_usd:.2f})")
+
+    # ② 최근 5분 안에 진행 신호(파일 변경 성공 >= 1 또는 서로 다른 결과의 성공 도구 호출 >= 3)
+    recent_5m = [st for st in history if st.ts <= 0.0 or (now_mono - st.ts) <= RULE_PROGRESS_WINDOW_SEC]
+    file_changes_5m = sum(1 for st in recent_5m if st.ok and st.progress == "file_changed")
+    distinct_ok_5m = len({
+        st.result_digest or f"{st.name}:{st.args_key}:{st.detail}"
+        for st in recent_5m if st.ok
+    })
+    cond2 = (file_changes_5m >= 1) or (distinct_ok_5m >= 3)
+    if not cond2:
+        failed.append(f"조건② 최근 5분 진행 신호 부족(파일 변경 {file_changes_5m}건, 서로 다른 성공 호출 {distinct_ok_5m}건)")
+
+    # ③ 같은 도구 연속 5회 이상 반복 없음 AND 스트림 반복 차단 미발동
+    rep_tool, rep_count = max_consecutive_tool(history)
+    cond3 = (rep_count < RULE_CONSECUTIVE_TOOL_LIMIT) and (not stream_repeat_triggered)
+    if rep_count >= RULE_CONSECUTIVE_TOOL_LIMIT:
+        failed.append(f"조건③ 같은 도구 연속 반복({rep_tool} {rep_count}회 >= {RULE_CONSECUTIVE_TOOL_LIMIT}회)")
+    if stream_repeat_triggered:
+        failed.append("조건③ 스트림 반복 차단 발동")
+
+    # ④ 최근 편집 10회의 실패율 < 50%
+    edits = [st for st in history if st.name == "files_edit"][-RULE_EDIT_WINDOW:]
+    edit_total = len(edits)
+    edit_failed = sum(1 for st in edits if not st.ok)
+    edit_fail_ratio = (edit_failed / edit_total) if edit_total > 0 else 0.0
+    cond4 = (edit_total == 0) or (edit_fail_ratio < RULE_EDIT_FAIL_RATIO_LIMIT)
+    if not cond4:
+        failed.append(f"조건④ 최근 편집 실패율 높음({edit_failed}/{edit_total}건, {edit_fail_ratio * 100:.0f}% >= 50%)")
+
+    # ⑤ 10분 넘게 응답 없는 승인 대기 없음
+    cond5 = pending_approval_wait_sec <= RULE_PENDING_WAIT_MAX_SEC
+    if not cond5:
+        failed.append(f"조건⑤ 장기 승인 대기({pending_approval_wait_sec / 60:.1f}분 > 10분)")
+
+    # 상위 시간 한도(limits.hard_max_minutes) 검사
+    soft_room = max(0.0, hard_max_sec - (base_sec + granted_sec))
+    wall_room = max(0.0, hard_max_sec - wall_elapsed_sec)
+    extend_sec = min(RULE_EXTEND_STEP_SEC, soft_room, wall_room)
+    hard_ok = extend_sec > 0.0
+    if not hard_ok:
+        failed.append(f"상위 시간 한도 도달(최대 {hard_max_sec / 60:g}분)")
+
+    metrics: dict[str, Any] = {
+        "c1_cost_ok": cond1,
+        "run_cost_usd": round(run_cost, 4),
+        "cost_ratio": round(cost_ratio, 4),
+        "c2_progress_ok": cond2,
+        "file_changes_5m": file_changes_5m,
+        "distinct_ok_5m": distinct_ok_5m,
+        "c3_no_repeat_ok": cond3,
+        "max_consecutive_tool_runs": rep_count,
+        "stream_repeat_triggered": bool(stream_repeat_triggered),
+        "c4_edit_fail_ok": cond4,
+        "recent_edits": edit_total,
+        "recent_edit_failures": edit_failed,
+        "c5_wait_ok": cond5,
+        "pending_wait_sec": round(pending_approval_wait_sec, 1),
+        "hard_cap_ok": hard_ok,
+        "extend_sec": round(extend_sec, 1) if (not failed) else 0.0,
+    }
+    allowed = len(failed) == 0
+    return RuleExtensionResult(
+        allowed=allowed,
+        extend_sec=extend_sec if allowed else 0.0,
+        failed_reasons=tuple(failed),
+        metrics=metrics,
+    )
