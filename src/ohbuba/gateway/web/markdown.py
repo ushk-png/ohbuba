@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import re
+from urllib.parse import urlsplit
 
 _FENCE = re.compile(r"^```\s*([A-Za-z0-9_+\-]*)\s*$")
 _IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]*)[^)]*\)")
@@ -31,6 +32,9 @@ _MATH_SYMBOLS = {
     "min": "min", "binom": "C", "mid": "|", "quad": " ", "qquad": "  ", "left": "", "right": "", "displaystyle": "",
 }
 _MATH_ARG = r"(?:\{([^{}]*)\}|([^\s{}\\]))"
+
+
+LONG_QUERY = 80  # 이보다 긴 쿼리는 데이터를 실었을 수 있어 "긴 주소"로 표시한다
 
 
 def _math(src: str) -> str:
@@ -136,8 +140,13 @@ def _inline(text: str) -> str:
 
     def link(m: re.Match[str]) -> str:
         label, url = m.group(1), m.group(2)
-        if _SAFE_URL.match(url):
-            return hold(f'<a href="{esc(url)}" rel="noopener noreferrer" target="_blank">{esc(label)}</a>')
+        if _SAFE_URL.match(url):  # 라벨만 보이면 주소가 숨는다: 호스트를 옆에 보이고, 쿼리가 길면 표시한다(점검 A S11)
+            parts = urlsplit(url)
+            note = parts.hostname or ""
+            if len(parts.query) > LONG_QUERY:
+                note += " · 긴 주소"
+            return hold(f'<a href="{esc(url)}" rel="noopener noreferrer" target="_blank">{esc(label)}</a>'
+                        f'<span class="link-host"> ({esc(note)})</span>')
         return hold(esc(f"{label} ({url})"))  # javascript:, data: 같은 주소는 링크로 만들지 않는다
 
     text = _LINK.sub(link, text)

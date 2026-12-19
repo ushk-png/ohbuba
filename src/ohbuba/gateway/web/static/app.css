@@ -427,3 +427,4 @@ sup,sub{font-size:.75em;line-height:0}
 }
 .session-ended{position:sticky;top:0;z-index:20;display:flex;gap:.6rem;align-items:center;justify-content:center;padding:.5rem .8rem;background:var(--warn-bg);color:var(--warn-fg);border-bottom:1px solid var(--warn)}
 .session-ended[hidden]{display:none}
+.link-host{color:var(--muted);font-size:.85em}
