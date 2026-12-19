@@ -4,7 +4,7 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var CHAN = { web: "웹", cli: "CLI", telegram: "Telegram", schedule: "예약" };
-  var ICON = { web: "🌐", cli: "⌨", telegram: "✈", schedule: "⏰" };
+  var ICON = { cli: "⌨", telegram: "✈", schedule: "⏰" };
   var state = { chatNext: 0, chatMore: false, schedNext: 0, schedMore: false, schedOpen: null, query: "", searchNext: 0,
                 searchMore: false, loading: false, current: "", timer: null, poll: null, viewId: "" };
 
@@ -25,7 +25,7 @@
     return d.toDateString() === now.toDateString() ? d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })
       : d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
   }
-  function chans(item) { return (item.channels || []).map(function (c) { return ICON[c] || "·"; }).join(" "); }
+  function chans(item) { return (item.channels || []).filter(function (c) { return c !== "web"; }).map(function (c) { return ICON[c] || "·"; }).join(" "); }
 
   // ------------------------------------------------------------ 목록
   var GROUP_ORDER = ["고정", "오늘", "어제", "지난 7일", "이전"];
@@ -47,7 +47,7 @@
     var title = el("span", "sb-title"); title.appendChild(el("span", "sb-dot " + (item.status || ""))); title.appendChild(document.createTextNode((item.pinned ? "📌 " : "") + (item.shown_title || item.title)));
     if (item.status) title.title = { running: "실행 중", approval: "승인 대기", error: "오류로 끝남" }[item.status] || "";
     b.appendChild(title);
-    b.appendChild(el("span", "sb-sub", when(item.last_ts) + " · " + (chans(item) || "기록 채널 없음")));
+    b.appendChild(el("span", "sb-sub", when(item.last_ts) + ((item.channels || []).length ? (chans(item) ? " · " + chans(item) : "") : " · 기록 채널 없음")));
     b.onclick = function () { openView(item.id); };
     wrap.appendChild(b);
     var menu = el("button", "sb-menu-btn", "⋯");  // 터치 화면에서만 보인다(CSS). 이름·고정·삭제 줄을 펼치고 접는다
