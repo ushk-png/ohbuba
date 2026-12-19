@@ -2,6 +2,8 @@
 
 - 범위 밖이거나 빈 수정은 파일에 쓰기 전에 거절한다.
 - 같은 호출을 두 번 해도 파일 상태가 같다(이미 적용된 수정은 "변경 없음"으로 끝난다).
+- 범위는 힌트다(2F-14): 범위의 내용이 old_text와 다르면 파일 전체에서 old_text가 정확히 한 번 나올 때만 그 위치에 적용한다.
+  경로 보호와 승인 판정은 실행 전에 대상 파일 경로 기준으로 끝나고, 보정은 같은 파일 안의 위치만 바꾼다.
 """
 
 from __future__ import annotations
@@ -17,6 +19,36 @@ from ohbuba.tools.files_read import render_numbered
 from ohbuba.tools.suggest import similar_hint
 
 BOM = b"\xef\xbb\xbf"
+
+
+FAIL_CONTEXT_LINES = 3  # 실패 응답에 보여 줄 지정 범위 앞뒤 줄 수
+FAIL_LINE_CHARS = 200  # 실패 응답의 한 줄 상한(응답 크기 상한)
+MAX_CANDIDATES = 3
+
+
+def _fail(code: str, what: str, why: str, nxt: str) -> ToolError:
+    """실패 이유 코드(range_mismatch / not_found / ambiguous / file_missing)를 붙인 도구 오류. 코드는 기록에 남는다."""
+    exc = ToolError(what, why, nxt)
+    exc.code = code  # type: ignore[attr-defined]
+    return exc
+
+
+def find_block(lines: list[str], block: list[str]) -> list[int]:
+    """block이 lines에 연속으로 나오는 시작 줄 번호(1부터) 목록."""
+    n = len(block)
+    if n == 0:
+        return []
+    return [i + 1 for i in range(len(lines) - n + 1) if lines[i:i + n] == block]
+
+
+def _near(lines: list[str], start: int, end: int) -> str:
+    """지정 범위 근처의 현재 내용(줄마다 길이 상한). 모델 입력에 넣기 전에 커널이 비밀 가림을 거친다."""
+    if not lines:
+        return "(빈 파일)"
+    lo = max(1, min(start, len(lines)) - FAIL_CONTEXT_LINES)
+    hi = min(len(lines), max(end, start) + FAIL_CONTEXT_LINES)
+    clipped = [line if len(line) <= FAIL_LINE_CHARS else line[:FAIL_LINE_CHARS] + "…" for line in lines]
+    return render_numbered(clipped, lo, hi)
 
 
 def _norm_lines(text: str) -> list[str]:
@@ -66,11 +98,11 @@ class FilesEdit:
                 f"end_line={end}이 start_line={start}보다 2 이상 작습니다.",
                 "바꿀 범위는 start_line ≤ end_line, 끼워 넣기는 end_line = start_line - 1로 지정하세요.",
             )
-        if (end - start + 1) != len(old_lines):
-            raise ToolError(
-                "범위와 old_text의 줄 수가 다름",
-                f"범위 {start}-{end}는 {end - start + 1}줄인데 old_text는 {len(old_lines)}줄입니다.",
-                "files_read로 그 범위를 다시 읽고, old_text에 그 줄들을 그대로 넣으세요.",
+        if not old_lines and end != start - 1:
+            raise _fail(
+                "range_mismatch", "범위와 old_text의 줄 수가 다름",
+                f"범위 {start}-{end}는 {end - start + 1}줄인데 old_text가 비어 있습니다.",
+                "끼워 넣기는 end_line = start_line - 1로, 바꾸기는 old_text에 그 줄들을 그대로 넣으세요.",
             )
 
         # 2) 코드를 고치는 순간부터 작업 복사본에서 일한다
@@ -89,7 +121,8 @@ class FilesEdit:
                     f"디렉터리는 고칠 수 없음: {shown}", "files_edit는 파일만 고칩니다.", "파일 경로를 지정하세요."
                 )
             if (start, end, old_lines) != (1, 0, []):
-                raise ToolError(
+                raise _fail(
+                    "file_missing",
                     f"파일이 없어 고칠 수 없음: {shown}",
                     "새 파일은 start_line=1, end_line=0, old_text=\"\"로만 만들 수 있습니다." + similar_hint(path, ws),
                     "경로를 확인하거나 새 파일 형식으로 호출하세요.",
@@ -115,29 +148,56 @@ class FilesEdit:
             lines.pop()
         total = len(lines)
 
-        # 3) 범위 검사(파일 상태 기준): 실행 전에 거절
-        if start > total + 1 or end > total:
-            raise ToolError(
+        # 3) 범위 검사(파일 상태 기준): 실행 전에 거절. 바꾸기(old_text 있음)는 범위가 힌트라 아래 보정으로 간다
+        if not old_lines and (start > total + 1 or end > total):
+            raise _fail(
+                "range_mismatch",
                 f"범위가 파일 끝을 넘음: {shown}",
                 f"파일은 전체 {total}줄인데 범위가 {start}-{end}입니다.",
                 f"1~{total} 사이로 지정하세요(맨 끝에 덧붙이려면 start_line={total + 1}, end_line={total}).",
             )
         region = lines[start - 1:end]
         applied_here = bool(new_lines) and lines[start - 1:start - 1 + len(new_lines)] == new_lines
+        note = ""
         if old_lines:
             if region != old_lines:
                 if applied_here:  # 같은 호출을 이미 한 번 적용한 상태
                     env.read_cache.note_read(path)
                     return ToolResult(True, f"[{shown}] 변경 없음: 이미 적용된 수정입니다(파일은 그대로).")
-                raise ToolError(
-                    f"old_text가 {start}-{end}줄의 현재 내용과 다름: {shown}",
-                    "그 범위의 현재 내용은 다음과 같습니다:\n" + (render_numbered(lines, start, end) if region else "(빈 범위)"),
-                    "files_read로 최신 내용을 확인한 뒤 old_text와 범위를 맞춰 다시 호출하세요.",
-                )
+                found = find_block(lines, old_lines)
+                if len(found) != 1:
+                    raise self._mismatch(shown, lines, old_lines, start, end, found)
+                req = f"L{start}-L{end}"
+                start, end = found[0], found[0] + len(old_lines) - 1  # 같은 파일 안의 위치만 바꾼다
+                note = f"위치 보정: 요청 {req} → 실제 L{start}-L{end}. "
         elif applied_here:  # 끼워 넣기를 이미 한 상태
             return ToolResult(True, f"[{shown}] 변경 없음: 이미 적용된 수정입니다(파일은 그대로).")
-        return self._write(env, path, shown, lines, new_lines, start, end, crlf=crlf, bom=bom,
-                           trailing=trailing, created=False, nongit=nongit)
+        result = self._write(env, path, shown, lines, new_lines, start, end, crlf=crlf, bom=bom,
+                             trailing=trailing, created=False, nongit=nongit)
+        if note:
+            result = ToolResult(True, note + result.text, meta={"corrected": True})
+        return result
+
+    @staticmethod
+    def _mismatch(shown: str, lines: list[str], old_lines: list[str], start: int, end: int,
+                  found: list[int]) -> ToolError:
+        """보정하지 못한 경우: 이유 코드, 지정 범위 근처의 현재 내용, 후보 줄 번호(최대 3개)."""
+        near = "지정 범위 근처의 현재 내용:\n" + _near(lines, start, end)
+        if found:
+            cands = ", ".join(f"L{n}-{n + len(old_lines) - 1}" for n in found[:MAX_CANDIDATES])
+            return _fail(
+                "ambiguous", f"old_text가 파일에 {len(found)}번 나와 위치를 정할 수 없음: {shown}",
+                f"지정 범위 {start}-{end}의 내용이 old_text와 다르고, 같은 내용이 여러 곳에 있습니다(후보: {cands}).\n" + near,
+                "후보 중 바꿀 곳의 범위를 정확히 지정해 다시 호출하세요.",
+            )
+        first = old_lines[0].strip()
+        hits = [i + 1 for i, line in enumerate(lines) if first and line.strip() == first][:MAX_CANDIDATES]
+        hint = f" old_text 첫 줄과 같은 줄: {', '.join(f'L{n}' for n in hits)}." if hits else ""
+        return _fail(
+            "not_found", f"old_text가 {start}-{end}줄의 현재 내용과 다름: {shown}",
+            "이전 내용이 파일에 없습니다. 이미 바뀌었을 수 있습니다." + hint + "\n" + near,
+            "위 현재 내용을 기준으로 old_text와 범위를 맞춰 다시 호출하세요(이미 원하는 상태면 고치지 않아도 됩니다).",
+        )
 
     def _write(self, env: ToolEnv, path: Path, shown: str, lines: list[str], new_lines: list[str],
                start: int, end: int, *, crlf: bool, bom: bool, trailing: bool, created: bool, nongit: bool = False) -> ToolResult:
