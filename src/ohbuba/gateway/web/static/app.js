@@ -1288,7 +1288,7 @@
     "approvals.scope_presets": ["작업 범위 선택 보이기", "입력창 옆에 읽기만 / 이 폴더 수정까지 / 수정과 테스트까지 선택을 보입니다."],
     "approvals.remote.allow_rule_creation": ["원격에서 규칙 만들기", "기본은 꺼짐: 규칙은 이 컴퓨터의 카드 버튼으로만 만듭니다."],
     "approvals.auto.keep_across_restart": ["자동 모드를 다시 시작 뒤에도 유지", "항상 꺼짐입니다. 자동 모드는 켤 때마다 경고가 나옵니다."],
-    "approvals.auto.pause_after_high_risk": ["자동 모드의 일시 멈춤 기준", "에이전트가 만든 고위험 작업이 이 수를 넘으면 멈추고 계속할지 묻습니다(0이면 끔)."],
+    "approvals.auto.pause_after_high_risk": ["자동 모드의 일시 멈춤 기준", "에이전트가 만든 고위험 작업이 이 수를 넘으면 멈추고 계속할지 묻습니다(기본 0: 묻지 않음)."],
     "approvals.auto.confirm_by_speech": ["말로 자동 모드를 켜 달라고 할 때", "경고 화면을 엽니다. 말만으로는 켜지지 않습니다.", { warn_screen: "경고 화면 열기" }],
     "safety.remote_restore": ["Telegram에서 백업 복원 허용", "켜면 Telegram이나 다른 기기에서도 /백업 복원을 할 수 있습니다(확인 카드는 그대로). 끄면 이 컴퓨터(웹·CLI)에서만 됩니다."],
     "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업에서 승인 카드를 띄우는 최대 횟수입니다."],

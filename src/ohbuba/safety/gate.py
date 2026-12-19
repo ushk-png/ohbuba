@@ -106,7 +106,7 @@ class RequestPolicy:
     exclude_code_blocks: bool = True  # 코드 블록·인용 안 글자를 요청 비교에서 뺀다
     bulk_notice_threshold: int = 6  # 한 요청에서 고위험이 이만큼 이상이면 묶어서 알린다
     allow_remote_high: bool = False  # 원격(Telegram) 요청의 고위험도 알림 후 진행
-    pause_after_high_risk: int = 10  # 자동 모드: 에이전트가 만든 고위험이 이만큼 넘으면 멈추고 묻는다(0이면 끔)
+    pause_after_high_risk: int = 0  # 자동 모드: 에이전트가 만든 고위험이 이만큼 넘으면 멈추고 묻는다(기본 0: 끔)
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> RequestPolicy:
@@ -127,7 +127,7 @@ class RequestPolicy:
             bulk_notice_threshold=int(num(ur.get("bulk_notice_threshold"), 6, 2, 100)),
             allow_remote_high=flag(remote.get("allow_high_risk_requests"), False),
             pause_after_high_risk=int(num((approvals.get("auto") or {}).get("pause_after_high_risk")
-                                          if isinstance(approvals.get("auto"), dict) else None, 10, 0, 1000)),
+                                          if isinstance(approvals.get("auto"), dict) else None, 0, 0, 1000)),
         )
 
 

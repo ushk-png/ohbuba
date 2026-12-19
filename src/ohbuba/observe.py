@@ -104,6 +104,10 @@ class Observer:
                 self._db.execute("ALTER TABLE calls ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'")
             if "attempt" not in calls:
                 self._db.execute("ALTER TABLE calls ADD COLUMN attempt INTEGER")
+            tool_cols = {r["name"] for r in self._db.execute("PRAGMA table_info(tool_calls)")}
+            for column, ddl in (("approval_wait_sec", "REAL"), ("exec_sec", "REAL"), ("fail_reason", "TEXT")):
+                if column not in tool_cols:  # 2F-14: 이전 줄은 비워 둔다(알 수 없음)
+                    self._db.execute(f"ALTER TABLE tool_calls ADD COLUMN {column} {ddl}")
 
     def close(self) -> None:
         self._db.close()
@@ -190,12 +194,15 @@ class Observer:
             self._log(f"이벤트 기록 실패({kind}): {type(exc).__name__}")
 
     def record_tool_call(self, *, run_id: int, name: str, args_hash: str, ok: bool, truncated: bool,
-                         reread: bool, repeat_n: int, latency_sec: float) -> None:
+                         reread: bool, repeat_n: int, latency_sec: float, approval_wait_sec: float | None = None,
+                         exec_sec: float | None = None, fail_reason: str | None = None) -> None:
+        """latency_sec는 승인 대기를 포함한 전체 시간. 실패 이유는 코드만 남긴다(내용·old_text 본문은 남기지 않는다)."""
         with self._db:
             self._db.execute(
                 "INSERT INTO tool_calls (run_id, name, args_hash, ok, truncated, reread, repeat_n,"
-                " latency_sec) VALUES (?,?,?,?,?,?,?,?)",
-                (run_id, name, args_hash, int(ok), int(truncated), int(reread), repeat_n, latency_sec),
+                " latency_sec, approval_wait_sec, exec_sec, fail_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, name, args_hash, int(ok), int(truncated), int(reread), repeat_n, latency_sec,
+                 approval_wait_sec, exec_sec, fail_reason),
             )
 
     # ---- 사용자 평가(성공 여부, 고친 횟수, 다시 시킨 횟수)와 실패 사례

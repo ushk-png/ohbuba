@@ -72,6 +72,7 @@ class WebAdapter(ChannelAdapter):
         with self._lock:
             self._items.clear()
             self._log.clear()
+            self.result_files = []  # 이전 대화의 결과 파일은 새 화면에 남기지 않는다
         self._emit("reset", {}, store=False)
         if note:
             self._emit("item", {"type": "notice", "level": "info", "text": note})

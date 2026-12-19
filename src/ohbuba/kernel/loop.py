@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -43,11 +44,19 @@ from ohbuba.context import (
     estimate_messages_tokens,
     estimate_tokens,
 )
-from ohbuba.errors import DISK_FULL_TEXT, ModelError, OhbubaError, ToolError, is_disk_full
+from ohbuba.errors import (
+    DISK_FULL_TEXT,
+    ConversationBusy,
+    ModelError,
+    OhbubaError,
+    ToolError,
+    is_disk_full,
+)
 from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import contract_hooks, limitreview
+from ohbuba.kernel.compact import SUMMARY_HEAD, Compactor
 from ohbuba.kernel.exit import (
     START_LINE,
     Outcome,
@@ -176,7 +185,7 @@ NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 �
 PROMISE_MAX_CHARS = 200
 CHECK_RETRY_HEAD = "[완료 검사 실패]"
 # 사용자 역할로 들어가지만 코드가 붙인 글(꼬리 상태, 재촉, 완료 검사 재시도). 문맥을 줄일 때 턴의 시작으로 보지 않는다.
-CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD)
+CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD)
 # 끝맺음: "-겠습니다"(만들겠습니다, 진행하겠습니다, 드리겠습니다), "-ㄹ게요"(할게요, 만들게요, 드릴게요), "진행합니다", "시작합니다".
 # "-겠습니다" 가운데 일을 약속하지 않는 말(알겠습니다 등)은 뺀다.
 PROMISE_ENDINGS = ("겠습니다", "진행합니다", "시작합니다")
@@ -410,6 +419,9 @@ class Kernel:
         # 예약 실행(2B-2)의 무인 실행 정책(schedule.unattended.UnattendedApprover). None이면 사용자가 보는 대화 실행
         self._unattended = unattended
         self._paused: _Paused | None = None  # 일시 정지한 작업(/재개로 이어 감)
+        self._exec_sec = 0.0  # 직전 도구 호출의 실행 시간(승인 대기 제외)
+        self._batch_wait = 0.0  # 묶음 승인 카드를 기다린 시간(첫 호출에 더한다)
+        self._compactor = Compactor()  # 크기 기준 자동 압축(2F-14)
         self._runless_call_id: int | None = None  # 실행(_run) 밖 모델 호출(/검토)이 연 기록 번호. 실패한 시도를 여기에 남긴다
         self._model = RecoveringModel(
             model, RetryPolicy.from_raw(config.raw), sleep=sleep or time.sleep,
@@ -469,6 +481,7 @@ class Kernel:
         self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)
         self._reasoning = ""
         self._pending_model: tuple[str, str] | None = None  # 실행 중에 고른 값: 다음 작업부터 적용
+        self._run_lock = threading.RLock()  # 작업을 시작하는 순간과 대화를 바꾸는 순간이 겹치지 않게 한다
         self._retention_migrate: int | None = None
         self._history_notes: list[str] = []
         self._standing_warnings: tuple[str, ...] = ()  # 기능이 꺼진 채 도는 사실(기록 색인 등). /상태와 설정 패널에 계속 보인다
@@ -933,39 +946,58 @@ class Kernel:
                 store.reject(draft.id, channel=channel)
         return outcome, reason
 
-    def _switch_conversation(self, cid: str, reason: str) -> None:
-        session = self._session
-        session.conversation.clear()
-        session.user_texts.clear()
-        session.read_texts.clear()
-        session.web_pages.clear()
-        session.written_paths.clear()
-        session.pending_answer = ""
-        session.history_block = ""
-        session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
-        session.conversation_id = cid
-        self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
-        self._refresh_skill_block()
-        self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
-        self._compose_prompt()
-        self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
-        for listener in list(self.conversation_listeners):
-            try:
-                listener(cid, reason)
-            except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
-                pass
+    def _switch_conversation(self, cid: str, reason: str, *, restore_model: tuple[str, str] | None = None,
+                             history_block: str = "", keep_plan: bool = False) -> None:
+        """대화를 바꾼다. 작업이 실행 중이면 ConversationBusy. 멈춰 둔 작업은 이전 대화의 것이라 버린다.
+        작업 계획은 지난 대화로 옮겨 갈 때 버리고, /정리·새 대화에서는 설계대로 남긴다(keep_plan)."""
+        with self._run_lock:
+            if self._run is not None:
+                raise ConversationBusy()
+            session = self._session
+            session.conversation.clear()
+            session.user_texts.clear()
+            session.read_texts.clear()
+            session.web_pages.clear()
+            session.written_paths.clear()
+            session.pending_answer = ""
+            session.history_block = ""
+            if not keep_plan:
+                session.plan = None  # 지난 대화로 옮겨 가면 다른 대화의 계획은 가져오지 않는다
+            self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다
+            session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
+            session.conversation_id = cid
+            self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
+            self._refresh_skill_block()
+            self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
+            self._compose_prompt()
+            self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
+            if restore_model is not None:
+                from ohbuba.models.provider import check_model_choice
+
+                model, effort = restore_model
+                if model and check_model_choice(self._config.provider, model, effort) is None:
+                    self._apply_model(model, effort)  # 이 대화에서 쓰던 모델(목록에 아직 있을 때만)
+            session.history_block = history_block
+            for listener in list(self.conversation_listeners):
+                try:
+                    listener(cid, reason)
+                except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
+                    pass
 
     def new_conversation(self) -> str:
-        """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 장부와 계획, 최근 산출물 참조는 그대로다."""
+        """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 장부와 계획, 최근 산출물 참조는 그대로다. 실행 중이면 ConversationBusy."""
         cid = new_session_id()
-        self._switch_conversation(cid, "new")
+        self._switch_conversation(cid, "new", keep_plan=True)
         return cid
 
     def continue_conversation(self, cid: str) -> None:
-        """지난 대화에서 이어간다. 지난 내용은 다음 사용자 메시지에 인용 블록 하나로만 붙고 진짜 대화 턴으로 넣지 않는다."""
-        block = continuation_block(self._session_log, cid) if self._session_log is not None else ""
-        self._switch_conversation(cid, "continue")
-        self._session.history_block = block
+        """지난 대화에서 이어간다. 지난 내용은 다음 사용자 메시지에 인용 블록 하나로만 붙고 진짜 대화 턴으로 넣지 않는다.
+        그 대화에서 마지막에 쓴 모델도 되돌린다. 실행 중이면 ConversationBusy."""
+        log = self._session_log
+        block = continuation_block(log, cid) if log is not None else ""
+        conv = log.conversation(cid) if log is not None else None
+        saved = (conv["model"], conv["effort"]) if conv else None
+        self._switch_conversation(cid, "continue", restore_model=saved, history_block=block)
 
     def persist_history_migration(self) -> None:
         """옛 memory.session_retention_days 값을 history.retention_days로 한 번 옮긴다(옛 키는 지우지 않는다)."""
@@ -1210,6 +1242,8 @@ class Kernel:
             channel = "schedule" if session.kind == "scheduled" else (self.turn_origin[0] or "cli")
             self._session_log.record(session.session_id, session.workspace.original_root, role, text,
                                      conversation_id=session.conversation_id, channel=channel, kind=session.kind)
+            if role == "user" and session.kind == "chat":  # 이 대화의 모델을 적어 둔다: 이어갈 때 같은 모델로 돌아간다
+                self._session_log.set_model(session.conversation_id, self._model_name, self._reasoning)
         except Exception:  # noqa: BLE001
             if run is not None:
                 run.warn("세션 기록을 건너뜀: 기록 중 오류(본 작업은 계속함)")
@@ -1240,7 +1274,8 @@ class Kernel:
             run.granted, run.history = resume.granted, list(resume.history)
         if resume is not None and resume.receipt is not None:  # 영수증은 /재개·/계속으로 이어 간 실행 전체를 센다
             run.receipt = dataclasses.replace(resume.receipt, promised_only=False)
-        self._run = run
+        with self._run_lock:
+            self._run = run
         self.last_run_id = run.run_id
         if resume is None:
             self._session.model_tests_passed = None
@@ -1688,6 +1723,8 @@ class Kernel:
             stop = self._guards(run, assembled.messages)
             if stop is not None:
                 return stop
+            if self._compactor.maybe_compact(self, run):  # 한도 검사를 지난 뒤에만 압축(요약도 모델 호출이다). 다시 조립·검사한다
+                continue
 
             request = ModelRequest(
                 messages=assembled.messages,
@@ -1775,7 +1812,9 @@ class Kernel:
             self._model_note = response.text or None  # 승인 카드에는 참고로만 붙는다
 
             if response.tool_calls:
+                wait0 = self._approval_wait()
                 batched = self._batch_verdicts(run, response.tool_calls)
+                self._batch_wait = max(0.0, self._approval_wait() - wait0)
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
                 for index, call in enumerate(response.tool_calls):
                     if self._over_limit(run, in_turn=True):
@@ -1881,6 +1920,8 @@ class Kernel:
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str,
                   verdict: Verdict | None = None) -> dict[str, Any]:
         started = self._clock.monotonic()
+        wait0 = self._approval_wait()
+        self._exec_sec = 0.0
         run.tools_used = True
         prepared: Prepared | None = None
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
@@ -1904,6 +1945,8 @@ class Kernel:
             else:
                 result = self._gated_run(run, prepared, verdict)
         latency = self._clock.monotonic() - started
+        approval_wait = max(0.0, self._approval_wait() - wait0) + self._batch_wait
+        self._batch_wait = 0.0  # 묶음 카드의 대기는 그 묶음의 첫 호출에 한 번만 센다
 
         if name not in NON_WORK_TOOLS:
             run.tool_uses += 1
@@ -1950,6 +1993,9 @@ class Kernel:
             reread=bool(result.meta.get("reread")),
             repeat_n=repeat_n,
             latency_sec=latency,
+            approval_wait_sec=approval_wait,
+            exec_sec=self._exec_sec,
+            fail_reason=result.meta.get("fail_reason") if not result.ok else None,
         )
         return {"role": "tool", "tool_call_id": call_id, "content": text}
 
@@ -2045,9 +2091,11 @@ class Kernel:
         guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot(run)
         folder = self._unattended.folder_guard if self._unattended is not None else None
         folder_snap = folder.snapshot() if folder is not None else None
+        exec_start = self._clock.monotonic()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
+            self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
             self._env.grant, self._env.outside_ok = None, False
             self._env.approved_risks = frozenset()
             restored = self._config_guard_restore(guard, run)
@@ -2160,9 +2208,11 @@ class Kernel:
             return exc.format()
         # 사용자가 방금 이 정확한 내용을 승인했으므로 같은 해시의 증표를 만든다
         self._env.grant = Grant(intent.tool, intent.action_hash)
+        exec_start = self._clock.monotonic()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
+            self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
             self._env.grant = None
         self._audit.write("recovery", run_id=run_id, tool=intent.tool, args=intent.args,
                           action_hash=intent.action_hash, ok=result.ok, detail=result.text)
@@ -2318,7 +2368,10 @@ class Kernel:
 
     def tidy(self) -> str:
         """장부, 계획, 최근 산출물 참조만 남기고 대화 원문을 비운다."""
-        self.new_conversation()
+        try:
+            self.new_conversation()
+        except ConversationBusy:
+            return "작업이 실행 중이라 대화를 비울 수 없습니다. 먼저 중지하세요."
         return "대화를 비웠습니다. 새 대화로 시작합니다. 장부, 계획, 최근 산출물 참조는 그대로입니다."
 
     def review(self) -> str | None:

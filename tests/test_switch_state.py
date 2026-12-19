@@ -1,0 +1,92 @@
+"""대화를 바꿀 때 이전 대화의 상태가 따라오지 않고, 이 대화의 모델은 되돌아오는지."""
+
+from __future__ import annotations
+
+import pytest
+
+from fakes import make_rig
+from ohbuba import history
+from ohbuba.errors import ConversationBusy
+from ohbuba.gateway.web.adapter import WebAdapter
+from ohbuba.kernel.loop import _Paused
+from ohbuba.models.fake import text_response
+
+
+def _kernel(tmp_path, steps=None):
+    rig = make_rig(tmp_path, steps or [text_response("답")])
+    return rig, rig.kernel
+
+
+def test_new_conversation_drops_the_paused_task_but_keeps_the_plan(tmp_path):
+    _, k = _kernel(tmp_path)
+    from ohbuba.context import Plan
+
+    k._session.plan = Plan("목표", ("1단계",), 0)
+    k._paused = _Paused(elapsed=30.0, kind="limit")
+    note = history.new_one(k, None)
+    assert k.paused_kind is None and k._session.plan is not None  # /정리와 같은 동작: 계획은 남긴다
+    assert history.PAUSED_NOTE.strip() in note
+
+
+def test_continue_also_drops_the_paused_task(tmp_path):
+    _, k = _kernel(tmp_path)
+    k.handle("옛 질문")
+    old = k.conversation_id
+    k.new_conversation()
+    from ohbuba.context import Plan
+
+    k._session.plan = Plan("다른 대화의 목표", ("남음",), 0)
+    k._paused = _Paused(elapsed=5.0, kind="limit")
+    note = history.continue_one(k, None, old)
+    assert k.paused_kind is None and history.PAUSED_NOTE.strip() in note
+    assert k._session.plan is None  # 지난 대화로 옮겨 가면 다른 대화의 계획은 따라오지 않는다
+
+
+def test_switch_is_refused_while_a_run_is_in_progress(tmp_path):
+    _, k = _kernel(tmp_path)
+    before = k.conversation_id
+    k._run = object()
+    with pytest.raises(ConversationBusy):
+        k.new_conversation()
+    with pytest.raises(ConversationBusy):
+        k.continue_conversation("아무 대화")
+    assert k.conversation_id == before
+    assert history.new_one(k, None) == history.BUSY_TEXT
+    assert "중지하세요" in k.tidy()
+    k._run = None
+
+
+def test_reset_view_clears_the_result_files_of_the_old_conversation():
+    adapter = WebAdapter()
+    adapter.result_files = [{"path": "a.txt", "kind": "file"}]
+    adapter.reset_view()
+    assert adapter.result_files == []
+
+
+def test_each_conversation_gets_its_own_model_back(tmp_path, monkeypatch):
+    from ohbuba.models import provider
+
+    real = provider.check_model_choice  # 가짜 공급자의 모델은 하나뿐이라 둘째 이름만 허용한다
+    monkeypatch.setattr(provider, "check_model_choice",
+                        lambda p, m, e: None if m == "고른-모델" else real(p, m, e))
+    _, k = _kernel(tmp_path, [text_response("가"), text_response("나"), text_response("다")])
+    default = k._config.model_name
+    k.choose_model("고른-모델", "")
+    k.handle("A 대화")
+    first = k.conversation_id
+    k.new_conversation()
+    assert k.model_name == default  # 새 대화는 기본 모델
+    k.handle("B 대화")
+    history.continue_one(k, None, first)
+    assert k.model_name == "고른-모델"  # 돌아오면 그 대화의 모델
+    assert k._session_log.conversation(first)["model"] == "고른-모델"
+
+
+def test_a_model_that_left_the_catalog_falls_back_to_the_default(tmp_path):
+    _, k = _kernel(tmp_path)
+    k.handle("질문")
+    cid = k.conversation_id
+    k._session_log.set_model(cid, "없어진-모델", "")
+    k.new_conversation()
+    history.continue_one(k, None, cid)
+    assert k.model_name == k._config.model_name
