@@ -443,3 +443,10 @@ body.theme-dark #btn-stop-now{background:#ececea;color:#111}
 #chat>.card{--warn:#2457d6;--warn-bg:#e8efff;--warn-fg:#173a8f}
 body.theme-dark #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}
 @media (prefers-color-scheme:dark){body.theme-system #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}}
+/* 예약작업 찾기 칸은 버튼 줄의 오른쪽 끝에 둔다 */
+#panel-schedule .row .sch-search{width:auto;flex:0 1 18rem;min-width:9rem;margin:0 0 0 auto}
+/* 가운데에 뜨는 확인 창(대화 삭제) */
+.oh-confirm-back{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(0,0,0,.4);padding:1rem}
+.oh-confirm{max-width:26rem;width:100%;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1.2rem 1.3rem}
+.oh-confirm p{margin:0 0 1rem;line-height:1.55;white-space:pre-wrap}
+.oh-confirm .oh-actions{display:flex;justify-content:flex-end;gap:.5rem}
