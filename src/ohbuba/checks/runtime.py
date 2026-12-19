@@ -442,9 +442,22 @@ def run_result_files(session: Session) -> tuple[dict[str, str], ...]:
         kind = "text"
         if binary:
             executable = os.access(path, os.X_OK) and path.suffix.lower() not in _BINARY_SUFFIXES
-            kind = "byproduct" if executable or path.suffix.lower() in {".o", ".pyc"} else "binary"
+            kind = "byproduct" if executable or path.suffix.lower() in {".o", ".pyc"} or _compiled_from_source(rel, changed) \
+                else "binary"
         out.append({"path": rel, "kind": kind})
     return tuple(out)
+
+
+_SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".rs", ".go", ".cs", ".java", ".zig", ".nim"}
+
+
+def _compiled_from_source(rel: str, changed: tuple[str, ...]) -> bool:
+    """`.exe`가 같은 이름의 소스(scores.c → scores.exe)에서 방금 컴파일된 부산물인가. 설치 파일(소스가 없음)은 아니다."""
+    path = Path(rel)
+    if path.suffix.lower() != ".exe":
+        return False
+    stem = path.with_suffix("")
+    return any(Path(other).with_suffix("") == stem and Path(other).suffix.lower() in _SOURCE_SUFFIXES for other in changed)
 
 
 _GUI_IMPORT = re.compile(r"^\s*(?:import|from)\s+(?:tkinter|PyQt\d|PySide\d|wx|kivy|pygame)\b", re.MULTILINE)
