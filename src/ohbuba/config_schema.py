@@ -65,7 +65,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("approvals.user_request.exclude_code_blocks", bool, True, "코드 블록·인용 안의 글자를 요청 비교에서 뺀다"),
     _s("approvals.user_request.bulk_notice_threshold", int, 6, "한 요청에서 고위험이 이만큼 이상이면 묶어서 한 번에 알린다", min=2, max=100),
     _s("approvals.auto.keep_across_restart", bool, False, "자동 모드를 다시 시작한 뒤에도 유지(항상 꺼짐: 켤 때마다 경고가 나온다)"),
-    _s("approvals.auto.pause_after_high_risk", int, 10, "자동 모드에서 에이전트가 만든 고위험 작업이 이만큼 넘으면 멈추고 계속할지 묻는다(0이면 끔)", min=0, max=1000),
+    _s("approvals.auto.pause_after_high_risk", int, 0, "자동 모드에서 에이전트가 만든 고위험 작업이 이만큼 넘으면 멈추고 계속할지 묻는다(기본 0: 끔, 묻지 않음)", min=0, max=1000),
     _s("approvals.auto.confirm_by_speech", str, "warn_screen", "말로 자동 모드를 켜 달라고 할 때: 경고 화면을 연다(warn_screen)", choices=("warn_screen",)),
     _s("approvals.rules.enabled", bool, True, "허용 규칙 사용(카드 버튼으로 만든 규칙이 같은 종류의 읽기·중위험 호출을 다시 묻지 않는다)"),
     _s("approvals.rules.session_rules", bool, True, "이번 세션 규칙 허용(메모리에만 둠)"),
