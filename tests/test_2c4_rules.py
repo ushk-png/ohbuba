@@ -140,10 +140,11 @@ def test_rule_from_card_button_skips_the_next_card_logs_it_and_can_be_deleted(tm
     rig, approver, _ = _rig(tmp_path, monkeypatch, steps)
     notes: list[str] = []
     approver.notice = lambda text, **kw: notes.append(text) or True
-    approver.take_choice = lambda cid: {"remember": "folder"} if "folder" in approver.cards[-1].remember_scopes else None
+    # 원래 흐름 그대로: 폴더 버튼까지 처음 보이는 넷째 카드에서 규칙 버튼을 누른다(앞 3장의 세션 버튼은 누르지 않음)
+    approver.take_choice = lambda cid: {"remember": "session"} if "folder" in approver.cards[-1].remember_scopes else None
     rig.kernel.handle("돌려줘")
     cards = [c for c in approver.cards if c.tool == "shell_run"]
-    # 같은 명령 6번: 앞 4번은 카드(넷째에 폴더 규칙 버튼이 처음 보이고 그것을 눌렀다). 규칙이 생긴 뒤의 2번은 카드가 없다
+    # 같은 명령 6번: 앞 4번은 카드(넷째에 폴더 규칙 버튼이 처음 보이고 거기서 눌렀다). 규칙이 생긴 뒤의 2번은 카드가 없다
     assert len(cards) == 4 and sum("folder" in c.remember_scopes for c in cards) == 1
     assert any("규칙 #1로 허용" in n and "/승인 규칙 삭제 1" in n for n in notes)
     from ohbuba.safety.approvallog import ApprovalLog
