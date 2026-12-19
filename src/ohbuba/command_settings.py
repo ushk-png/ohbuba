@@ -111,7 +111,7 @@ def _approval_level(level: str, kernel: Any, *, remote: bool) -> str:
         gw.set_approval_mode(mode, save_default=True)
         lines = [f"지금 적용 중: {MODE_LABELS[gw.approval_mode]}."]
     else:
-        lines = [f"승인 모드를 '{MODE_LABELS[mode]}'(으)로 바꿨습니다. 기본값으로도 저장했습니다. 이 세션에는 다음에 시작할 때 적용됩니다."]
+        lines = [f"승인 방식을 '{MODE_LABELS[mode]}'(으)로 바꿨습니다. 기본값으로도 저장했습니다. 이 세션에는 다음에 시작할 때 적용됩니다."]
     if level == "all":
         lines.append("all은 자동 모드가 아니라 고위험만 확인입니다. 자동 모드는 /승인 자동 켜기로 이 세션에서만 켭니다.")
     if before in MODE_LABELS and before != "auto":

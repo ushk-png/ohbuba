@@ -277,8 +277,11 @@ def test_static_screen_has_schedule_tab_and_settings_group():
                    'value="read"', 'value="write"', "파일 수정 포함", 'id="sp-save"', 'id="sh-list"'):
         assert needle in html, needle
     for needle in ('"/api/schedules"', '"preview"', '"save"', '"run"', '"pause"', '"resume"', '"delete"',
-                   '"confirm_save"', '["예약", ["schedule."]]', '"schedule.enabled"', "#schedule=", '"/예약"'):
+                   '"confirm_save"', '["예약", ["schedule."]]', '"schedule.enabled"', "#schedule=", '"/api/commands"'):
         assert needle in js, needle
+    from ohbuba.commands import slash_menu
+
+    assert "/예약" in [head for head, _ in slash_menu()]  # `/` 제안 목록은 명령 등록부에서 받는다(점검 A 낮음 4-18)
     assert "http://" not in html and "https://" not in js  # 외부 자원 없음(CSP 유지)
 
 

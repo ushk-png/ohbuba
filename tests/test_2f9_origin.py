@@ -76,7 +76,8 @@ def send(rig, method, path, *, host, origin, cookie=True, body=None):
         headers["Cookie"] = f"ohbuba_session={rig.cookie}"
     if path == "/upload":
         headers["X-File-Name"] = "a.txt"
-    data = json.dumps(body if body is not None else {
+    # GET에 본문을 붙이면 서버가 읽지 않고 닫아 Windows에서 응답 전에 연결이 끊길 수 있다(WinError 10053)
+    data = None if method == "GET" else json.dumps(body if body is not None else {
         "text": SECRET_TEXT, "csrf": SECRET_CSRF, "card_id": "c1", "approved": True, "op": "delete", "id": "x",
         "profile": "general", "new": True}).encode()
     conn.request(method, path, body=data, headers=headers)

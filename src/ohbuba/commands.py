@@ -31,6 +31,32 @@ def help_text() -> str:
     ])
 
 
+def slash_menu() -> list[list[str]]:
+    """웹 입력창의 `/` 제안: 명령 등록부의 첫 낱말마다 한 줄(점검 A 낮음 4-18). 낱말만 있는 명령이 있으면 그 설명을,
+    없으면 뒤에 오는 낱말들을, 그것도 없으면 첫 명령의 설명을 보인다. 웹에서 쓸 수 없는 `/종료`는 넣지 않는다."""
+    from ohbuba.command_registry import COMMANDS
+
+    order: list[str] = []
+    bare: dict[str, str] = {}
+    first: dict[str, str] = {}
+    subs: dict[str, list[str]] = {}
+    for c in COMMANDS:
+        if not c.available:
+            continue
+        head, _, rest = c.slash.partition(" ")
+        if head not in subs:
+            order.append(head)
+            subs[head] = []
+            first[head] = c.summary
+        word = rest.split(" ")[0].replace("|", " · ")
+        if not rest:
+            bare[head] = c.summary
+        elif not word.startswith("<") and word not in subs[head]:
+            subs[head].append(word)
+    menu = [[head, bare.get(head) or " · ".join(subs[head]) or first[head]] for head in order]
+    return [*menu, ["/도움말", "명령 목록 전체 보기"]]
+
+
 NOTHING_TO_RESUME = "이어 갈 일시 정지된 작업이 없습니다."
 
 

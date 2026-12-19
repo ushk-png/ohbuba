@@ -12,7 +12,7 @@ from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.paths import is_sensitive_path
-from ohbuba.safety.scope import Scope, protected_link_target
+from ohbuba.safety.scope import Scope, protected_link_target, under_ohbuba_home
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.files_read import decode_text
 
@@ -66,7 +66,10 @@ class FilesSearch:
 
         found: list[str] = []
         more = timed_out = False
-        files_scanned = skipped_sensitive = 0
+        files_scanned = skipped_sensitive = skipped_own = 0
+        own_home, user_home = str(ohbuba_home()), os.path.expanduser("~")
+        # 위 폴더를 찾을 때 OhBuba 설정 폴더(스킬 본문 등)는 건너뛴다. 그 폴더를 직접 찾을 때만 본다(점검 A 낮음 5-12)
+        inside_own = under_ohbuba_home(str(base), ohbuba_home=own_home, home=user_home)
         too_big: list[str] = []  # 크기 상한을 넘어 검사하지 않은 파일(알리지 않으면 "없음"으로 오해한다)
         binary: list[str] = []
         for file in ws.fs.walk_files(base):
@@ -77,6 +80,9 @@ class FilesSearch:
             if is_sensitive_path(rel) or is_sensitive_path(str(file), base=str(base)) or protected_link_target(
                     str(file), ohbuba_home=str(ohbuba_home()), home=os.path.expanduser("~"), base=str(base)):  # 링크를 푼 경로도 본다. 비밀 파일의 내용은 검색 결과로 새지 않게 건너뛴다
                 skipped_sensitive += 1
+                continue
+            if not inside_own and under_ohbuba_home(str(file), ohbuba_home=own_home, home=user_home):
+                skipped_own += 1
                 continue
             if glob and not (
                 fnmatch.fnmatch(rel, glob) or ("/" not in glob and fnmatch.fnmatch(file.name, glob))
@@ -113,6 +119,8 @@ class FilesSearch:
         lines = [head + ("+" if more else ""), *found, *skipped]
         if skipped_sensitive:
             lines.append(f"(비밀 파일 {skipped_sensitive}개는 내용을 검색하지 않고 건너뜀)")
+        if skipped_own:
+            lines.append(f"(OhBuba 설정 폴더 안 파일 {skipped_own}개는 건너뜀)")
         if more:
             lines.append(
                 f"…[처음 {len(found)}개만 보임, 더 있음. 패턴이나 path/glob을 좁혀 다시 검색할 것]"

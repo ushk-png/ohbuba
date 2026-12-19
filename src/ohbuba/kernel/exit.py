@@ -168,7 +168,7 @@ def format_receipt(receipt: Receipt) -> str:
     commands = receipt.commands_ok + receipt.commands_failed
     others = receipt.others_ok + receipt.others_failed
     if writes:
-        parts.append(f"파일 수정 {writes}회(성공 {receipt.writes_ok}, 실패 {receipt.writes_failed})")
+        parts.append(f"파일 변경 {writes}회(성공 {receipt.writes_ok}, 실패 {receipt.writes_failed})")
     if commands:
         parts.append(f"명령 {commands}회(성공 {receipt.commands_ok}, 실패 {receipt.commands_failed})")
     if others:

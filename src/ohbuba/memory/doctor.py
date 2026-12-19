@@ -40,7 +40,9 @@ def _index(home: Path, mem: dict[str, Any], rebuild: bool) -> list[tuple[str, st
             problem = log.check()
             if problem is None:
                 return [("ok", "세션 색인", "다시 만들었고 이제 맞음", "")]
-        out = [("ok", "세션 색인", "기록과 색인이 맞음", "")] if problem is None else [
+        waiting = log.waiting() if problem is None else 0
+        done = "기록과 색인이 맞음" + (f"(색인을 기다리는 기록 {waiting}건은 다음 대화 때 저절로 채워짐)" if waiting else "")
+        out = [("ok", "세션 색인", done, "")] if problem is None else [
             ("warn", "세션 색인", problem, "ohbuba doctor --rebuild-index")]
         old = log._db.execute("SELECT COUNT(*) FROM messages WHERE ts < ?", (time.time() - OLD_DAYS * 86400,)).fetchone()[0]
         if old:

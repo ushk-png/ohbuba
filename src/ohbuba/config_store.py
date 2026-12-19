@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 
 from ohbuba import config_schema
-from ohbuba.config import DEFAULTS, ohbuba_home, read_problem
+from ohbuba.config import DEFAULTS, ohbuba_home, read_config_file
 from ohbuba.errors import ConfigError
 from ohbuba.fileio import write_private
 
@@ -42,17 +42,7 @@ def config_file(override: Path | None = None) -> Path:
 
 
 def read_raw(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise ConfigError("설정 파일을 읽을 수 없음", read_problem(exc),
-                          "config.yaml의 문법을 확인하세요.") from exc
-    if not isinstance(data, dict):
-        raise ConfigError("설정 파일의 최상위가 표(키: 값)가 아님", type(data).__name__,
-                          "config.yaml을 `키: 값` 형식으로 고치세요.")
-    return data
+    return read_config_file(path)
 
 
 def check_change(path: str, *, remote: bool) -> None:

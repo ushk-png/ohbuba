@@ -7,13 +7,13 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ohbuba.config import ohbuba_home
 from ohbuba.context import estimate_messages_tokens
 from ohbuba.errors import ModelError
+from ohbuba.fileio import append_jsonl
 from ohbuba.kernel import limitreview as lr
 from ohbuba.models.base import ModelRequest
 from ohbuba.models.recovery import ProviderPause
@@ -298,14 +298,6 @@ class LimitControl:
 
     def _write_log(self, entry: dict[str, Any]) -> None:
         try:
-            path = log_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
-            if os.name != "nt":
-                os.chmod(path, 0o600)  # 작업 내용이 든 기록이라 소유자만(점검 B S14)
-            if path.stat().st_size > 1_000_000:
-                lines = path.read_text(encoding="utf-8").splitlines()[-LOG_KEEP_LINES:]
-                path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            append_jsonl(log_path(), entry, keep_lines=LOG_KEEP_LINES)  # 작업 내용이 든 기록이라 소유자만(점검 B S14)
         except OSError:
             pass  # 기록을 못 남겨도 본 작업은 계속한다(fail-open)

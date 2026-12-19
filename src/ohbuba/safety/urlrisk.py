@@ -24,15 +24,35 @@ def system_resolver(host: str) -> list[str]:
     return sorted({str(info[4][0]) for info in infos})
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """IPv6 주소 안에 실린 IPv4(매핑 ::ffff:a.b.c.d, NAT64 64:ff9b::/96, 6to4 2002::/16, 옛 호환 ::a.b.c.d)."""
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if 1 < int(ip) < 2 ** 32:  # ::127.0.0.1 같은 옛 IPv4 호환 주소(::와 ::1은 아래에서 따로 잡힌다)
+        return ipaddress.IPv4Address(int(ip))
+    return None
+
+
 def is_private_ip(text: str) -> bool:
-    """루프백, 사설, 링크 로컬(클라우드 메타데이터 169.254.0.0/16 포함), 미지정, IPv6 사설 대역."""
+    """공용 인터넷 주소가 아니면 참. 루프백·사설·링크 로컬(클라우드 메타데이터 169.254.0.0/16)·미지정에 더해
+    CGNAT(100.64.0.0/10, Tailscale 망)·문서용·멀티캐스트도 안쪽으로 보고, IPv6에 실린 IPv4는 풀어서 다시 본다(점검 A S8)."""
     try:
         ip = ipaddress.ip_address(text.split("%", 1)[0])  # 범위 지정자(fe80::1%en0) 제거
     except ValueError:
         return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return bool(ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified)
+    if isinstance(ip, ipaddress.IPv6Address):
+        inner = _embedded_ipv4(ip)
+        if inner is not None:
+            ip = inner
+    return bool(not ip.is_global or ip.is_multicast or ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_unspecified)
 
 
 def split_host(url: str) -> tuple[str, int | None] | None:

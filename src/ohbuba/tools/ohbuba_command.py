@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import time
 import unicodedata
@@ -27,9 +26,9 @@ from typing import Any
 
 from ohbuba import command_registry as reg
 from ohbuba.errors import ToolError
+from ohbuba.fileio import append_jsonl
 from ohbuba.safety.actions import ActionClass, ActionPreview
 from ohbuba.safety.scope import Scope
-from ohbuba.safety.secrets import redact
 from ohbuba.tools.base import ToolEnv, ToolResult
 
 LOG_FILE = "command_log.jsonl"
@@ -117,16 +116,8 @@ class OhbubaCommand:
         if not self._cfg().get("log", True):
             return
         try:
-            path = self._home_log()
-            path.parent.mkdir(parents=True, exist_ok=True)
             row = {"ts": time.time(), "session": env.session_id, **entry}
-            with path.open("a", encoding="utf-8") as fh:
-                fh.write(redact(json.dumps(row, ensure_ascii=False, sort_keys=True)) + "\n")
-            if os.name != "nt":
-                os.chmod(path, 0o600)  # 명령 원문이 든 기록이라 소유자만(점검 B S14)
-            if path.stat().st_size > 1_000_000:
-                lines = path.read_text(encoding="utf-8").splitlines()[-LOG_KEEP_LINES:]
-                path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            append_jsonl(self._home_log(), row, keep_lines=LOG_KEEP_LINES)  # 명령 원문이 든 기록이라 소유자만(점검 B S14)
         except OSError:
             pass  # 기록을 못 남겨도 명령은 계속한다(fail-open)
 
@@ -189,7 +180,7 @@ class OhbubaCommand:
         channel, user = getattr(kernel, "turn_origin", ("cli", None))
         remote = channel not in (None, "cli", "web") or user == "web-remote"
         if remote and not command.remote_ok:
-            raise ToolError("원격에서는 이 명령을 할 수 없음", "이 명령은 이 컴퓨터(CLI나 웹 화면)에서만 쓸 수 있습니다.",
+            raise ToolError("원격에서는 이 명령을 할 수 없음", reg.LOCAL_ONLY_TEXT,
                             "사용자에게 컴퓨터에서 하라고 알리세요.")
         plan = Plan(command, args, quote)
         plan.unquoted_text = any(_norm(args.get(name, "")) not in message for name in STORED_TEXT.get(command.name, ()))
