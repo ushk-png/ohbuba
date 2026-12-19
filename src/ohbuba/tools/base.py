@@ -87,6 +87,7 @@ class ToolEnv:
     backup: Any = None  # 비git 폴더 편집 백업 보관소(safety.backup.BackupStore)
     skills: Any = None  # 스킬 실행 상태(skills.runtime.SkillContext). 없으면 스킬 도구가 쓸 수 없다고 답한다
     user_tools: Any = None  # 사용자 도구 실행 상태(tools.user_tool.ToolContext). 도구 초안·목록 명령이 쓴다
+    apps: Any = None  # 외부 앱 실행 상태(apps.runtime.AppContext). 외부 앱 초안 도구가 쓴다
 
 
 class Tool(Protocol):

@@ -493,7 +493,11 @@ class Kernel:
 
         self._apps = AppContext(AppStore(ohbuba_home()), AppSettings.from_raw(config.raw), backend=self._relay_backend,
                                 default_model=lambda: self._config.model_name, remote=lambda: self._turn_remote(),
+                                channel=lambda: str(self.turn_origin[0] or "cli")
+                                + (":web-remote" if self.turn_origin[1] == "web-remote" else ""),
+                                message=lambda: session.turn_message, defer=self.defer_command,
                                 unattended=unattended is not None, log=approval_log)
+        self._env.apps = self._apps
         self._refresh_skill_block()
         self._load_memory_prefix()
         self._prefix_notes = [*self._history_notes, *self._prefix_notes]  # 보관 기간 정리 알림도 첫 응답에 한 번 붙는다
@@ -744,6 +748,8 @@ class Kernel:
             hidden.add("ohbuba_command")
         if not self._user_tools.enabled() or self._user_tools.review is None:
             hidden.add("tool_draft_write")
+        if not self._apps.settings.enabled or self._apps.unattended:  # 외부 앱 초안: 기능이 꺼졌거나 예약 실행이면 보이지 않는다
+            hidden.add("app_draft_write")
         if not self._skills.find_on:  # skill_find는 대화 시작 때 스킬이 find_threshold를 넘을 때만 보인다(대화 중 고정)
             hidden.add("skill_find")
         self._hidden_tools = frozenset(hidden)

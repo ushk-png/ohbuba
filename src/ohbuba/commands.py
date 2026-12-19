@@ -314,7 +314,8 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
     if name == "/외부앱":  # 외부 앱: 목록은 읽기. 설치·검토·켜기·끄기·삭제는 이 컴퓨터에서 사용자 입력으로만
         from ohbuba.apps.commands import handle as app_handle
 
-        return app_handle(rest, kernel, remote=channel not in (None, "cli", "web") or user == "web-remote", by_model=by_model)
+        return app_handle(rest, kernel, remote=channel not in (None, "cli", "web") or user == "web-remote", by_model=by_model,
+                          telegram=channel == "telegram")
     if name == "/기억":
         return kernel.memory_command(rest, remote=channel not in (None, "cli", "web") or user == "web-remote")
     if name == "/백업":

@@ -104,6 +104,9 @@ class AppContext:
     default_model: Callable[[], str] = lambda: ""
     secrets: Any = None  # secret_store.SecretStore(xai_key 앱의 키)
     remote: Callable[[], bool] = lambda: False
+    channel: Callable[[], str] = lambda: "cli"  # 이번 요청의 채널(telegram이면 설치 시작만 허용)
+    message: Callable[[], str] = lambda: ""  # 이번 사용자 메시지(설치 요청이 있었는지 본다)
+    defer: Callable[[str], None] | None = None  # 이 턴이 끝난 뒤 실행할 슬래시 한 줄(커널)
     unattended: bool = False
     log: Any = None
     servers: dict[str, McpServer] = field(default_factory=dict)
@@ -137,7 +140,7 @@ class AppContext:
         self.stop(name)
 
     # ------------------------------------------------------------ 환경
-    def child_env(self, meta: AppMeta, tmp_dir: Any) -> tuple[dict[str, str], str]:
+    def child_env(self, meta: AppMeta, tmp_dir: Any, *, with_model: bool = True) -> tuple[dict[str, str], str]:
         """(환경, 모델 연결 설명). 비밀은 그 앱의 키(xai_key)나 릴레이 임시 키뿐이다."""
         base = os.environ
         env = {n: base[n] for n in meta.env if n in base}
@@ -150,6 +153,8 @@ class AppContext:
             env[n] = str(tmp_dir)
         env["PYTHONUTF8"] = "1"
         url = key = model = ""
+        if not with_model:  # 도구 목록만 받을 때(설치 검토): 모델 연결 값을 넘기지 않는다
+            return env, "none"
         if meta.model == "ollama":
             url, key, model = self.settings.ollama_url, "ollama", meta.model_name
         elif meta.model == "xai_key":
@@ -197,7 +202,7 @@ class AppContext:
         return self.relay
 
     # ------------------------------------------------------------ 서버
-    def server(self, name: str, meta: AppMeta) -> McpServer:
+    def server(self, name: str, meta: AppMeta, *, with_model: bool = True) -> McpServer:
         idle = self.settings.idle_minutes * 60
         for other, srv in list(self.servers.items()):  # 오래 쓰지 않은 앱은 끈다
             if srv.alive() and idle and time.monotonic() - srv.last_used > idle:
@@ -212,7 +217,7 @@ class AppContext:
         app_dir = self.store.app_dir(name)
         tmp = app_dir / "tmp"
         tmp.mkdir(parents=True, exist_ok=True)
-        env, _ = self.child_env(meta, tmp)
+        env, _ = self.child_env(meta, tmp, with_model=with_model)
         argv = [str(self.store.program(name, meta.command[0])), *meta.command[1:]]
         srv = McpServer(argv, env=env, cwd=app_dir, label=f"{LABEL} {name}")
         self.servers[name] = srv

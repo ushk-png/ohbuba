@@ -28,6 +28,7 @@ from ohbuba.skills.toolmeta import DEFAULT_ENV, ENV_RE, PROGRAM_RE, SECRET_ENV, 
 NAME_LEN = 24  # app_<앱>_<도구>가 공급자 도구 이름 한도(64자) 안에 들어가게
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+!-]{0,40}$")  # 정확한 버전만(==, >= 같은 범위는 받지 않는다)
+LATEST = "latest"  # 설치할 때 PyPI의 최신 버전으로 바꿔 적고, 카드에는 정한 버전을 보인다
 MODELS = ("none", "ollama", "relay", "xai_key")
 MODEL_LABELS = {"none": "쓰지 않음", "ollama": "이 컴퓨터의 Ollama", "relay": "어부바 릴레이(어부바 구독 로그인)",
                 "xai_key": "xAI API 키(별도 요금)"}
@@ -84,8 +85,8 @@ def parse(text: str) -> tuple[AppMeta | None, list[str]]:
     if not PACKAGE_RE.match(package):
         problems.append("package는 PyPI 패키지 이름이어야 합니다")
     version = str(data.get("version") if data.get("version") is not None else "").strip()
-    if not VERSION_RE.match(version):
-        problems.append("version은 정확한 버전 하나여야 합니다(예: 2.0.8). 범위(>=, ~=)는 받지 않습니다")
+    if not VERSION_RE.match(version) and version != LATEST:
+        problems.append("version은 정확한 버전 하나(예: 2.0.8)나 latest여야 합니다. 범위(>=, ~=)는 받지 않습니다")
     mcp = data.get("mcp")
     command: tuple[str, ...] = ()
     timeout = TIMEOUT_DEFAULT

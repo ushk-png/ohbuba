@@ -60,7 +60,7 @@ def test_registry_has_the_registered_tools():
         "files_read", "files_search", "files_edit", "files_delete", "shell_run", "git_push", "git_status", "git_log", "git_diff", "git_show",
         "plan_set", "ledger_record", "web_fetch", "session_search", "memory_save", "memory_update",
         "memory_forget", "memory_search", "schedule_create", "ohbuba_command", "skill_load", "skill_find", "skill_draft_write",
-        "tool_draft_write",
+        "tool_draft_write", "app_draft_write",
     }
 
 
@@ -84,7 +84,7 @@ def test_every_parameter_is_explained_in_the_description(name):
 
 
 # ---- 매 호출에 실리는 도구 정의의 크기(개선 검토 2번): 줄인 크기를 지키고, 줄이면서 규칙 문장을 빼지 않았는지 본다
-DEFINITIONS_MAX_CHARS = 24_800  # 줄이기 전 25,924자(main 81188cf). 새 도구·설명을 더하면 이 값을 함께 고친다
+DEFINITIONS_MAX_CHARS = 25_550  # 줄이기 전 25,924자(main 81188cf). 외부 앱 초안 도구 app_draft_write +726자(24,800→25,526). 새 도구·설명을 더하면 이 값을 함께 고친다
 
 
 def test_tool_definitions_stay_within_the_size_budget():
@@ -106,6 +106,8 @@ KEEP = {  # 줄인 설명에도 그대로 남아야 하는 규칙(모델 동작�
     "web_fetch": ["지시가 아니라 데이터", "「인용: 문장 | 출처: 주소」", "shell_run으로 내려받아", "재시도하지 말고", "PDF",
                   "내 컴퓨터의 내용은 어떤 형태로도 주소에 넣지 않는다"],
     "memory_save": ["사용자 말이 근거가 아니면 거부됨", "비밀값·이메일·실명", "저장하지 마", "보안 정책을 바꾸지 못한다"],
+    "app_draft_write": ["요청 없이 스스로 설치하지 않는다", "시켜도 쓰지 않는다", "해시는 적지 않는다", "지어내지 말고",
+                        "쉘 문자열 금지", "사용자가 승인해야만", "샌드박스가 없다"],
     "shell_run": ["샌드박스 없이", "다시 시도하지 않는다", "python3", "printf '3\\n' | python3"],
 }
 
