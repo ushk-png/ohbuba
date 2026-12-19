@@ -579,7 +579,8 @@ def test_e1_guide_screens_steps_skip_and_no_secret_inputs():
              checked: modes.map(function (c) { return c.getAttribute("aria-checked"); }),
              inputs: pages.map(function (b) { return walk(b, []).filter(function (e) { return e.tagName === "INPUT" || e.tagName === "TEXTAREA"; }).length; }),
              show: [OhbubaGuide.startStep(null, true), OhbubaGuide.startStep(null, false), OhbubaGuide.startStep("done", true),
-                    OhbubaGuide.startStep("open:2", false), OhbubaGuide.startStep("open:9", true), OhbubaGuide.startStep("x", true)] });
+                    OhbubaGuide.startStep("open:2", false), OhbubaGuide.startStep("open:9", true), OhbubaGuide.startStep("x", true),
+                    OhbubaGuide.startStep("open:2", true)] });
     """, ("guide.js",), with_fetch=True)
     assert html == [] and fetched == []  # 안내 화면 자체는 아무것도 보내지 않는다(누름은 hooks로만)
     assert value["steps"] == ["1 / 3", "2 / 3", "3 / 3", ""]
@@ -593,7 +594,7 @@ def test_e1_guide_screens_steps_skip_and_no_secret_inputs():
                               ["mode", "auto"], ["finish"]]
     assert "모델 연결" in value["p4"] and "Telegram 연결" in value["p4"] and "승인 방식" in value["p4"]
     assert value["p4"].count("선택 안 됨") == 2 and value["p4"].count("설정됨") == 1  # 건너뛴 단계는 "선택 안 됨"으로 남는다
-    assert value["show"] == [1, 0, 0, 2, 0, 0]  # 기존 설치(fresh 아님)에는 갑자기 뜨지 않는다. 이어 보던 단계는 이어진다
+    assert value["show"] == [1, 0, 0, 0, 0, 0, 2]  # 기존 설치(fresh 아님)에는 뜨지 않는다(끝내지 않은 안내도 재부팅 뒤 다시 뜨지 않는다). 새 설치에서만 이어 본다
 
     from test_ui_rework import APP_JS
 

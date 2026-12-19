@@ -74,7 +74,7 @@
   function startStep(stored, fresh) {
     if (stored === "done") return 0;
     var m = /^open:([1-4])$/.exec(String(stored || ""));
-    if (m) return Number(m[1]);
+    if (m) return fresh ? Number(m[1]) : 0;  // 이미 설정·로그인이 있는 설치(재부팅 뒤 등)에서는 끝내지 않은 안내를 다시 띄우지 않는다
     return stored === null || stored === undefined ? (fresh ? 1 : 0) : 0;
   }
 
