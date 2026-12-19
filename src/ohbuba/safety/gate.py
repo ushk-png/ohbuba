@@ -929,6 +929,10 @@ class SafetyGate:
             diff=diff, diff_more=more, redacted=hid or hid_impact,
         )
 
+    def approval_expired(self) -> bool:
+        """방금 물은 카드가 시간 초과로 끝났는가(측정 이벤트용. 승인 판단에는 쓰지 않는다)."""
+        return getattr(self._approver, "last_outcome", None) == "expired"
+
     def _denial_text(self) -> str:
         text = ("오류: 사용자가 이 행동을 거절했습니다.\n이유: 승인 카드에서 거절되어 실행하지 않았습니다.\n"
                 "다음: 같은 행동을 다시 시도하지 말고, 거절된 이유를 사용자에게 묻거나 다른 방법을 제안하세요.")

@@ -182,6 +182,13 @@ class Observer:
                 (run_id, self._clock.time(), kind, redact(detail)),
             )
 
+    def note_event(self, run_id: int, kind: str, detail: str = "") -> None:
+        """측정용 이벤트(종류와 번호만). 기록이 실패해도 원래 동작을 막지 않고 운영 로그에 한 줄만 남긴다."""
+        try:
+            self.record_event(run_id, kind, detail)
+        except Exception as exc:  # noqa: BLE001 - 측정 기록 때문에 명령·승인이 실패하면 안 된다
+            self._log(f"이벤트 기록 실패({kind}): {type(exc).__name__}")
+
     def record_tool_call(self, *, run_id: int, name: str, args_hash: str, ok: bool, truncated: bool,
                          reread: bool, repeat_n: int, latency_sec: float) -> None:
         with self._db:
