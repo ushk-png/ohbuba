@@ -466,3 +466,13 @@ body.theme-dark #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}
 :root{--card-high:#1a2f6b}
 body.theme-dark{--card-high:#c4d4ff}
 @media (prefers-color-scheme:dark){body.theme-system{--card-high:#c4d4ff}}
+
+/* 입력창 아래 버튼(첨부·승인 방식·멈추기·보내기)을 30% 줄인다. 모델 칩은 그대로. 입력창 크기는 그대로 */
+#btn-attach{min-width:1.7rem;height:1.7rem;padding:0 .25rem}
+#btn-attach svg{width:14px;height:14px}
+#approval-chip{height:1.7rem;font-size:.7em;gap:.25rem;padding:0 .6rem}
+#approval-chip svg{width:11px;height:11px}
+#btn-stop-now{width:1.75rem;height:1.75rem}
+#btn-stop-now::before{width:.6rem;height:.6rem}
+.send{width:1.75rem;height:1.75rem}
+.send svg{width:14px;height:14px}
