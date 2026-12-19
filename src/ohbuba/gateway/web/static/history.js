@@ -170,10 +170,16 @@
       refresh();
     });
   }
-  function selectRow(id) {  // 목록에서 고르면 바로 이어간다. 이어갈 수 없을 때(실행 중·휴지통·이미 지금 대화)만 읽기 보기를 연다
+  function selectRow(id) {  // 목록에서 고르면 그 대화창으로 바로 간다(읽기 보기 없이). 휴지통 대화만 읽기 보기에서 복구한다
     get({ op: "open", id: id }).then(function (r) {
       if (r.error) { note(r.error); return; }
-      if (r.busy || r.conversation.deleted_ts || r.current) { openView(id); return; }
+      if (r.conversation.deleted_ts) { openView(id); return; }
+      if (r.current) {  // 이미 지금 대화: 화면에 대화가 있으면 그대로 두고, 비어 있으면(다시 열었을 때) 지난 메시지를 다시 그린다
+        closeView(); closeDrawer();
+        if (window.OhbubaChat) window.OhbubaChat.showIfEmpty(r.messages);
+        return;
+      }
+      if (r.busy) { note("작업이 실행 중입니다. 먼저 중지하면 다른 대화로 바꿀 수 있습니다."); return; }
       continueChat(id, r.messages);
     });
   }
