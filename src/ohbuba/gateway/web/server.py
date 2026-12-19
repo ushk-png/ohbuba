@@ -443,7 +443,7 @@ class WebServer:
         if last is not None and last.get("kind") in ("paused", "paused_end") and gw.queue.running is None:
             text = str(last.get("text", ""))
             kind = text.rsplit("|", 1)[-1] if "|" in text else ""
-            why = {"quota": "xAI 사용량이 소진됐습니다", "auth": "로그인이 만료됐습니다"}.get(kind, "작업이 멈춰 있습니다")
+            why = {"quota": "xAI 사용량이 소진됐습니다", "auth": "로그인이 필요합니다"}.get(kind, "작업이 멈춰 있습니다")
             return {"label": "Off", "reason": "일시 정지, /재개 · " + why}
         if gw.queue.running is not None:
             if self.adapter.pending_cards():
