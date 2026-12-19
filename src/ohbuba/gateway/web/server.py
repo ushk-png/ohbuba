@@ -127,6 +127,7 @@ class WebServer:
         self._restored: dict[str, str] = {}  # 해시로 이어진 쿠키(해시 → 값). 가림 목록을 맞추는 데만 쓴다
         self._masked: set[str] = set()  # 가림 목록에 올려 둔 쿠키 값
         self._csrf: dict[str, str] = {}
+        self.web_login: Any = None  # 웹 화면에서 하는 xAI 로그인(auth.WebLogin). 처음 누를 때 만든다
         self._fails: dict[str, tuple[int, float]] = {}  # 주소 → (연속 실패 수, 마지막 실패 시각). 오래된 것이 앞
         self._blocked: dict[str, float] = {}  # 주소 → 차단이 풀리는 시각. 차단 시간이 모두 같아 앞쪽이 먼저 풀린다
         self._overflow_until = 0.0  # 차단 표가 상한을 넘어 차단 중인 주소를 버렸을 때, 그 주소가 풀릴 시각까지 모든 주소를 막는다
@@ -839,6 +840,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK, {"items": read_log(50)})
             elif path == "/api/onboarding":  # 첫 실행 안내(E1): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인. 참·거짓만 준다
                 self._onboarding()
+            elif path == "/api/login/status":  # 웹 로그인 진행 상태(글자만). 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                elif not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                else:
+                    login = server.web_login
+                    self._json(HTTPStatus.OK, login.status() if login is not None else {"state": "idle", "error": None})
             elif path == "/api/runinfo":  # 설정의 읽기 전용 실행 정보(E4): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
                 self._run_info()
             elif path == "/api/config":
@@ -856,6 +865,28 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._connect_get(doctor=True)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
+
+        def _web_login(self, op: str) -> None:
+            from ohbuba import auth
+            from ohbuba.errors import OhbubaError
+
+            with server._lock:
+                if server.web_login is None:
+                    server.web_login = auth.WebLogin()
+                login = server.web_login
+            if op == "cancel":
+                login.cancel()
+                self._json(HTTPStatus.OK, login.status())
+                return
+            try:
+                url = login.start()
+            except OhbubaError as exc:  # 인증 서버에 닿지 못한 경우 등. 이유와 다음 할 일을 그대로 보인다
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"{exc.what}. {exc.why}"})
+                return
+            except Exception as exc:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"로그인을 시작하지 못했습니다({type(exc).__name__})"})
+                return
+            self._json(HTTPStatus.OK, {"url": url, **login.status()})
 
         def _onboarding(self) -> None:
             if not self._local():
@@ -1193,6 +1224,13 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     status, body = fn(str(data.get("op", "")), data, local)
                     self._json(status, body)
+            elif path in ("/api/login/start", "/api/login/cancel"):  # 웹에서 xAI 로그인. 이 컴퓨터에서만(LAN의 폰이 이 컴퓨터의 계정을 바꾸지 못하게)
+                if not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "로그인은 이 컴퓨터에서만 할 수 있습니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    self._web_login(path.rsplit("/", 1)[1])
             elif path == "/api/skills":  # 켜기·끄기·되돌리기·삭제·검토(이 컴퓨터에서만). 슬래시 명령으로 작업 순서에 넣는다
                 fn = adapter.skills_fn
                 if fn is None or not local:

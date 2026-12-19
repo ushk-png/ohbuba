@@ -608,3 +608,48 @@ def test_e1_guide_screens_steps_skip_and_no_secret_inputs():
     assert 'currentGroup = "연결"' in tg and "tg-token" not in tg  # Telegram은 기존 3단계 화면으로만
     assert APP_JS.count('"ohbuba.onboarding"') >= 1 and "처음 실행 안내 다시 보기" in APP_JS
     assert "X-OhBuba-CSRF" in APP_JS.split("function loadGuide", 1)[1].split("\n  }", 1)[0]
+
+
+# ------------------------------------------------------------------ 웹 화면 로그인 API
+def test_web_login_api_is_local_only_csrf_protected_and_never_returns_tokens(ohbuba_home, monkeypatch):
+    from ohbuba import auth
+
+    class FakeLogin:
+        def __init__(self):
+            self.started = 0
+            self.cancelled = 0
+
+        def start(self):
+            self.started += 1
+            return "https://auth.x.ai/oauth2/auth?state=S"
+
+        def cancel(self):
+            self.cancelled += 1
+
+        def status(self):
+            return {"state": "waiting", "error": None}
+
+    server = WebServer(WebAdapter(), port=0, clock=FakeClock())
+    server.web_login = fake = FakeLogin()
+    server.start()
+    try:
+        cookie = login(server.port)
+        csrf = server.csrf_for(cookie)
+        hdr = {"Content-Type": "application/json"}
+        resp, _ = web_req(server.port, "POST", "/api/login/start", cookie=cookie, body={}, headers=hdr)
+        assert resp.status == 403 and fake.started == 0  # CSRF 없음
+        resp, raw = web_req(server.port, "POST", "/api/login/start", cookie=cookie, body={"csrf": csrf}, headers=hdr)
+        assert resp.status == 200 and fake.started == 1
+        assert json.loads(raw) == {"url": "https://auth.x.ai/oauth2/auth?state=S", "state": "waiting", "error": None}
+        resp, _ = web_req(server.port, "POST", "/api/login/start", cookie=cookie, body={"csrf": csrf},
+                          headers={**hdr, "X-Forwarded-For": "203.0.113.9"})
+        assert resp.status == 403 and fake.started == 1  # 프록시·터널을 거친 요청은 이 컴퓨터가 아니다
+        resp, raw = web_req(server.port, "GET", "/api/login/status", cookie=cookie, headers={"X-OhBuba-CSRF": csrf})
+        assert resp.status == 200 and json.loads(raw)["state"] == "waiting"
+        resp, _ = web_req(server.port, "GET", "/api/login/status", cookie=cookie)
+        assert resp.status == 403  # CSRF 머리글 없음
+        resp, _ = web_req(server.port, "POST", "/api/login/cancel", cookie=cookie, body={"csrf": csrf}, headers=hdr)
+        assert resp.status == 200 and fake.cancelled == 1
+        assert auth.load_token() is None
+    finally:
+        server.stop()
