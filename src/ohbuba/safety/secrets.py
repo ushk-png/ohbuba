@@ -11,6 +11,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S), "[비밀:개인키]"),
     (re.compile(r"(?<![A-Za-z0-9])xai-[A-Za-z0-9_\-]{16,}"), "[비밀:xai키]"),
     (re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}"), "[비밀:sk키]"),
+    (re.compile(r"(?<![A-Za-z0-9])ohapp_[A-Za-z0-9_\-]{16,}"), "[비밀:릴레이키]"),  # 외부 앱 릴레이 임시 키
     (re.compile(r"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{20,}"), "[비밀:깃허브토큰]"),
     (re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"), "[비밀:깃허브토큰]"),
     (re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}\b"), "[비밀:AWS키]"),

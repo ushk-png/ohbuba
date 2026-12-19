@@ -818,6 +818,12 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     q = {k: v[0] for k, v in query.items()}
                     status, body = fn(q.get("op", "list") if q.get("op") in ("list", "view") else "list", q, self._local())
                     self._json(status, body)
+            elif path == "/api/apps":  # 외부 앱 목록(읽기만, 바꾸기는 /외부앱 명령)
+                fn = adapter.apps_fn
+                if fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "외부 앱 화면을 쓸 수 없습니다"})
+                else:
+                    self._json(HTTPStatus.OK, fn(self._local()))
             elif path in ("/api/schedules", "/api/schedules/history"):
                 q = {k: v[0] for k, v in query.items()}
                 self._schedules({"op": "history" if path.endswith("history") else "list", "id": q.get("id", "")},
