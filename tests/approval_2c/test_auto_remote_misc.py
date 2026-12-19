@@ -39,7 +39,8 @@ def files(n):
 
 
 def test_c17_auto_runs_agent_high_risk_with_notices_logs_it_and_pauses_after_ten(tmp_path, monkeypatch):
-    r = Rig2C(tmp_path, monkeypatch, many_deletes(12), mode="auto", answers=False, files=files(12))
+    cfg = write_config({"approvals": {"auto": {"pause_after_high_risk": 10}}})  # 기본은 0(멈추지 않음): 10으로 켠 경우
+    r = Rig2C(tmp_path, monkeypatch, many_deletes(12), mode="auto", answers=False, files=files(12), config=cfg)
     r.say("정리해줘")
     assert len(r.notes) == 10 and len(r.cards) >= 1  # 10건까지 알림만, 11번째에서 계속할지 묻는다(거절하면 그 호출은 실행되지 않는다)
     assert sum(1 for x in log_rows() if x["result"] == "자동 모드") == 10
@@ -48,7 +49,7 @@ def test_c17_auto_runs_agent_high_risk_with_notices_logs_it_and_pauses_after_ten
 
 
 def test_c17_pause_zero_never_pauses(tmp_path, monkeypatch):
-    cfg = write_config({"approvals": {"auto": {"pause_after_high_risk": 0}}})
+    cfg = write_config({})  # 기본값(0)이 멈추지 않는다
     r = Rig2C(tmp_path, monkeypatch, many_deletes(12), mode="auto", answers=False, files=files(12), config=cfg)
     r.say("정리해줘")
     assert r.cards == [] and len(r.notes) == 12

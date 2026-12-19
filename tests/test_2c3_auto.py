@@ -37,9 +37,9 @@ def test_a_stored_auto_value_is_rejected_by_the_settings_schema(ohbuba_home):
 
 def test_auto_keys_have_defaults_and_pause_policy_reads_them():
     raw = load_config().raw["approvals"]["auto"]
-    assert raw == {"keep_across_restart": False, "pause_after_high_risk": 10, "confirm_by_speech": "warn_screen"}
+    assert raw == {"keep_across_restart": False, "pause_after_high_risk": 0, "confirm_by_speech": "warn_screen"}
     assert RequestPolicy.from_raw({"approvals": {"auto": {"pause_after_high_risk": 3}}}).pause_after_high_risk == 3
-    assert RequestPolicy.from_raw({}).pause_after_high_risk == 10
+    assert RequestPolicy.from_raw({}).pause_after_high_risk == 0
 
 
 def test_cli_command_needs_the_warning_first_and_refuses_remote(tmp_path):
