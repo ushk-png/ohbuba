@@ -286,6 +286,7 @@ class _Paused:
     limit_kind: str | None = None  # kind가 "limit"일 때 닿은 한도(time/cost/steps)
     granted: limitreview.Granted | None = None
     history: tuple[limitreview.Step, ...] = ()
+    receipt: Receipt | None = None  # 멈출 때까지의 영수증(이어 간 실행이 이어서 센다, 점검 A 낮음 5-17)
 
 
 @dataclass(frozen=True)
@@ -379,6 +380,7 @@ class Kernel:
         # 예약 실행(2B-2)의 무인 실행 정책(schedule.unattended.UnattendedApprover). None이면 사용자가 보는 대화 실행
         self._unattended = unattended
         self._paused: _Paused | None = None  # 일시 정지한 작업(/재개로 이어 감)
+        self._runless_call_id: int | None = None  # 실행(_run) 밖 모델 호출(/검토)이 연 기록 번호. 실패한 시도를 여기에 남긴다
         self._model = RecoveringModel(
             model, RetryPolicy.from_raw(config.raw), sleep=sleep or time.sleep,
             notice=self._notice, on_failed_attempt=self._record_failed, compact=self._compact_request,
@@ -579,15 +581,15 @@ class Kernel:
     def _record_failed(self, request: ModelRequest, exc: ModelError, attempt: int) -> None:
         """실패한 시도를 장부에 한 줄 남긴다(상태와 시도 번호만, 오류 원문은 남기지 않는다).
         서버가 처리했을 수 있는 실패(5xx, 시간 초과)는 이전처럼 입력 토큰을 추정해 일일 예산에 합산한다."""
-        run = self._run
-        if run is None:
+        run_id = self._run.run_id if self._run is not None else self._runless_call_id
+        if run_id is None:
             return
         kind = getattr(exc, "kind", "error")
         http = getattr(exc, "status", None)
         status = kind if http is None else f"{kind}:{http}"
         if kind not in BILLED_KINDS:
             self._observer.record_call(
-                run_id=run.run_id, session_id=self._session.session_id, conv_id=request.conv_id,
+                run_id=run_id, session_id=self._session.session_id, conv_id=request.conv_id,
                 purpose="failed_unbilled", model=request.model, started_at=self._clock.time(), latency_sec=0.0,
                 usage=Usage(), tool_calls=0, slow=False, status=status, attempt=attempt,
             )
@@ -597,7 +599,7 @@ class Kernel:
         table = self._config.price_table()
         cost = None if table is None else call_cost_usd(tokens, 0, 0, table)
         self._observer.record_call(
-            run_id=run.run_id, session_id=self._session.session_id, conv_id=request.conv_id, purpose="failed",
+            run_id=run_id, session_id=self._session.session_id, conv_id=request.conv_id, purpose="failed",
             model=request.model, started_at=self._clock.time(), latency_sec=0.0,
             usage=Usage(input_tokens=tokens, output_tokens=0, cached_tokens=0), tool_calls=0, slow=False,
             cost_usd=cost, status=status, attempt=attempt,
@@ -619,7 +621,7 @@ class Kernel:
         return replace(request, messages=kept)
 
     def _pause(self, run: _RunState, exc: ProviderPause) -> _Ending:
-        self._paused = _Paused(elapsed=self._elapsed(run), kind=exc.kind)
+        self._paused = _Paused(elapsed=self._elapsed(run), kind=exc.kind, receipt=run.receipt)
         _progress(self._approver, "paused", "일시 정지됨(" + str(exc.what)[:60] + "), /재개|" + str(exc.kind))
         self._observer.record_event(run.run_id, "paused", f"{exc.kind}: {exc.what}")
         self._save_snapshot()
@@ -1145,6 +1147,8 @@ class Kernel:
         )
         if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
             run.granted, run.history = resume.granted, list(resume.history)
+        if resume is not None and resume.receipt is not None:  # 영수증은 /재개·/계속으로 이어 간 실행 전체를 센다
+            run.receipt = dataclasses.replace(resume.receipt, promised_only=False)
         self._run = run
         self.last_run_id = run.run_id
         if resume is None:
@@ -1233,7 +1237,7 @@ class Kernel:
         """영수증 한 줄(D1). 도구를 하나도 쓰지 않은 일반 답과 예약 실행에는 붙이지 않는다."""
         if self._unattended is not None or self._session.kind == "scheduled":
             return None
-        if not run.tools_used and not run.receipt.promised_only:
+        if not run.tools_used and not run.receipt.promised_only and run.receipt == Receipt():
             return None
         return format_receipt(run.receipt)
 
@@ -1405,7 +1409,7 @@ class Kernel:
         tail = ""
         if resumable:
             self._paused = _Paused(elapsed=self._elapsed(run), kind="limit", limit_kind=kind,
-                                   granted=run.granted, history=tuple(run.history))
+                                   granted=run.granted, history=tuple(run.history), receipt=run.receipt)
             self._save_snapshot()
             tail = "\n작업 상태는 저장했습니다. 이어 가려면 `/계속`을 입력하세요(한도를 한 번 더 늘려 이어 갑니다)."
             return _Ending("paused", "limit_paused", text=f"한도에 닿아 멈췄습니다: {reason}.{tail}")
@@ -2212,6 +2216,7 @@ class Kernel:
         self._observer.mark_review(run_id)
         timeout = float(self._config.limit("review_timeout_sec"))
         wall_start, mono_start = self._clock.time(), self._clock.monotonic()
+        self._runless_call_id = run_id  # 재시도 중 실패한 시도도 이 기록에 남긴다(점검 A 낮음 5-15)
         try:
             response = self._model.complete(ModelRequest(
                 messages=messages, tools=[], conv_id=session.conv_id, model=self._model_name,
@@ -2221,6 +2226,8 @@ class Kernel:
             self._observer.end_run(run_id, "model_error")
             finish(self._sink, "error", self.status_info(), error=exc)
             return None
+        finally:
+            self._runless_call_id = None
         usage = response.usage
         table = self._config.price_table()
         cost = None if table is None else call_cost_usd(

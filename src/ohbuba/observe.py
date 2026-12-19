@@ -155,7 +155,9 @@ class Observer:
                         usage.input_tokens, usage.output_tokens, usage.cached_tokens,
                         tool_calls, int(slow), cost_usd, usage.search_calls,
                         # 입력 토큰이 없으면 환산 비용을 계산할 수 없다. 실패한 시도의 토큰은 보고값이 아니다
-                        int(status == "ok" and usage.input_tokens is not None), status, attempt,
+                        # 출력 토큰만 없으면 비용은 입력분만 들어간 하한이라 미집계로 함께 센다(점검 A 낮음 5-14)
+                        int(status == "ok" and usage.input_tokens is not None and usage.output_tokens is not None),
+                        status, attempt,
                     ),
                 )
         except Exception as exc:
@@ -243,7 +245,7 @@ class Observer:
         return float(row["s"])
 
     def unknown_usage_since(self, since_ts: float) -> int:
-        """since_ts 이후 사용량을 알 수 없는 호출 수(합계에 들어가지 못함, 2F-3 '미집계')."""
+        """since_ts 이후 사용량을 알 수 없는 호출 수(합계에 못 들어가거나 출력분이 빠짐, 2F-3 '미집계')."""
         row = self._db.execute(
             "SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND usage_known = 0 AND status = 'ok'",
             (since_ts,)).fetchone()
