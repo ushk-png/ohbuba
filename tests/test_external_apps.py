@@ -507,11 +507,14 @@ def test_web_lists_apps_read_only_with_the_label_from_the_name_table():
     assert remote["apps"] == [{"name": "fake", "state": "켜짐", "enabled": True, "mismatch": False}]  # 원격은 이름·상태만
     value, html, fetched = run_ui(f"""
       const box = document.createElement("div");
-      OhbubaTools.render(box, {{ tools: {{ tools: [] }}, skills: {{ skills: [] }}, apps: {json.dumps(local)} }});
+      const local = {json.dumps(local)};
+      OhbubaTools.render(box, Object.assign({{ apps: {{ label: local.label, count: local.apps.length, enabled: local.enabled,
+        items: local.apps.map(function (a) {{ return {{ name: a.name, state: a.state, mismatch: a.mismatch, version: a.version,
+          description: (a.package ? a.package + " · " : "") + "도구: " + (a.tools.join(", ") || "없음") }}; }}) }} }}, {{ builtin: {{ count: 0, groups: [] }} }}));
       done({{ text: box.textContent }});
     """, ("toolsview.js",), with_fetch=True)
     assert html == [] and fetched == []
-    assert f"{LABEL}fake v1.2.3켜짐fake-mcp · 도구: {TOOL_PREFIX}fake_echo" in value["text"]
+    assert f"{LABEL} (1)fake v1.2.3켜짐fake-mcp · 도구: {TOOL_PREFIX}fake_echo" in value["text"]  # 제목에 개수(2F-10B)
 
 
 def test_kernel_lists_approved_app_tools_next_to_built_in_ones(tmp_path):
