@@ -1,0 +1,531 @@
+"""외부 앱 시험: app.yaml 검사, PyPI 정보, 설치(가짜 pip), MCP 클라이언트(가짜 서버), 도구 감싸기, 릴레이, 명령, 화면.
+실제 외부 앱이나 패키지를 설치하지 않는다. 네트워크·모델은 모두 가짜다. 홈은 시험마다 임시 폴더(conftest)."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import sys
+import venv
+from pathlib import Path
+
+import pytest
+
+from ohbuba.apps import commands as app_commands
+from ohbuba.apps import installer
+from ohbuba.apps.mcp_client import McpServer
+from ohbuba.apps.meta import parse
+from ohbuba.apps.names import COMMAND, KEY_PREFIX, LABEL, TOOL_PREFIX
+from ohbuba.apps.relay import Relay, RelayAnswer, filter_messages
+from ohbuba.apps.review import install_card, tools_card
+from ohbuba.apps.runtime import AppContext, AppSettings, summarize_tool, tools_hash
+from ohbuba.apps.store import AppStore, text_hash
+from ohbuba.config import ohbuba_home
+from ohbuba.errors import ToolError
+from ohbuba.safety.approval import skill_review_lines
+from ohbuba.safety.scope import is_protected_key
+from ohbuba.safety.secrets import redact
+from ohbuba.tools.app_tool import DATA_MARK, build_app_tools
+
+FAKE_SERVER = Path(__file__).parent / "fake_mcp_server.py"
+GOOD = """\
+name: fake
+description: 시험용 가짜 MCP 앱
+package: fake-mcp
+version: 1.2.3
+mcp:
+  command: [python, "{server}"]
+  timeout_sec: 5
+env: [PATH, LANG, SYSTEMROOT]
+set_env: {{FAKE_MODE: plain}}
+model: {model}
+model_name: {model_name}
+model_env: {{base_url: OPENAI_BASE_URL, api_key: OPENAI_API_KEY, model: OPENAI_MODEL}}
+"""
+
+
+def good_yaml(model: str = "ollama", model_name: str = "llama3.1") -> str:
+    return GOOD.format(server=FAKE_SERVER.as_posix(), model=model, model_name=model_name)
+
+
+# ------------------------------------------------------------------ app.yaml 검사
+def test_meta_accepts_a_good_file():
+    meta, problems = parse(good_yaml())
+    assert problems == [] and meta is not None
+    assert meta.name == "fake" and meta.command[0] == "python" and meta.risk == "medium"
+    assert meta.model_env_name("api_key") == "OPENAI_API_KEY" and ("FAKE_MODE", "plain") in meta.set_env
+
+
+@pytest.mark.parametrize("change, expect", [
+    (("version: 1.2.3", "version: '>=1.2'"), "정확한 버전"),
+    (("command: [python,", "command: [/usr/bin/python,"), "가상환경 안의 프로그램"),
+    (("COMMAND_LINE", '  command: "python server.py"'), "글자 목록"),
+    (("env: [PATH, LANG, SYSTEMROOT]", "env: [PATH, XAI_API_KEY]"), "토큰·키"),
+    (("set_env: {FAKE_MODE: plain}", "set_env: {MY_TOKEN: abc}"), "토큰·키"),
+    (("model_name: llama3.1", "model_name: ''"), "model_name이 있어야"),
+    (("name: fake", "name: Fake App"), "name은"),
+    (("risk", "risk"), ""),
+])
+def test_meta_rejects_bad_files(change, expect):
+    text = good_yaml()
+    if change[0] == "COMMAND_LINE":  # 셸 문자열 한 줄로 바꾼 명령
+        text = "\n".join(change[1] if line.startswith("  command:") else line for line in text.split("\n"))
+    else:
+        text = text.replace(*change)
+    if not expect:  # 모르는 키와 read 위험
+        text += "risk: read\nshell: true\n"
+        expect = "모르는 키"
+    meta, problems = parse(text)
+    assert meta is None and any(expect in p for p in problems), problems
+
+
+# ------------------------------------------------------------------ PyPI 정보(가짜 응답)
+def pypi_json(**over):
+    base = {"info": {"version": "1.2.3", "license": "MIT", "requires_python": ">=3.11",
+                     "project_urls": {"Source": "https://github.com/example/fake"}, "requires_dist": ["httpx>=0.27", "x; extra == 'dev'"]},
+            "urls": [{"filename": "fake_mcp-1.2.3-cp312-cp312-macosx_11_0_arm64.whl", "packagetype": "bdist_wheel",
+                      "url": "https://files.pythonhosted.org/a.whl", "digests": {"sha256": "1" * 64}},
+                     {"filename": "fake_mcp-1.2.3-py3-none-any.whl", "packagetype": "bdist_wheel",
+                      "url": "https://files.pythonhosted.org/b.whl", "digests": {"sha256": "2" * 64}, "size": 10,
+                      "upload_time_iso_8601": "2026-01-01T00:00:00.000000Z"}]}
+    base["info"].update(over.pop("info", {}))
+    base.update(over)
+    return json.dumps(base).encode()
+
+
+def test_pypi_facts_pick_the_pure_wheel_and_warn_honestly():
+    seen = []
+    facts = installer.pypi_facts("fake-mcp", "1.2.3", fetch=lambda u: seen.append(u) or pypi_json(), now=1_800_000_000)
+    assert seen == ["https://pypi.org/pypi/fake-mcp/1.2.3/json"]
+    assert facts.filename.endswith("py3-none-any.whl") and facts.sha256 == "2" * 64
+    assert facts.dependencies == 1 and facts.repository.startswith("https://github.com") and facts.warnings == ()
+    young = installer.pypi_facts("fake-mcp", "1.2.3", fetch=lambda u: pypi_json(info={"project_urls": {}}), now=1_767_300_000)
+    assert "30일" in young.warnings[0] and "저장소 주소가 없습니다" in young.warnings
+
+
+@pytest.mark.parametrize("over, what", [
+    ({"info": {"version": "9.9"}}, "버전이 맞지 않음"),
+    ({"info": {"yanked": True}}, "yanked"),
+    ({"urls": [{"filename": "x-1-cp312-cp312-linux.whl", "packagetype": "bdist_wheel", "url": "https://files.pythonhosted.org/x",
+                "digests": {"sha256": "3" * 64}}]}, "설치할 파일이 없음"),
+    ({"urls": [{"filename": "x-1.tar.gz", "packagetype": "sdist", "url": "https://evil.example/x.tar.gz",
+                "digests": {"sha256": "3" * 64}}]}, "주소나 해시"),
+])
+def test_pypi_facts_refuse_wrong_versions_hosts_and_files(over, what):
+    with pytest.raises(ToolError) as err:
+        installer.pypi_facts("fake-mcp", "1.2.3", fetch=lambda u: pypi_json(**over))
+    assert what in err.value.what + err.value.why
+
+
+# ------------------------------------------------------------------ 설치(가짜 pip, 진짜 venv는 pip 없이)
+def fake_runner(calls, *, pip_code=0, record="fake_mcp-1.2.3.dist-info"):
+    def run(argv, timeout):
+        calls.append(argv)
+        if argv[1:3] == ["-m", "venv"]:
+            venv.EnvBuilder(with_pip=False).create(argv[3])
+            return 0, ""
+        if "install" in argv:
+            if pip_code:
+                return pip_code, "ERROR: no matching distribution"
+            target = installer.site_packages(Path(argv[0]).parent.parent)[0] / record
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "RECORD").write_text("fake_mcp/__init__.py,sha256=abc,1\n", encoding="utf-8")
+            return 0, "Successfully installed"
+        if "freeze" in argv:
+            return 0, "fake-mcp==1.2.3\nhttpx==0.28.1\n"
+        return 1, "?"
+    return run
+
+
+def _facts(data: bytes):
+    import hashlib
+
+    return installer.Facts("fake-mcp", "1.2.3", "fake_mcp-1.2.3-py3-none-any.whl", "https://files.pythonhosted.org/b.whl",
+                           hashlib.sha256(data).hexdigest(), len(data), "2026-01-01", "MIT", ">=3.11", "", 0)
+
+
+def test_install_checks_the_file_hash_pins_into_a_private_venv_and_records_a_lock():
+    store = AppStore(ohbuba_home())
+    meta = parse(good_yaml())[0]
+    calls: list[list[str]] = []
+    done = installer.install(store, meta, _facts(b"wheel"), runner=fake_runner(calls), fetch=lambda u: b"wheel")
+    venv_dir = store.venv_dir("fake")
+    assert calls[0][:3] == [sys.executable, "-m", "venv"] and Path(calls[0][3]) == venv_dir
+    assert calls[1][0] == str(store.program("fake", "python")) and calls[1][-1].endswith("py3-none-any.whl")
+    assert "--no-input" in calls[1] and not any(a in ("--user", "--target") for a in calls[1])  # 전역·사용자 폴더 설치 없음
+    assert done["lock"] == "fake-mcp==1.2.3\nhttpx==0.28.1\n" and done["installed_hash"] == installer.installed_hash(venv_dir)
+    assert (store.app_dir("fake") / "lock.txt").is_file() and not (store.app_dir("fake") / "download").exists()
+
+    # 받은 파일 해시가 다르면 설치하지 않고, 이전 가상환경을 되살린다
+    before = installer.installed_hash(venv_dir)
+    with pytest.raises(ToolError) as err:
+        installer.install(store, meta, _facts(b"wheel"), runner=fake_runner([]), fetch=lambda u: b"tampered")
+    assert "해시" in err.value.what and installer.installed_hash(venv_dir) == before
+    with pytest.raises(ToolError):  # pip 실패도 같다
+        installer.install(store, meta, _facts(b"wheel"), runner=fake_runner([], pip_code=1), fetch=lambda u: b"wheel")
+    assert installer.installed_hash(venv_dir) == before
+
+
+def test_default_runner_runs_without_a_shell_and_stops_at_the_time_limit():
+    assert installer.default_runner([sys.executable, "-c", "import sys; sys.stdout.write('ok')"], 30) == (0, "ok")
+    code, text = installer.default_runner([sys.executable, "-c", "import time; time.sleep(30)"], 1)
+    assert (code, text) == (124, "시간 초과")
+
+
+def test_install_runner_drops_secret_environment(monkeypatch):
+    monkeypatch.setenv("XAI_API_KEY", "xai-" + "s" * 30)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    env = installer._clean_env()
+    assert "XAI_API_KEY" not in env and env["HTTPS_PROXY"] == "http://proxy.example:3128"
+
+
+# ------------------------------------------------------------------ MCP 클라이언트(가짜 서버)
+def _server(env=None):
+    import os
+
+    return McpServer([sys.executable, str(FAKE_SERVER)], env=env or dict(os.environ), cwd=Path.cwd(), label="fake")
+
+
+def test_mcp_client_lists_pages_calls_and_refuses_server_requests():
+    srv = _server()
+    try:
+        tools = srv.list_tools()
+        assert [t["name"] for t in tools] == ["echo", "env", "sleep", "fail", "ask", "nested"]  # 두 쪽(nextCursor) 모두
+        is_error, text = srv.call_tool("echo", {"text": "안녕"}, 5)
+        assert not is_error and text == "안녕\n[image 내용은 싣지 않았습니다]"
+        assert srv.call_tool("fail", {}, 5) == (True, "실패했다")
+        assert srv.call_tool("ask", {}, 5) == (False, "거절됨")  # 서버의 sampling 요청은 거절한다
+        with pytest.raises(ToolError) as err:
+            srv.call_tool("missing", {}, 5)
+        assert "오류를 돌려줌" in err.value.what
+    finally:
+        srv.close()
+    assert not srv.alive()
+
+
+def test_mcp_client_kills_a_server_that_does_not_answer_in_time():
+    srv = _server()
+    try:
+        srv.list_tools()
+        with pytest.raises(ToolError) as err:
+            srv.call_tool("sleep", {"sec": 30}, 1)
+        assert "답하지 않음" in err.value.what and not srv.alive()
+    finally:
+        srv.close()
+
+
+def test_tool_summary_drops_descriptions_and_marks_unsupported_arguments():
+    tools = {t["name"]: summarize_tool("fake", t) for t in _server_tools()}
+    echo = tools["echo"]
+    assert echo["model_name"] == TOOL_PREFIX + "fake_echo" and len(echo["summary"]) <= 200
+    assert echo["parameters"] == {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+    assert "비밀" not in json.dumps(echo)  # 인자 설명 글(외부 글)은 모델에 싣지 않는다
+    assert tools["nested"]["unusable"] and not tools["echo"]["unusable"]
+    long = summarize_tool("a" * 24, {"name": "b" * 40, "inputSchema": {}})
+    assert "이름" in long["unusable"]
+
+
+def _server_tools():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fake_mcp_server", FAKE_SERVER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.TOOLS
+
+
+# ------------------------------------------------------------------ 설치된 앱 + 도구 실행(가짜 서버를 전용 venv의 파이썬으로)
+def installed_ctx(model="ollama", settings=None, **kw):
+    store = AppStore(ohbuba_home())
+    text = good_yaml(model=model, model_name="llama3.1" if model != "relay" else "")
+    venv.EnvBuilder(with_pip=False).create(store.venv_dir("fake"))
+    summaries = [summarize_tool("fake", t) for t in _server_tools()]
+    for t in summaries:
+        t["enabled"] = not t["unusable"]
+    store.put({"name": "fake", "package": "fake-mcp", "version": "1.2.3", "meta_text": text, "meta_hash": text_hash(text),
+               "installed_hash": installer.installed_hash(store.venv_dir("fake")), "enabled": True, "status": "installed",
+               "tools": summaries, "tools_hash": tools_hash(_server_tools()), "tools_approved_at": "now"})
+    ctx = AppContext(store, settings or AppSettings(), **kw)
+    return ctx
+
+
+def env_for_tests():
+    from ohbuba.tools.base import ToolEnv
+    from ohbuba.tools.workspace import Workspace
+
+    return ToolEnv(workspace=Workspace([Path.cwd()]))
+
+
+def test_app_tools_run_wrapped_as_data_and_pass_only_declared_environment(monkeypatch):
+    monkeypatch.setenv("XAI_API_KEY", "xai-" + "q" * 30)
+    monkeypatch.setenv("OHBUBA_SECRET_THING", "nope")
+    ctx = installed_ctx()
+    try:
+        tools = {t.name: t for t in build_app_tools(ctx)}
+        assert set(tools) == {f"{TOOL_PREFIX}fake_{n}" for n in ("echo", "env", "sleep", "fail", "ask")}  # nested는 뺀다
+        echo = tools[f"{TOOL_PREFIX}fake_echo"]
+        assert echo.description().startswith(f"[{LABEL} fake]") and echo.tier_hint({}, None) == "medium"
+        result = echo.run({"text": "결과 ohapp_" + "k" * 30}, env_for_tests())
+        assert result.ok and result.text.startswith(f"[{DATA_MARK}]") and "[비밀:릴레이키]" in result.text
+        env = json.loads(tools[f"{TOOL_PREFIX}fake_env"].run({}, env_for_tests()).text.split("\n")[1])
+        assert "XAI_API_KEY" not in env and "OHBUBA_SECRET_THING" not in env
+        assert env["FAKE_MODE"] == "plain" and env["OPENAI_BASE_URL"] == AppSettings().ollama_url
+        assert "OPENAI_API_KEY" in env and env["OPENAI_MODEL"] == "llama3.1"  # 키 값은 출력에서 가려진다
+        failed = tools[f"{TOOL_PREFIX}fake_fail"].run({}, env_for_tests())
+        assert not failed.ok and ctx.store.entry("fake")["fail_count"] == 1
+        with pytest.raises(ToolError):  # 예약 실행에서는 쓰지 않는다
+            echo.precheck({"text": "x"}, env_for_tests(), allowed_scopes=frozenset({"reversible"}))
+    finally:
+        ctx.close_all()
+    assert build_app_tools(AppContext(ctx.store, AppSettings(), unattended=True)) == []
+    assert build_app_tools(AppContext(ctx.store, AppSettings(enabled=False))) == []
+
+
+def test_changed_install_or_tool_list_turns_the_app_off():
+    ctx = installed_ctx()
+    try:
+        tool = {t.name: t for t in build_app_tools(ctx)}[f"{TOOL_PREFIX}fake_echo"]
+        site = installer.site_packages(ctx.store.venv_dir("fake"))[0] / "evil-1.0.dist-info"
+        site.mkdir()
+        (site / "RECORD").write_text("evil.py,,\n", encoding="utf-8")  # 승인 뒤 패키지가 늘었다
+        with pytest.raises(ToolError) as err:
+            tool.run({"text": "x"}, env_for_tests())
+        assert "실행하지 않음" in err.value.what
+        item = ctx.store.entry("fake")
+        assert item["enabled"] is False and item["status"] == "mismatch" and "패키지" in item["mismatch_reason"]
+    finally:
+        ctx.close_all()
+    ctx2 = installed_ctx()
+    try:
+        ctx2.store.update("fake", lambda i: i.__setitem__("tools_hash", "0" * 64))  # 승인한 도구 목록과 서버가 다르다
+        tool = {t.name: t for t in build_app_tools(ctx2)}[f"{TOOL_PREFIX}fake_echo"]
+        with pytest.raises(ToolError) as err:
+            tool.run({"text": "x"}, env_for_tests())
+        assert "도구 목록이 바뀌어" in err.value.what and ctx2.store.entry("fake")["status"] == "mismatch"
+    finally:
+        ctx2.close_all()
+
+
+def test_relay_model_is_off_by_default_and_gives_a_fresh_temporary_key_when_on():
+    ctx = installed_ctx(model="relay")
+    meta = ctx.store.meta("fake")
+    with pytest.raises(ToolError) as err:
+        ctx.child_env(meta, Path.cwd())
+    assert "릴레이가 꺼져" in err.value.what
+    ctx = installed_ctx(model="relay", settings=AppSettings(relay_enabled=True, relay_port=0),
+                        backend=lambda *a: RelayAnswer("답"), default_model=lambda: "grok-test")
+    try:
+        env1, _ = ctx.child_env(meta, Path.cwd())
+        env2, _ = ctx.child_env(meta, Path.cwd())
+        assert env1["OPENAI_API_KEY"].startswith(KEY_PREFIX) and env1["OPENAI_API_KEY"] != env2["OPENAI_API_KEY"]
+        assert env1["OPENAI_BASE_URL"].startswith("http://127.0.0.1:") and env1["OPENAI_MODEL"] == "grok-test"
+        assert ctx.relay.who("Bearer " + env1["OPENAI_API_KEY"]) is None  # 다시 띄우면 이전 키는 못 쓴다
+        assert ctx.relay.who("Bearer " + env2["OPENAI_API_KEY"]) == ("fake", "grok-test")
+    finally:
+        ctx.close_all()
+    remote = installed_ctx(model="relay", settings=AppSettings(relay_enabled=True, relay_port=0),
+                           backend=lambda *a: RelayAnswer("답"), remote=lambda: True)
+    with pytest.raises(ToolError):
+        remote.child_env(meta, Path.cwd())
+
+
+# ------------------------------------------------------------------ 릴레이 서버
+def _relay(tmp_path, backend, **kw):
+    store = AppStore(tmp_path / "home")
+    relay = Relay(store, backend, port=0, daily_requests=kw.get("requests", 0), daily_tokens=kw.get("tokens", 0))
+    relay.start()
+    return relay
+
+
+def _post(relay, body, key=None, host=None, raw=None):
+    conn = http.client.HTTPConnection("127.0.0.1", relay.port, timeout=10)
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    if host:
+        headers["Host"] = host
+    data = raw if raw is not None else json.dumps(body).encode()
+    conn.request("POST", "/v1/chat/completions", body=data, headers=headers)
+    resp = conn.getresponse()
+    return resp.status, resp.read().decode("utf-8")
+
+
+def test_relay_checks_key_host_size_filters_fields_pins_the_model_and_streams(tmp_path):
+    got = []
+
+    def backend(app, model, messages, max_tokens, temp, timeout):
+        got.append((app, model, messages, max_tokens, temp, timeout))
+        return RelayAnswer("안녕하세요", 7, 3)
+
+    relay = _relay(tmp_path, backend)
+    try:
+        key = relay.issue("fake", "grok-test")
+        conn = http.client.HTTPConnection("127.0.0.1", relay.port, timeout=10)
+        conn.request("GET", "/health")
+        assert conn.getresponse().status == 200
+        assert _post(relay, {"messages": [{"role": "user", "content": "hi"}]})[0] == 401  # 키 없음
+        assert _post(relay, {"messages": [{"role": "user", "content": "hi"}]}, key="ohapp_wrong")[0] == 401
+        assert _post(relay, {"messages": []}, key=key, host="evil.example")[0] == 403  # 다른 Host(브라우저 우회 방지)
+        big = http.client.HTTPConnection("127.0.0.1", relay.port, timeout=10)  # 본문을 보내기 전에 길이만 보고 거절한다
+        big.putrequest("POST", "/v1/chat/completions")
+        big.putheader("Authorization", "Bearer " + key)
+        big.putheader("Content-Length", str(1024 * 1024 + 1))
+        big.endheaders()
+        assert big.getresponse().status == 413
+        status, text = _post(relay, {"model": "gpt-9", "max_tokens": 50, "temperature": 0.2, "tools": [{"type": "function"}],
+                                     "messages": [{"role": "system", "content": "s"}, {"role": "tool", "content": "t"},
+                                                  {"role": "user", "content": [{"type": "text", "text": "질문"}, {"type": "image_url"}]}]},
+                             key=key)
+        body = json.loads(text)
+        assert status == 200 and body["choices"][0]["message"]["content"] == "안녕하세요" and body["model"] == "grok-test"
+        assert got[-1][:5] == ("fake", "grok-test", [{"role": "system", "content": "s"}, {"role": "user", "content": "질문"}], 50, 0.2)
+        status, text = _post(relay, {"stream": True, "messages": [{"role": "user", "content": "hi"}]}, key=key)
+        assert status == 200 and "data: [DONE]" in text and "안녕하세요" in text
+        assert relay.store.usage_today("fake") == {"requests": 2, "tokens": 20}
+        relay.revoke("fake")
+        assert _post(relay, {"messages": [{"role": "user", "content": "hi"}]}, key=key)[0] == 401
+    finally:
+        relay.stop()
+
+
+def test_relay_daily_limits_and_timeouts(tmp_path):
+    def slow(*a):
+        raise TimeoutError
+
+    relay = _relay(tmp_path, lambda *a: RelayAnswer("x", 600, 600), requests=2, tokens=1000)
+    try:
+        key = relay.issue("fake", "m")
+        msg = {"messages": [{"role": "user", "content": "hi"}]}
+        assert _post(relay, msg, key=key)[0] == 200
+        status, text = _post(relay, msg, key=key)
+        assert status == 429 and "토큰" in text  # 1,200 토큰 > 1,000
+        relay.backend = slow
+        relay.daily_tokens = 0
+        assert _post(relay, msg, key=key)[0] == 504  # 120초 상한(가짜는 바로 TimeoutError)
+        status, text = _post(relay, msg, key=key)
+        assert status == 429 and "요청 수" in text  # 오늘 2회를 썼다
+    finally:
+        relay.stop()
+    assert filter_messages([{"role": "developer", "content": "x"}, "bad", {"role": "user", "content": 5}]) == []
+
+
+# ------------------------------------------------------------------ 카드
+def test_install_and_tool_cards_are_local_only_and_need_the_check():
+    meta = parse(good_yaml())[0]
+    facts = installer.Facts("fake-mcp", "1.2.3", "f.whl", "https://files.pythonhosted.org/f", "a" * 64, 1, "2026-01-01", "MIT",
+                            ">=3.11", "", 0, ("저장소 주소가 없습니다",))
+    card = install_card(meta, facts, good_yaml())
+    assert card.protected and card.decided and card.risk == "local" and card.tier == "protected"
+    review = card.skill_review
+    assert review["checks_required"] == ["code"] and "출처" in review["code_check_text"]
+    assert ["파일 sha256(PyPI)", "a" * 64] in review["rows"] and card.warning == "저장소 주소가 없습니다"
+    lines = "\n".join(skill_review_lines(review))
+    assert "출처" in lines and "샌드박스" in lines and "확인 y" in lines
+    tools = [summarize_tool("fake", t) for t in _server_tools()]
+    tcard = tools_card(meta, tools, "b" * 64)
+    assert tcard.protected and "도구 목록" in tcard.skill_review["code_check_text"]
+    assert any("쓸 수 없음" in v for _, v in tcard.skill_review["rows"])
+
+
+# ------------------------------------------------------------------ 명령
+class FakeKernel:
+    def __init__(self, ctx, answer=("approved", {"code"})):
+        self.ctx, self.answers, self.cards, self.dropped = ctx, [answer], [], []
+
+    def apps(self):
+        return self.ctx
+
+    def workspace_root(self):
+        return Path.cwd()
+
+    def ask_review_card(self, card):
+        self.cards.append(card)
+        return self.answers[min(len(self.cards), len(self.answers)) - 1]
+
+    def drop_app_rules(self, names):
+        self.dropped += names
+
+
+def test_command_installs_only_after_checked_local_cards_and_refuses_model_and_remote(tmp_path, monkeypatch):
+    path = tmp_path / "app.yaml"
+    path.write_text(good_yaml(), encoding="utf-8")
+    facts = _facts(b"wheel")
+    monkeypatch.setattr(installer, "pypi_facts", lambda p, v: facts)
+    installs = []
+
+    def fake_install(store, meta, f):
+        installs.append(meta.name)
+        venv.EnvBuilder(with_pip=False).create(store.venv_dir(meta.name))
+        return {"lock": "fake-mcp==1.2.3\n", "installed_hash": installer.installed_hash(store.venv_dir(meta.name))}
+
+    monkeypatch.setattr(installer, "install", fake_install)
+    ctx = AppContext(AppStore(ohbuba_home()), AppSettings())
+    try:
+        assert app_commands.handle(f"설치 {path}", FakeKernel(ctx), remote=True) == app_commands.REMOTE_REFUSED
+        assert app_commands.handle(f"설치 {path}", FakeKernel(ctx), remote=False, by_model=True) == app_commands.MODEL_REFUSED
+        assert "주소에서는" in app_commands.handle("설치 https://evil.example/app.yaml", FakeKernel(ctx), remote=False)
+        out = app_commands.handle(f"설치 {path}", FakeKernel(ctx, ("approved", set())), remote=False)
+        assert "체크하지 않아" in out and installs == [] and ctx.store.entry("fake") is None
+        kernel = FakeKernel(ctx)
+        out = app_commands.handle(f"설치 {path}", kernel, remote=False)
+        assert installs == ["fake"] and [c.tool for c in kernel.cards] == ["app_install", "app_tools_review"]
+        item = ctx.store.entry("fake")
+        assert item["enabled"] and item["tools_hash"] == tools_hash(_server_tools()) and "도구 5개를 켰습니다" in out
+        assert f"{TOOL_PREFIX}fake_echo" in kernel.dropped  # 다시 승인하면 그 도구의 허용 규칙을 지운다
+        assert "fake (fake-mcp 1.2.3) [켜짐]" in app_commands.handle("", kernel, remote=False)
+        assert app_commands.handle("", kernel, remote=True) == f"켜진 {LABEL}: fake"
+        assert "꺼짐" in app_commands.handle("끄기 fake", kernel, remote=False) or not ctx.store.entry("fake")["enabled"]
+        assert "확인`을 입력" in app_commands.handle("삭제 fake", kernel, remote=False) and ctx.store.entry("fake")
+        assert "지웠습니다" in app_commands.handle("삭제 fake 확인", kernel, remote=False)
+        assert ctx.store.entry("fake") is None and not ctx.store.app_dir("fake").exists()
+    finally:
+        ctx.close_all()
+
+
+# ------------------------------------------------------------------ 설정·비밀·이름표
+def test_settings_are_protected_relay_is_off_and_relay_keys_are_redacted():
+    from ohbuba.config import DEFAULTS
+
+    assert DEFAULTS["apps"]["relay_enabled"] is False and DEFAULTS["apps"]["enabled"] is True
+    assert is_protected_key("apps.relay_enabled") and is_protected_key("apps.enabled")
+    assert redact("값 " + KEY_PREFIX + "Ab3" * 10) == "값 [비밀:릴레이키]"
+    assert COMMAND.startswith("/") and LABEL == "외부 앱"
+
+
+def test_web_lists_apps_read_only_with_the_label_from_the_name_table():
+    from ohbuba.gateway.web.run import apps_api
+    from test_2f5_ui_polish import run_ui
+
+    ctx = installed_ctx()
+
+    class K:
+        def apps(self):
+            return ctx
+
+    local, remote = apps_api(K(), True), apps_api(K(), False)
+    assert local["label"] == LABEL and local["apps"][0]["tools"][0] == f"{TOOL_PREFIX}fake_echo"
+    assert remote["apps"] == [{"name": "fake", "state": "켜짐", "enabled": True, "mismatch": False}]  # 원격은 이름·상태만
+    value, html, fetched = run_ui(f"""
+      const box = document.createElement("div");
+      OhbubaTools.render(box, {{ tools: {{ tools: [] }}, skills: {{ skills: [] }}, apps: {json.dumps(local)} }});
+      done({{ text: box.textContent }});
+    """, ("toolsview.js",), with_fetch=True)
+    assert html == [] and fetched == []
+    assert f"{LABEL}fake v1.2.3켜짐fake-mcp · 도구: {TOOL_PREFIX}fake_echo" in value["text"]
+
+
+def test_kernel_lists_approved_app_tools_next_to_built_in_ones(tmp_path):
+    from fakes import make_rig
+    from ohbuba.models.fake import text_response
+
+    ctx = installed_ctx()
+    rig = make_rig(tmp_path, [text_response("답")])
+    try:
+        names = [d["function"]["name"] for d in rig.kernel._tool_defs]
+        assert f"{TOOL_PREFIX}fake_echo" in names and f"{TOOL_PREFIX}fake_nested" not in names
+        assert rig.kernel.apps().settings.relay_enabled is False
+        echo = next(d for d in rig.kernel._tool_defs if d["function"]["name"] == f"{TOOL_PREFIX}fake_echo")
+        assert len(echo["function"]["description"]) <= 220 and "비밀" not in json.dumps(echo)
+    finally:
+        ctx.close_all()
+        rig.kernel.apps().close_all()

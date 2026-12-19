@@ -100,6 +100,18 @@ class Card:
 def skill_review_lines(review: dict[str, Any]) -> list[str]:
     """스킬 검토 카드의 CLI 글자(웹은 같은 내용을 띠와 펼침으로 그린다)."""
     out = [f"  {h}" for h in review.get("hint_lines", [])]
+    if review.get("rows"):  # 외부 앱 카드: 코드가 만든 (이름, 값) 줄
+        out += [f"{label}: {value}" for label, value in review["rows"]]
+        out.append("남는 위험(그대로 적습니다):")
+        out += [f"  - {r}" for r in review.get("remaining_risks", [])]
+        if review.get("new_conversation"):
+            out.append(str(review["new_conversation"]))
+        for rel, text in (review.get("files") or {}).items():
+            out.append(f"--- {rel} ---")
+            out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
+        out.append(f"[ ] {review.get('code_check_text', '')} ← 체크해야 승인할 수 있습니다")
+        out.append("답: 확인 y 승인(확인 상자 체크) / n → 거절")
+        return out
     tool = review.get("kind") == "도구"
     fields = (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("summary", "목록 한 줄"),
               ("summary_change", "목록 한 줄 바뀜"), ("not_for", "쓰지 말 상황"),

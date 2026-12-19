@@ -92,6 +92,7 @@ from ohbuba.skills.runtime import PICKED_LEAD as PICKED_SKILL_LEAD
 from ohbuba.skills.runtime import SkillContext
 from ohbuba.skills.store import SkillSettings, SkillStore
 from ohbuba.skills.toolstore import ToolStore
+from ohbuba.tools.app_tool import build_app_tools
 from ohbuba.tools.base import (
     Prepared,
     ToolEnv,
@@ -486,6 +487,13 @@ class Kernel:
             message=lambda: session.turn_message,
         )
         self._env.user_tools = self._user_tools
+        # 외부 앱: 예약 실행에서는 쓰지 않는다. 릴레이는 앱을 띄울 때만(설정이 켜져 있을 때) 연다
+        from ohbuba.apps.runtime import AppContext, AppSettings
+        from ohbuba.apps.store import AppStore
+
+        self._apps = AppContext(AppStore(ohbuba_home()), AppSettings.from_raw(config.raw), backend=self._relay_backend,
+                                default_model=lambda: self._config.model_name, remote=lambda: self._turn_remote(),
+                                unattended=unattended is not None, log=approval_log)
         self._refresh_skill_block()
         self._load_memory_prefix()
         self._prefix_notes = [*self._history_notes, *self._prefix_notes]  # 보관 기간 정리 알림도 첫 응답에 한 번 붙는다
@@ -729,7 +737,7 @@ class Kernel:
 
         `skills.tools_enabled`가 꺼져 있으면 사용자 도구와 도구 초안 도구를 넣지 않는다. 말 명령이 처음부터 꺼져 있으면
         ohbuba_command도 뺀다. 대화 중에 끄거나 해시가 바뀐 도구는 목록에 남아도 호출할 때 실행하지 않는다."""
-        user = build_user_tools(self._user_tools)
+        user = [*build_user_tools(self._user_tools), *build_app_tools(self._apps)]
         self._tools = self._base_tools.with_extra(user) if user else self._base_tools
         hidden: set[str] = set()
         if not bool(self._config.raw.get("commands", {}).get("natural_language", True)):
@@ -747,6 +755,53 @@ class Kernel:
 
     def user_tools(self) -> ToolContext:
         return self._user_tools
+
+    def apps(self) -> Any:
+        """외부 앱 실행 상태(apps.runtime.AppContext)."""
+        return self._apps
+
+    def ask_review_card(self, card: Card) -> tuple[str, set[str]]:
+        """이 컴퓨터에서만 승인되는 검토 카드(외부 앱 설치·도구 검토)를 띄우고 (결과, 체크한 상자)를 돌려준다."""
+        approved = bool(self._approver.ask(card))
+        outcome, _ = skill_outcome(self._approver, approved)
+        take = getattr(self._approver, "take_choice", None)
+        choice = take(getattr(self._approver, "last_card_id", "")) if callable(take) else None
+        checks = set((choice or {}).get("checks") or ()) | set(getattr(self._approver, "last_checks", ()) or ())
+        return outcome, checks
+
+    def drop_app_rules(self, names: list[str]) -> None:
+        """외부 앱을 다시 설치·검토·삭제하면 그 앱 도구의 허용 규칙을 지운다."""
+        for name in names:
+            if name:
+                self._rules.drop_tool(name)
+
+    def _relay_backend(self, app: str, model: str, messages: list[dict[str, str]], max_tokens: int | None,
+                       temperature: float | None, timeout: float) -> Any:
+        """릴레이가 부르는 어부바 모델 호출. 로그인 정보는 이 프로세스 밖으로 나가지 않는다. 비용은 하루 합계에 넣는다."""
+        from ohbuba.apps.relay import RelayAnswer
+
+        session = self._session
+        run_id = self._observer.start_run(session.session_id)
+        wall_start, mono_start = self._clock.time(), self._clock.monotonic()
+        try:
+            response = self._model.complete(ModelRequest(
+                messages=list(messages), tools=[], conv_id=f"relay-{app}", model=model, purpose="relay", timeout_sec=timeout))
+        except (ModelError, ProviderPause) as exc:
+            self._observer.end_run(run_id, "model_error")
+            if "timeout" in type(exc).__name__.lower() or "시간" in str(exc):
+                raise TimeoutError(str(exc)) from exc
+            raise
+        usage = response.usage
+        table = self._config.price_table()
+        cost = None if table is None else call_cost_usd(
+            usage.input_tokens, usage.cached_tokens, usage.output_tokens, table,
+            search_calls=usage.search_calls, search_usd_per_call=self._config.search_usd_per_call)
+        self._observer.record_call(
+            run_id=run_id, session_id=session.session_id, conv_id=f"relay-{app}", purpose="relay", model=model,
+            started_at=wall_start, latency_sec=self._clock.monotonic() - mono_start, usage=usage, tool_calls=0, slow=False,
+            cost_usd=cost)
+        self._observer.end_run(run_id, "relay")
+        return RelayAnswer(response.text or "", int(usage.input_tokens or 0), int(usage.output_tokens or 0))
 
     def schedule_tool_info(self, names: list[str]) -> dict[str, Any]:
         """예약 실행 기록용: 지정한 도구 중 목록에 넣은 것과 버전, 못 넣은 것과 이유."""
