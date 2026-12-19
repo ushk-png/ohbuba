@@ -29,6 +29,7 @@ from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 TIMEOUT_SEC = 30.0
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
+MAX_PDF_BYTES = 10 * 1024 * 1024  # PDF는 잘린 파일을 읽을 수 없어 따로 둔다(첨부 파일 한도 기본값과 같음)
 MAX_REDIRECTS = 5
 MAX_URL_CHARS = 2048
 USER_AGENT = "ohbuba-web-fetch/1"
@@ -36,6 +37,7 @@ USER_AGENT = "ohbuba-web-fetch/1"
 _TEXT_TYPES = {"application/xhtml+xml", "application/xml", "application/json", "application/javascript",
                "application/x-yaml", "application/yaml"}
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
+_PDF = "application/pdf"
 _SKIP_TAGS = {"script", "style", "noscript", "template", "svg", "head", "iframe", "object", "canvas"}
 _BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "header",
                "footer", "pre", "table", "ul", "ol", "blockquote", "hr", "dd", "dt", "dl", "form", "main", "nav"}
@@ -223,8 +225,11 @@ class WebFetch:
         deadline = time.monotonic() + TIMEOUT_SEC
         final_url, hops, status, content_type, body, capped = self._download(url, env, deadline)
 
-        text = self._to_text(body, content_type, final_url)
-        scripted = _looks_scripted(body, content_type, text)
+        if _is_pdf(content_type, final_url):
+            text, scripted = _pdf_text(body), False
+        else:
+            text = self._to_text(body, content_type, final_url)
+            scripted = _looks_scripted(body, content_type, text)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         env.artifacts.record(final_url, f"웹 가져옴 {digest[:12]} {datetime.now(UTC):%Y-%m-%dT%H:%MZ}")
         return self._page(url, final_url, hops, status, content_type, text, offset, capped, env, scripted)
@@ -303,13 +308,15 @@ class WebFetch:
                 raise _http_error(status, url)
             content_type = response.headers.get("content-type", "")
             kind = content_type.split(";")[0].strip().lower()
-            if kind and not (kind.startswith("text/") or kind in _TEXT_TYPES or kind.endswith(("+json", "+xml"))):
-                label = "PDF" if kind == "application/pdf" else kind
+            pdf = _is_pdf(content_type, url)
+            if kind and not pdf and not (kind.startswith("text/") or kind in _TEXT_TYPES
+                                         or kind.endswith(("+json", "+xml"))):
                 raise ToolError(
-                    f"지원하지 않는 형식: {label}",
-                    "web_fetch는 HTML과 텍스트만 읽습니다(PDF와 이진 형식은 읽지 못합니다).",
+                    f"지원하지 않는 형식: {kind}",
+                    "web_fetch는 HTML, 텍스트, PDF만 읽습니다(그 밖의 이진 형식은 읽지 못합니다).",
                     "재시도하지 말고, 같은 내용의 HTML 페이지를 찾거나 사용자에게 알리세요.",
                 )
+            limit = MAX_PDF_BYTES if pdf else MAX_DOWNLOAD_BYTES
             chunks: list[bytes] = []
             total = 0
             capped = False
@@ -318,10 +325,17 @@ class WebFetch:
                     raise httpx.ReadTimeout("전체 시간 상한")
                 chunks.append(chunk)
                 total += len(chunk)
-                if total > MAX_DOWNLOAD_BYTES:
+                if total > limit:
                     capped = True
                     break
-            body = b"".join(chunks)[:MAX_DOWNLOAD_BYTES]
+            if pdf and capped:  # 잘린 PDF는 읽을 수 없다
+                raise ToolError(
+                    "PDF가 너무 커서 읽지 않음",
+                    f"PDF가 {MAX_PDF_BYTES // (1024 * 1024)} MB를 넘습니다.",
+                    "재시도하지 말고, shell_run으로 파일에 내려받아(예: curl -L -o 파일이름.pdf 주소) 처리하거나 "
+                    "같은 내용의 HTML 페이지(초록 페이지 등)를 찾으세요.",
+                )
+            body = b"".join(chunks)[:limit]
             return status, content_type, body, capped
 
     @staticmethod
@@ -394,6 +408,32 @@ def _looks_scripted(body: bytes, content_type: str, text: str) -> bool:
     visible = text.split("\n\n", 1)[1] if text.startswith("제목: ") and "\n\n" in text else \
         ("" if text.startswith("제목: ") else text)
     return len(visible) < 200 and len(body) >= 2000 and b"<script" in body[:MAX_DOWNLOAD_BYTES].lower()
+
+
+def _is_pdf(content_type: str, url: str) -> bool:
+    """PDF인가. 형식을 application/octet-stream으로 주는 서버가 있어 그때는 주소의 확장자도 본다."""
+    kind = content_type.split(";")[0].strip().lower()
+    return kind == _PDF or (kind in ("application/octet-stream", "binary/octet-stream")
+                            and urlsplit(url).path.lower().endswith(".pdf"))
+
+
+def _pdf_text(body: bytes) -> str:
+    """PDF 본문에서 글자만 꺼낸다(첨부 파일의 추출을 그대로 쓴다). 스캔본처럼 글자가 없으면 알린다."""
+    from ohbuba.attachments.errors import AttachmentError
+    from ohbuba.attachments.extract import pdf as extract_pdf
+
+    if not body.startswith(b"%PDF-"):
+        raise ToolError("PDF가 아님", "PDF라고 했지만 내용이 PDF 형식이 아닙니다.",
+                        "재시도하지 말고 다른 출처를 찾거나 사용자에게 알리세요.")
+    try:
+        text, summary = extract_pdf(body)
+    except AttachmentError as exc:
+        raise ToolError("PDF 글자를 꺼내지 못함", str(exc),
+                        "재시도하지 말고, 같은 내용의 HTML 페이지(초록 페이지 등)를 찾거나 사용자에게 알리세요.") from None
+    if not text.strip():
+        raise ToolError("PDF에 글자가 없음", f"{summary}.",
+                        "재시도하지 말고, 같은 내용의 HTML 페이지를 찾거나 사용자에게 알리세요.")
+    return f"(PDF에서 꺼낸 글자, {summary}. 표와 그림은 빠지거나 줄이 섞일 수 있습니다)\n\n" + text.strip()
 
 
 def _is_data(content_type: str, url: str) -> bool:

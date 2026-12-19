@@ -19,6 +19,8 @@ AUTH, QUOTA, RATE, SERVER, TIMEOUT, CONTEXT, CONTENT, OTHER = (
     "auth", "quota", "rate_limit", "server", "timeout", "context", "content", "other")
 MIN_RETRY_SEC = 5.0  # 남은 시간이 이보다 짧으면 다시 시도하지 않는다
 MAX_TOTAL_ATTEMPTS = 5  # 오류 종류가 섞여도 호출 하나는 이만큼까지만 보낸다(점검 B C12). 한 종류의 설정값이 더 크면 그 값을 따른다
+REFUSAL_RETRY_NEXT = ("자동으로 한 번 다시 보냈지만 또 거절됐습니다. 로그인이나 모델 이름 문제는 아닙니다. "
+                      "표현을 바꾸거나 나눠서 시켜 보세요.")
 BILLED_KINDS = (SERVER, TIMEOUT)  # 서버가 요청을 처리했을 수 있어 입력 비용을 예산에 미리 잡는다
 LOGIN_HINT = "다시 로그인이 필요합니다. 터미널에서 `ohbuba login`을 실행한 뒤 `/재개`를 입력하세요."
 
@@ -27,11 +29,12 @@ class ProviderError(ModelError):
     """분류된 공급자 오류. kind, HTTP 상태, Retry-After(초)를 들고 있다."""
 
     def __init__(self, what: str, why: str, next_step: str, *, kind: str, status: int | None = None,
-                 retry_after: float | None = None) -> None:
+                 retry_after: float | None = None, retry_once: bool = False) -> None:
         super().__init__(what, why, next_step)
         self.kind = kind
         self.status = status
         self.retry_after = retry_after
+        self.retry_once = retry_once  # 같은 요청을 한 번만 다시 보낸다(간헐적인 공급자 거절)
 
 
 class ProviderPause(OhbubaError):
@@ -75,7 +78,7 @@ def classify_http(status: int, body: str, retry_after: float | None = None) -> P
         return ProviderError("모델이 이 요청에 답하기를 거절함(HTTP 403)", text,
                              "로그인이나 모델 이름 문제가 아닙니다. 같은 요청을 한 번 더 보내 보세요(공급자의 거절이 "
                              "간헐적으로 풀리기도 합니다). 계속 거절되면 표현을 바꾸거나 나눠서 시켜 보세요.",
-                             kind=CONTENT, status=status)
+                             kind=CONTENT, status=status, retry_once=True)
     return ProviderError(f"모델 호출이 거절됨(HTTP {status})", text,
                          "모델 이름과 로그인 상태를 확인하세요. 같은 요청을 다시 보내도 소용없습니다.",
                          kind=OTHER, status=status)
@@ -149,6 +152,7 @@ class RecoveringModel:
         counts: dict[str, int] = {}
         waited = 0.0
         compacted = False
+        refusal_retried = False
         attempt = 0
         budget = request.timeout_sec  # 실행 시간 상한에서 받은 남은 시간. 재시도마다 다시 잰다(점검 B C3)
         spent = 0.0
@@ -165,6 +169,19 @@ class RecoveringModel:
                     raise ProviderPause(exc.what, exc.why, exc.next_step, kind=kind) from exc
                 if kind == AUTH:
                     raise ProviderPause(exc.what, exc.why, exc.next_step, kind=kind) from exc
+                if kind == CONTENT and exc.retry_once:
+                    # 거절 문구가 있는 403은 같은 요청이 다시 보내면 통과하기도 한다(고난도 세트 T2·T6). 한 번만 다시 보낸다
+                    if refusal_retried:
+                        raise ProviderError(exc.what, exc.why, REFUSAL_RETRY_NEXT, kind=kind,
+                                            status=exc.status) from exc
+                    left = None if budget is None else budget - spent - waited
+                    if attempt >= MAX_TOTAL_ATTEMPTS or (left is not None and left < MIN_RETRY_SEC):
+                        raise
+                    refusal_retried = True
+                    if left is not None:
+                        request = replace(request, timeout_sec=left)
+                    self._notice("모델이 이 요청을 거절해 같은 요청을 한 번 다시 보냅니다.")
+                    continue
                 if kind == CONTENT or kind == OTHER:
                     raise
                 if kind == CONTEXT:

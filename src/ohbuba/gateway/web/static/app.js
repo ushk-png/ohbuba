@@ -294,8 +294,11 @@
     if (c.alt) { var alt = el("button", "alt", c.alt); alt.onclick = function () { decide(c, false, "", false, "alt"); }; actions.appendChild(alt); }
     actions.appendChild(yes); slot.appendChild(actions);
     var NAMES = { session: "이번 세션 허용", folder: "이 폴더 허용(30일)", global: "모든 폴더 허용(90일)" };
-    if ((c.remember_scopes || []).length) {  // 같은 종류를 여러 번 허용했을 때만 보이는 규칙 버튼
-      var rules = el("div", "actions"); rules.appendChild(el("span", "meta", "자주 허용하셨어요. 같은 요청을 다시 묻지 않게 할까요? "));
+    if ((c.remember_scopes || []).length) {  // 규칙 버튼: 똑같은 명령은 처음부터 "이번 세션", 나머지는 여러 번 허용한 뒤
+      var onlySession = c.remember_scopes.length === 1 && c.remember_scopes[0] === "session";
+      var rules = el("div", "actions"); rules.appendChild(el("span", "meta", onlySession
+        ? "똑같은 명령을 OhBuba를 다시 시작할 때까지 묻지 않게 할까요? "
+        : "자주 허용하셨어요. 같은 요청을 다시 묻지 않게 할까요? "));
       c.remember_scopes.forEach(function (sc) {
         var b = el("button", "small", NAMES[sc] || sc);
         b.onclick = function () {

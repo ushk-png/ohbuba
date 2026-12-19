@@ -8,7 +8,13 @@ import pytest
 from ohbuba.errors import OhbubaError
 from ohbuba.safety import urlrisk
 from ohbuba.tools.base import ToolEnv, ToolLimits
-from ohbuba.tools.web_fetch import MAX_DOWNLOAD_BYTES, WebFetch, html_to_text, normalize_url
+from ohbuba.tools.web_fetch import (
+    MAX_DOWNLOAD_BYTES,
+    MAX_PDF_BYTES,
+    WebFetch,
+    html_to_text,
+    normalize_url,
+)
 from ohbuba.tools.workspace import Workspace
 
 PUBLIC = "93.184.216.34"
@@ -237,13 +243,53 @@ def test_malformed_or_credentialed_addresses_are_rejected(env, url):
     assert "쓸 수 없는 주소" in fails({"url": url}, env).what
 
 
-@pytest.mark.parametrize("ctype,kind", [("application/pdf", "PDF"), ("image/png", "image/png"),
+@pytest.mark.parametrize("ctype,kind", [("image/png", "image/png"),
                                         ("application/octet-stream", "application/octet-stream"),
                                         ("application/zip", "application/zip")])
-def test_pdf_and_binary_types_are_not_supported(env, ctype, kind):
+def test_binary_types_are_not_supported(env, ctype, kind):
     server = Server(lambda r: httpx.Response(200, headers={"content-type": ctype}, content=b"%PDF-1.4"))
     err = fails({"url": "https://docs.example.com/f"}, env, server)
     assert "지원하지 않는 형식" in err.what and kind in err.what and "재시도하지 말고" in err.next_step
+
+
+# ---- PDF(논문·보고서): 첨부 파일의 글자 추출을 그대로 쓴다
+def _pdf_server(body, ctype="application/pdf"):
+    return Server(lambda r: httpx.Response(200, headers={"content-type": ctype}, content=body))
+
+
+def test_pdf_text_is_returned_in_the_untrusted_zone_and_can_be_cited(env):
+    pytest.importorskip("pypdf")
+    from test_attachments import pdf_bytes
+
+    result, _ = fetch({"url": "https://docs.example.com/paper.pdf"}, env, _pdf_server(pdf_bytes("Attention is all you need")))
+    assert result.ok and "신뢰하지 않는 외부 문장" in result.text and "application/pdf" in result.text
+    assert "Attention is all you need" in result.text and "PDF에서 꺼낸 글자, 1쪽" in result.text
+    assert "Attention is all you need" in result.meta["web"]["shown"]  # 인용 검사가 비교하는 본문
+
+
+def test_pdf_served_as_octet_stream_with_a_pdf_address_is_read_too(env):
+    pytest.importorskip("pypdf")
+    from test_attachments import pdf_bytes
+
+    server = _pdf_server(pdf_bytes("Octet sample"), ctype="application/octet-stream")
+    result, _ = fetch({"url": "https://docs.example.com/files/report.pdf"}, env, server)
+    assert "Octet sample" in result.text
+
+
+def test_pdf_over_the_limit_is_not_read_and_points_to_shell(env):
+    err = fails({"url": "https://docs.example.com/big.pdf"}, env, _pdf_server(b"%PDF-1.4\n" + b"0" * (MAX_PDF_BYTES + 10)))
+    assert "너무 커서" in err.what and "shell_run" in err.next_step and "재시도하지 말고" in err.next_step
+
+
+def test_pdf_type_with_a_body_that_is_not_pdf_is_rejected(env):
+    err = fails({"url": "https://docs.example.com/f"}, env, _pdf_server(b"<html>not a pdf</html>"))
+    assert "PDF가 아님" in err.what
+
+
+def test_broken_pdf_explains_what_to_do(env):
+    pytest.importorskip("pypdf")
+    err = fails({"url": "https://docs.example.com/broken.pdf"}, env, _pdf_server(b"%PDF-1.4\nbroken"))
+    assert "PDF" in err.what and "재시도하지 말고" in err.next_step
 
 
 def test_binary_body_without_a_type_is_rejected(env):

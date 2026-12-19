@@ -123,15 +123,15 @@ def test_card_shows_rule_buttons_only_after_suggest_after_approvals_and_never_on
     rig.kernel.handle("돌려줘")
     shell_cards = [c for c in approver.cards if c.tool == "shell_run"]
     assert len(shell_cards) == 4
-    # 명령 문자열이 서로 달라 같은 종류로 세지 않는다: 버튼이 없다
-    assert all(not c.can_remember for c in shell_cards)
+    # 명령 문자열이 서로 달라 같은 종류로 세지 않는다: 폴더 규칙 버튼은 없고, 똑같은 명령에만 맞는 "이번 세션"만 있다
+    assert all(c.remember_scopes == ("session",) for c in shell_cards)
     same = f'{PY} -c "print(1)"'
     steps = [tool_response(("shell_run", {"command": same})) for _ in range(5)] + [text_response("끝")]
     rig, approver, _ = _rig(tmp_path / "b", monkeypatch, steps)
     rig.kernel.handle("돌려줘")
-    flags = [c.can_remember for c in approver.cards if c.tool == "shell_run"]
-    assert flags == [False, False, False, True, True]
-    assert all(set(c.remember_scopes) == {"session", "folder"} for c in approver.cards if c.can_remember)  # 전체 폴더는 기본 꺼짐
+    scopes = [c.remember_scopes for c in approver.cards if c.tool == "shell_run"]
+    # 폴더 규칙은 지금처럼 같은 종류를 3번 허용한 뒤부터. 전체 폴더는 기본 꺼짐
+    assert scopes == [("session",)] * 3 + [("session", "folder")] * 2
 
 
 def test_rule_from_card_button_skips_the_next_card_logs_it_and_can_be_deleted(tmp_path, monkeypatch):
@@ -140,11 +140,11 @@ def test_rule_from_card_button_skips_the_next_card_logs_it_and_can_be_deleted(tm
     rig, approver, _ = _rig(tmp_path, monkeypatch, steps)
     notes: list[str] = []
     approver.notice = lambda text, **kw: notes.append(text) or True
-    approver.take_choice = lambda cid: {"remember": "session"} if len([c for c in approver.cards if c.can_remember]) == 1 else None
+    approver.take_choice = lambda cid: {"remember": "folder"} if "folder" in approver.cards[-1].remember_scopes else None
     rig.kernel.handle("돌려줘")
     cards = [c for c in approver.cards if c.tool == "shell_run"]
-    # 같은 명령 6번: 앞 4번은 카드(넷째에 규칙 버튼이 처음 보이고 그것을 눌렀다). 규칙이 생긴 뒤의 2번은 카드가 없다
-    assert len(cards) == 4 and sum(c.can_remember for c in cards) == 1
+    # 같은 명령 6번: 앞 4번은 카드(넷째에 폴더 규칙 버튼이 처음 보이고 그것을 눌렀다). 규칙이 생긴 뒤의 2번은 카드가 없다
+    assert len(cards) == 4 and sum("folder" in c.remember_scopes for c in cards) == 1
     assert any("규칙 #1로 허용" in n and "/승인 규칙 삭제 1" in n for n in notes)
     from ohbuba.safety.approvallog import ApprovalLog
     rows = ApprovalLog(ohbuba_home(), enabled=False).recent(50)
@@ -153,6 +153,30 @@ def test_rule_from_card_button_skips_the_next_card_logs_it_and_can_be_deleted(tm
     assert "#1" in out and "pytest" not in out
     assert "지웠습니다" in handle_command("/승인 규칙 삭제 1", rig.kernel, rig.observer)
     assert "없습니다" in handle_command("/승인 규칙 삭제 1", rig.kernel, rig.observer)
+
+
+def test_session_button_on_the_first_card_covers_only_the_exact_same_command(tmp_path, monkeypatch):
+    """처음부터 보이는 "이번 세션 허용": 글자까지 같은 명령만 이번 실행 동안 다시 묻지 않는다. 다른 명령은 그대로 묻는다."""
+    same, other = f'{PY} -c "print(1)"', f'{PY} -c "print(2)"'
+    steps = [tool_response(("shell_run", {"command": c})) for c in (same, same, other, same)] + [text_response("끝")]
+    rig, approver, _ = _rig(tmp_path, monkeypatch, steps)
+    approver.notice = lambda text, **kw: True
+    approver.take_choice = lambda cid: {"remember": "session"} if len(approver.cards) == 1 else None
+    rig.kernel.handle("돌려줘")
+    commands = [c.command_text for c in approver.cards if c.tool == "shell_run"]
+    assert len(commands) == 2 and same in commands[0] and other in commands[1]
+    assert not (ohbuba_home() / "approvals" / "rules.yaml").exists() or same not in \
+        (ohbuba_home() / "approvals" / "rules.yaml").read_text(encoding="utf-8")  # 세션 규칙은 파일에 남지 않는다
+
+
+def test_no_early_button_for_folder_wide_kinds_or_commands_with_pipes(tmp_path, monkeypatch):
+    """처음부터 보이는 버튼은 똑같은 명령 하나에만. 파일 수정(폴더 전체), 파이프·리다이렉트가 든 명령에는 없다."""
+    steps = [_edit("a.txt", "x", "b"), tool_response(("shell_run", {"command": f"{PY} x.py | tee out.txt"})),
+             text_response("끝")]
+    rig, approver, _ = _rig(tmp_path, monkeypatch, steps, mode="medium_up")
+    approver.notice = lambda text, **kw: True
+    rig.kernel.handle("고쳐줘")
+    assert approver.cards and all(not c.remember_scopes for c in approver.cards)
 
 
 def test_remote_or_forged_remember_choice_makes_no_rule():

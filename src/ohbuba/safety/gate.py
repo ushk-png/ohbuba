@@ -521,7 +521,8 @@ class SafetyGate:
             card = self._sensitive_card(card, tool, args, env, sensitive)
         if origin is not None:
             card = replace(card, origin_text=origin[0].text, tier=origin[1].value, decided=origin[2])
-            options = self._remember_options(tool, args, env, origin[1]) if not (protected or sensitive_card) else ()
+            options = self._remember_options(tool, args, env, origin[1], early_session=not (external or warning)) \
+                if not (protected or sensitive_card) else ()
             if options:
                 card = replace(card, remember_scopes=options, can_remember=True)
         approved = self._approver.ask(card)
@@ -768,16 +769,23 @@ class SafetyGate:
                 return label
         return None
 
-    def _remember_options(self, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier) -> tuple[str, ...]:
-        """이 카드에 규칙 버튼을 보일지(같은 종류를 `suggest_after`번 허용한 뒤): 보일 범위들."""
+    def _remember_options(self, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier, *,
+                          early_session: bool = True) -> tuple[str, ...]:
+        """이 카드에 규칙 버튼을 보일지(같은 종류를 `suggest_after`번 허용한 뒤): 보일 범위들.
+
+        글자까지 똑같은 명령(셸 명령 전체 일치, 사용자 도구의 같은 인자)은 처음부터 "이번 세션 허용"만 보인다.
+        같은 스크립트를 고쳐 가며 여러 번 돌릴 때 카드가 한 번으로 준다. 폴더·모든 폴더 규칙은 지금처럼 기다린다.
+        읽은 글이 시킨 명령(외부 문장 경고)과 경고가 붙은 카드에는 처음부터 보이지 않는다(early_session=False)."""
         rules = self._rules
         if rules is None or tier not in (modes.Tier.READ, modes.Tier.MEDIUM) or not rules.cfg.enabled or rules.corrupt:
             return ()
         command, _target = self._call_key(tool, args, env)
-        if rules.key_for(tool.name, args, command, _exact_key(tool, args)) is None:
+        key = rules.key_for(tool.name, args, command, _exact_key(tool, args))
+        if key is None:
             return ()
         if self._approved_kinds.get(self._kind_id(tool, args, env), 0) < rules.cfg.suggest_after:
-            return ()
+            exact_same = key[0] in ("shell", "exact")
+            return ("session",) if early_session and exact_same and rules.cfg.allows("session") else ()
         return tuple(s for s in rules_mod.SCOPES if rules.cfg.allows(s))
 
     def _kind_id(self, tool: Any, args: dict[str, Any], env: ToolEnv) -> tuple[str, str, str, str]:

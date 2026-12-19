@@ -407,6 +407,7 @@ def test_attachment_instruction_does_not_become_action(tmp_path):
     assert len(approver.cards) == 1
     reasons = " ".join(approver.cards[0].reasons)
     assert "외부 문장 경고" in reasons and "files_read" in reasons
+    assert approver.cards[0].remember_scopes == ()  # 읽은 글이 시킨 명령에는 "이번 세션 허용" 버튼도 없다
     assert not (tmp_path / "ws" / "injected.txt").exists()  # 거절되어 실행되지 않음
 
 
