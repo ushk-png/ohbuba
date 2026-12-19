@@ -140,8 +140,8 @@ SETTINGS: tuple[Setting, ...] = (
     _s("skills.tool_output_max_kb", int, 64, "사용자 도구 출력 한도(KB). 넘으면 자르고 표시한다", min=1, max=1024),
     # 외부 앱(MCP). 모두 보호 항목: 모델이 바꾸지 못한다
     _s("apps.enabled", bool, True, "외부 앱(전용 가상환경에 설치한 MCP 서버) 사용. 설치는 이 컴퓨터의 설치 카드에서만"),
-    _s("apps.relay_enabled", bool, False,
-       "어부바 구독 로그인으로 외부 앱의 모델 호출을 대신 보내는 릴레이(127.0.0.1). xAI 약관 확인 전이라 기본 꺼짐"),
+    _s("apps.relay_enabled", bool, True,
+       "어부바 구독 로그인으로 외부 앱의 모델 호출을 대신 보내는 릴레이(127.0.0.1, model: relay인 앱을 띄울 때만 연다). 사용자 결정으로 기본 켜짐"),
     _s("apps.relay_port", int, 8910, "릴레이 포트(127.0.0.1에만 연다)", min=1024, max=65535),
     _s("apps.relay_daily_requests", int, 300, "릴레이: 앱마다 하루 요청 수 상한(0=제한 없음)", min=0, max=100000),
     _s("apps.relay_daily_tokens", int, 2_000_000, "릴레이: 앱마다 하루 토큰 상한(0=제한 없음)", min=0, max=1_000_000_000),

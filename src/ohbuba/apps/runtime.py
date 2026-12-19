@@ -35,7 +35,7 @@ WINDOWS_ENV = ("SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC")
 @dataclass(frozen=True)
 class AppSettings:
     enabled: bool = True
-    relay_enabled: bool = False  # xAI 구독 로그인 중계. 약관 확인 전이라 기본 꺼짐
+    relay_enabled: bool = True  # xAI 구독 로그인 중계. 사용자 결정으로 기본 켜짐(model: relay인 앱을 띄울 때만 연다)
     relay_port: int = 8910
     relay_daily_requests: int = 300
     relay_daily_tokens: int = 2_000_000
@@ -179,7 +179,7 @@ class AppContext:
     def ensure_relay(self) -> Relay:
         if not self.settings.relay_enabled:
             raise ToolError("어부바 릴레이가 꺼져 있음",
-                            "이 앱은 model: relay인데 apps.relay_enabled가 false입니다(기본 꺼짐: xAI 약관 확인 전).",
+                            "이 앱은 model: relay인데 사용자가 apps.relay_enabled를 false로 꺼 두었습니다.",
                             "사용자가 설정에서 켜거나 앱의 model을 ollama·xai_key로 바꿔 다시 설치해야 합니다.")
         if self.remote():
             raise ToolError("릴레이는 이 컴퓨터에서만 켬", "원격 채널에서는 릴레이를 켜지 않습니다.", "이 컴퓨터에서 해 주세요.")

@@ -306,8 +306,8 @@ def test_changed_install_or_tool_list_turns_the_app_off():
         ctx2.close_all()
 
 
-def test_relay_model_is_off_by_default_and_gives_a_fresh_temporary_key_when_on():
-    ctx = installed_ctx(model="relay")
+def test_relay_can_be_turned_off_and_gives_a_fresh_temporary_key_when_on():
+    ctx = installed_ctx(model="relay", settings=AppSettings(relay_enabled=False))
     meta = ctx.store.meta("fake")
     with pytest.raises(ToolError) as err:
         ctx.child_env(meta, Path.cwd())
@@ -486,7 +486,7 @@ def test_command_installs_only_after_checked_local_cards_and_refuses_model_and_r
 def test_settings_are_protected_relay_is_off_and_relay_keys_are_redacted():
     from ohbuba.config import DEFAULTS
 
-    assert DEFAULTS["apps"]["relay_enabled"] is False and DEFAULTS["apps"]["enabled"] is True
+    assert DEFAULTS["apps"]["relay_enabled"] is True and DEFAULTS["apps"]["enabled"] is True  # 사용자 결정: 릴레이 기본 켜짐
     assert is_protected_key("apps.relay_enabled") and is_protected_key("apps.enabled")
     assert redact("값 " + KEY_PREFIX + "Ab3" * 10) == "값 [비밀:릴레이키]"
     assert COMMAND.startswith("/") and LABEL == "외부 앱"
@@ -523,7 +523,8 @@ def test_kernel_lists_approved_app_tools_next_to_built_in_ones(tmp_path):
     try:
         names = [d["function"]["name"] for d in rig.kernel._tool_defs]
         assert f"{TOOL_PREFIX}fake_echo" in names and f"{TOOL_PREFIX}fake_nested" not in names
-        assert rig.kernel.apps().settings.relay_enabled is False
+        assert rig.kernel.apps().settings.relay_enabled is True
+        assert rig.kernel.apps().relay is None  # 켜져 있어도 model: relay인 앱을 띄우기 전에는 열지 않는다
         echo = next(d for d in rig.kernel._tool_defs if d["function"]["name"] == f"{TOOL_PREFIX}fake_echo")
         assert len(echo["function"]["description"]) <= 220 and "비밀" not in json.dumps(echo)
     finally:

@@ -1,6 +1,6 @@
 """어부바 내장 LLM 릴레이. 외부 앱이 OpenAI 호환 서버로 알고 부르는 주소를 127.0.0.1에 연다.
 
-- 기본 꺼짐(`apps.relay_enabled`). 켜져 있어도 model: relay인 외부 앱을 띄울 때만 연다. 원격 채널은 켜지 못한다.
+- 기본 켜짐(`apps.relay_enabled`, 사용자 결정). 켜져 있어도 model: relay인 외부 앱을 띄울 때만 연다. 원격 채널은 열지 못한다.
 - 키: 어부바가 외부 앱을 띄울 때마다 앱별 임시 키(`ohapp_…`)를 만들어 그 프로세스의 환경변수로만 넘긴다.
   여기에는 키의 해시만 메모리에 두고, 앱을 끄면 지운다. 어부바의 로그인 정보는 외부 앱에 가지 않는다.
 - 받는 것: POST /v1/chat/completions(stream 포함), GET /v1/models, GET /health. 요청 1MB 이하.
