@@ -951,7 +951,7 @@
     if (e.key !== "Escape") return;
     var popOpen = Object.keys(POPS).filter(function (k) { return !$(k).hidden; })[0];
     if (popOpen) { openPop(""); $(POPS[popOpen]).focus(); return; }  // 팝업이 먼저, 그다음 안내, 그다음 패널을 닫는다
-    if (!$("guide").hidden) { closeGuide(); return; }
+    if (!$("guide").hidden) { closeGuide(); return; }  // 첫 실행 안내는 Esc로 닫는다(건너뜀과 같다. 설정에서 다시 열 수 있다)
     var panel = Object.keys(OPENERS).filter(function (k) { return !$(k).hidden; })[0];
     if (panel) closePanel(panel);
   });

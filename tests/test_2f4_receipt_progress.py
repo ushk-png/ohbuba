@@ -47,7 +47,7 @@ def test_d1_receipt_counts_what_actually_ran(tmp_path):
     lines = _receipt_lines(rig)
     assert len(lines) == 1
     line = lines[0]
-    assert "파일 수정 3회(성공 2, 실패 1)" in line
+    assert "파일 변경 3회(성공 2, 실패 1)" in line
     assert "명령 3회(성공 2, 실패 1)" in line
     assert "시간 초과 1회(실제 변경 여부는 알 수 없음)" in line
     for leaked in ("one.txt", "two.txt", "print", "sleep", sys.executable, "없는 줄"):
@@ -118,7 +118,7 @@ def test_d1_receipt_wording_is_the_same_on_cli_web_and_telegram(tmp_path):
                    approver=ScriptedApprover(True))
     rig.kernel.handle("a.txt 만들어줘")
     response = rig.sink.responses[-1]
-    line = f"{RECEIPT} 파일 수정 1회(성공 1, 실패 0)"
+    line = f"{RECEIPT} 파일 변경 1회(성공 1, 실패 0)"
     assert line in response.text
 
     out = io.StringIO()
@@ -253,7 +253,7 @@ def test_d2_promise_only_turn_is_nudged_once_then_work_proceeds(tmp_path):
     rig.kernel.handle("정리 파일 하나 만들어줘")
     assert _nudges(rig) == 1
     assert (rig.session.workspace.primary / "note.txt").exists()
-    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 수정 1회(성공 1, 실패 0)"]
+    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 변경 1회(성공 1, 실패 0)"]
     assert rig.sink.responses[-1].text.startswith("note.txt를 만들었습니다.")
     # 재촉으로 늘어난 호출도 이 요청의 호출로 기록되어 요청당 한도·하루 한도 집계에 들어간다
     assert _purposes(rig) == ["chat", "nudge", "chat"]

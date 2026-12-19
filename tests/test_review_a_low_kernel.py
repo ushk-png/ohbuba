@@ -84,7 +84,7 @@ def test_receipt_after_resume_counts_the_whole_task(tmp_path):
     answer = rig.sink.responses[-1]
     assert answer.outcome == "answer"
     lines = [line for line in answer.text.splitlines() if line.startswith(RECEIPT)]
-    assert len(lines) == 1 and "파일 수정 2회(성공 2" in lines[0]
+    assert len(lines) == 1 and "파일 변경 2회(성공 2" in lines[0]
 
 
 def test_receipt_after_resume_shows_work_done_before_the_pause(tmp_path):
@@ -101,7 +101,7 @@ def test_receipt_after_resume_shows_work_done_before_the_pause(tmp_path):
     rig.kernel.handle("파일 하나 만들어 줘")
     assert handle_command("/재개", rig.kernel, rig.observer) == ""
     lines = [line for line in rig.sink.responses[-1].text.splitlines() if line.startswith(RECEIPT)]
-    assert len(lines) == 1 and "파일 수정 1회(성공 1" in lines[0]  # 이어 간 뒤 도구를 안 써도 앞의 일을 보인다
+    assert len(lines) == 1 and "파일 변경 1회(성공 1" in lines[0]  # 이어 간 뒤 도구를 안 써도 앞의 일을 보인다
 
 
 def test_new_task_starts_a_fresh_receipt(tmp_path):
