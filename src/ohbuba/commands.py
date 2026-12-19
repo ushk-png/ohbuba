@@ -212,6 +212,11 @@ def _backup_where(row: dict) -> str:
     return f" ({' · '.join(parts)})" if parts else ""
 
 
+def _note_slash(kernel: Kernel, observer: Observer, kind: str, channel: str | None = None) -> None:
+    """`/정리`·`/검토`를 썼다는 사실만 events에 남긴다(번호와 채널 이름뿐, 내용은 없음). 실패해도 명령은 그대로 간다."""
+    observer.note_event(kernel.last_run_id or 0, kind, channel or "")
+
+
 def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str | None = None,
                    user: str | None = None, *, by_model: bool = False) -> str | None:
     """명령이면 안내 문구를, 명령이 아니면 None을 돌려준다. user는 웹의 web-local/web-remote 구분(LAN 기기).
@@ -260,10 +265,12 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
         return kernel.set_profile(rest)
 
     if name == "/검토":
+        _note_slash(kernel, observer, "slash_review", channel)
         notice = kernel.review()
         return notice if notice is not None else ""
 
     if name == "/정리":
+        _note_slash(kernel, observer, "slash_compact", channel)
         return kernel.tidy()
 
     if name == "/재개":

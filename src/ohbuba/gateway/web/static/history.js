@@ -29,13 +29,21 @@
   function get(params) {
     var q = Object.keys(params).filter(function (k) { return params[k] !== "" && params[k] != null; })
       .map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
+    if (window.OhbubaSessionOver) return new Promise(function () {});  // 세션이 끝났으면 요청하지 않는다
     return fetch("/api/conversations?" + q, { credentials: "same-origin" }).then(parse);
   }
   function post(body) {
+    if (window.OhbubaSessionOver) return new Promise(function () {});
     return fetch("/api/conversations", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body) }).then(parse);
   }
-  function parse(r) { return r.json().then(function (j) { j.httpStatus = r.status; return j; }); }
+  function parse(r) {
+    return r.json().then(function (j) {
+      j.httpStatus = r.status;
+      if (r.status === 401) document.dispatchEvent(new CustomEvent("ohbuba-session-ended", { detail: j.error }));  // 세션 끝남 안내는 app.js가 한 번만 보인다
+      return j;
+    });
+  }
   function note(text) { var n = $("sb-note"); if (n) n.textContent = text || ""; }
   function when(ts) {
     var d = new Date(ts * 1000), now = new Date();

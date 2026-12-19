@@ -69,6 +69,7 @@ from ohbuba.models.recovery import (
     RetryPolicy,
     pause_text,
 )
+from ohbuba.models.repeat import was_cut
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.actions import ActionClass
@@ -1665,6 +1666,8 @@ class Kernel:
                     return self._time_limit(run)
                 return _Ending("error", "model_error", error=exc)
             latency = self._clock.monotonic() - mono_start
+            if was_cut(response.text or ""):
+                self._observer.note_event(run.run_id, "stream_guard_fired", "cuts=1")  # 반복 출력 차단이 글을 잘랐다(횟수만)
 
             slow = latency >= self._config.slow_call_sec
             run.calls += 1
@@ -1820,6 +1823,7 @@ class Kernel:
                                                    model_note=self._model_note)
                 if verdicts is not None:
                     out.update({cid: v for (cid, _), v in zip(chunk, verdicts, strict=True)})
+                    self._note_approval_timeout(run, any(v.carded and not v.proceed for v in verdicts))
         return out
 
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str,
@@ -1938,12 +1942,18 @@ class Kernel:
                 return args[key][:40]
         return "?"
 
+    def _note_approval_timeout(self, run: _RunState, declined: bool) -> None:
+        """카드를 띄웠는데 진행하지 못했고 시간 초과로 끝났으면 측정 이벤트를 남긴다(번호만)."""
+        if declined and self._gate.approval_expired():
+            self._observer.note_event(run.run_id, "approval_timeout", "")
+
     def _gated_run(self, run: _RunState, prepared: Prepared, verdict: Verdict | None = None) -> ToolResult:
         """게이트 검토 → 승인 해시 대조 → 의도 기록 → 실행 → 결과 기록 → 완료 표시 → 자동 커밋."""
         name, args, tool = prepared.name, prepared.args, prepared.tool
         if verdict is None:
             verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
                                         user_texts=self._session.user_texts, model_note=self._model_note)
+            self._note_approval_timeout(run, verdict.carded and not verdict.proceed)
         if not verdict.proceed:
             return ToolResult(False, verdict.message, keep_full=True)
         if getattr(tool, "writes_files", False):

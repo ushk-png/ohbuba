@@ -15,6 +15,11 @@ _END = re.compile(r"[.?!。？！]+(?![0-9A-Za-z.?!。？！])")
 _SKIP_LINE = re.compile(r"^(?: {4}|\t)|^\s*(?:\||[-*+]\s|\d+[.)]\s)")
 
 
+def was_cut(text: str) -> bool:
+    """cut_repeats가 이 답을 잘랐는가(알림 줄이 끝에 붙어 있다)."""
+    return text.rstrip().endswith(NOTE)
+
+
 def cut_repeats(text: str) -> str:
     """반복이 없으면 글을 그대로, 있으면 첫 사본까지와 알림 한 줄을 돌려준다."""
     previous, count, first_end = "", 0, 0

@@ -17,6 +17,7 @@
   }
 
   function api(path, body) {  // 응답이 오면 연결됨, fetch 자체가 실패하면(서버 꺼짐·네트워크 끊김) "연결 끊김"을 보인다
+    if (window.OhbubaSessionOver) return new Promise(function () {});  // 세션이 끝났으면 요청하지 않는다(거부만 계속 쌓이므로). 다시 열면 다시 시작한다
     return fetch(path, body === undefined ? { credentials: "same-origin" } : {
       method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     }).then(function (r) {
@@ -359,13 +360,14 @@
   // 세션이 끝나면(서버를 다시 켜 쿠키가 무효가 됨 등) 실시간 연결은 다시 붙어도 계속 거절된다. 고정 띠로 알리고 다시 붙지 않는다
   function sessionEnded(message) {
     if (sessionOver) return;
-    sessionOver = true;
+    sessionOver = true; window.OhbubaSessionOver = true;  // 주기적으로 도는 요청(모델·상태·예약·기록 갱신)도 멈춘다
     if (es) es.close();
     if (esTimer) { clearTimeout(esTimer); esTimer = null; }
     $("session-ended-text").textContent = "세션이 끝났습니다. " + (message || "화면을 새로 고쳐 다시 여세요");
     $("session-ended").hidden = false;
   }
   $("session-reload").onclick = function () { location.reload(); };
+  document.addEventListener("ohbuba-session-ended", function (e) { sessionEnded(e.detail); });  // history.js가 401을 받았을 때
   function connect() {
     esTimer = null;
     if (sessionOver) return;
