@@ -25,6 +25,7 @@ from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow, FlowResul
 from ohbuba.errors import OhbubaError
 from ohbuba.fileio import write_private
 from ohbuba.gateway.web.adapter import WebAdapter
+from ohbuba.gateway.web.denial_log import DenialLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.secrets import add_known, forget_known
 
@@ -48,6 +49,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8")}
+KNOWN_PATHS = frozenset(STATIC) | {"/events"}  # 거부 기록에 경로를 그대로 남기는 곳(그 밖은 "기타 경로")
 FORWARD_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")  # 있으면 이 컴퓨터가 아니라 다른 기기로 본다(점검 A S4)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
@@ -133,6 +135,7 @@ class WebServer:
         self._blocked: dict[str, float] = {}  # 주소 → 차단이 풀리는 시각. 차단 시간이 모두 같아 앞쪽이 먼저 풀린다
         self._overflow_until = 0.0  # 차단 표가 상한을 넘어 차단 중인 주소를 버렸을 때, 그 주소가 풀릴 시각까지 모든 주소를 막는다
         self._lock = threading.Lock()
+        self._denials = DenialLog(self._record, self._clock.monotonic)
         self._extra_hosts = extra_hosts
         self.lan_ips = lan_addresses() if lan else []
         self.closing = threading.Event()
@@ -181,6 +184,7 @@ class WebServer:
             self._httpd.server_close()
         if self._thread is not None:
             self._thread.join(5)
+        self._denials.flush()  # 세어 둔 거부 횟수를 마지막으로 남긴다
 
     def open_url(self) -> str:
         """이 컴퓨터에서 여는 주소. 토큰이 필요 없다."""
@@ -422,8 +426,9 @@ class WebServer:
         if self._audit is not None:
             self._audit.write("denial", tool="web", ok=False, detail=detail)
 
-    def record_denied(self, detail: str) -> None:
-        self._record(detail)
+    def record_denied(self, status: int, method: str, path: str, message: str) -> None:
+        """거부한 요청의 감사 기록. 같은 사유는 창마다 한 번만 적고 횟수를 센다(2F-11)."""
+        self._denials.record(status, method, path, message, KNOWN_PATHS)
 
     def _connect_api(self, token: str) -> Any:
         import os
@@ -592,12 +597,12 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
 
         def _refuse_page(self, status: int, kind: str) -> None:
             self._drain_refused()
-            server.record_denied(f"{status} {self.command} {urlsplit(self.path).path}: {REFUSED_PAGES[kind][0]}")
+            server.record_denied(int(status), self.command, urlsplit(self.path).path, REFUSED_PAGES[kind][0])
             self._send(status, refused_page(kind), "text/html; charset=utf-8")
 
         def _deny(self, status: int, message: str) -> None:
             self._drain_refused()
-            server.record_denied(f"{status} {self.command} {urlsplit(self.path).path}: {message}")
+            server.record_denied(int(status), self.command, urlsplit(self.path).path, message)
             self._json(status, {"error": message})
 
         # ---------------------------------------------------------- 공통 검사
