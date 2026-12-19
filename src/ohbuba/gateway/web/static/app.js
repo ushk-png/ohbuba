@@ -548,7 +548,26 @@
     if (window.matchMedia("(max-width:700px)").matches) $("sidebar").hidden = true;  // 좁은 화면: 안내가 대화 목록에 가리지 않게
     $("guide").hidden = false;
     window.OhbubaGuide.render($("guide-box"), step, guideState, { go: showGuide, recheck: function () { loadGuide(true); },
-      openTelegram: guideTelegram, pickMode: guidePickMode, finish: closeGuide });
+      openTelegram: guideTelegram, pickMode: guidePickMode, finish: closeGuide, login: guideLogin });
+  }
+  var loginTimer = null;
+  function guideLogin(note, btn) {  // 웹 로그인: 서버가 로그인 주소를 주면 새 탭으로 열고, 끝날 때까지 상태만 살핀다(토큰은 화면에 오지 않는다)
+    note.textContent = "로그인 창을 여는 중입니다…";  // 창을 닫아도 버튼은 다시 누를 수 있다(기다리는 중이면 같은 주소를 준다)
+    connectPost("/api/login/start", {}).then(function (r) {
+      if (r.error || !r.url) { note.textContent = r.error || "로그인을 시작하지 못했습니다. 터미널에서 ohbuba login을 실행해도 됩니다."; return; }
+      var w = null; try { w = window.open(r.url, "_blank", "noopener"); } catch (e) { w = null; }
+      note.textContent = w ? "열린 창에서 xAI에 로그인하세요. 끝나면 이 화면이 알아서 넘어갑니다." : "새 창이 막혔습니다. 아래 링크를 눌러 로그인하세요.";
+      if (!w) { var a = document.createElement("a"); a.href = r.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "xAI 로그인 열기"; note.appendChild(document.createElement("br")); note.appendChild(a); }
+      if (loginTimer) clearInterval(loginTimer);
+      loginTimer = setInterval(function () {
+        fetch("/api/login/status", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (x) { return x.json(); }).then(function (s) {
+          if (s.state === "waiting") return;
+          clearInterval(loginTimer); loginTimer = null;
+          if (s.state === "done") { note.textContent = "로그인됐습니다."; guideStep = 2; loadGuide(true); try { refreshStatus(); } catch (e) { /* 상태 칩은 다음 갱신에 바뀐다 */ } }
+          else note.textContent = s.error || "로그인이 끝나지 않았습니다. 다시 시도하세요.";
+        }, function () { /* 일시적 실패는 다음 주기에 다시 본다 */ });
+      }, 2000);
+    }, function () { note.textContent = "로그인을 시작하지 못했습니다."; });
   }
   function closeGuide() {
     guideStore("done"); guideStep = 0; $("guide").hidden = true;

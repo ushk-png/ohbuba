@@ -348,7 +348,7 @@ def _callback_page(title: str, message: str) -> str:
 
 
 def _make_callback_server(
-    expected_state: str, results: queue.Queue[_Callback]
+    expected_state: str, results: queue.Queue[_Callback], *, back_to: str = "터미널"
 ) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def _cors(self) -> None:
@@ -378,13 +378,13 @@ def _make_callback_server(
             error = (params.get("error_description") or params.get("error") or [None])[0]
             if code and state and hmac.compare_digest(state, expected_state):
                 result = _Callback(code=code, state=state)
-                title, message = "로그인 완료", "이 탭을 닫고 터미널로 돌아가세요."
+                title, message = "로그인 완료", f"이 탭을 닫고 {back_to}로 돌아가세요."
             elif code:
                 result = _Callback(error="state 불일치")
                 title, message = "로그인 실패", "응답을 검증하지 못했습니다. 다시 시도하세요."
             else:
                 result = _Callback(error=error or "접근 거부")
-                title, message = "로그인 거부됨", "터미널로 돌아가 다시 시도하세요."
+                title, message = "로그인 거부됨", f"{back_to}로 돌아가 다시 시도하세요."
             with contextlib.suppress(queue.Full):
                 results.put_nowait(result)
             body = _callback_page(title, message).encode("utf-8")
@@ -440,6 +440,31 @@ def _fetch_account(endpoint: str | None, access: str, http: httpx.Client) -> str
             if isinstance(payload.get(key), str) and payload[key]:
                 return payload[key]
     return None
+
+
+def _exchange_and_save(
+    client: httpx.Client, endpoints: dict[str, str | None], code: str, redirect_uri: str, verifier: str
+) -> Token:
+    """인증 코드를 토큰으로 바꿔 저장한다(터미널 로그인과 웹 로그인이 같이 쓴다)."""
+    data = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+        "client_id": CLIENT_ID,
+        "code_verifier": verifier,
+    }
+    try:
+        response = client.post(str(endpoints["token"]), data=data, headers=_version_headers())
+    except httpx.HTTPError as exc:
+        raise AuthError("로그인 코드 교환 중 연결 실패", type(exc).__name__, _login_hint()) from exc
+    if not response.is_success:
+        raise _http_error(response, "코드 교환")
+    payload = _token_payload(response)
+    account = _fetch_account(endpoints["userinfo"], payload["access_token"], client)
+    token = token_from_response(payload, account_id=account)
+    with _lock():
+        save_token(token)
+    return token
 
 
 def login(
@@ -500,32 +525,102 @@ def login(
             raise AuthError("로그인 응답에 인증 코드가 없음", "코드를 받지 못했습니다.", _login_hint())
         if callback.state and not hmac.compare_digest(callback.state, state):
             raise AuthError("로그인 검증 실패", "state가 일치하지 않습니다.", _login_hint())
-        data = {
-            "grant_type": "authorization_code",
-            "code": callback.code,
-            "redirect_uri": redirect_uri,
-            "client_id": CLIENT_ID,
-            "code_verifier": verifier,
-        }
-        try:
-            response = client.post(str(endpoints["token"]), data=data, headers=_version_headers())
-        except httpx.HTTPError as exc:
-            raise AuthError(
-                "로그인 코드 교환 중 연결 실패", type(exc).__name__, _login_hint()
-            ) from exc
-        if not response.is_success:
-            raise _http_error(response, "코드 교환")
-        payload = _token_payload(response)
-        account = _fetch_account(endpoints["userinfo"], payload["access_token"], client)
-        token = token_from_response(payload, account_id=account)
-        with _lock():
-            save_token(token)
-        return token
+        return _exchange_and_save(client, endpoints, callback.code, redirect_uri, verifier)
     finally:
         stop.set()
         if server is not None:
             server.server_close()
         if own:
+            client.close()
+
+
+class WebLogin:
+    """웹 화면에서 하는 브라우저 로그인. 터미널 `login()`과 같은 PKCE 흐름이다.
+
+    start()가 로그인 주소만 돌려주고(브라우저는 화면이 연다), 콜백 서버와 코드 교환은 뒷 스레드가 맡는다. 한 번에 하나만 돌고,
+    제한 시간이 지나거나 cancel()하면 콜백 서버를 닫는다. 토큰은 auth.json에만 저장하고 화면에는 상태 글자만 준다."""
+
+    def __init__(self, *, timeout_s: float = 600.0, http_factory: Callable[[], httpx.Client] | None = None) -> None:
+        self._timeout_s = timeout_s
+        self._http_factory = http_factory or (lambda: httpx.Client(timeout=HTTP_TIMEOUT_S))
+        self._lock = threading.Lock()
+        self._state = "idle"  # idle | waiting | done | error | cancelled
+        self._error: str | None = None
+        self._url: str | None = None
+        self._stop = threading.Event()
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {"state": self._state, "error": self._error}
+
+    def start(self) -> str:
+        """로그인 주소를 돌려준다. 이미 기다리는 중이면 같은 주소를 준다(탭을 다시 열 수 있게)."""
+        with self._lock:
+            if self._state == "waiting" and self._url:
+                return self._url
+            client = self._http_factory()
+            try:
+                endpoints = _discover(client)
+                verifier, challenge = generate_pkce()
+                state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+                results: queue.Queue[_Callback] = queue.Queue(maxsize=1)
+                server = _make_callback_server(state, results, back_to="어부바 화면")
+            except BaseException:
+                client.close()
+                raise
+            redirect_uri = f"http://127.0.0.1:{server.server_port}/callback"
+            self._url = build_authorize_url(
+                str(endpoints["authorize"]), redirect_uri=redirect_uri, challenge=challenge, state=state, nonce=nonce
+            )
+            self._state, self._error = "waiting", None
+            self._stop = stop = threading.Event()
+            threading.Thread(
+                target=self._run, name="ohbuba-web-login", daemon=True,
+                args=(client, endpoints, server, results, state, verifier, redirect_uri, stop),
+            ).start()
+            return self._url
+
+    def cancel(self) -> None:
+        with self._lock:
+            if self._state == "waiting":
+                self._state = "cancelled"
+            self._stop.set()
+
+    def _finish(self, stop: threading.Event, state: str, error: str | None = None) -> None:
+        with self._lock:
+            if self._stop is stop and self._state in ("waiting", "cancelled"):
+                self._state = state if self._state == "waiting" else "cancelled"
+                self._error = error if self._state == state else None
+
+    def _run(self, client, endpoints, server, results, state, verifier, redirect_uri, stop) -> None:  # noqa: ANN001
+        server.timeout = 0.2
+        deadline = time.monotonic() + self._timeout_s
+        callback: _Callback | None = None
+        try:
+            while not stop.is_set() and time.monotonic() < deadline and callback is None:
+                server.handle_request()
+                with contextlib.suppress(queue.Empty):
+                    callback = results.get_nowait()
+            if stop.is_set():
+                return
+            if callback is None:
+                self._finish(stop, "error", "로그인 응답을 기다리다 시간이 지났습니다. 다시 시도하세요.")
+                return
+            if callback.error:
+                self._finish(stop, "error", f"xAI 로그인이 완료되지 않았습니다: {callback.error}")
+                return
+            if not callback.code or not callback.state or not hmac.compare_digest(callback.state, state):
+                self._finish(stop, "error", "로그인 응답을 검증하지 못했습니다. 다시 시도하세요.")
+                return
+            _exchange_and_save(client, endpoints, callback.code, redirect_uri, verifier)
+            self._finish(stop, "done")
+        except AuthError as exc:
+            self._finish(stop, "error", exc.args[0] if exc.args else "로그인에 실패했습니다")
+        except Exception as exc:  # 어떤 실패도 웹 서버를 멈추지 않는다(내용은 화면에 내보내지 않는다)
+            self._finish(stop, "error", f"로그인에 실패했습니다({type(exc).__name__})")
+        finally:
+            with contextlib.suppress(Exception):
+                server.server_close()
             client.close()
 
 

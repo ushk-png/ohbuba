@@ -234,3 +234,70 @@ def test_login_rejects_untrusted_discovery():
 def test_token_values_never_appear_in_json_dump_of_errors():
     err = AuthError("w", "y", "n")
     assert "A1" not in json.dumps(err.format())
+
+
+# ---- 웹 화면 로그인(WebLogin): 콜백 서버는 진짜, xAI 서버는 가짜
+
+
+def _wait_state(login, want, seconds=15):
+    import time
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if login.status()["state"] in want:
+            return login.status()
+        time.sleep(0.05)
+    return login.status()
+
+
+def _hit(url, **override):
+    q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+    params = {"code": "WEBCODE", "state": q["state"], **override}
+    return httpx.get(q["redirect_uri"], params=params, timeout=10)
+
+
+def test_web_login_gives_url_then_stores_token_after_callback():
+    calls = []
+    login = auth.WebLogin(timeout_s=20, http_factory=lambda: _client(_login_handler(calls)))
+    url = login.start()
+    assert url.startswith("https://auth.x.ai/oauth2/auth?") and login.status() == {"state": "waiting", "error": None}
+    assert login.start() == url  # 기다리는 중에 다시 누르면 같은 주소(콜백 서버를 또 열지 않는다)
+    page = _hit(url)
+    assert "어부바 화면" in page.text  # 터미널이 아니라 화면으로 돌아가라고 안내한다
+    assert _wait_state(login, {"done", "error"}) == {"state": "done", "error": None}
+    assert auth.load_token().access == "A1" and calls[0]["code"] == ["WEBCODE"]
+    assert "A1" not in json.dumps(login.status())
+
+
+def test_web_login_rejects_wrong_state_and_stores_nothing():
+    calls = []
+    login = auth.WebLogin(timeout_s=20, http_factory=lambda: _client(_login_handler(calls)))
+    url = login.start()
+    _hit(url, state="WRONG")
+    status = _wait_state(login, {"done", "error"})
+    assert status["state"] == "error" and calls == [] and auth.load_token() is None
+
+
+def test_web_login_cancel_stops_waiting_and_can_start_again():
+    login = auth.WebLogin(timeout_s=20, http_factory=lambda: _client(_login_handler([])))
+    first = login.start()
+    login.cancel()
+    assert login.status()["state"] == "cancelled"
+    second = login.start()
+    assert second != first and login.status()["state"] == "waiting"
+    login.cancel()
+
+
+def test_web_login_times_out_with_a_retry_message():
+    login = auth.WebLogin(timeout_s=0.5, http_factory=lambda: _client(_login_handler([])))
+    login.start()
+    status = _wait_state(login, {"error"}, seconds=10)
+    assert status["state"] == "error" and "다시 시도" in status["error"]
+
+
+def test_web_login_start_fails_cleanly_when_discovery_is_untrusted():
+    bad = dict(DISCOVERY, token_endpoint="https://evil.example/token")
+    login = auth.WebLogin(http_factory=lambda: _client(lambda _r: httpx.Response(200, json=bad)))
+    with pytest.raises(AuthError):
+        login.start()
+    assert login.status()["state"] == "idle"

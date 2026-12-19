@@ -30,10 +30,13 @@
       box.appendChild(UI.pageHead({ step: "1 / 3", title: "모델 연결", hint: "기본은 Grok(xAI) 구독 로그인입니다." }));
       box.appendChild(state(steps.model));
       box.appendChild(UI.optionCard({ title: "Grok 로그인(기본)", selected: true,
-        desc: "터미널에서 ohbuba login을 실행해 브라우저에서 로그인한 뒤 [다시 확인]을 누르세요. 이 화면은 토큰이나 키를 묻지 않습니다." }));
-      box.appendChild(UI.node("p", "hint", "터미널은 맥에서 ⌘+스페이스를 누르고 ‘터미널’을 입력하면 열립니다. 어려우면 도움을 받아 나중에 해도 됩니다. 로그인하기 전에는 질문에 답할 수 없습니다."));
-      actions(box, [button("다시 확인", "", hooks.recheck), button("건너뛰기", "", function () { hooks.go(2); }),
-                    button("다음", "primary", function () { hooks.go(2); })]);
+        desc: "[브라우저에서 로그인]을 누르면 xAI 로그인 창이 열립니다. 로그인하면 이 화면이 알아서 넘어갑니다. 이 화면은 토큰이나 키를 묻지 않습니다." }));
+      var note = UI.node("p", "hint", "로그인하기 전에는 질문에 답할 수 없습니다. 나중에 해도 됩니다.");
+      box.appendChild(note);
+      var loginBtn = button("브라우저에서 로그인", "primary", function () { hooks.login(note, loginBtn); });
+      actions(box, [loginBtn, button("다시 확인", "", hooks.recheck), button("건너뛰기", "", function () { hooks.go(2); }),
+                    button("다음", "", function () { hooks.go(2); })]);
+      box.appendChild(UI.node("p", "hint", "버튼이 안 되면 터미널(맥에서 ⌘+스페이스를 누르고 ‘터미널’ 입력)에서 ohbuba login을 실행해도 같습니다. 그 뒤 [다시 확인]을 누르세요."));
     } else if (step === 2) {
       box.appendChild(UI.pageHead({ step: "2 / 3", title: "Telegram 연결(선택)", hint: "폰에서 쓰려면 연결합니다. 나중에 해도 됩니다." }));
       box.appendChild(state(steps.telegram));
