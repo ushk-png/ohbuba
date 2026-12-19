@@ -78,6 +78,8 @@
       });
     } else if (item.type === "work") {  // 주요 진행 한 줄(파일 수정, 명령 실행 등). 호출 수·시간·금액은 보여 주지 않는다
       node = el("div", "work", item.text);
+    } else if (item.type === "notice" && /^(자동 모드로|요청하신 대로) 진행합니다: /.test(item.text || "")) {
+      node = renderAutoCard(item.text);  // 자동 모드: 묻지 않고 넘어간 작업은 카드 모양의 기록으로만 보인다
     } else if (item.type === "notice") {
       node = el("div", "notice " + (item.level || "info"), item.text);
       if (item.undo) {  // 말로 바꾼 설정: 이전 값으로 되돌리는 한 번 클릭 버튼
@@ -90,7 +92,11 @@
     else return;
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
     if (item.type === "work") {
-      var list = workList(); list.appendChild(node);
+      var list = workList(), prev = list.lastElementChild, base = function (t) { return t.replace(/ \(\d+번째\)$/, ""); };
+      if (prev && prev.classList.contains("work") && base(prev.textContent) === base(item.text) && prev.textContent !== item.text) {
+        prev.textContent = item.text; items[item.seq] = { item: item, node: prev }; scrollDown(); return;  // 같은 줄이 이어지면 새 줄 대신 "(N번째)"로 고친다
+      }
+      list.appendChild(node);
       var grp = list.parentNode, count = grp.querySelectorAll(".work").length;
       grp.querySelector("summary").textContent = "작업 과정 · " + count + "단계";  // 누르면 아래로 펼쳐진다(팝업 아님)
     } else chat.appendChild(node);
@@ -116,6 +122,14 @@
     });
   }
 
+  function renderAutoCard(text) {  // 서버가 보낸 알림 글("…진행합니다: 제목\n  명령\n  위험: …\n  요청 출처: …")을 카드 모양으로 바꾼다(글자만 쓴다)
+    var lines = String(text).split("\n").map(function (l) { return l.trim(); }), head = lines[0] || "";
+    var auto = head.indexOf("자동 모드로") === 0, node = el("div", "card auto-card");
+    node.appendChild(el("h3", "", (auto ? "자동 승인됨 · " : "알림 후 진행 · ") + head.replace(/^[^:]*: /, "")));
+    if (lines[1]) node.appendChild(el("pre", "", lines[1]));
+    lines.slice(2).forEach(function (l) { if (l) node.appendChild(el("div", "meta", l)); });
+    return node;
+  }
   function renderCard(c) {
     if (c.skill_review) return renderSkillCard(c);
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
@@ -1117,10 +1131,10 @@
     ["예약", ["schedule."]],
     ["고급", ["queue.", "config_version"]]
   ];
-  var GRACE = { 0: "끔", 1: "보수적", 2: "보통", 3: "여유" };
-  var GRACE_HELP = "한도에 닿았을 때 거의 끝났다면 한도를 조금 늘려 줄지 정합니다. 늘리는 여부는 코드가 정하고, 모델은 근거만 냅니다. 0 끔: 닿으면 바로 멈춤 · 1 보수적: 1회, 1.5배까지 · 2 보통: 2회, 2배까지 · 3 여유: 3회, 비용 3배까지(최악의 경우 비용이 크게 늘 수 있습니다).";
+  var GRACE = { 0: "끔(한도에 닿으면 바로 멈춤)", 1: "조금", 2: "보통(권장)", 3: "넉넉" };
+  var GRACE_HELP = "작업이 길어져 시간·비용 한도에 닿았을 때, 진전이 있으면 어부바가 한도를 스스로 늘려 끝까지 마칩니다. 끔: 닿으면 바로 멈춤 · 조금: 2번, 2배까지 · 보통: 3번, 3배까지 · 넉넉: 4번, 4배까지(시간은 아래 \"한 번 작업 시간 최대\"를 넘지 않음).";
   var NAMES = {
-    "budget.daily_usd": ["하루 비용 한도(USD)", "오늘 쓴 비용이 이 값에 닿으면 새 모델 호출을 멈춥니다. 예산·비용·하루 한도를 바꾸는 곳입니다."],
+    "budget.daily_usd": ["하루 비용 한도(USD)", "하루에 쓸 수 있는 환산 비용의 최대치입니다. 닿으면 그날은 새 작업을 멈춥니다."],
     "skills.tools_schedule_any": ["예약 실행에서 도구 쓰기", "켜면 예약 작업이 사용자 도구를 쓸 수 있습니다."],
     "skills.tools_remote_any": ["원격 요청에서 도구 쓰기", "켜면 Telegram 같은 원격 요청도 사용자 도구를 쓸 수 있습니다."],
     "skills.max_skills": ["승인해 둘 수 있는 스킬 수", "넘으면 새 스킬을 승인할 수 없습니다."],
@@ -1158,10 +1172,10 @@
     "commands.confirm_mode": ["말 명령 확인 방식", "기본: 읽기는 바로, 되돌릴 수 있는 변경은 바로 하고 취소 방법을 알리며, 예약 만들기·백업 복원·설정 변경·개선은 항상 확인 카드를 띄웁니다. 항상 확인: 되돌릴 수 있는 변경도 카드를 띄웁니다. 확인 없이 실행하는 선택지는 없습니다.", { smart: "기본", always: "항상 확인" }],
     "commands.max_per_turn": ["한 번에 실행할 말 명령 수", "메시지 하나에서 말 명령을 이만큼까지 실행합니다."],
     "commands.log": ["말 명령 기록 남기기", "실행하거나 거부한 말 명령과 근거 문장을 기록합니다(~/.ohbuba/command_log.jsonl)."],
-    "limits.grace.level_interactive": ["지켜보는 실행의 한도 유예 수준(한도를 넘어도 이어 가는 정도)", GRACE_HELP + " 바로 적용됩니다(다음 한도 도달부터).", GRACE],
+    "limits.grace.level_interactive": ["긴 작업 여유", GRACE_HELP + " 바로 적용됩니다(다음 한도 도달부터).", GRACE],
     "limits.grace.level_scheduled": ["예약 실행의 한도 유예 수준(한도를 넘어도 이어 가는 정도)", GRACE_HELP + " 예약마다 따로 정하지 않으면 이 값을 씁니다.", GRACE],
-    "limits.hard_max_minutes": ["실행 시간의 절대 상한", "연장해도 한 번 실행이 이 시간을 넘지 않습니다(분)."],
-    "limits.interactive_cost_usd": ["지켜보는 실행 1회 비용 상한", "채팅에서 시킨 작업 한 번이 환산 비용으로 이 금액(USD)에 닿으면 멈춥니다. 연장하지 않는 단단한 상한이라, 한 번의 폭주가 하루 예산을 다 쓰지 않게 합니다."],
+    "limits.hard_max_minutes": ["한 번 작업 시간 최대(분)", "한 번 시킨 작업이 아무리 길어져도 이 시간(분)을 넘기지 않습니다. 기본 90분이면 대부분의 큰 작업이 끝납니다."],
+    "limits.interactive_cost_usd": ["한 번 작업 비용 최대(USD)", "한 번 시킨 작업이 쓸 수 있는 환산 비용의 최대치입니다. 한 작업이 폭주해 하루 예산을 다 쓰지 않게 하는 안전장치입니다."],
     "limits.review_call_max_usd": ["한도 재검토 호출 1회 비용 상한", "재검토 질문 한 번에 쓸 수 있는 최대 비용입니다(USD). 넘을 것 같으면 묻지 않고 멈춥니다."],
     "limits.grace.loop_repeat_calls": ["루프로 보는 같은 호출 반복 횟수", "최근 20단계에서 같은 도구 호출이 이만큼 반복되면 모델에게 묻지 않고 멈춥니다."],
     "limits.grace.loop_repeat_errors": ["루프로 보는 같은 오류 반복 횟수", "같은 오류가 이만큼 반복되면 멈춥니다."],
@@ -1283,7 +1297,7 @@
   function saveChange(key, value) {
     if (LOCAL_PREFS[key]) { prefs[LOCAL_PREFS[key]] = value; savePrefs(); applyPrefs(); $("connect-note").textContent = "이 브라우저에 저장했습니다."; return; }
     if (key === "limits.grace.level_scheduled" && value === 3 && !window.confirm("수준 3은 사용자가 없을 때도 한도를 최대 3번, 비용은 최대 3배까지 늘릴 수 있습니다. 예약별·전체 하루 상한은 그대로 넘지 못합니다. 켤까요?")) { loadSettings(); return; }
-    if (key === "limits.grace.level_interactive" && value === 3 && !window.confirm("수준 3은 한도를 최대 3번, 비용은 최대 3배까지 자동으로 늘릴 수 있습니다. 켤까요?")) { loadSettings(); return; }
+    if (key === "limits.grace.level_interactive" && value === 3 && !window.confirm("\"넉넉\"은 시간·비용 한도를 최대 4번, 4배까지 자동으로 늘릴 수 있습니다. 켤까요?")) { loadSettings(); return; }
     if (key === "safety.remote_restore" && value === true && !window.confirm("Telegram이나 같은 와이파이의 다른 기기에서도 /백업 복원을 할 수 있게 됩니다. 복원은 현재 파일을 옛 원본으로 덮어씁니다. 그때도 확인 카드가 뜨고, 고위험 원격 승인 규칙은 그대로입니다. 켤까요?")) { loadSettings(); return; }
     if (key === "history.allow_lan" && value === true && !window.confirm("기록에는 비밀이 섞일 수 있습니다. 같은 네트워크의 다른 기기에서도 대화 기록을 읽을 수 있게 할까요?")) { loadSettings(); return; }
     var changes = {}; changes[key] = value;
@@ -1295,6 +1309,11 @@
       loadSettings();
     });
   }
+  // 처음 쓰는 사람에게 보이는 설정은 이것뿐이다. 나머지는 기본값이 정해져 있고, 문제가 생기면 어부바가 알맞게 바꾼다(config.yaml이나 말로도 바꿀 수 있다)
+  var ESSENTIAL_KEYS = { "approvals.mode": 1, "memory.save_mode": 1, "memory.enabled": 1, "budget.daily_usd": 1,
+    "limits.grace.level_interactive": 1, "limits.interactive_cost_usd": 1, "limits.hard_max_minutes": 1,
+    "attachments.enabled": 1, "skills.enabled": 1, "skills.tools_enabled": 1, "apps.enabled": 1, "schedule.enabled": 1,
+    "ui.theme": 1, "ui.font_size": 1, "ui.enter_to_send": 1 };
   var HIDDEN_KEYS = { "context.working_set_max_tokens": true,  // 컨텍스트 창은 모델 선택 옆에서 [적용]으로만 바꾼다(E2, CSRF 확인)
     "memory.session_retention_days": true,
     "ui.details_always_open": true };  // 웹 답에는 "자세히"가 없어 효과가 없다(사용자 결정: 화면에서 뺀다. 저장된 값은 그대로)  // 옛 키(읽기만, history.retention_days로 옮겨짐). "대화 보관 기간"과 이름이 겹쳐 숨긴다
@@ -1517,7 +1536,7 @@
     $("set-intro").hidden = !!query || cat !== CATEGORIES[0];  // 안내 문단은 첫 분류에서만 보인다(분류마다 같은 글이 반복되지 않게)
     if (!settingsData) return;
     var values = settingsData.values || {};
-    var keys = Object.keys(values).filter(function (k) { return k !== "config_version" && !HIDDEN_KEYS[k] && k !== "channels.telegram.enabled"; });
+    var keys = Object.keys(values).filter(function (k) { return ESSENTIAL_KEYS[k] && !HIDDEN_KEYS[k] && k !== "channels.telegram.enabled"; });
     function valueOf(k) { return LOCAL_PREFS[k] ? prefs[LOCAL_PREFS[k]] : values[k]; }
     if (query) {  // 검색은 이름·설명·설정 키로 값 항목만 찾는다(연결 화면과 목록은 분류에서 연다)
       var found = keys.concat(Object.keys(LOCAL_PREFS).filter(function (k) { return keys.indexOf(k) < 0; }))
@@ -1542,6 +1561,7 @@
         if (seen[k] || HIDDEN_KEYS[k] || k === "channels.telegram.enabled") return;
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
       });
+      if (group === "모델 재시도" && !box.children.length) { box.parentNode.remove(); return; }  // 보일 설정이 없는 묶음은 제목도 없앤다
       if (group === "예산과 한도") { appendUsage(box); appendLimitLog(box); }
       if (group === "승인과 안전") appendApprovalTools(box);
       if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); }

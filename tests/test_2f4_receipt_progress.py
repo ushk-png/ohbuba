@@ -10,6 +10,8 @@ import os
 import sqlite3
 import sys
 
+import pytest
+
 from fakes import ScriptedApprover, make_rig
 from gitrepo import make_repo
 from ohbuba.config import ohbuba_home
@@ -316,6 +318,7 @@ def test_d2_slash_command_runs_and_stopped_turns_are_not_nudged(tmp_path):
     assert _nudges(rig) == 0 and len(rig.model.requests) == 1
 
 
+@pytest.mark.usefixtures("legacy_limits")
 def test_d2_no_nudge_when_a_limit_is_reached(tmp_path):
     from fakes import FakeClock
 

@@ -228,3 +228,104 @@ def test_answer_says_program_was_run_instead_of_not_run():
 
     src = inspect.getsource(Kernel._unspecified_note)
     assert "program_ran" in src and "실행해 확인하지 않음" in src  # 직접 실행했으면 "확인하지 않음"을 붙이지 않는다
+
+
+def test_progress_lines_say_what_the_command_does():
+    from ohbuba.kernel.loop import _tool_step
+    from ohbuba.safety.cardfacts import step_phrase
+
+    assert _tool_step("shell_run", {"command": "pwd"}) == "현재 위치 확인 중"
+    assert _tool_step("shell_run", {"command": "which rustc"}) == "rustc 설치 확인 중"
+    assert _tool_step("shell_run", {"command": "rustc --version"}) == "rustc 버전 확인 중"
+    assert _tool_step("shell_run", {"command": "python3 make_pptx.py"}) == "파이썬 프로그램 실행: make_pptx.py 중"
+    assert _tool_step("shell_run", {"command": "pip install python-pptx"}) == "프로그램 설치 중"
+    assert _tool_step("shell_run", {"command": "pytest -q"}) == "테스트 실행 중"
+    assert _tool_step("shell_run", {"command": "pwd && ls"}) == "현재 위치 확인 · 폴더 내용 확인 중"
+    assert _tool_step("shell_run", {"command": "rm -rf build"}) == "⚠ 삭제 명령 실행 중"  # 삭제 경고는 그대로
+    assert _tool_step("shell_run", {"command": "./weird --flag"}) == "명령 실행 중: weird"  # 모르면 이전처럼 이름만
+    assert step_phrase("echo hi | sed s/h/j/") == "글 출력"
+    assert step_phrase("customtool arg") == ""
+
+
+def test_web_progress_line_shows_only_the_domain():
+    from ohbuba.kernel.loop import _tool_step
+
+    line = _tool_step("web_fetch", {"url": "https://docs.rs/pptx/latest/x?token=abc#frag"})
+    assert line == "웹 페이지 여는 중: docs.rs" and "token" not in line
+    assert _tool_step("web_fetch", {"url": "not a url"}) == "웹 페이지 여는 중"
+
+
+def test_card_and_auto_mode_styles_have_no_red_and_plain_code_boxes():
+    import pathlib
+
+    css = pathlib.Path("src/ohbuba/gateway/web/static/app.css").read_text(encoding="utf-8")
+    js = pathlib.Path("src/ohbuba/gateway/web/static/app.js").read_text(encoding="utf-8")
+    tail = css[css.index("카드 다듬기"):]
+    assert "var(--danger)" not in tail and "185,28,28" not in tail
+    assert ".card pre,.card .code{background:transparent" in tail
+    assert ".auto-banner,.chip-btn.auto-on,.auto-indicator{background:transparent}" in tail
+    assert "renderAutoCard" in js and "자동 승인됨" in js and "번째" in js
+
+
+def test_code_shaped_values_are_not_masked_but_real_secrets_still_are():
+    from ohbuba.safety.secrets import redact
+
+    for line in ("        key = str(folder)", "    token = secrets.token_urlsafe(16)", "key = sorted_by(x)", "self.token = token",
+                 "secret = os.environ['X']", "api_key = get_key()"):
+        assert redact(line) == line, line  # 코드 줄은 모델이 읽은 그대로여야 고칠 수 있다
+    for line in ("API_KEY=sk-abc123def456", "password=Hunter2abc", "token: ghp_abcdefghijklmnop1234", "password = input_value"):
+        assert "[비밀]" in redact(line), line  # 실제 값처럼 보이는 것은 그대로 가린다
+
+
+def test_unverified_notes_name_what_the_code_could_not_check(tmp_path):
+    from types import SimpleNamespace
+
+    from ohbuba.checks.runtime import unverified_notes
+
+    (tmp_path / "ui.py").write_text("import tkinter as tk\nroot = tk.Tk()\n", encoding="utf-8")
+    (tmp_path / "plain.py").write_text("print('hi')\n", encoding="utf-8")
+    session = SimpleNamespace(workspace=SimpleNamespace(worktree=None, original_root=tmp_path, primary=tmp_path))
+    files = ({"path": "ui.py", "kind": "text"}, {"path": "Setup.exe", "kind": "binary"})
+    notes = unverified_notes(session, files, system="Darwin", tk_version=8.5)
+    assert any("Windows용 파일(Setup.exe)" in n for n in notes)
+    assert any("창(화면)" in n and "Tk(8.5)" in n for n in notes)
+    assert unverified_notes(session, files, system="Windows")[0].startswith("창(화면)")  # Windows에서는 exe 안내가 없다
+    assert unverified_notes(session, ({"path": "plain.py", "kind": "text"},), system="Darwin") == ()
+
+
+def test_model_call_timeout_keeps_room_so_the_limit_review_can_run(tmp_path):
+    from ohbuba.kernel.loop import Kernel
+
+    class Limits:
+        def limit(self, run, kind):
+            return 900.0
+
+        def in_turn_cutoff_sec(self, run):
+            return 5400.0
+
+    k = Kernel.__new__(Kernel)
+    k._limits = Limits()
+    k._elapsed = lambda run: 895.0
+    assert k._call_timeout(None) == 120.0  # 한도까지 5초 남아도 호출을 5초에 끊지 않는다
+    k._elapsed = lambda run: 5390.0
+    assert k._call_timeout(None) == 10.0  # 절대 상한은 넘지 않는다
+
+
+def test_settings_screen_shows_only_the_essential_settings():
+    import pathlib
+
+    js = pathlib.Path("src/ohbuba/gateway/web/static/app.js").read_text(encoding="utf-8")
+    block = js[js.index("var ESSENTIAL_KEYS"):js.index("var HIDDEN_KEYS")]
+    keys = [k.strip('" ') for k in block.replace("\n", " ").split("{", 1)[1].split("}", 1)[0].split(",") if ":" in k for k in [k.split(":")[0]]]
+    assert 10 <= len(keys) <= 16
+    assert "limits.grace.level_interactive" in keys and "budget.daily_usd" in keys
+    assert "ESSENTIAL_KEYS[k]" in js
+
+
+def test_exe_is_a_byproduct_only_when_it_was_compiled_from_a_source_next_to_it():
+    from ohbuba.checks.runtime import _compiled_from_source
+
+    changed = ("scores.c", "scores.exe", "dist/NeatFolder-Setup.exe", "app.py")
+    assert _compiled_from_source("scores.exe", changed)  # gcc가 만든 실행 파일(Windows)은 부산물
+    assert not _compiled_from_source("dist/NeatFolder-Setup.exe", changed)  # 설치 파일은 받을 수 있는 결과 파일
+    assert not _compiled_from_source("app.py", changed)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ohbuba.safety.scope import Scope
@@ -177,6 +178,71 @@ def plain_line(tool: str, args: dict[str, Any], command: str = "") -> str:
     if _PY_LINE.search(cmd):
         return "파이썬 한 줄을 실행해 결과를 봅니다. 무엇을 하는지는 아래 명령을 확인하세요."
     return ""
+
+
+_STEP_WORDS = {
+    "pwd": "현재 위치 확인", "ls": "폴더 내용 확인", "tree": "폴더 내용 확인", "du": "용량 확인", "df": "디스크 여유 확인",
+    "cat": "파일 내용 확인", "head": "파일 내용 확인", "tail": "파일 내용 확인", "wc": "글자·줄 수 세기", "stat": "파일 정보 확인",
+    "file": "파일 종류 확인", "grep": "글 찾기", "rg": "글 찾기", "find": "파일 찾기", "date": "날짜 확인", "uname": "시스템 확인",
+    "whoami": "사용자 확인", "sw_vers": "시스템 확인", "env": "환경 확인", "printenv": "환경 확인", "diskutil": "디스크 확인",
+    "mkdir": "폴더 만들기", "cp": "파일 복사", "mv": "파일 옮기기", "touch": "빈 파일 만들기", "sort": "정리", "echo": "글 출력",
+}
+_LOOKUP_WORDS = frozenset({"which", "type", "command", "whereis"})
+_VERSION_ARG = re.compile(r"^(?:--version|-V|-v|version)$")
+_SAFE_WORD = re.compile(r"^[A-Za-z0-9_.+-]{1,30}$")
+
+
+def _step_stem(seg: str) -> str:
+    """명령 한 토막의 짧은 설명(내용·인자는 거의 싣지 않는다). 모르면 빈 문자열."""
+    words = seg.strip().split()
+    if not words:
+        return ""
+    first = Path(words[0]).name
+    rest = words[1:]
+    if first in _LOOKUP_WORDS:
+        names = [w for w in rest if _SAFE_WORD.match(w)]
+        return f"{names[0]} 설치 확인" if names else "프로그램 위치 확인"
+    if rest and _VERSION_ARG.match(rest[0]) and _SAFE_WORD.match(first):
+        return f"{first} 버전 확인"
+    if first == "git" and rest:
+        kind = {"status": "git 상태 확인", "log": "git 기록 확인", "diff": "git 변경 확인", "show": "git 기록 확인",
+                "branch": "git 브랜치 확인", "check-ignore": "git 제외 규칙 확인"}.get(rest[0])
+        return kind or ""
+    if first in {"python", "python3"} or first.startswith("python3."):
+        m = _PY_FILE.search(seg)
+        if m:
+            return f"파이썬 프로그램 실행: {Path(m.group(1)).name}"
+        if _PY_LINE.search(seg):
+            return "파이썬 한 줄 실행"
+        return ""
+    if first in {"mdfind", "locate"}:
+        return "파일 찾기"
+    return _STEP_WORDS.get(first, "")
+
+
+def step_phrase(command: str) -> str:
+    """진행 줄(작업 과정)에 보일 짧은 설명. 마지막이 "중"이 아닌 줄기만 돌려주고, 모르면 빈 문자열(부르는 쪽이 명령 이름을 쓴다)."""
+    cmd = command.strip()
+    if not cmd:
+        return ""
+    if _INSTALL.search(cmd):
+        return "프로그램 설치"
+    if _TEST_RUN.search(cmd):
+        return "테스트 실행"
+    if _COMPILE.search(cmd):
+        return "컴파일 후 실행" if runs_program(cmd) else "컴파일"
+    stems: list[str] = []
+    for seg in _SEGMENT_SPLIT.split(cmd):
+        if not seg.strip():
+            continue
+        stem = _step_stem(seg.split("|")[0])
+        if not stem:
+            return ""
+        if stem not in stems:
+            stems.append(stem)
+    if not stems:
+        return ""
+    return " · ".join(stems[:2]) + (" 외" if len(stems) > 2 else "")
 
 
 def diff_preview(tool: str, args: dict[str, Any], *, max_lines: int = PREVIEW_MAX_LINES) -> tuple[list[str], int]:

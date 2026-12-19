@@ -16,8 +16,8 @@ from ohbuba.pricing import PriceTable, parse_price_table
 
 DEFAULTS: dict[str, Any] = {
     "budget": {
-        "daily_usd": 30,
-        "task_soft_limit_tokens": 1_000_000,
+        "daily_usd": 50,
+        "task_soft_limit_tokens": 4_000_000,
         # 공개 가격표 환산용(USD / 100만 토큰). 비어 있거나 형식이 틀리면 하루 상한을 적용하지 않는다.
         "prices_usd_per_mtok": {
             "default": {"input": 2.00, "cached_input": 0.50, "output": 6.00},
@@ -42,7 +42,7 @@ DEFAULTS: dict[str, Any] = {
         "tool_output_max_chars": 8000,
         "tool_output_max_lines": 200,
     },
-    "run_time_limit_min": 15,
+    "run_time_limit_min": 30,
     "slow_call_sec": 60,
     "profiles": ["coder", "general"],
     "tools": {
@@ -66,11 +66,11 @@ DEFAULTS: dict[str, Any] = {
         "search_max_results": 50,
         "tail_max_tokens": 300,
         "check_retries": 3,
-        "check_retry_max_tokens": 200_000,
+        "check_retry_max_tokens": 400_000,
         "check_timeout_sec": 120,
-        "plan_max_tokens": 200_000,
+        "plan_max_tokens": 600_000,
         "review_per_session": 1,
-        "review_max_tokens": 200_000,
+        "review_max_tokens": 400_000,
         "review_timeout_sec": 120,
     },
 }

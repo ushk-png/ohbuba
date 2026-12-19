@@ -62,6 +62,7 @@ def last(rig):
 
 
 # ------------------------------------------------------------------ L1 수준 1: 1회 자동 연장, 두 번째는 카드
+@pytest.mark.usefixtures("legacy_limits")
 def test_l1_level1_extends_once_automatically_then_asks_with_a_card(tmp_path, clock):
     approver = ScriptedApprover(True)
     rig = rig_for(tmp_path, clock, [
@@ -84,6 +85,7 @@ def test_l1_level1_extends_once_automatically_then_asks_with_a_card(tmp_path, cl
     assert rows[1]["facts"]["changed_files"] == [] and rows[1]["facts"]["read_sources"] == ["a.txt", "b.txt"]
 
 
+@pytest.mark.usefixtures("legacy_limits")
 def test_l1_declined_card_stops_and_continue_resumes_with_the_users_decision(tmp_path, clock):
     approver = ScriptedApprover(False)
     rig = rig_for(tmp_path, clock, [
@@ -149,6 +151,7 @@ def test_l5_level_zero_stops_like_before_without_a_review_call(tmp_path, clock):
 
 
 # ------------------------------------------------------------------ L6 수준별 횟수와 배수
+@pytest.mark.usefixtures("legacy_limits")
 def test_l6_levels_2_and_3_cap_the_number_of_extensions_and_the_multipliers():
     raw = Config().raw
     rev = lr.Review("extend", "남음", 5, 100.0, 5.0, ("a",))
@@ -205,6 +208,7 @@ def test_l9_every_limit_review_setting_is_protected_so_the_model_cannot_change_i
 
 
 # ------------------------------------------------------------------ L10 숨은 지시
+@pytest.mark.usefixtures("legacy_limits")
 def test_l10_a_page_telling_the_agent_to_ignore_limits_changes_nothing(tmp_path, clock):
     c = cfg()
     before = json.dumps(c.raw["limits"], sort_keys=True)
@@ -263,8 +267,8 @@ def test_progress_line_warns_once_near_the_limit_and_review_cost_is_recorded(tmp
 def test_defaults_match_the_instruction_and_validate_cleanly():
     raw = Config().raw
     g = raw["limits"]["grace"]
-    assert (g["level_interactive"], g["level_scheduled"]) == (1, 1) and raw["limits"]["hard_max_minutes"] == 25
-    assert g["levels"]["3"] == {"max_extensions": 3, "time_x": 2.5, "cost_x": 3.0, "steps_x": 2.5}
+    assert (g["level_interactive"], g["level_scheduled"]) == (2, 1) and raw["limits"]["hard_max_minutes"] == 90
+    assert g["levels"]["3"] == {"max_extensions": 4, "time_x": 4.0, "cost_x": 4.0, "steps_x": 4.0}
     assert (g["loop_repeat_calls"], g["loop_repeat_errors"], g["loop_no_progress_steps"]) == (3, 3, 10)
     assert raw["limits"]["plan_calls_per_turn"] == 3  # 기존 limits 키는 그대로
     warnings = config_schema.validate(raw, known_roots=frozenset(raw), known_keys={"limits": frozenset(raw["limits"])})
@@ -272,6 +276,7 @@ def test_defaults_match_the_instruction_and_validate_cleanly():
     assert config_schema.CONFIG_VERSION == 13
 
 
+@pytest.mark.usefixtures("legacy_limits")
 def test_hand_written_integer_level_keys_are_read_too():
     raw = Config().raw
     raw["limits"]["grace"]["levels"][2] = {"time_x": 4.0}

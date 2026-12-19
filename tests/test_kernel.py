@@ -207,6 +207,7 @@ def test_empty_check_list_by_default(rig_factory):
 # ---- 시간 상한과 느림
 
 
+@pytest.mark.usefixtures("legacy_limits")
 def test_time_limit_stops_run_and_records(rig_factory, clock):
     def slow_tool_turn(_req):
         clock.advance(25 * 60 + 1)
