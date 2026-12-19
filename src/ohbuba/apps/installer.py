@@ -29,6 +29,7 @@ from ohbuba.proctree import communicate_bounded, group_kwargs
 from ohbuba.skills.toolmeta import SECRET_ENV
 
 PYPI_JSON = "https://pypi.org/pypi/{package}/{version}/json"
+PYPI_LATEST = "https://pypi.org/pypi/{package}/json"
 FILE_HOSTS = ("https://files.pythonhosted.org/",)
 INSTALL_TIMEOUT = 25 * 60
 YOUNG_DAYS = 30
@@ -81,6 +82,18 @@ def _repository(info: dict[str, Any]) -> str:
                 return value
     home = info.get("home_page")
     return home if isinstance(home, str) and re.search(r"github|gitlab|codeberg", home) else ""
+
+
+def latest_version(package: str, *, fetch: Fetch = default_fetch) -> str:
+    """PyPI가 알려 주는 최신 버전(읽기만). version: latest인 초안을 설치 카드 전에 정확한 버전으로 바꾸는 데 쓴다."""
+    try:
+        info = json.loads(fetch(PYPI_LATEST.format(package=package)).decode("utf-8")).get("info") or {}
+    except Exception as exc:  # noqa: BLE001
+        raise ToolError("PyPI 정보를 읽지 못함", f"{package}: {type(exc).__name__}", "패키지 이름을 확인하세요.") from exc
+    version = str(info.get("version") or "")
+    if not re.fullmatch(r"[0-9][0-9A-Za-z.+!-]{0,40}", version):
+        raise ToolError("PyPI 최신 버전을 알 수 없음", f"{package}: {version!r}", "정확한 버전을 적어 주세요.")
+    return version
 
 
 def pypi_facts(package: str, version: str, *, fetch: Fetch = default_fetch, now: float | None = None) -> Facts:

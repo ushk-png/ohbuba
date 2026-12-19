@@ -381,7 +381,7 @@ def test_every_registry_line_is_a_slash_command_the_parser_knows(tmp_path):
                   for p in c.params}
         head = reg.render_line(c, sample, previous="coder").split(" ")[0]
         assert head in {"/지시", "/프로필", "/검토", "/정리", "/재개", "/계속", "/평가", "/고침", "/재요청", "/기억", "/백업", "/상태",
-                        "/예약", "/설정", "/승인", "/스킬", "/도구", "/외부앱"}, c.name
+                        "/예약", "/설정", "/승인", "/스킬", "/도구"}, c.name
     heads = {line.split(" ")[0] for line in ("/지시", "/프로필", "/정리", "/재개", "/계속", "/평가", "/고침", "/재요청", "/기억", "/백업", "/상태", "/예약", "/설정", "/승인", "/스킬")}
     for head in heads:
         out = handle_command(head, rig.kernel, rig.observer)

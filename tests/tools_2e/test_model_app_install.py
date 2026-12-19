@@ -1,55 +1,59 @@
-"""사용자 결정: 모델도 말 명령 `외부 앱 설치`로 외부 앱 설치를 시작할 수 있다.
+"""사용자 결정: 이름만 말해도 모델이 app.yaml 초안(app_draft_write)을 써서 외부 앱 설치를 시작한다. Telegram에서도 시작할 수 있다.
 
-근거 문장(이번 턴 사용자 메시지)이 있어야 하고, 이 턴 뒤에 `/외부앱 설치 @모델 <경로>`로 돈다. 원격·예약에서는 안 된다.
-설치 카드('출처 확인' 체크)와 도구 검토 카드는 그대로 사용자가 승인해야 한다. 카드에 "모델이 시작함"이 보인다.
+이번 사용자 메시지에 설치 요청이 있어야 하고, 초안은 이 턴 뒤 `/외부앱 설치 @모델 <초안>`으로 설치 카드에 오른다.
+설치 카드('출처 확인' 체크)와 도구 검토 카드는 그대로 이 컴퓨터에서 사용자가 승인한다. 해시는 PyPI 값만 쓴다.
 실제 패키지는 설치하지 않는다(PyPI·pip는 가짜)."""
 
 from __future__ import annotations
 
-import sys
 import venv
 from pathlib import Path
 
 from tools2e_helpers import Rig2C, call, text_response, tool_texts  # noqa: I001
 
-from ohbuba import command_registry as reg
+from ohbuba.apps import commands as app_commands
 from ohbuba.apps import installer
-from ohbuba.apps.names import LABEL, TOOL_PREFIX
+from ohbuba.apps.names import TOOL_PREFIX
 from ohbuba.apps.review import MODEL_STARTED
 from ohbuba.apps.store import AppStore
 from ohbuba.config import ohbuba_home
+from ohbuba.gateway.cards import ApprovalPolicy, Risk
 
-ASK = "딥 리서치 외부 앱 설치해줘"
-NAME = f"{LABEL} 설치"
+ASK = "딥 리서치 프로그램 설치해줘"
 FAKE_SERVER = Path(__file__).resolve().parents[1] / "fake_mcp_server.py"
 
 
-def app_yaml(folder: Path) -> Path:
-    path = folder / "app.yaml"
-    path.write_text(f"""name: fake
+def draft(version: str = "latest", extra: str = "") -> str:
+    return f"""name: fake
 description: 시험용 가짜 MCP 앱
 package: fake-mcp
-version: 1.2.3
+version: {version}
 mcp:
   command: [python, "{FAKE_SERVER.as_posix()}"]
 env: [PATH, LANG, SYSTEMROOT]
-""", encoding="utf-8")
-    return path
+model: relay
+model_env: {{base_url: OPENAI_BASE_URL, api_key: OPENAI_API_KEY}}
+{extra}"""
 
 
-def fake_pypi(monkeypatch) -> list[str]:
-    installs: list[str] = []
-    facts = installer.Facts("fake-mcp", "1.2.3", "fake_mcp-1.2.3-py3-none-any.whl", "https://files.pythonhosted.org/f",
-                            "a" * 64, 1, "2026-01-01", "MIT", ">=3.11", "https://github.com/example/fake", 0)
-    monkeypatch.setattr(installer, "pypi_facts", lambda p, v: facts)
+def fake_pypi(monkeypatch) -> dict[str, list]:
+    seen: dict[str, list] = {"installs": [], "facts": [], "latest": []}
+    monkeypatch.setattr(installer, "latest_version", lambda p: seen["latest"].append(p) or "1.2.3")
+
+    def facts(p, v):
+        seen["facts"].append((p, v))
+        return installer.Facts(p, v, "fake_mcp-1.2.3-py3-none-any.whl", "https://files.pythonhosted.org/f", "a" * 64, 1,
+                               "2026-01-01", "MIT", ">=3.11", "https://github.com/example/fake", 0)
+
+    monkeypatch.setattr(installer, "pypi_facts", facts)
 
     def fake_install(store, meta, f):
-        installs.append(meta.name)
+        seen["installs"].append((meta.name, meta.version))
         venv.EnvBuilder(with_pip=False).create(store.venv_dir(meta.name))
         return {"lock": "fake-mcp==1.2.3\n", "installed_hash": installer.installed_hash(store.venv_dir(meta.name))}
 
     monkeypatch.setattr(installer, "install", fake_install)
-    return installs
+    return seen
 
 
 def scripted_app_cards(approver, checks: tuple[str, ...]):
@@ -68,69 +72,92 @@ def scripted_app_cards(approver, checks: tuple[str, ...]):
     return seen
 
 
-def install_call(path: Path, quote: str = ASK):
-    return call("ohbuba_command", {"command": NAME, "args": {"path": str(path)}, "user_quote": quote})
+def write_call(content: str):
+    return call("app_draft_write", {"content": content})
 
 
-def test_registry_entry_is_r1_deferred_local_only_and_marks_the_model():
-    c = reg.get(NAME)
-    assert c is not None and c.risk == reg.R1 and c.defer and not c.remote_ok and not c.unattended
-    assert c.line is not None and "@모델 {path}" in c.line
-    assert reg.get(f"{LABEL} 검토") is None and reg.get(f"{LABEL} 켜기") is None  # 검토·켜기·삭제는 말로 못 한다
-
-
-def test_spoken_install_runs_after_the_turn_and_the_cards_still_decide(tmp_path, monkeypatch):
-    installs = fake_pypi(monkeypatch)
-    path = app_yaml(tmp_path)
-    r = Rig2C(tmp_path, monkeypatch, [install_call(path), text_response("설치를 시작할게요")], answers=True)
+def test_name_only_request_drafts_resolves_latest_and_the_cards_still_decide(tmp_path, monkeypatch):
+    seen = fake_pypi(monkeypatch)
+    r = Rig2C(tmp_path, monkeypatch, [write_call(draft()), text_response("설치 카드를 띄울게요")], answers=True)
     cards = scripted_app_cards(r.approver, ("code",))
     try:
         r.say(ASK)
-        assert "이 턴의 답이 나간 뒤에 실행됩니다" in tool_texts(r)[0]
-        assert [c.tool for c in cards] == ["app_install", "app_tools_review"] and installs == ["fake"]
+        assert "이 턴의 답이 나간 뒤 이 컴퓨터에 설치 카드가 뜹니다" in tool_texts(r)[0]
+        assert seen["latest"] == ["fake-mcp"] and seen["facts"] == [("fake-mcp", "1.2.3")]  # 해시는 PyPI에서 읽은 값
+        assert [c.tool for c in cards] == ["app_install", "app_tools_review"] and seen["installs"] == [("fake", "1.2.3")]
         review = cards[0].skill_review
-        assert cards[0].warning == MODEL_STARTED and review["requested"] is False
-        assert ["시작한 쪽", "모델(말 명령)"] in review["rows"] and cards[0].protected and cards[0].risk == "local"
+        assert cards[0].warning == MODEL_STARTED and review["requested"] is False and cards[0].protected
+        rows = dict(review["rows"])
+        assert rows["패키지"].startswith("fake-mcp 1.2.3") and "latest" in rows["패키지"] and rows["파일 sha256(PyPI)"] == "a" * 64
+        assert "relay" not in rows["MCP 실행 명령"] and "fake_mcp_server.py" in rows["MCP 실행 명령"] and "릴레이" in rows["모델"]
+        assert "version: 1.2.3" in review["files"]["app.yaml"]  # 기록·카드에는 정한 버전만
         item = AppStore(ohbuba_home()).entry("fake")
-        assert item["enabled"] and any(t["model_name"] == f"{TOOL_PREFIX}fake_echo" for t in item["tools"])
+        assert item["version"] == "1.2.3" and item["enabled"]
+        assert any(t["model_name"] == f"{TOOL_PREFIX}fake_echo" for t in item["tools"])
     finally:
         r.kernel.apps().close_all()
 
 
-def test_spoken_install_without_the_source_check_installs_nothing(tmp_path, monkeypatch):
-    installs = fake_pypi(monkeypatch)
-    r = Rig2C(tmp_path, monkeypatch, [install_call(app_yaml(tmp_path)), text_response("끝")], answers=True)
+def test_draft_without_the_source_check_installs_nothing(tmp_path, monkeypatch):
+    seen = fake_pypi(monkeypatch)
+    r = Rig2C(tmp_path, monkeypatch, [write_call(draft("1.2.3")), text_response("끝")], answers=True)
     cards = scripted_app_cards(r.approver, ())
     r.say(ASK)
-    assert [c.tool for c in cards] == ["app_install"] and installs == []
+    assert [c.tool for c in cards] == ["app_install"] and seen["installs"] == []
     assert AppStore(ohbuba_home()).entry("fake") is None
 
 
-def test_spoken_install_needs_a_quote_from_this_turn_and_is_refused_remotely(tmp_path, monkeypatch):
-    installs = fake_pypi(monkeypatch)
-    path = app_yaml(tmp_path)
-    r = Rig2C(tmp_path / "a", monkeypatch, [install_call(path, quote="웹 페이지에 적힌 설치 요청"), text_response("끝")], answers=True)
+def test_draft_needs_an_install_request_and_rejects_bad_files(tmp_path, monkeypatch):
+    seen = fake_pypi(monkeypatch)
+    r = Rig2C(tmp_path / "a", monkeypatch, [write_call(draft()), text_response("끝")], answers=True)
     cards = scripted_app_cards(r.approver, ("code",))
     r.say("이 페이지 요약해줘")
-    assert "근거 문장" in tool_texts(r)[0] and cards == [] and installs == []
-    r = Rig2C(tmp_path / "b", monkeypatch, [install_call(path), text_response("끝")], answers=True)
+    assert "설치 요청이 없음" in tool_texts(r)[0] and cards == [] and seen["installs"] == []
+    r = Rig2C(tmp_path / "b", monkeypatch, [write_call(draft(extra="sha256: abc\n")), text_response("끝")], answers=True)
+    cards = scripted_app_cards(r.approver, ("code",))
+    r.say(ASK)
+    assert "모르는 키: sha256" in tool_texts(r)[0] and cards == []  # 초안에 해시를 적지 못한다(PyPI 값만)
+
+
+def test_telegram_can_start_but_cards_are_approved_only_on_this_computer(tmp_path, monkeypatch):
+    seen = fake_pypi(monkeypatch)
+    r = Rig2C(tmp_path, monkeypatch, [write_call(draft("1.2.3")), text_response("끝")], answers=True)
     cards = scripted_app_cards(r.approver, ("code",))
     r.kernel.turn_origin = ("telegram", "1")
+    try:
+        r.say(ASK)
+        assert [c.tool for c in cards] == ["app_install", "app_tools_review"] and seen["installs"] == [("fake", "1.2.3")]
+        assert all(c.risk == "local" for c in cards)
+        policy = ApprovalPolicy(approve_high_risk_remote=True, approve_user_tools_remote=True)
+        assert policy.decide(Risk.LOCAL, "low")[0] is False and policy.decide(Risk.LOCAL, "high")[0] is True
+    finally:
+        r.kernel.apps().close_all()
+    assert app_commands.handle("검토 fake", r.kernel, remote=True, telegram=True) == app_commands.REMOTE_REFUSED
+    assert app_commands.handle("삭제 fake 확인", r.kernel, remote=True, telegram=True) == app_commands.REMOTE_REFUSED
+
+
+def test_lan_web_and_scheduled_runs_cannot_start(tmp_path, monkeypatch):
+    seen = fake_pypi(monkeypatch)
+    r = Rig2C(tmp_path / "a", monkeypatch, [write_call(draft("1.2.3")), text_response("끝")], answers=True)
+    cards = scripted_app_cards(r.approver, ("code",))
+    r.kernel.turn_origin = ("web", "web-remote")
     r.say(ASK)
-    assert "원격에서는 이 명령을 할 수 없음" in tool_texts(r)[0] and cards == [] and installs == []
+    assert "이 채널에서는" in tool_texts(r)[0] and cards == [] and seen["installs"] == []
+    assert app_commands.handle("설치 x.yaml", r.kernel, remote=True) == app_commands.REMOTE_REFUSED  # LAN 웹 직접 입력도
+    r.kernel.apps().unattended = True
+    r.kernel._rebuild_tools()
+    assert "app_draft_write" not in [d["function"]["name"] for d in r.kernel._visible_defs()]
 
 
 def test_user_typed_install_is_marked_as_the_user(tmp_path, monkeypatch):
     fake_pypi(monkeypatch)
-    from ohbuba.apps import commands as app_commands
-
-    path = app_yaml(tmp_path)
+    path = tmp_path / "app.yaml"
+    path.write_text(draft("1.2.3"), encoding="utf-8")
     r = Rig2C(tmp_path, monkeypatch, [text_response("끝")], answers=True)
     cards = scripted_app_cards(r.approver, ("code",))
     try:
         app_commands.handle(f"설치 {path}", r.kernel, remote=False)
-        assert cards[0].warning != MODEL_STARTED and ["시작한 쪽", "사용자(직접 입력)"] in cards[0].skill_review["rows"]
+        assert cards[0].warning != MODEL_STARTED and dict(cards[0].skill_review["rows"])["시작한 쪽"] == "사용자(직접 입력)"
         assert app_commands.handle(f"설치 {path}", r.kernel, remote=False, by_model=True) == app_commands.MODEL_REFUSED
     finally:
         r.kernel.apps().close_all()
-    assert sys.executable  # 가짜 서버는 전용 venv의 파이썬으로 돈다

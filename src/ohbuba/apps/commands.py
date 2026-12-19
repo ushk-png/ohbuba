@@ -3,18 +3,21 @@
 - 읽기: `/외부앱`(목록), `/외부앱 보기 <앱>`. 원격에서는 이름 목록만.
 - 바꾸기(이 컴퓨터에서만): 설치·업데이트 <app.yaml 경로>, 검토 <앱>, 켜기·끄기 <앱>, 삭제 <앱> 확인.
   설치는 사용자 결정으로 모델도 말 명령(`외부 앱 설치`)으로 시작할 수 있다. 그 턴이 끝난 뒤 `설치 @모델 <경로>`로 돌고,
-  설치 카드에 "모델이 시작함"이 보인다. 카드 승인은 여전히 사용자만 한다(원격·예약에서는 시작할 수 없다).
+  설치 카드에 "모델이 시작함"이 보인다. 카드 승인은 여전히 사용자만 한다.
+  사용자 결정으로 Telegram에서도 설치(·업데이트)를 시작할 수 있다. 카드는 이 컴퓨터(CLI·이 컴퓨터의 웹 화면)에 뜨고
+  거기서만 승인된다(Telegram에는 "이 컴퓨터에서 승인" 안내만). LAN 웹과 예약 실행에서는 시작할 수 없다.
   설치는 설치 카드('출처를 확인했습니다' 체크)와 도구 검토 카드('도구 목록을 확인했습니다' 체크)를 거친다.
   예약·원격·자동 모드에서는 설치할 수 없다(카드가 이 컴퓨터에서만 승인되고 자동 모드도 대신하지 못한다)."""
 
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
 from ohbuba.apps import installer
-from ohbuba.apps.meta import MODEL_LABELS, parse
+from ohbuba.apps.meta import LATEST, MODEL_LABELS, parse
 from ohbuba.apps.names import COMMAND, LABEL, META_FILE
 from ohbuba.apps.review import install_card, tools_card
 from ohbuba.apps.runtime import AppContext, secret_name, summarize_tool, tools_hash
@@ -88,11 +91,19 @@ def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
     meta, problems = parse(text)
     if meta is None:
         return f"{META_FILE} 검사에서 멈췄습니다: " + "; ".join(problems)
+    resolved = ""
+    if meta.version == LATEST:  # 최신 버전을 PyPI에서 읽어 정확한 버전으로 바꿔 적는다(카드와 기록에는 정한 버전만)
+        resolved = installer.latest_version(meta.package)
+        text = re.sub(r"(?m)^version:\s*['\"]?latest['\"]?\s*$", f"version: {resolved}", text, count=1)
+        meta, problems = parse(text)
+        if meta is None or meta.version != resolved:
+            return f"{META_FILE}의 version: latest를 바꾸지 못했습니다: " + "; ".join(problems)
     old = ctx.store.entry(meta.name)
     if old is not None and old.get("package") != meta.package:
         return f"이미 다른 패키지({old.get('package')})로 설치된 이름입니다. 먼저 `{COMMAND} 삭제 {meta.name} 확인`을 하세요."
     facts = installer.pypi_facts(meta.package, meta.version)
-    card = install_card(meta, facts, text, update_from=str(old.get("version")) if old else "", by_model=by_model)
+    card = install_card(meta, facts, text, update_from=str(old.get("version")) if old else "", by_model=by_model,
+                        resolved=bool(resolved))
     outcome, checks = kernel.ask_review_card(card)
     if outcome != "approved":
         return f"{LABEL} {meta.name} 설치를 하지 않았습니다."
@@ -119,7 +130,7 @@ def review(kernel: Any, name: str) -> str:
     if item.get("status") == "mismatch":
         return f"{LABEL} {name}은(는) 승인 때와 달라 꺼져 있습니다({item.get('mismatch_reason')}). 다시 설치해 주세요."
     try:
-        srv = ctx.server(name, meta)
+        srv = ctx.server(name, meta, with_model=False)  # 목록만 받는다: 모델 연결(릴레이 키 등)은 넘기지 않는다
         raw_tools = srv.list_tools()
     finally:
         ctx.stop(name)
@@ -145,7 +156,7 @@ def review(kernel: Any, name: str) -> str:
     return f"도구 {len(on)}개를 켰습니다: {', '.join(on) or '없음'}. 모델의 도구 목록에는 다음 새 대화부터 보입니다."
 
 
-def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False) -> str:
+def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, telegram: bool = False) -> str:
     sub, _, arg = rest.strip().partition(" ")
     arg = arg.strip()
     ctx: AppContext = kernel.apps()
@@ -155,7 +166,7 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False) -> s
         return USAGE
     if by_model:
         return MODEL_REFUSED
-    if remote:
+    if remote and not (telegram and sub in ("설치", "업데이트")):  # Telegram은 설치 시작만(카드 승인은 이 컴퓨터에서)
         return REMOTE_REFUSED if sub != "보기" else f"{LABEL} 내용은 이 컴퓨터에서 볼 수 있습니다."
     if sub == "보기":
         return _show(ctx, arg) if arg else f"사용법: {COMMAND} 보기 <앱>"

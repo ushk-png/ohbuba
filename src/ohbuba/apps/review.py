@@ -33,13 +33,15 @@ def _card(title: str, tool: str, impact: str, reversible: str, args: dict[str, A
                 skill_review=review)
 
 
-MODEL_STARTED = "이 설치는 대화 중에 모델이 시작했습니다. 직접 원한 설치가 아니면 거절하세요."
+MODEL_STARTED = ("이 설치는 대화 중에 모델이 시작했고 app.yaml도 모델이 썼을 수 있습니다. 패키지·버전·실행 명령·model 값이 "
+                 "맞는지 확인하고, 직접 원한 설치가 아니면 거절하세요.")
 
 
-def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: str = "", by_model: bool = False) -> Card:
+def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: str = "", by_model: bool = False,
+                 resolved: bool = False) -> Card:
     env = ", ".join(meta.env) + ("" if not meta.set_env else " · 정해 둔 값: " + ", ".join(k for k, _ in meta.set_env))
     rows = [
-        ["앱 이름", meta.name], ["설명", meta.description], ["패키지", f"{facts.package} {facts.version}"],
+        ["앱 이름", meta.name], ["설명", meta.description], ["패키지", f"{facts.package} {facts.version}" + (" (latest를 PyPI 최신 버전으로 정함)" if resolved else "")],
         ["설치·업데이트", f"업데이트({update_from} → {facts.version})" if update_from else "새로 설치"],
         ["배포일", facts.uploaded or "알 수 없음"], ["라이선스", facts.license], ["요구 파이썬", facts.requires_python],
         ["저장소", facts.repository or "없음"], ["받을 파일", f"{facts.filename} ({facts.size:,}바이트)"],
@@ -49,7 +51,7 @@ def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: st
         ["넘기는 환경 변수", env], ["모델", MODEL_LABELS[meta.model] + (f" · {meta.model_name}" if meta.model_name else "")],
         ["모델 설명", MODEL_NOTES[meta.model]], ["위험", RISK_LABELS[meta.risk] + "(외부 앱은 최소 중위험)"],
     ]
-    rows.append(["시작한 쪽", "모델(말 명령)" if by_model else "사용자(직접 입력)"])
+    rows.append(["시작한 쪽", "모델(초안을 써서 시작)" if by_model else "사용자(직접 입력)"])
     warns = ([MODEL_STARTED] if by_model else []) + list(facts.warnings)
     review = {"kind": LABEL, "name": meta.name, "mode_label": rows[3][1], "rows": rows, "warnings": warns,
               "files": {"app.yaml": meta_text}, "hash": facts.sha256, "requested": not by_model, "band": " · ".join(warns) or "경고 없음",

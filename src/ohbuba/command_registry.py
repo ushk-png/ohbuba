@@ -10,7 +10,6 @@
 - 말 명령에서 뺀 슬래시 명령: `/종료`(CLI 전용 출구), `/스킬`·`/도구` 검토·켜기·되돌리기·삭제·가져오기(사용자가 직접 입력할 때만).
   `스킬 만들기`·`도구 만들기`는 사용자 결정(2-E)으로 말로도 시작할 수 있다. 이 턴 뒤에 슬래시 처리기로 돌고(원격·예약은 불가),
   만든 초안은 여전히 이 컴퓨터의 검토 카드에서 사용자가 승인해야만 켜진다.
-  `외부 앱 설치`도 사용자 결정으로 같은 방식이다. 설치 카드와 도구 검토 카드는 여전히 이 컴퓨터에서 사용자가 승인한다.
 """
 
 from __future__ import annotations
@@ -18,10 +17,6 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from typing import Any
-
-from ohbuba.apps.names import COMMAND as APP_COMMAND
-from ohbuba.apps.names import LABEL as APP_LABEL
-from ohbuba.apps.names import META_FILE as APP_META
 
 R0, R1, R2 = "R0", "R1", "R2"
 RISK_TEXT = {R0: "읽기", R1: "되돌릴 수 있는 변경", R2: "되돌릴 수 없거나 비용·보안에 관련(확인 카드)"}
@@ -128,10 +123,6 @@ COMMANDS: tuple[Command, ...] = (
             defer=True, remote_ok=False),
     Command("도구 만들기", "/도구 만들기 <설명>", "사용자 도구 초안 만들기 시작(켜기는 이 컴퓨터의 검토 카드에서 사용자가 승인해야 한다)", R1,
             "/도구 만들기 {description}", params=(_p("description", "어떤 일을 하는 도구인지(사용자가 말한 그대로)", required=True),),
-            defer=True, remote_ok=False),
-    Command(f"{APP_LABEL} 설치", f"{APP_COMMAND} 설치 <{APP_META} 경로>",
-            f"{APP_LABEL} 설치 시작(설치와 도구 켜기는 이 컴퓨터의 카드에서 사용자가 승인해야 한다)", R1,
-            f"{APP_COMMAND} 설치 @모델 {{path}}", params=(_p("path", f"{APP_META} 경로", required=True),),
             defer=True, remote_ok=False),
     Command("예약 일시정지", "/예약 일시정지 <ID>", "예약 잠깐 끄기", R1, "/예약 일시정지 {id}", params=(ID,),
             undo="/예약 재개 {id}", candidates="schedule"),
