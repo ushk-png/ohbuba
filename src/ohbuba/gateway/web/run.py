@@ -457,7 +457,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     from ohbuba.models.xai import XaiModel
 
     if isinstance(model, XaiModel) and auth.load_token() is None:  # 로그인 전에도 켠다(첫 실행 안내가 방법을 보여 준다)
-        out.write("아직 xAI에 로그인하지 않았습니다. 다른 터미널에서 `ohbuba login`을 실행하세요. "
+        out.write(f"아직 xAI에 로그인하지 않았습니다. 다른 터미널에서 `{auth.login_command()}`을 실행하세요. "
                   "다시 시작하지 않아도 로그인한 뒤부터 답합니다.\n")
     if lan:
         out.write("같은 네트워크의 다른 기기에서는 아래 주소를 여세요(이 주소의 토큰은 한 번만 쓸 수 있습니다). "

@@ -426,12 +426,12 @@ def _login_check() -> Check:
     from ohbuba import auth
     token = auth.load_token()
     if token is None:
-        return Check(WARN, "xAI 로그인", "로그인되어 있지 않음", "ohbuba login")
+        return Check(WARN, "xAI 로그인", "로그인되어 있지 않음", auth.login_command())
     if token.is_fresh(auth.now_ms(), margin_ms=0):
         return Check(OK, "xAI 로그인", "로그인됨")
     if token.refresh:
         return Check(OK, "xAI 로그인", "로그인됨(만료된 토큰은 실행할 때 새로 받음)")
-    return Check(WARN, "xAI 로그인", "로그인이 만료됨", "ohbuba login")
+    return Check(WARN, "xAI 로그인", "로그인이 만료됨", auth.login_command())
 
 
 def windows_state_folder_check(os_name: str, state_dir: str, profile: str | None) -> Check | None:
