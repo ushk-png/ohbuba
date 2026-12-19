@@ -916,6 +916,7 @@
   document.addEventListener("pointerdown", function (e) { if (!(e.target.closest && e.target.closest(".pop-wrap, .home-pills"))) openPop(""); });
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
+    if (!$("guide").hidden) { closeGuide(); return; }  // 첫 실행 안내는 Esc로 닫는다(건너뜀과 같다. 설정에서 다시 열 수 있다)
     Object.keys(POPS).forEach(function (k) { if (!$(k).hidden) { openPop(""); $(POPS[k]).focus(); } });
   });
   function renderApproval() {  // 선택 상자(#approval-level)의 값을 버튼 목록과 입력창의 칩에 그대로 보인다

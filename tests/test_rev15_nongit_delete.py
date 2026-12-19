@@ -36,8 +36,8 @@ def test_1_approved_delete_in_a_plain_folder_really_deletes_with_a_warning_card(
     rig.kernel.handle("지워")
     assert not (ws / "old.tmp").exists() and (ws / "keep.txt").exists()
     card = approver.cards[0]
-    assert card.warning == WARN and card.reasons[0] == WARN and card.command_text == "파일 삭제: old.tmp"
-    assert card.render().splitlines()[1].endswith(WARN)  # 카드 맨 위 줄
+    assert card.command_text == "파일 삭제: old.tmp"
+    assert card.warning is None and "백업" in card.impact  # 백업해 두므로 되돌릴 수 있다: 큰 경고 대신 그렇게 알린다
     assert "result" in _kinds(rig, "files_delete") and "tool_error" not in _kinds(rig)
 
 
@@ -73,7 +73,7 @@ def test_4_batch_card_in_a_plain_folder_has_the_warning_and_counts_once(tmp_path
     rig = make_rig(tmp_path, [tool_response(*[_delete(n) for n in names]), text_response("끝")], workspace_root=ws,
                    approver=approver)
     rig.kernel.handle("지워")
-    assert len(approver.cards) == 1 and approver.cards[0].warning == WARN and "묶음" in approver.cards[0].title
+    assert len(approver.cards) == 1 and approver.cards[0].warning is None and "묶음" in approver.cards[0].title
     assert not any((ws / n).exists() for n in names)
 
 
@@ -126,3 +126,30 @@ def test_8_the_nongit_delete_card_is_high_risk_and_not_approvable_remotely(tmp_p
     assert card.risk == "high"
     can, _, why = ApprovalPolicy().decide(risk_of(card.risk), "low")
     assert can is False and "컴퓨터에서 확인해 주세요" in why
+
+
+def test_backup_before_delete_can_be_restored(tmp_path):
+    """비git 폴더의 삭제는 지우기 전에 원본을 백업하고, `/백업 복원`(backup.restore)으로 되돌린다."""
+    from ohbuba.safety import backup as bk
+
+    ws = _plain(tmp_path, ["notes.txt"])
+    (ws / "notes.txt").write_text("중요한 내용\n", encoding="utf-8")
+    rig = make_rig(tmp_path, [tool_response(_delete("notes.txt")), text_response("지웠습니다")], workspace_root=ws,
+                   approver=ScriptedApprover(True))
+    rig.kernel.handle("지워")
+    assert not (ws / "notes.txt").exists()
+    tool_msg = [m["content"] for m in rig.session.conversation if m["role"] == "tool"][0]
+    assert "백업해 두었습니다" in tool_msg and "되돌릴 수 없습니다" not in tool_msg
+    bk.restore(tmp_path / "ohbuba_home", rig.session.session_id)
+    assert (ws / "notes.txt").read_text(encoding="utf-8") == "중요한 내용\n"
+
+
+def test_secret_file_cannot_be_backed_up_so_the_big_warning_stays(tmp_path):
+    ws = _plain(tmp_path, [".env"])
+    approver = ScriptedApprover(True)
+    rig = make_rig(tmp_path, [tool_response(_delete(".env")), text_response("지웠습니다")], workspace_root=ws,
+                   approver=approver)
+    rig.kernel.handle("지워")
+    assert approver.cards and approver.cards[0].warning == WARN  # 비밀값일 수 있는 파일은 백업하지 않으므로 경고 그대로
+    tool_msg = [m["content"] for m in rig.session.conversation if m["role"] == "tool"][0]
+    assert "되돌릴 수 없습니다" in tool_msg

@@ -74,7 +74,7 @@ def test_r1_git_push_counts_as_other_tool(tmp_path, monkeypatch):
                    workspace_root=repo, approver=approver)
     rig.kernel.handle("a.py 고치고 ohbuba-test 브랜치에 푸시해 줘")
     assert approver.cards  # 승인을 받고 실제로 실행됐다
-    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 수정 1회(성공 1, 실패 0), 그 밖의 도구 1회(성공 1, 실패 0)"]
+    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 변경 1회(성공 1, 실패 0), 그 밖의 도구 1회(성공 1, 실패 0)"]
 
 
 def test_r1_denied_git_push_is_not_counted(tmp_path, monkeypatch):
@@ -84,7 +84,7 @@ def test_r1_denied_git_push_is_not_counted(tmp_path, monkeypatch):
                    workspace_root=repo, approver=approver)
     rig.kernel.handle("a.py 고치고 ohbuba-test 브랜치에 푸시해 줘")
     assert [c.tool for c in approver.cards] == ["git_push"]  # 푸시 카드를 사용자가 거절했다
-    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 수정 1회(성공 1, 실패 0)"]  # 게이트가 막은 호출은 세지 않는다(기존 규칙)
+    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 변경 1회(성공 1, 실패 0)"]  # 게이트가 막은 호출은 세지 않는다(기존 규칙)
 
 
 def test_r1_read_only_request_still_says_no_file_change(tmp_path):
@@ -111,7 +111,7 @@ def test_r1_write_plus_other_tool_shows_both_in_order(tmp_path):
     rig = make_rig(tmp_path, [tool_response(new_file), tool_response(SAVE), text_response("끝")],
                    approver=ScriptedApprover(True))
     rig.kernel.handle("a.txt 만들고, 나는 존댓말 답변을 선호해")
-    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 수정 1회(성공 1, 실패 0), 그 밖의 도구 1회(성공 1, 실패 0)"]
+    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 변경 1회(성공 1, 실패 0), 그 밖의 도구 1회(성공 1, 실패 0)"]
 
 
 def test_r1_unknown_new_write_tool_counts_as_other_tool(tmp_path):
@@ -127,7 +127,7 @@ def test_r1_unknown_new_write_tool_counts_as_other_tool(tmp_path):
 def test_r1_wording_order_is_write_command_other_then_timeout():
     line = format_receipt(Receipt(writes_ok=1, commands_ok=1, commands_failed=1, commands_timed_out=1,
                                   others_ok=2, others_failed=1))
-    assert line == (f"{RECEIPT} 파일 수정 1회(성공 1, 실패 0), 명령 2회(성공 1, 실패 1), "
+    assert line == (f"{RECEIPT} 파일 변경 1회(성공 1, 실패 0), 명령 2회(성공 1, 실패 1), "
                     "그 밖의 도구 3회(성공 2, 실패 1), 시간 초과 1회(실제 변경 여부는 알 수 없음)")
     assert format_receipt(Receipt(others_ok=2)) == f"{RECEIPT} 그 밖의 도구 2회(성공 2, 실패 0)"
     assert format_receipt(Receipt()) == f"{RECEIPT} {NO_CHANGE}"

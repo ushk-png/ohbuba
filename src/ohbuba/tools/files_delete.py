@@ -1,7 +1,8 @@
 """files_delete: 파일 하나를 지운다. 작업 공간 안이라도 삭제는 항상 개별 승인이다.
 
 git 저장소에서는 작업 복사본의 파일을 지운다(원본은 패치를 합칠 때 바뀐다). git 저장소가 아닌 폴더에서는 되돌릴 방법이
-없으므로 카드에 크게 경고하고, 승인되면 그 폴더의 파일을 바로 지운다(막지 않는다)."""
+없으므로 지우기 직전에 원본을 백업한다(files_edit와 같은 보관소, `/백업 복원`). 비밀값·큰 파일처럼 백업하지 못하는 파일만
+카드에 크게 경고하고, 승인되면 그대로 지운다(막지 않는다)."""
 
 from __future__ import annotations
 
@@ -42,6 +43,13 @@ class FilesDelete:
             )
         size = len(ws.fs.read_bytes(path))
         if not ws.in_git():
+            if env.backup is not None and env.backup.plan(path)[0] in ("backup", "done"):
+                return ActionPreview(  # 지우기 전에 원본을 백업하므로 되돌릴 수 있다
+                    command_text=f"파일 삭제: {ws.display(path)}",
+                    impact=f"파일 1개({size}바이트)를 이 폴더에서 지웁니다. 지우기 전에 원본을 백업해 둡니다.",
+                    reversible="예. 백업해 두므로 `/백업 복원`으로 되돌릴 수 있습니다.",
+                    reason="코드가 본 사실: 파일 삭제. 삭제는 항상 개별 승인 대상입니다.",
+                )
             return ActionPreview(
                 command_text=f"파일 삭제: {ws.display(path)}",
                 impact=f"파일 1개({size}바이트)를 이 폴더에서 바로 지웁니다.",
@@ -69,9 +77,14 @@ class FilesDelete:
                 "파일이 아니거나 없습니다.",
                 "경로를 확인하세요. 이미 지워졌다면 할 일이 없습니다.",
             )
+        saved = False
+        if not in_git and env.backup is not None:  # 되돌릴 방법이 없으므로 지우기 직전에 원본을 백업한다(files_edit와 같은 보관소)
+            saved = env.backup.prepare(path) in ("backup", "done")
         ws.fs.delete(path)
         env.read_cache.invalidate(path)
         env.artifacts.record(shown, "삭제")
+        if not in_git and saved:
+            return ToolResult(True, f"[{shown}] 삭제했습니다(지우기 전에 백업해 두었습니다. `/백업 복원`으로 되돌릴 수 있습니다).")
         if not in_git:
-            return ToolResult(True, f"[{shown}] 삭제했습니다(git 저장소가 아니라 되돌릴 수 없습니다).")
+            return ToolResult(True, f"[{shown}] 삭제했습니다(git 저장소가 아니고 백업하지 못해 되돌릴 수 없습니다).")
         return ToolResult(True, f"[{shown}] 삭제했습니다(작업 복사본).")
