@@ -56,6 +56,7 @@ REFRESH_MARGIN_MS = 5 * 60 * 1000
 DEFAULT_TTL_S = 60 * 60
 HTTP_TIMEOUT_S = 15.0
 LOGIN_COMMAND = "ohbuba login"
+_IS_WINDOWS = os.name == "nt"
 _NEEDS_QUOTES = re.compile(r"[\s'\"$`\\!&;|<>()*?\[\]{}#~^]")
 
 
@@ -67,10 +68,12 @@ def login_command() -> str:
     """터미널에 그대로 칠 수 있는 로그인 명령. 가상환경을 켜지 않은 새 터미널처럼 `ohbuba`가 PATH에 없으면 이 설치의 전체 경로를 쓴다."""
     if shutil.which("ohbuba"):
         return LOGIN_COMMAND
-    exe = Path(sys.executable).parent / "ohbuba"
+    exe = Path(sys.executable).parent / ("ohbuba.exe" if _IS_WINDOWS else "ohbuba")
     if not exe.is_file():
         return LOGIN_COMMAND
     shown = str(exe)
+    if _IS_WINDOWS:  # Windows: 공백이 있으면 큰따옴표. ~ 축약은 PowerShell·cmd에서 통하지 않으므로 쓰지 않는다
+        return f'"{shown}" login' if " " in shown else f"{shown} login"
     if _NEEDS_QUOTES.search(shown):  # 한글 같은 글자는 그대로 두고, 공백·셸 특수문자가 있을 때만 따옴표를 붙인다
         return f"{shlex.quote(shown)} login"
     home = str(Path.home())

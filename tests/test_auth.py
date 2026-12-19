@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import shlex
 import sys
 import threading
 from urllib.parse import parse_qs, urlsplit
@@ -237,15 +238,22 @@ def test_token_values_never_appear_in_json_dump_of_errors():
 
 
 # ---- 처음 사용자: 로그인 명령 안내 ----
-def test_login_command_uses_full_path_when_ohbuba_is_not_on_path(tmp_path, monkeypatch):
-    """가상환경을 켜지 않은 새 터미널에서는 `ohbuba`가 없다. 안내는 칠 수 있는 전체 경로여야 한다."""
-    bindir = tmp_path / "my venv" / "bin"
+def _fake_install(tmp_path, monkeypatch, *dirs, exe="ohbuba", windows=False):
+    bindir = tmp_path.joinpath(*dirs)
     bindir.mkdir(parents=True)
-    (bindir / "ohbuba").write_text("#!/bin/sh\n")
+    (bindir / exe).write_text("#!/bin/sh\n")
     monkeypatch.setattr(auth.sys, "executable", str(bindir / "python"))
     monkeypatch.setattr(auth.shutil, "which", lambda name: None)
+    monkeypatch.setattr(auth, "_IS_WINDOWS", windows)  # 운영체제별 모양을 어느 OS에서든 시험한다
+    return bindir
+
+
+@pytest.mark.skipif(os.name == "nt", reason="맥·리눅스 경로 모양 시험(Windows 모양은 아래 시험이 본다)")
+def test_login_command_uses_full_path_when_ohbuba_is_not_on_path(tmp_path, monkeypatch):
+    """가상환경을 켜지 않은 새 터미널에서는 `ohbuba`가 없다. 안내는 칠 수 있는 전체 경로여야 한다."""
+    bindir = _fake_install(tmp_path, monkeypatch, "my venv", "bin")
     cmd = auth.login_command()
-    assert cmd == f"'{bindir}/ohbuba' login"  # 공백이 든 경로는 따옴표로 감싼다
+    assert cmd == f"{shlex.quote(str(bindir / 'ohbuba'))} login"  # 공백이 든 경로는 따옴표로 감싼다
     assert cmd in auth._login_hint()
 
 
@@ -257,21 +265,24 @@ def test_login_command_is_plain_when_on_path_or_unknown(tmp_path, monkeypatch):
     assert auth.login_command() == "ohbuba login"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="맥·리눅스 경로 모양 시험(Windows 모양은 아래 시험이 본다)")
 def test_login_command_keeps_korean_path_unquoted(tmp_path, monkeypatch):
-    bindir = tmp_path / "ohbuba-시험" / "bin"
-    bindir.mkdir(parents=True)
-    (bindir / "ohbuba").write_text("#!/bin/sh\n")
-    monkeypatch.setattr(auth.sys, "executable", str(bindir / "python"))
-    monkeypatch.setattr(auth.shutil, "which", lambda name: None)
-    assert auth.login_command() == f"{bindir}/ohbuba login"
+    bindir = _fake_install(tmp_path, monkeypatch, "ohbuba-시험", "bin")
+    assert auth.login_command() == f"{bindir / 'ohbuba'} login"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="맥·리눅스 경로 모양 시험(Windows 모양은 아래 시험이 본다)")
 def test_login_command_shortens_home_to_tilde(tmp_path, monkeypatch):
     """안내 문구는 Telegram으로도 간다. 사용자 이름이 든 홈 경로 대신 ~로 쓴다."""
-    bindir = tmp_path / "proj" / ".venv" / "bin"
-    bindir.mkdir(parents=True)
-    (bindir / "ohbuba").write_text("#!/bin/sh\n")
-    monkeypatch.setattr(auth.sys, "executable", str(bindir / "python"))
-    monkeypatch.setattr(auth.shutil, "which", lambda name: None)
+    bindir = _fake_install(tmp_path, monkeypatch, "proj", ".venv", "bin")
     monkeypatch.setattr(auth.Path, "home", classmethod(lambda cls: tmp_path))
-    assert auth.login_command() == "~/proj/.venv/bin/ohbuba login"
+    expected = "~" + str(bindir / "ohbuba")[len(str(tmp_path)):]
+    assert auth.login_command() == f"{expected} login"
+
+
+def test_login_command_on_windows_uses_exe_without_tilde(tmp_path, monkeypatch):
+    bindir = _fake_install(tmp_path, monkeypatch, "proj", "Scripts", exe="ohbuba.exe", windows=True)
+    monkeypatch.setattr(auth.Path, "home", classmethod(lambda cls: tmp_path))
+    assert auth.login_command() == f"{bindir / 'ohbuba.exe'} login"  # ~로 줄이지 않는다
+    spaced = _fake_install(tmp_path, monkeypatch, "my proj", "Scripts", exe="ohbuba.exe", windows=True)
+    assert auth.login_command() == f'"{spaced / "ohbuba.exe"}" login'
