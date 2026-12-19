@@ -45,6 +45,7 @@ PORT_TRIES = 20
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8"),
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
+          "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8")}
 FORWARD_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")  # 있으면 이 컴퓨터가 아니라 다른 기기로 본다(점검 A S4)

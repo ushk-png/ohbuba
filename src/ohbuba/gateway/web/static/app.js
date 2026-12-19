@@ -485,16 +485,18 @@
   $("set-alert").onclick = function () { var c = pendingCard(); $("panel-settings").hidden = true; if (c) c.node.scrollIntoView({ block: "center" }); };
 
   function toggle(id) {
-    var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; p.hidden = !open;
+    var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; $("panel-tools").hidden = true; p.hidden = !open;
+    $("sb-tools").setAttribute("aria-expanded", String(id === "panel-tools" && open));
     $("sb-memory").setAttribute("aria-expanded", String(id === "panel-memory" && open));
     $("sb-schedule").setAttribute("aria-expanded", String(id === "panel-schedule" && open));
     if (open && id !== "panel-settings" && window.OhbubaHistory) { OhbubaHistory.closeView(); OhbubaHistory.closeDrawer(); }  // 가운데에 하나만, 좁은 화면은 서랍을 닫고 전체 화면으로
     if (id === "panel-settings") { $("set-q").value = ""; updateSettingsAlert(); refreshStatus(); loadSettings(); }
     if (id === "panel-memory") loadMemory();
     if (id === "panel-schedule" && open) loadSchedules();
+    if (id === "panel-tools" && open) loadToolsView();
     if (open) { var head = p.querySelector("[data-close]"); if (head) head.focus(); }  // 연 패널로 초점을 옮긴다(점검 A 낮음 4-20)
   }
-  var OPENERS = { "panel-settings": "btn-settings", "panel-memory": "sb-memory", "panel-schedule": "sb-schedule" };
+  var OPENERS = { "panel-settings": "btn-settings", "panel-memory": "sb-memory", "panel-schedule": "sb-schedule", "panel-tools": "sb-tools" };
   function closePanel(id) {  // 닫기 단추와 Esc가 같이 쓴다. 닫으면 연 단추로 초점을 돌려준다
     $(id).hidden = true;
     if (id !== "panel-settings") $(OPENERS[id]).setAttribute("aria-expanded", "false");
@@ -559,6 +561,14 @@
     api("/api/model").then(function (r) { homeState.model = r.error ? "" : r.model; updateHome(); });
     api("/api/tools").then(function (r) { homeState.tools = r.error ? null : OhbubaHome.count(r.tools, r.enabled); updateHome(); });
     api("/api/skills").then(function (r) { homeState.skills = r.error ? null : OhbubaHome.count(r.skills, r.enabled); updateHome(); });
+  }
+
+  function loadToolsView() {  // 사이드바 '연결된 도구'(읽기 전용): 이미 있는 읽기 엔드포인트 두 개만 부른다
+    var data = { tools: null, skills: null };
+    function draw() { OhbubaTools.render($("tools-view"), data); }
+    draw();
+    api("/api/tools").then(function (r) { data.tools = r; draw(); }, function () { data.tools = { error: "서버와 연결이 끊겼습니다" }; draw(); });
+    api("/api/skills").then(function (r) { data.skills = r; draw(); }, function () { data.skills = { error: "서버와 연결이 끊겼습니다" }; draw(); });
   }
 
   // ---------------------------------------------------------------- 첫 실행 안내(E1)
@@ -640,6 +650,7 @@
     $("agent-state").onclick = function () { var r = $("agent-state-reason"); r.hidden = !r.hidden; };
     $("sb-memory").onclick = function () { toggle("panel-memory"); };
     $("sb-schedule").onclick = function () { toggle("panel-schedule"); };
+    $("sb-tools").onclick = function () { toggle("panel-tools"); };
     $("mem-q").addEventListener("input", function () { loadMemory(); });
     $("mem-kind").onchange = function () { loadMemory(); };
     $("mem-mode").onchange = function () { memCall({ op: "mode", mode: $("mem-mode").value }); };
