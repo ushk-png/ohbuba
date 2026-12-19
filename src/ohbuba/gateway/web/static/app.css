@@ -450,3 +450,19 @@ body.theme-dark #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}
 .oh-confirm{max-width:26rem;width:100%;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1.2rem 1.3rem}
 .oh-confirm p{margin:0 0 1rem;line-height:1.55;white-space:pre-wrap}
 .oh-confirm .oh-actions{display:flex;justify-content:flex-end;gap:.5rem}
+
+/* 카드 다듬기: 빨강 없음, 코드 칸은 다른 곳과 같은 바탕에 테두리만, 자동 모드 표시는 바탕 없이 */
+#chat>.card.high{border-color:var(--line);border-left-color:var(--card-high)}
+.skill-card .lvl-warn,.skill-card .warn.strong{color:var(--card-high)}
+.card.high h3::before{background:var(--card-high)}
+.card.high .risk{background:var(--warn-bg);color:var(--card-high)}
+.card .blocked,.blocked{color:var(--card-high)}
+.card pre,.card .code{background:transparent;color:inherit;border:1px solid var(--line);border-radius:10px}
+.card pre.diff{background:transparent}
+.card .code::before{background:transparent;color:var(--muted);border-bottom:1px solid var(--line)}
+.card.auto-card h3::before{content:"✓";background:var(--ok)}
+.card.auto-card{border-left-color:var(--ok)}
+.auto-banner,.chip-btn.auto-on,.auto-indicator{background:transparent}
+:root{--card-high:#1a2f6b}
+body.theme-dark{--card-high:#c4d4ff}
+@media (prefers-color-scheme:dark){body.theme-system{--card-high:#c4d4ff}}

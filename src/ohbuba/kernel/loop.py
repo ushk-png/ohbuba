@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ohbuba import prefetch, worktree
 from ohbuba.checks.constraints import constraints_from
@@ -76,7 +77,7 @@ from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_h
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
-from ohbuba.safety.cardfacts import CardConfig, runs_program
+from ohbuba.safety.cardfacts import CardConfig, runs_program, step_phrase
 from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
 from ohbuba.safety.modes import resolve_mode
 from ohbuba.safety.provenance import Provenance
@@ -215,6 +216,15 @@ def _call(target: Any, method: str, text: str) -> None:
             pass
 
 
+def _url_host(url: Any) -> str:
+    """진행 줄에는 주소의 도메인만 보인다(경로·쿼리에 든 개인 정보가 화면·알림에 나가지 않게)."""
+    try:
+        host = urlsplit(str(url)).hostname if isinstance(url, str) else None
+    except ValueError:
+        return ""
+    return host[:60] if host else ""
+
+
 def _tool_step(name: str, args: dict[str, Any]) -> str:
     """진행 줄 문구. 파일 이름과 명령 이름 정도만 넣는다(내용·비밀은 넣지 않음)."""
     path = args.get("path") if isinstance(args, dict) else None
@@ -232,9 +242,13 @@ def _tool_step(name: str, args: dict[str, Any]) -> str:
         word = Path(cmd[0]).name if cmd else ""
         if word.startswith("rm"):
             return "⚠ 삭제 명령 실행 중"
+        phrase = step_phrase(str(args.get("command", "")))
+        if phrase:
+            return f"{phrase} 중"
         return f"명령 실행 중: {word}" if word and word.replace("-", "").replace("_", "").isalnum() else "명령 실행 중"
     if name in ("web_fetch",):
-        return "웹 페이지 여는 중"
+        host = _url_host(args.get("url") if isinstance(args, dict) else None)
+        return f"웹 페이지 여는 중: {host}" if host else "웹 페이지 여는 중"
     if name == "git_push":
         return "원격 저장소로 보내는 중"
     if name == "session_search":
@@ -260,6 +274,8 @@ class _RunState:
     retry_next: bool = False
     soft_limit_warned: bool = False
     tools_used: bool = False
+    last_step: str = ""  # 방금 보인 진행 줄과 연달아 같은 줄이 나온 횟수("(3번째)"로 묶어 보인다)
+    step_repeat: int = 1
     final_turn: bool = False  # 예약 실행이 멈추기 전에 정리 답을 한 번 받았다
     # 한도 재검토(Rev 2.3): 도구 호출 기록, 연장해 준 합계, 알림
     history: list[limitreview.Step] = field(default_factory=list)
@@ -1961,10 +1977,17 @@ class Kernel:
         if verdict.grant is not None:
             intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
                                               action_hash=verdict.grant.hash)
+        step_text = _tool_step(name, args)
+        if step_text == run.last_step:
+            run.step_repeat += 1
+        else:
+            run.last_step, run.step_repeat = step_text, 1
+        if run.step_repeat > 1:
+            step_text = f"{step_text} ({run.step_repeat}번째)"
         if not _internal_tool(name, tool):
-            _progress(self._approver, "tool", _tool_step(name, args))
+            _progress(self._approver, "tool", step_text)
         if name in MAJOR_TOOLS:
-            _call(self._approver, "work_event", _tool_step(name, args))
+            _call(self._approver, "work_event", step_text)
         self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
         self._env.approved_risks = verdict.tags
         guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot(run)

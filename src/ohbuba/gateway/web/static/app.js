@@ -77,6 +77,8 @@
       });
     } else if (item.type === "work") {  // 주요 진행 한 줄(파일 수정, 명령 실행 등). 호출 수·시간·금액은 보여 주지 않는다
       node = el("div", "work", item.text);
+    } else if (item.type === "notice" && /^(자동 모드로|요청하신 대로) 진행합니다: /.test(item.text || "")) {
+      node = renderAutoCard(item.text);  // 자동 모드: 묻지 않고 넘어간 작업은 카드 모양의 기록으로만 보인다
     } else if (item.type === "notice") {
       node = el("div", "notice " + (item.level || "info"), item.text);
       if (item.undo) {  // 말로 바꾼 설정: 이전 값으로 되돌리는 한 번 클릭 버튼
@@ -89,7 +91,11 @@
     else return;
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
     if (item.type === "work") {
-      var list = workList(); list.appendChild(node);
+      var list = workList(), prev = list.lastElementChild, base = function (t) { return t.replace(/ \(\d+번째\)$/, ""); };
+      if (prev && prev.classList.contains("work") && base(prev.textContent) === base(item.text) && prev.textContent !== item.text) {
+        prev.textContent = item.text; items[item.seq] = { item: item, node: prev }; scrollDown(); return;  // 같은 줄이 이어지면 새 줄 대신 "(N번째)"로 고친다
+      }
+      list.appendChild(node);
       var grp = list.parentNode, count = grp.querySelectorAll(".work").length;
       grp.querySelector("summary").textContent = "작업 과정 · " + count + "단계";  // 누르면 아래로 펼쳐진다(팝업 아님)
     } else chat.appendChild(node);
@@ -115,6 +121,14 @@
     });
   }
 
+  function renderAutoCard(text) {  // 서버가 보낸 알림 글("…진행합니다: 제목\n  명령\n  위험: …\n  요청 출처: …")을 카드 모양으로 바꾼다(글자만 쓴다)
+    var lines = String(text).split("\n").map(function (l) { return l.trim(); }), head = lines[0] || "";
+    var auto = head.indexOf("자동 모드로") === 0, node = el("div", "card auto-card");
+    node.appendChild(el("h3", "", (auto ? "자동 승인됨 · " : "알림 후 진행 · ") + head.replace(/^[^:]*: /, "")));
+    if (lines[1]) node.appendChild(el("pre", "", lines[1]));
+    lines.slice(2).forEach(function (l) { if (l) node.appendChild(el("div", "meta", l)); });
+    return node;
+  }
   function renderCard(c) {
     if (c.skill_review) return renderSkillCard(c);
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
