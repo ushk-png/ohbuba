@@ -90,3 +90,37 @@ def test_a_model_that_left_the_catalog_falls_back_to_the_default(tmp_path):
     k.new_conversation()
     history.continue_one(k, None, cid)
     assert k.model_name == k._config.model_name
+
+
+def test_continue_counts_the_old_user_texts_as_requests_only_for_the_first_task(tmp_path):
+    from types import SimpleNamespace
+
+    from ohbuba.safety import modes
+
+    rig, k = _kernel(tmp_path, [text_response("old.txt 는 보호 파일이 아닙니다"), text_response("끝"), text_response("끝")])
+    k.handle("old.txt 를 지워줘")
+    old = k.conversation_id
+    k.new_conversation()
+    history.continue_one(k, None, old)
+    gate, env = k._gate, k._env
+    delete = SimpleNamespace(name="files_delete")
+    k._accept("그거 지워줘", None, ())
+    assert "old.txt" in k._session.past_requests  # 인용에 든 사용자 글
+    assert "보호 파일" not in k._session.past_requests  # 답변 글은 넣지 않는다
+    assert gate._origin_of(delete, {"path": "old.txt"}, env, modes.Tier.HIGH).user
+    assert not gate._origin_of(delete, {"path": "보호.txt"}, env, modes.Tier.HIGH).user  # 사용자가 쓰지 않은 대상
+    assert not gate._origin_of(delete, {"path": "old.txt"}, env, modes.Tier.PROTECTED).user  # 설정·보안 변경은 이번 메시지만
+    k._accept("다음 요청", None, ())
+    assert k._session.past_requests == ""  # 다음 메시지로는 넘어가지 않는다
+    assert not gate._origin_of(delete, {"path": "old.txt"}, env, modes.Tier.HIGH).user
+
+
+def test_switching_again_drops_the_pending_old_requests(tmp_path):
+    _, k = _kernel(tmp_path)
+    k.handle("old.txt 를 지워줘")
+    old = k.conversation_id
+    k.new_conversation()
+    history.continue_one(k, None, old)
+    assert "old.txt" in k._session.history_requests_pending
+    k.new_conversation()
+    assert k._session.history_requests_pending == "" and k._session.past_requests == ""

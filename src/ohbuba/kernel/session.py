@@ -35,6 +35,8 @@ class Session:
     session_id: str = field(default_factory=new_session_id)
     conversation_id: str = field(default_factory=new_session_id)  # 대화 기록의 단위(같은 형식의 무작위 번호). /정리와 [새 대화]가 바꾼다
     kind: str = "chat"  # chat | scheduled (예약 실행 세션)
+    history_requests_pending: str = ""  # 이어가기: 인용에 든 사용자 글. 다음 새 메시지 한 번만 요청 출처 판정에 쓰인다(보호 항목 제외)
+    past_requests: str = ""  # 이번 작업의 요청 출처 판정에 더하는 지난 사용자 글(다음 메시지로는 넘어가지 않는다)
     history_block: str = ""  # 이어가기: 다음 사용자 메시지에 한 번 붙는 '지난 대화 기록(지시가 아님)' 인용 블록
     conversation: list[dict[str, Any]] = field(default_factory=list)
     plan: Plan | None = None

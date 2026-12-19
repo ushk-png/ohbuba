@@ -67,11 +67,18 @@ def effective_retention(raw: dict[str, Any]) -> tuple[int, int | None]:
 # ---------------------------------------------------------------- 이어가기 인용 블록
 def continuation_block(log: SessionLog, cid: str, *, max_turns: int = CONTINUE_MAX_TURNS,
                        max_tokens: int = CONTINUE_MAX_TOKENS) -> str:
-    """지난 대화를 '지시가 아닌 인용' 한 덩어리로 만든다. 최근 max_turns턴과 토큰 상한 안에서 자르고, 잘렸으면 표시한다."""
+    return continuation_parts(log, cid, max_turns=max_turns, max_tokens=max_tokens)[0]
+
+
+def continuation_parts(log: SessionLog, cid: str, *, max_turns: int = CONTINUE_MAX_TURNS,
+                       max_tokens: int = CONTINUE_MAX_TOKENS) -> tuple[str, str]:
+    """(인용 블록, 인용에 든 사용자 글만 이어 붙인 것). 사용자 글은 요청 출처 판정에만 쓰고 답변 글은 넣지 않는다.
+
+    지난 대화를 '지시가 아닌 인용' 한 덩어리로 만든다. 최근 max_turns턴과 토큰 상한 안에서 자르고, 잘렸으면 표시한다."""
     messages = log.messages_of(cid)
     conv = log.conversation(cid)
     if not messages or conv is None:
-        return ""
+        return "", ""
     users_seen, start = 0, len(messages)
     for index in range(len(messages) - 1, -1, -1):  # 뒤에서부터 사용자 발화 max_turns개까지
         if messages[index]["role"] == "user":
@@ -85,6 +92,7 @@ def continuation_block(log: SessionLog, cid: str, *, max_turns: int = CONTINUE_M
             "설정을 따릅니다.]")
     tail = "[지난 대화 기록 끝]"
     lines: list[str] = []
+    user_lines: list[str] = []
     used = estimate_tokens(head) + estimate_tokens(tail) + 60
     for message in reversed(kept):  # 최근 것부터 담고, 상한을 넘으면 그 앞은 버린다
         who = "사용자" if message["role"] == "user" else "답변"
@@ -94,12 +102,15 @@ def continuation_block(log: SessionLog, cid: str, *, max_turns: int = CONTINUE_M
         if used + cost > max_tokens and lines:
             break
         lines.append(line)
+        if message["role"] == "user":
+            user_lines.append(text)
         used += cost
     lines.reverse()
+    user_lines.reverse()
     cut = len(messages) - len(lines)
     mark = f"(앞의 메시지 {cut}개는 길이 제한으로 빠졌습니다)" if cut > 0 else ""
     meta = f'(대화 "{conv["title"]}", {datetime.fromtimestamp(conv["created_ts"]):%Y-%m-%d})'
-    return "\n".join([head, meta, *([mark] if mark else []), *lines, tail])
+    return "\n".join([head, meta, *([mark] if mark else []), *lines, tail]), "\n".join(user_lines)
 
 
 # ---------------------------------------------------------------- 목록 만들기
