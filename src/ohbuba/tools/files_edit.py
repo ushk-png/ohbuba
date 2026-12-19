@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,26 @@ BOM = b"\xef\xbb\xbf"
 FAIL_CONTEXT_LINES = 3  # 실패 응답에 보여 줄 지정 범위 앞뒤 줄 수
 FAIL_LINE_CHARS = 200  # 실패 응답의 한 줄 상한(응답 크기 상한)
 MAX_CANDIDATES = 3
+
+
+REDACTION_MARK = re.compile(r"\[비밀(?::[^\]\n]{1,20})?\]")  # 가림 규칙이 넣는 표시(규칙은 safety/secrets.py, 바꾸지 않음)
+
+
+def _redaction_error(shown: str) -> ToolError:
+    return _fail(
+        "redaction_mark", f"새 내용에 비밀 가림 표시가 있어 쓰지 않음: {shown}",
+        "읽기 결과의 [비밀] 표시는 가려진 값이라 파일의 실제 내용이 아닙니다. 그대로 쓰면 원래 값이 사라집니다.",
+        "가려진 줄은 옮기거나 고치지 말고, 그 값이 필요하면 사용자에게 직접 고쳐 달라고 알리세요.",
+    )
+
+
+def _adds_marks(new: list[str], old: list[str], existing: list[str]) -> bool:
+    """새 내용이 가림 표시를 더 넣는가. 파일에 같은 표시가 원래 글자로 있으면(가림 규칙의 소스 등) 허용한다."""
+    added = [m for m in REDACTION_MARK.findall("\n".join(new))]
+    if len(added) <= len(REDACTION_MARK.findall("\n".join(old))):
+        return False
+    body = "\n".join(existing)
+    return any(mark not in body for mark in added)
 
 
 def _fail(code: str, what: str, why: str, nxt: str) -> ToolError:
@@ -127,6 +148,8 @@ class FilesEdit:
                     "새 파일은 start_line=1, end_line=0, old_text=\"\"로만 만들 수 있습니다." + similar_hint(path, ws),
                     "경로를 확인하거나 새 파일 형식으로 호출하세요.",
                 )
+            if _adds_marks(new_lines, [], []):
+                raise _redaction_error(shown)
             return self._write(env, path, shown, [], new_lines, start, end, crlf=False, bom=False,
                                trailing=True, created=True, nongit=nongit)
 
@@ -147,6 +170,8 @@ class FilesEdit:
         if norm.endswith("\n") or norm == "":
             lines.pop()
         total = len(lines)
+        if _adds_marks(new_lines, old_lines, lines):  # 2F-14 사용자 결정: 가려진 줄을 파일에 써 넣지 않는다
+            raise _redaction_error(shown)
 
         # 3) 범위 검사(파일 상태 기준): 실행 전에 거절. 바꾸기(old_text 있음)는 범위가 힌트라 아래 보정으로 간다
         if not old_lines and (start > total + 1 or end > total):

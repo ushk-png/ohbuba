@@ -470,13 +470,16 @@ def test_default_cap_is_120k_and_warning_stays_at_70_percent():
     assert config.context_max_tokens == 120_000 and config.context_warn_at == 0.7
 
 
+NO_COMPACT = {"context__auto_compact_tokens": 1_000_000}  # 맥락 상한 시험: 자동 압축(2F-14)이 끼지 않게 기준을 상한 위로
+
+
 def _over_cap_steps(size):
     return [tool_response(("files_search", {"pattern": "x"}), input_tokens=size), text_response("이어서 끝")]
 
 
 def test_hitting_the_cap_asks_and_continues_after_the_user_confirms(tmp_path):
     approver = ScriptedApprover(True)
-    rig, _ = make(tmp_path, _over_cap_steps(CAP + 5_000), approver=approver, general=False)
+    rig, _ = make(tmp_path, _over_cap_steps(CAP + 5_000), approver=approver, general=False, config=cfg(**NO_COMPACT))
     rig.kernel.handle("무엇이든")
     assert len(approver.cards) == 1 and "계속할까요" in approver.cards[0].title
     assert f"{CAP:,}" in approver.cards[0].command_text and f"{CAP + 5_000 + CAP // 2:,}" in approver.cards[0].command_text
@@ -502,7 +505,7 @@ def test_without_a_way_to_ask_the_run_stops(tmp_path):
 
 def test_below_the_cap_nothing_is_asked(tmp_path):
     approver = ScriptedApprover(True)
-    rig, _ = make(tmp_path, _over_cap_steps(CAP - 1_000), approver=approver, general=False)
+    rig, _ = make(tmp_path, _over_cap_steps(CAP - 1_000), approver=approver, general=False, config=cfg(**NO_COMPACT))
     rig.kernel.handle("무엇이든")
     assert approver.cards == [] and rig.sink.responses[0].outcome == "answer"
 

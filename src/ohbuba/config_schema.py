@@ -109,7 +109,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("context.working_set_max_tokens", int, 120_000,
        "작업 세트(맥락 창) 상한 토큰 수. 넘으면 계속할지 묻는다. 웹 화면의 모델 선택 옆에서 [적용]으로 바꾼다(2F-5 E2)",
        min=4096, max=2_000_000),
-    _s("context.auto_compact_tokens", int, 150_000,
+    _s("context.auto_compact_tokens", int, 100_000,
        "직전 입력 토큰이 이 값 이상이면 다음 호출 전에 맥락을 자동 압축(가격 구간 경계의 75%가 더 작으면 그 값)",
        min=20_000, max=1_000_000),
     _s("memory.enabled", bool, True, "기억(프로필·프로젝트 메모리) 사용"),

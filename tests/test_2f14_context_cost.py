@@ -232,3 +232,26 @@ def test_approval_wait_and_exec_time_are_recorded_apart(rigs, monkeypatch, tmp_p
     row = rig.observer.rows("tool_calls")[0]
     assert len(approver.cards) == 1 and row["ok"] == 1
     assert row["approval_wait_sec"] == 30 and row["exec_sec"] == 2 and row["latency_sec"] == 32
+
+
+# ---- 사용자 결정(2F-14 보고서 10절): 압축 기준 기본값, 가림 표시 거절
+def test_default_compact_threshold_is_below_context_cap():
+    config = Config()
+    assert config.auto_compact_tokens == 100_000 < config.context_max_tokens
+
+
+def test_edit_refuses_to_write_redaction_mark(tmp_path, monkeypatch):
+    use_fixture_identity(monkeypatch)
+    repo = make_repo(tmp_path / "r", {"conf.py": 'password = "hunter2hunter2"\nname = "ok"\n',
+                                      "mask.py": 'MARK = "[비밀]"\n'})
+    env = ToolEnv(Workspace([repo]), session_id="s" * 32)
+    r = _edit(env, path="conf.py", start_line=3, end_line=2, old_text="", new_text='password = "[비밀]"')
+    assert not r.ok and r.meta["fail_reason"] == "redaction_mark"
+    r = _edit(env, path="conf.py", start_line=2, end_line=2, old_text='name = "ok"', new_text='k = "[비밀:sk키]"')
+    assert not r.ok and r.meta["fail_reason"] == "redaction_mark"
+    r = _edit(env, path="new.py", start_line=1, end_line=0, old_text="", new_text='x = "[비밀]"')
+    assert not r.ok and r.meta["fail_reason"] == "redaction_mark"
+    assert _text(env, "conf.py") == 'password = "hunter2hunter2"\nname = "ok"\n'
+    # 파일에 표시가 원래 글자로 있으면(가림 규칙 자신의 소스 등) 막지 않는다
+    r = _edit(env, path="mask.py", start_line=2, end_line=1, old_text="", new_text='OTHER = "[비밀]"')
+    assert r.ok, r.text
