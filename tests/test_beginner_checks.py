@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import sys
 
@@ -74,7 +75,9 @@ def test_a1_lint_still_catches_file_made_in_the_same_run(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- A2
 def _raw_fragments(text):
-    return [frag for frag in ("{}", "406", "-->", "help:", "Found 1 error") if frag in text]
+    found = [frag for frag in ("{}", "-->", "help:", "Found 1 error") if frag in text]
+    # 406은 따로 선 숫자일 때만 본다. 답에 든 git 해시·세션 ID의 16진수 안에 우연히 들어가면 오탐이다(CI에서 한 번 실패함)
+    return found + re.findall(r"(?<![0-9A-Za-z])406(?![0-9A-Za-z])", text)
 
 
 def test_a2_lint_only_finding_is_a_note_and_answer_is_delivered(tmp_path, monkeypatch):
