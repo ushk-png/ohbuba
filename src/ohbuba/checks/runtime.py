@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 from pathlib import Path
 
@@ -441,6 +442,49 @@ def run_result_files(session: Session) -> tuple[dict[str, str], ...]:
         kind = "text"
         if binary:
             executable = os.access(path, os.X_OK) and path.suffix.lower() not in _BINARY_SUFFIXES
-            kind = "byproduct" if executable or path.suffix.lower() in {".o", ".pyc", ".exe"} else "binary"
+            kind = "byproduct" if executable or path.suffix.lower() in {".o", ".pyc"} else "binary"
         out.append({"path": rel, "kind": kind})
     return tuple(out)
+
+
+_GUI_IMPORT = re.compile(r"^\s*(?:import|from)\s+(?:tkinter|PyQt\d|PySide\d|wx|kivy|pygame)\b", re.MULTILINE)
+_OTHER_OS_FILES = {".exe": ("Windows", "Windows"), ".msi": ("Windows", "Windows"), ".dmg": ("macOS", "Darwin"),
+                   ".apk": ("Android", ""), ".deb": ("Linux", "Linux"), ".rpm": ("Linux", "Linux")}
+
+
+def unverified_notes(session: Session, files: tuple[dict[str, str], ...], *, system: str | None = None,
+                     tk_version: float | None = None) -> tuple[str, ...]:
+    """코드가 직접 보고 확인하지 못한 것을 사용자에게 알리는 줄. 모델의 말이 아니라 만든 파일을 보고 정한다."""
+    system = system or platform.system()
+    ws = session.workspace
+    root = ws.primary if ws.worktree is not None else ws.original_root
+    other: dict[str, list[str]] = {}
+    gui = False
+    for item in files:
+        rel = item["path"]
+        suffix = Path(rel).suffix.lower()
+        target = _OTHER_OS_FILES.get(suffix)
+        if target is not None and system != target[1]:
+            other.setdefault(target[0], []).append(Path(rel).name)
+        if suffix == ".py" and not gui:
+            try:
+                gui = bool(_GUI_IMPORT.search((root / rel).read_text(encoding="utf-8", errors="ignore")[:200_000]))
+            except OSError:
+                pass
+    notes: list[str] = []
+    for target, names in other.items():
+        notes.append(f"{target}용 파일({', '.join(names[:3])})은 이 컴퓨터에서 실행해 보지 못했습니다. {target}에서 직접 열어 확인해 주세요.")
+    if gui:
+        note = "창(화면)이 있는 프로그램입니다. 화면이 제대로 그려지는지는 눈으로 확인하지 못했습니다. 직접 열어 보고 이상하면 알려 주세요."
+        if system == "Darwin" and tk_version is not None and tk_version < 8.6:
+            note += f" 이 맥의 파이썬 Tk({tk_version:g})는 창이 비어 보일 수 있습니다."
+        notes.append(note)
+    return tuple(notes)
+
+
+def local_tk_version() -> float | None:
+    try:
+        import tkinter
+    except Exception:  # noqa: BLE001 - tkinter가 없거나 불러오지 못하면 모른다
+        return None
+    return float(tkinter.TkVersion)

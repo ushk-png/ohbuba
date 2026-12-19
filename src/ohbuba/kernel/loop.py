@@ -28,8 +28,10 @@ from ohbuba.checks.runtime import (
     changed_paths,
     citation_optional_for,
     hide_upload_paths,
+    local_tk_version,
     run_result_files,
     snapshot_changes,
+    unverified_notes,
 )
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
@@ -1273,6 +1275,7 @@ class Kernel:
         self._index_turn(run)
         patch, patch_error = self._collect_patch()
         result_files = run_result_files(self._session)
+        unverified = unverified_notes(self._session, result_files, tk_version=local_tk_version()) if result_files else ()
         self._observer.end_run(run.run_id, ending.run_status)
         self.last_run_status = ending.run_status
         status = self.status_info(run)
@@ -1291,6 +1294,7 @@ class Kernel:
             patch=patch,
             patch_error=patch_error,
             files=result_files,
+            unverified_notes=unverified,
             files_location="작업 복사본" if self._session.workspace.worktree is not None else "작업 폴더",
             checks_cleared=ending.checks_cleared,
             unverified=ending.unverified,
@@ -1469,6 +1473,14 @@ class Kernel:
         if in_turn:
             return self._elapsed(run) >= self._limits.in_turn_cutoff_sec(run)
         return self._elapsed(run) >= (self._limits.limit(run, "time") or 0.0)
+
+    def _call_timeout(self, run: _RunState) -> float:
+        """모델 호출 하나의 제한 시간. 시간 한도까지 남은 시간이 아주 짧아도 최소 2분은 주고(연장 가능한 한도까지),
+        한도에 걸려 호출이 중간에 끊겨 재검토 없이 끝나는 일을 막는다."""
+        elapsed = self._elapsed(run)
+        soft = self._limits.limit(run, "time") or 0.0
+        cutoff = self._limits.in_turn_cutoff_sec(run)
+        return max(1.0, max(soft, min(cutoff, elapsed + 120.0)) - elapsed)
 
     def _progress(self, kind: str, text: str) -> None:
         _progress(self._approver, kind, text)
@@ -1657,7 +1669,7 @@ class Kernel:
                 model=self._model_name,
                 reasoning_effort=self._reasoning,
                 purpose="retry" if run.retry_next else ("nudge" if run.nudge_next else "chat"),
-                timeout_sec=max(1.0, (self._limits.limit(run, "time") or 0.0) - self._elapsed(run)),
+                timeout_sec=self._call_timeout(run),
                 web_search=self._config.web_search_enabled,
             )
             run.retry_next = run.nudge_next = False
@@ -1672,7 +1684,7 @@ class Kernel:
                 return self._pause(run, exc)
             except ModelError as exc:
                 if self._over_limit(run):
-                    return self._time_limit(run)
+                    continue  # 시간 한도에서 끊긴 호출이다: 처음으로 돌아가 한도 재검토(연장 여부 판단)를 거친다. 거기서 멈추면 이유와 함께 끝난다
                 return _Ending("error", "model_error", error=exc)
             latency = self._clock.monotonic() - mono_start
 

@@ -264,7 +264,7 @@ def test_default_prices_show_spend_on_the_status_line(rig_factory):
     rig.kernel.handle("안녕")
     status = rig.sink.responses[0].status
     assert "상한 미적용" not in status
-    assert "오늘 환산 $0.20 / 상한 $30.00" in status
+    assert "오늘 환산 $0.20 / 상한 $50.00" in status
 
 
 def test_task_soft_limit_warns_but_does_not_stop(rig_factory):

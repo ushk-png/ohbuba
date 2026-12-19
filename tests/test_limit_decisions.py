@@ -16,13 +16,16 @@ PRICES = {"default": {"input": 1000.0, "cached_input": 100.0, "output": 2000.0},
           "long_context": {"threshold_tokens": 200_000, "input": 1000.0, "cached_input": 100.0, "output": 2000.0}}
 
 
-def test_defaults_are_15_minutes_soft_25_hard_and_5_dollars():
+def test_defaults_leave_margin_30_minutes_soft_90_hard_and_15_dollars():
     c = Config()
-    assert c.run_time_limit_min == 15 and c.raw["limits"]["hard_max_minutes"] == 25 and c.raw["limits"]["interactive_cost_usd"] == 5
+    assert c.run_time_limit_min == 30 and c.raw["limits"]["hard_max_minutes"] == 90 and c.raw["limits"]["interactive_cost_usd"] == 15
     assert config_schema.CONFIG_VERSION == 13
-    assert c.raw["limits"]["grace"]["levels"]["1"]["time_x"] == 1.5  # 15 × 1.5 = 22.5분 ≤ 25분
+    assert c.raw["limits"]["grace"]["level_interactive"] == 2  # 지켜보는 실행은 기본으로 "보통" 여유
+    assert c.raw["limits"]["grace"]["levels"]["2"]["time_x"] == 3.0  # 30 × 3 = 90분 = 절대 상한
+    assert c.raw["limits"]["plan_max_tokens"] == 600_000 and c.raw["budget"]["task_soft_limit_tokens"] == 4_000_000
 
 
+@pytest.mark.usefixtures("legacy_limits")
 def test_default_interactive_time_limit_can_now_be_extended_up_to_22_and_a_half_minutes(tmp_path, clock):
     rig = rig_for(tmp_path, clock, [
         reader(clock, "a.txt", 8), reader(clock, "b.txt", 8),   # 16분 → 한도 15분 도달

@@ -91,6 +91,7 @@ def test_c17_daily_cap_stays_in_auto_mode(tmp_path, monkeypatch):
     assert len(r.rig.model.requests) == 1  # 자동 모드라고 더 호출하지 않는다
 
 
+@pytest.mark.usefixtures("legacy_limits")
 def test_c17_hard_time_cap_stays_in_auto_mode(tmp_path, monkeypatch):
     """자동 모드도 1회 실행 시간 한도에서 멈추고, 상위 한도(기본 25분)를 넘었으면 연장도 묻지 않는다."""
     clock = FakeClock()
