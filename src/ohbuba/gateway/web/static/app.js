@@ -415,7 +415,8 @@
     });
     scrollDown();
   }
-  window.OhbubaChat = { showPast: function (messages, startedAt) {  // 대화 바꾸기(reset)가 이미 왔으면 바로, 아직이면 오는 대로 그린다
+  window.OhbubaChat = { showIfEmpty: function (messages) { if (!chat.querySelector(".msg")) drawPast(messages); },
+    showPast: function (messages, startedAt) {  // 대화 바꾸기(reset)가 이미 왔으면 바로, 아직이면 오는 대로 그린다
     if (lastResetAt >= startedAt) drawPast(messages); else pastPending = messages;
   } };
   var progressNode = null;
