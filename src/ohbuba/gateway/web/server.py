@@ -141,7 +141,6 @@ class WebServer:
         self.telegram_runtime: Any = None
         self.live_appliers: dict[str, Any] = {}  # 설정 저장 뒤 실행 중인 서버에 바로 넣는 함수(config_apply)
         self.config_path: Any = None
-        self.model_problem: str | None = None
         self.started_at = 0.0
         self.connect_flow.on_change = self._telegram_changed
 
@@ -434,8 +433,6 @@ class WebServer:
     def agent_state(self) -> dict[str, Any]:
         """U5 상태 표시: On / Ready / Off 와 이유."""
         gw = self.adapter.gateway
-        if self.model_problem:
-            return {"label": "Off", "reason": self.model_problem}
         if gw is None:
             return {"label": "Ready", "reason": "대기 중"}
         steps = gw.progress_steps
