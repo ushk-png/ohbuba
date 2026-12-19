@@ -91,6 +91,40 @@ def test_403_refusal_is_content_not_login_problem():
     assert real.kind == "other" and "로그인 상태를 확인" in real.next_step
 
 
+REFUSAL_BODY = '{"code":"permission-denied","error":"I\'m sorry, I can\'t help with that request."}'
+
+
+def test_403_refusal_is_sent_once_more_and_can_pass():
+    """간헐적인 거절(거절 문구가 있는 403)은 같은 요청을 한 번 더 보낸다. 기다리지 않고 알림 한 줄."""
+    notices: list[str] = []
+    model, sleeps = wrap([raiser(classify_http(403, REFUSAL_BODY)), text_response("ok")], notice=notices.append)
+    assert model.complete(REQ).text == "ok"
+    assert sleeps == [] and len(notices) == 1 and "한 번 다시 보냅니다" in notices[0]
+
+
+def test_403_refusal_is_retried_only_once_then_tells_the_user():
+    failed: list[int] = []
+    model, _ = wrap([raiser(classify_http(403, REFUSAL_BODY))] * 3 + [text_response("never")],
+                    on_failed_attempt=lambda req, e, attempt: failed.append(attempt))
+    with pytest.raises(ProviderError) as info:
+        model.complete(REQ)
+    assert failed == [1, 2]  # 두 번 보내고 멈춘다(세 번째는 보내지 않음)
+    assert info.value.kind == CONTENT and info.value.status == 403
+    assert "다시 보냈지만 또 거절" in info.value.next_step
+
+
+def test_content_policy_refusal_is_not_retried():
+    """내용 정책 위반처럼 문구가 분명한 거절과 진짜 권한 오류는 지금처럼 바로 알린다."""
+    for exc in (classify_http(400, "content policy violation"),
+                classify_http(403, '{"error":"You do not have access to this model."}')):
+        failed: list[int] = []
+        model, _ = wrap([raiser(exc), text_response("never")],
+                        on_failed_attempt=lambda req, e, attempt, seen=failed: seen.append(attempt))
+        with pytest.raises(ProviderError):
+            model.complete(REQ)
+        assert failed == [1]
+
+
 # ---- 재시도와 대기 ----
 def test_429_backs_off_exponentially_then_succeeds():
     model, sleeps = wrap([raiser(err(RATE)), raiser(err(RATE)), raiser(err(RATE)), text_response("ok")])

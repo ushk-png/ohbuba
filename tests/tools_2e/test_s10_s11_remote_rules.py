@@ -122,7 +122,7 @@ def test_s10_telegram_tool_command_shows_names_only_and_refuses_changes(tmp_path
 def rule_taker(box, scope="folder"):
     def take(card_id):
         r = box[0]
-        return {"remember": scope} if r.cards and r.cards[-1].can_remember else None
+        return {"remember": scope} if r.cards and scope in r.cards[-1].remember_scopes else None
     return take
 
 
@@ -153,7 +153,8 @@ def test_s11_a_medium_rule_matches_only_the_exactly_same_arguments(tmp_path, mon
     r.say("인사말을 여러 번 출력해 줘")
     cards = call_cards(r)
     assert len(cards) == 4 + 1  # 세 번 허용 뒤 넷째 카드에 규칙 버튼 → 같은 인자 다섯째는 카드 없음, 다른 인자는 다시 카드
-    assert [c.can_remember for c in cards] == [False, False, False, True, False]
+    assert ["folder" in c.remember_scopes for c in cards] == [False, False, False, True, False]
+    assert cards[0].remember_scopes == ("session",)  # 같은 인자 규칙은 첫 카드부터 "이번 세션 허용"만 보인다
     assert "잘가" in cards[-1].command_text
     rules = [x for x in r.kernel._rules.all() if x.tool == "user_echo-words"]
     assert len(rules) == 1 and rules[0].kind == "exact"

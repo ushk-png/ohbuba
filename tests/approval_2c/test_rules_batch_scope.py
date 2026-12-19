@@ -26,10 +26,10 @@ SAME = f'{PY} -c "print(1)"'
 
 
 def make_rule_taker(rig_box, scope="folder"):
-    """카드의 규칙 버튼을 누르는 사용자 대역: 규칙 버튼이 보이는 카드에서만 누른다."""
+    """카드의 규칙 버튼을 누르는 사용자 대역: 그 범위의 버튼이 보이는 카드에서만 누른다."""
     def take(card_id):
         r = rig_box[0]
-        return {"remember": scope} if r.cards and r.cards[-1].can_remember else None
+        return {"remember": scope} if r.cards and scope in r.cards[-1].remember_scopes else None
     return take
 
 
@@ -94,7 +94,8 @@ def test_c7_rule_does_not_apply_in_another_folder_after_expiry_or_for_a_new_sess
 def test_c7_session_rule_ends_with_the_session(tmp_path, monkeypatch):
     r = rules_rig(tmp_path / "one", monkeypatch, four_same() + [shell(SAME), text_response("끝")], scope="session")
     r.say("돌려줘")
-    assert len([c for c in r.cards if c.tool == "shell_run"]) == 4  # 같은 세션의 다섯째는 규칙으로 통과
+    # 똑같은 명령은 첫 카드부터 "이번 세션 허용"이 보이고 거기서 눌렀다: 같은 세션의 나머지 넷은 규칙으로 통과
+    assert len([c for c in r.cards if c.tool == "shell_run"]) == 1
     fresh = Rig2C(tmp_path / "two", monkeypatch, [shell(SAME), text_response("끝")], mode="medium_up", answers=True)
     fresh.say("돌려줘")
     assert len([c for c in fresh.cards if c.tool == "shell_run"]) == 1  # 새 세션에는 규칙이 없다
