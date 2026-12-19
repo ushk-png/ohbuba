@@ -13,8 +13,10 @@ VALID_REQ_STATUSES = ("open", "done", "partial", "not_done")
 
 DISCLAIMER_LINE = "모델 자체 보고입니다. 코드가 확인한 것이 아닙니다"
 
+NOTICE_HEAD = "[시스템 알림]"  # 코드가 사용자 역할로 넣는 알림의 머리말(압축·재시도가 사용자 메시지로 세지 않는다)
+
 SCOPE_NUDGE_TEXT = (
-    "[시스템 알림] 원래 요청에 포함된 남은 일은 묻지 말고 계속하세요. "
+    f"{NOTICE_HEAD} 원래 요청에 포함된 남은 일은 묻지 말고 계속하세요. "
     "승인·비용·위험 때문에 멈춰야 하거나 정말 정보가 없을 때만 질문하세요"
 )
 
@@ -85,7 +87,7 @@ def open_requirements_count(requirements: tuple[Requirement, ...]) -> int:
 
 
 def open_requirements_notice(count: int) -> str:
-    return f"요구사항 {count}개가 상태 미표시입니다. 상태를 정하거나 못 한 이유를 적으세요"
+    return f"{NOTICE_HEAD} 요구사항 {count}개가 상태 미표시입니다. 상태를 정하거나 못 한 이유를 적으세요"
 
 
 def _escape_cell(text: str) -> str:

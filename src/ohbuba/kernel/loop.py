@@ -69,6 +69,7 @@ from ohbuba.kernel.exit import (
 )
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
+from ohbuba.kernel.work_contract import NOTICE_HEAD
 from ohbuba.ledger import Ledger
 from ohbuba.memory import commands as memory_commands
 from ohbuba.memory.manager import MemorySettings, manager_for
@@ -185,7 +186,7 @@ NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 �
 PROMISE_MAX_CHARS = 200
 CHECK_RETRY_HEAD = "[완료 검사 실패]"
 # 사용자 역할로 들어가지만 코드가 붙인 글(꼬리 상태, 재촉, 완료 검사 재시도). 문맥을 줄일 때 턴의 시작으로 보지 않는다.
-CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD)
+CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD, NOTICE_HEAD)
 # 끝맺음: "-겠습니다"(만들겠습니다, 진행하겠습니다, 드리겠습니다), "-ㄹ게요"(할게요, 만들게요, 드릴게요), "진행합니다", "시작합니다".
 # "-겠습니다" 가운데 일을 약속하지 않는 말(알겠습니다 등)은 뺀다.
 PROMISE_ENDINGS = ("겠습니다", "진행합니다", "시작합니다")

@@ -255,3 +255,26 @@ def test_edit_refuses_to_write_redaction_mark(tmp_path, monkeypatch):
     # 파일에 표시가 원래 글자로 있으면(가림 규칙 자신의 소스 등) 막지 않는다
     r = _edit(env, path="mask.py", start_line=2, end_line=1, old_text="", new_text='OTHER = "[비밀]"')
     assert r.ok, r.text
+
+
+# ---- 2F-13 알림 글은 사용자 메시지가 아니다(압축·맥락 초과 재시도)
+def test_system_notices_are_not_taken_as_the_last_user_message(rigs):
+    from ohbuba.kernel.loop import Kernel
+    from ohbuba.kernel.work_contract import SCOPE_NUDGE_TEXT, open_requirements_notice
+
+    rig = rigs([text_response("요약: 진행 중", input_tokens=50, output_tokens=5)],
+               config=_config(auto_compact_tokens=20_000))
+    rig.session.turn_message = "진짜 요청 XYZ"
+    notices = [{"role": "user", "content": SCOPE_NUDGE_TEXT}, {"role": "user", "content": open_requirements_notice(2)}]
+    rig.session.conversation[:] = [{"role": "user", "content": "진짜 요청 XYZ"}, {"role": "assistant", "content": "답"},
+                                   *notices, *_tool_turn(1, 100)[1:]]
+    rig.session.last_input_tokens = 300_000
+    assert rig.kernel._compactor.maybe_compact(rig.kernel, _run(1))
+    head = rig.session.conversation[0]["content"]
+    added = head.split("[코드가 원문에서 덧붙인 항목]")[1]
+    assert "마지막 사용자 메시지: 진짜 요청 XYZ" in added and SCOPE_NUDGE_TEXT not in added
+    # 맥락 초과 재시도도 알림이 아니라 진짜 사용자 메시지부터 남긴다
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "옛 질문"},
+            {"role": "user", "content": "진짜 요청 XYZ"}, *notices]
+    kept = Kernel._compact_request(ModelRequest(messages=msgs, tools=[], conv_id="c", model="m")).messages
+    assert [m["content"] for m in kept][1] == "진짜 요청 XYZ"
