@@ -272,6 +272,9 @@ def _tool_step(name: str, args: dict[str, Any]) -> str:
     return f"{name} 실행 중"
 
 
+PLAN_REVISE_GAP_TOKENS = 150_000  # 마지막 계획 저장 뒤 이만큼 작업했으면 계획 상한(plan_max_tokens)을 넘었어도 계획을 고칠 수 있다
+
+
 def _prune_captures() -> None:
     try:
         prune_old()
@@ -362,6 +365,8 @@ class _Actions:
         if self._k._run:
             self._k._run.plan_calls += 1
         self._k._session.plan = Plan(goal, tuple(steps), completed)
+        if self._k._run:
+            self._k._plan_token_mark = self._k._observer.run_tokens(self._k._run.run_id)  # 마지막 계획 저장 시점의 실행 토큰
         if requirements is not None:
             self._k._session.requirements = tuple(requirements)
             self._k._session.plan_status = "open"
@@ -380,7 +385,9 @@ class _Actions:
         if run is None:
             return None
         cap = k._config.limit("plan_max_tokens")
-        if k._observer.run_tokens(run.run_id) > cap:
+        used = k._observer.run_tokens(run.run_id)
+        # 상한은 계획을 바로 다시 고치는 되풀이를 막는 것이다. 마지막 계획 뒤에 실제 작업이 충분히 진행됐으면(PLAN_REVISE_GAP) 고칠 수 있다
+        if used > cap and used - getattr(k, "_plan_token_mark", 0) < PLAN_REVISE_GAP_TOKENS:
             return f"계획 도구의 토큰 상한({cap:,})을 넘었습니다. 계획을 더 만들지 말고 작업을 진행하세요."
         return None
 
@@ -454,6 +461,7 @@ class Kernel:
             boilerplate=tuple(str(x) for x in (_safety.get("provenance_boilerplate") or []) if isinstance(x, str)))
         _prune_captures()  # 시작할 때도 지운다
         self._pending_captures: list[dict[str, Any]] = []  # 이번 도구 묶음에서 찍은 화면(이미지 메시지로 붙일 것)
+        self._plan_token_mark = 0  # 마지막 plan_set 저장 때의 실행 토큰(계획 상한 판단용)
         self._written_hashes: dict[str, str] = {}  # 모델이 files_edit로 쓴 파일의 마지막 내용 해시(읽을 때 같으면 외부 글이 아니다)
         self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
         approval_log = _approval_log_from(config)

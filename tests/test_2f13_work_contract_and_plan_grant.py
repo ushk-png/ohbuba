@@ -201,7 +201,7 @@ def test_time_extension_rule_stops_on_each_failed_condition_and_hard_max():
     )
     assert not r2.allowed and any("조건②" in f for f in r2.failed_reasons)
     # ③ 같은 도구 연속 5회
-    rep_hist = [lr.Step("files_read", f"k{i}", True, progress="new_info", detail=f"{i}", ts=290.0, result_digest=f"d{i}") for i in range(5)]
+    rep_hist = [lr.Step("shell_run", f"k{i}", True, progress="new_info", detail=f"{i}", ts=290.0, result_digest=f"d{i}") for i in range(5)]
     r3 = lr.evaluate_time_extension_rules(
         rep_hist, now_mono=300.0, run_cost=1.0, run_cost_cap=15.0, spent_today=1.0, daily_usd=30.0,
         stream_repeat_triggered=False, pending_approval_wait_sec=0.0,
