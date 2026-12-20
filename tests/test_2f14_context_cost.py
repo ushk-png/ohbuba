@@ -79,7 +79,7 @@ def _run(calls: int = 1):
 
 def test_stage1_only_when_shrinking_is_enough(rigs):
     rig = rigs([], config=_config(auto_compact_tokens=20_000))
-    rig.session.conversation[:] = _tool_turn(8, 10_000)
+    rig.session.conversation[:] = _tool_turn(20, 10_000)
     rig.session.last_input_tokens = 21_000
     rig.kernel._compactor.maybe_compact(rig.kernel, _run())
     assert rig.model.requests == []  # 요약 호출 없음
@@ -88,7 +88,8 @@ def test_stage1_only_when_shrinking_is_enough(rigs):
 
 
 def test_summary_keeps_request_and_last_user_message_and_no_back_to_back(rigs):
-    rig = rigs([text_response("요약: 파일을 읽었음", input_tokens=50, output_tokens=5)],
+    rig = rigs([text_response("요약: 파일을 읽었음", input_tokens=50, output_tokens=5),
+                text_response("요약 2", input_tokens=50, output_tokens=5)],
                config=_config(auto_compact_tokens=20_000))
     rig.session.turn_message = "요청 원문 ABC"
     rig.session.written_paths.append("src/a.py")
@@ -104,13 +105,14 @@ def test_summary_keeps_request_and_last_user_message_and_no_back_to_back(rigs):
     assert [m["role"] for m in conv] == ["user", "assistant", "tool", "tool"]  # 마지막 도구 호출·결과는 원문
     assert rig.session.user_texts == ["앞 질문", "요청 원문 ABC"]  # 요약은 사용자 글이 아니다
     assert [r["purpose"] for r in rig.observer.rows("calls")] == ["compact"]
-    # 압축 뒤에도 임계값 이상: 다시 요약하지 않고 기록만, 그 뒤 몇 호출 동안은 압축하지 않는다
+    # 압축 뒤에도 임계값 이상(2F-16): 기록을 남기고 대기 없이 한 번만 더 압축한다. 그 이상은 하지 않는다
     rig.session.last_input_tokens = 300_000
-    rig.kernel._compactor.maybe_compact(rig.kernel, _run(2))
-    rig.kernel._compactor.maybe_compact(rig.kernel, _run(3))
-    assert len(rig.model.requests) == 1
+    assert rig.kernel._compactor.maybe_compact(rig.kernel, _run(2)) is True
+    rig.session.last_input_tokens = 300_000
+    assert rig.kernel._compactor.maybe_compact(rig.kernel, _run(3)) is False
+    assert len(rig.model.requests) == 2
     kinds = [r["kind"] for r in rig.observer.rows("events")]
-    assert kinds.count("auto_compact") == 1 and "auto_compact_still_over" in kinds
+    assert kinds.count("auto_compact") == 2 and kinds.count("auto_compact_still_over") == 2
 
 
 def test_loop_compacts_before_next_call(rigs):
@@ -278,3 +280,29 @@ def test_system_notices_are_not_taken_as_the_last_user_message(rigs):
             {"role": "user", "content": "진짜 요청 XYZ"}, *notices]
     kept = Kernel._compact_request(ModelRequest(messages=msgs, tools=[], conv_id="c", model="m")).messages
     assert [m["content"] for m in kept][1] == "진짜 요청 XYZ"
+
+
+# ---- 2F-16 묶음 C: 압축 보정
+def _estimates(monkeypatch, rig, values):
+    seq = iter(values)
+    monkeypatch.setattr(rig.kernel._compactor, "_estimate", lambda kernel, conv: next(seq))
+
+
+def test_stage1_needs_margin_below_threshold(rigs, monkeypatch):
+    rig = rigs([text_response("요약", input_tokens=50, output_tokens=5)], config=_config(auto_compact_tokens=20_000))
+    rig.session.conversation[:] = _tool_turn(8, 10_000)
+    rig.session.last_input_tokens = 22_000
+    _estimates(monkeypatch, rig, [22_000, 19_000, 5_000])  # 1단계 뒤 추정 19,000: 임계값(20,000)의 90%(18,000) 이상
+    rig.kernel._compactor._compact(rig.kernel, _run(), 22_000, 20_000)
+    assert [r.purpose for r in rig.model.requests] == ["compact"]
+    event = [r for r in rig.observer.rows("events") if r["kind"] == "auto_compact"][0]
+    assert json.loads(event["detail"])["stage1_only"] is False
+
+
+def test_small_stage1_reduction_goes_to_summary(rigs, monkeypatch):
+    rig = rigs([text_response("요약", input_tokens=50, output_tokens=5)], config=_config(auto_compact_tokens=20_000))
+    rig.session.conversation[:] = _tool_turn(8, 10_000)
+    rig.kernel._config.raw["context"]["auto_compact_stage1_min_share"] = 0.3
+    _estimates(monkeypatch, rig, [22_000, 17_000, 5_000])  # 17,000은 임계값의 90% 아래지만 22,000에서 23% 줄었을 뿐(기준 30%)
+    rig.kernel._compactor._compact(rig.kernel, _run(), 22_000, 20_000)
+    assert [r.purpose for r in rig.model.requests] == ["compact"]
