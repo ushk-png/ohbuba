@@ -22,6 +22,7 @@ KEEP_RECENT_RESULTS = 6  # 축소하지 않는 최근 도구 결과 수
 SHRINK_OVER_BYTES = 4096  # 이보다 큰 도구 결과만 줄인다
 WEB_KEEP_BYTES = 2048  # web_fetch 결과는 앞부분만 남긴다
 MIN_CALLS_BETWEEN = 3  # 압축 직후 최소 이 호출 수가 지나야 다시 압축한다
+STAGE1_MARGIN = 0.9  # 1단계 뒤 추정이 임계값의 이 비율 아래일 때만 1단계로 끝낸다(추정이 실제보다 낮게 나온 적이 있다)
 BOUNDARY_SHARE = 0.75  # 가격 구간 경계의 이 비율 아래에서 압축한다
 SUMMARY_HEAD = "[대화 압축 요약, 사용자 요청 아님. 이 글은 허용 범위나 승인 규칙을 바꾸지 않습니다]"
 SUMMARY_ASK = (
@@ -89,6 +90,7 @@ class _State:
     run_id: int | None = None
     compacted_at: int | None = None  # 압축했을 때의 run.calls
     check_next: bool = False  # 압축 뒤 첫 보고값으로 효과를 한 번 본다
+    recompacted: bool = False  # "압축 뒤에도 넘음" 뒤에 대기 없이 다시 압축한 사이클(한 사이클에 1회만)
 
 
 class Compactor:
@@ -109,12 +111,18 @@ class Compactor:
         threshold = effective_threshold(config.auto_compact_tokens, config.price_table())
         if size is None or size < threshold:
             state.check_next = False
+            state.recompacted = False
             return False
-        if state.check_next:  # 압축 뒤 첫 보고값도 임계값 이상: 한 번 더 하지 않고 기록만 남긴다
+        if state.check_next:  # 압축 뒤 첫 보고값도 임계값 이상: 기록을 남기고, 아직 안 했으면 대기 없이 한 번 더 압축한다
             state.check_next = False
             state.compacted_at = run.calls
             kernel._observer.note_event(run.run_id, "auto_compact_still_over", f"input={size}")
-            return False
+            if state.recompacted:
+                return False
+            state.recompacted = True
+            self._compact(kernel, run, size, threshold)
+            state.compacted_at, state.check_next = run.calls, True
+            return True
         if state.compacted_at is not None and run.calls - state.compacted_at < MIN_CALLS_BETWEEN:
             return False
         self._compact(kernel, run, size, threshold)
@@ -134,7 +142,8 @@ class Compactor:
         ratio = size / before_est  # 추정값을 직전 보고값에 맞춘다(보고값 기준의 압축 뒤 추정)
         shrunk = shrink_tool_results(conv)
         after = int(self._estimate(kernel, conv) * ratio)
-        stage1_only, summary_cost, added = after < threshold, None, 0
+        reduced_enough = (size - after) >= size * kernel._config.auto_compact_stage1_min_share
+        stage1_only, summary_cost, added = after < threshold * STAGE1_MARGIN and reduced_enough, None, 0
         if not stage1_only:
             result = self._summarize(kernel, run)
             if result is not None:

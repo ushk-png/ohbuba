@@ -361,6 +361,11 @@ class _Actions:
     def propose_plan_grant(self, proposal: Any) -> str:
         return contract_hooks.propose_plan_grant(self._k, proposal)
 
+    def plan_matches(self, goal: str, steps: list[str]) -> bool:
+        """목표와 단계 구성이 지금 계획과 같은가(같으면 단계 상태 갱신뿐이다)."""
+        plan = self._k._session.plan
+        return plan is not None and plan.goal == goal and list(plan.steps) == list(steps)
+
     def plan_blocked_reason(self) -> str | None:
         k = self._k
         run = k._run
@@ -435,7 +440,11 @@ class Kernel:
         self._ledger = ledger
         self._audit = audit
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
-        self._provenance = Provenance()
+        _safety = config.raw.get("safety") if isinstance(config.raw.get("safety"), dict) else {}
+        self._provenance = Provenance(  # 2F-16: 파일·명령 출력은 30글자, 상용구는 겹침에서 뺀다. 웹은 12글자 그대로
+            local_window=int(_safety.get("provenance_local_window", 30)),
+            boilerplate=tuple(str(x) for x in (_safety.get("provenance_boilerplate") or []) if isinstance(x, str)))
+        self._written_hashes: dict[str, str] = {}  # 모델이 files_edit로 쓴 파일의 마지막 내용 해시(읽을 때 같으면 외부 글이 아니다)
         self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
         approval_log = _approval_log_from(config)
         self._rules = RuleStore(ohbuba_home(), RulesConfig(config.raw))  # 허용 규칙(2C-4): 파일이 깨졌으면 규칙을 모두 쓰지 않는다
@@ -1955,7 +1964,8 @@ class Kernel:
         run.repeats[key] = run.repeats.get(key, 0) + 1
         repeat_n = run.repeats[key]
         text = redact(result.text)  # 모델 입력에는 가려진 값만 간다
-        if prepared is not None and getattr(prepared.tool, "external_source", False):
+        if prepared is not None and getattr(prepared.tool, "external_source", False) and not (
+                result.ok and name == "files_read" and self._is_own_unchanged_file(prepared.args)):
             self._provenance.note(f"{name}({self._source_label(prepared.args)})", text)
             web = result.meta.get("web")
             if result.ok and web:  # 가져온 페이지: 모델에게 보여 준 부분만 근거가 된다
@@ -1972,6 +1982,7 @@ class Kernel:
                     self._session.citation_optional = citation_optional_for(self._session.turn_message,
                                                                             self._session.turn_uploads)
         if result.ok and name == "files_edit" and prepared is not None:
+            self._remember_written(prepared.args)
             written = str(prepared.args.get("path", ""))
             if written and written not in self._session.written_paths:
                 self._session.written_paths.append(written)  # 제출 문서 속 주소 인용도 완료 검사에서 본다
@@ -1999,6 +2010,24 @@ class Kernel:
             fail_reason=result.meta.get("fail_reason") if not result.ok else None,
         )
         return {"role": "tool", "tool_call_id": call_id, "content": text}
+
+    def _file_hash(self, args: dict[str, Any]) -> tuple[str, str] | None:
+        try:
+            full = self._session.workspace.resolve(str(args.get("path", "")), allow_outside=True, allow_uploads=True)
+            return full.as_posix(), hashlib.sha256(full.read_bytes()).hexdigest()
+        except (OSError, ToolError, ValueError):
+            return None
+
+    def _remember_written(self, args: dict[str, Any]) -> None:
+        """files_edit가 쓴 직후의 내용 해시를 기록한다(2F-16 D-1)."""
+        found = self._file_hash(args)
+        if found is not None:
+            self._written_hashes[found[0]] = found[1]
+
+    def _is_own_unchanged_file(self, args: dict[str, Any]) -> bool:
+        """모델이 이번 세션에서 쓴 뒤 내용이 바뀌지 않은 파일인가(그러면 출처로 기록하지 않는다)."""
+        found = self._file_hash(args)
+        return found is not None and self._written_hashes.get(found[0]) == found[1]
 
     def _note_local_read(self, source: str, text: str) -> None:
         """내 컴퓨터에서 읽은 내용을 유출 기억에 넣는다. 주소 문자열은 내용이 아니므로 뺀다."""

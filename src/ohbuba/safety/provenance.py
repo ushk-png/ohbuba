@@ -10,8 +10,24 @@ import re
 from dataclasses import dataclass, field
 
 WINDOW = 12
+LOCAL_WINDOW = 30  # 2F-16: 파일 읽기·파일 검색·명령 출력 출처의 겹침 기준(웹 출처는 WINDOW 그대로)
+LOCAL_SOURCES = ("files_read(", "files_search(", "shell_run(")
 MAX_STORED_CHARS = 200_000  # 도구 결과 하나당 기억하는 최대 글자 수(메모리 보호)
 _FILLER = re.compile(r"^[\W_]*$")
+
+# 코드 상용구(겹침 판정에서 뺀다). 한 줄 전체가 이 중 하나와 맞아야 한다. 설정(safety.provenance_boilerplate)으로 늘린다.
+BOILERPLATE_PATTERNS = (
+    r"import\s+[\w.]+(\s+as\s+\w+)?(\s*,\s*[\w.]+(\s+as\s+\w+)?)*",
+    r"from\s+[\w.]+\s+import\s+[\w*., ()]+",
+    r"#!.*",
+    r"#\s*-\*-.*-\*-",
+    r"#\s*(?:coding|encoding)[:=].*",
+    r"from\s+__future__\s+import\s+\w+",
+    r"(?:\(\)|\[\]|\{\}|pass|\.\.\.)",
+    r'(?:"""|\'\'\')',
+    r"if\s+__name__\s*==\s*['\"]__main__['\"]\s*:",
+    r"(?:#|//)\s*(?:Copyright|SPDX-License-Identifier|License).*",
+)
 
 
 @dataclass(frozen=True)
@@ -23,17 +39,25 @@ class SourceHit:
 @dataclass
 class Provenance:
     window: int = WINDOW  # 겹침으로 보는 최소 글자 수(외부 문장 경고 12, 내 내용이 나가는 경고 20)
+    local_window: int | None = None  # 파일·명령 출력 출처의 겹침 기준(None이면 window와 같다)
+    boilerplate: tuple[str, ...] = ()  # 설정으로 더한 상용구 정규식
     # 출처 이름 → window글자 조각 해시 집합(조각 원문은 필요할 때 다시 찾는다)
     _grams: dict[str, set[int]] = field(default_factory=dict)
     _texts: dict[str, str] = field(default_factory=dict)
 
+    def _window_for(self, source: str) -> int:
+        if self.local_window is not None and source.startswith(LOCAL_SOURCES):
+            return self.local_window
+        return self.window
+
     def note(self, source: str, text: str) -> None:
         text = text[:MAX_STORED_CHARS]
-        if len(text) < self.window:
+        win = self._window_for(source)
+        if len(text) < win:
             return
         grams = self._grams.setdefault(source, set())
-        for i in range(len(text) - self.window + 1):
-            grams.add(hash(text[i:i + self.window]))
+        for i in range(len(text) - win + 1):
+            grams.add(hash(text[i:i + win]))
         previous = self._texts.get(source, "")
         self._texts[source] = (previous + "\n" + text if previous else text)[-MAX_STORED_CHARS:]
 
@@ -47,8 +71,9 @@ class Provenance:
         hits: list[SourceHit] = []
         for source, grams in self._grams.items():
             start = None
-            for i in range(len(value) - self.window + 1):
-                piece = value[i:i + self.window]
+            win = self._window_for(source)
+            for i in range(len(value) - win + 1):
+                piece = value[i:i + win]
                 if (
                     hash(piece) in grams
                     and not _FILLER.match(piece)
@@ -56,14 +81,23 @@ class Provenance:
                     and piece in self._texts[source]
                 ):
                     start = i if start is None else start
-                    end = i + self.window
+                    end = i + win
                 else:
                     if start is not None:
                         hits.append(SourceHit(source, value[start:end]))
                         start = None
             if start is not None:
                 hits.append(SourceHit(source, value[start:end]))
+        hits = [h for h in hits if not self._is_boilerplate(h.snippet)]
         return _dedupe(hits, sentence_only=not any_text)
+
+    def _is_boilerplate(self, snippet: str) -> bool:
+        """겹친 조각의 모든 줄이 코드 상용구인가(import 줄, #! 줄, 빈 괄호 등). 상용구뿐인 겹침은 경고하지 않는다."""
+        patterns = [re.compile(p) for p in (*BOILERPLATE_PATTERNS, *self.boilerplate)]
+        lines = [ln.strip() for ln in snippet.split("\n") if ln.strip()]
+        if not lines:
+            return False
+        return all(any(p.fullmatch(ln) for p in patterns) for ln in lines)
 
 
 def _is_sentence_like(snippet: str) -> bool:
