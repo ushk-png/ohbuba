@@ -41,7 +41,10 @@ class PlanSet:
                 "이번 요청에서 아직 다른 도구를 쓰지 않았습니다. 바로 답할 수 있는 요청에는 계획을 만들지 않습니다.",
                 "먼저 files_read나 files_search로 필요한 정보를 확인한 뒤, 여러 단계가 필요할 때만 계획을 세우세요.",
             )
-        blocked = actions.plan_blocked_reason()
+        # 단계 상태만 갱신하는 호출(목표와 단계 구성이 현재 계획과 같음)은 토큰 상한에서 뺀다(긴 작업의 마지막 완료 표시가 막히지 않게)
+        matches = getattr(actions, "plan_matches", None)
+        status_only = callable(matches) and bool(matches(str(args["goal"]).strip(), [str(s).strip() for s in args["steps"]]))
+        blocked = None if status_only else actions.plan_blocked_reason()
         if blocked:
             raise ToolError("plan_set 토큰 상한에 닿음", blocked, "계획을 더 고치지 말고 작업을 진행하세요.")
         if actions.plan_calls_this_turn >= env.limits.plan_calls_per_turn:

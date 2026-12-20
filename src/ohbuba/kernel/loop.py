@@ -361,6 +361,11 @@ class _Actions:
     def propose_plan_grant(self, proposal: Any) -> str:
         return contract_hooks.propose_plan_grant(self._k, proposal)
 
+    def plan_matches(self, goal: str, steps: list[str]) -> bool:
+        """목표와 단계 구성이 지금 계획과 같은가(같으면 단계 상태 갱신뿐이다)."""
+        plan = self._k._session.plan
+        return plan is not None and plan.goal == goal and list(plan.steps) == list(steps)
+
     def plan_blocked_reason(self) -> str | None:
         k = self._k
         run = k._run
