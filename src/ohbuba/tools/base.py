@@ -37,6 +37,7 @@ class ToolLimits:
     plan_calls_per_turn: int = 3
     search_max_calls: int = 3  # session_search 호출 한도(요청당)
     search_max_tokens: int = 1500  # session_search가 한 번에 돌려주는 토큰 상한
+    screen_capture_max: int = 20  # 한 번의 실행에서 찍을 수 있는 화면 수(safety.screen_capture_max)
 
     @classmethod
     def from_config(cls, config: Config) -> ToolLimits:
@@ -50,6 +51,7 @@ class ToolLimits:
             plan_calls_per_turn=config.limit("plan_calls_per_turn"),
             search_max_calls=max(1, int(config.raw["memory"]["search_max_calls_per_request"])),
             search_max_tokens=max(100, int(config.raw["memory"]["search_max_tokens"])),
+            screen_capture_max=max(1, int((config.raw.get("safety") or {}).get("screen_capture_max", 20))),
         )
 
 

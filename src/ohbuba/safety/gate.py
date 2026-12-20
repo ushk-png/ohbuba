@@ -33,6 +33,7 @@ from ohbuba.safety.scope import (
     PROTECTED_LINK_TEXT,
     SHELL_SCOPE,
     Scope,
+    in_captures,
     is_auth_file,
     local_api_hit,
     protected_link_target,
@@ -255,7 +256,7 @@ class SafetyGate:
                     risk_level = "external"
                     scope = strongest(scope, Scope.EXTERNAL)
                 else:
-                    reasons.append("삭제는 작업 공간 안이라도 항상 개별 승인이 필요합니다.")
+                    reasons.append(getattr(tool, "each_reason", None) or "삭제는 작업 공간 안이라도 항상 개별 승인이 필요합니다.")
                     risk_level = "high"
                     scope = strongest(scope, Scope.IRREVERSIBLE)
 
@@ -351,7 +352,7 @@ class SafetyGate:
                     self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"작업 공간 밖 {what}: {raw}")
                 full = raw if (raw.startswith(("/", "~", "$")) or os.path.isabs(raw)) else f"{ws_root}/{raw}"  # 상대 경로는 작업 폴더 기준(점검 A 낮음 21)
-                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) and is_auth_file(full):
+                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) and (is_auth_file(full) or in_captures(full, ohbuba_home=oh_home)):
                     protected_read.append(f"OhBuba의 토큰·인증·세션 파일을 읽습니다: {raw}")
                 if is_sensitive_path(raw, base=ws_root, home=home):
                     reasons.append(f"경고({shellrisk.LABELS['sensitive_read']}): {raw}")

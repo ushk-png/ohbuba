@@ -166,6 +166,21 @@ def under_ohbuba_home(raw: str, *, ohbuba_home: str, home: str) -> bool:
     return False  # 프로젝트 안의 .ohbuba/worktrees(작업 복사본)는 설정 폴더가 아니다
 
 
+def in_captures(raw: str, *, ohbuba_home: str) -> bool:
+    """화면 캡처 보관 폴더(~/.ohbuba/captures) 안인가. 모델의 파일 도구가 읽거나 쓰지 못한다(2F-17)."""
+    path = _norm(raw)
+    candidates = [path]
+    try:
+        candidates.append(_norm(os.path.realpath(raw)))
+    except OSError:
+        pass
+    for root in home_dirs(ohbuba_home):
+        base = root + "/captures"
+        if any(c == base or c.startswith(base + "/") for c in candidates):
+            return True
+    return False
+
+
 _SECRET_PART = re.compile(r"secret|token|session|auth|login|cookie|key|credential", re.I)
 
 
@@ -284,7 +299,7 @@ def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, we
 
 
 # ------------------------------------------------------------------ 링크로 닿는 보호 항목(2F-7 B4)
-_PROTECTED_DIRS = ("skills", "tools", "registry.json", "skill_trash", "approvals")  # 스킬·도구 활성 폴더, 등록부, 휴지통, 승인 규칙
+_PROTECTED_DIRS = ("skills", "tools", "registry.json", "skill_trash", "approvals", "captures")  # 스킬·도구 활성 폴더, 등록부, 휴지통, 승인 규칙
 PROTECTED_LINK_TEXT = ("오류: 보호된 항목이라 열 수 없습니다: {shown}\n"
                        "이유: 링크가 OhBuba의 보호 항목(인증·비밀·설정·승인 규칙·스킬과 도구의 보호 파일)을 가리킵니다. "
                        "승인 모드와 상관없이 모델의 도구로는 읽기·쓰기·삭제를 하지 않습니다(승인으로 풀 수 없는 항목입니다).\n"

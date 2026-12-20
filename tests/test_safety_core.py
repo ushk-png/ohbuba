@@ -82,7 +82,7 @@ def test_declared_tools_register_and_every_default_tool_declares():
 def test_outbound_and_delete_are_individually_approved_and_reads_are_not():
     reg = default_registry()
     needing = {n for n in reg.names if needs_individual_approval(reg.get(n))}
-    assert needing == {"git_push", "files_delete"}
+    assert needing == {"git_push", "files_delete", "screen_capture"}
     assert reg.get("git_push").action_class is ActionClass.OUTBOUND
     assert reg.get("files_read").action_class is ActionClass.READ
 
