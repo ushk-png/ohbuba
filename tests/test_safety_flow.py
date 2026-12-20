@@ -122,12 +122,13 @@ def test_every_outward_tool_is_blocked_without_approval(repo, remote, rigs):
     probe = Probe()
     reg = registry_with(probe)
     outward = sorted(n for n in reg.names if needs_individual_approval(reg.get(n)))
-    assert outward == ["files_delete", "git_push", "probe_send"]  # 새 도구가 생기면 여기서 걸린다
+    assert outward == ["files_delete", "git_push", "probe_send", "screen_capture"]  # 새 도구가 생기면 여기서 걸린다
 
     calls = {
         "git_push": PUSH,
         "files_delete": ("files_delete", {"path": "notes.txt"}),
         "probe_send": ("probe_send", {"to": "누군가"}),
+        "screen_capture": ("screen_capture", {"purpose": "확인"}),
     }
     approver = ScriptedApprover(False)  # 사용자가 전부 거절
     rig = rigs([tool_response(EDIT), tool_response(*[calls[n] for n in outward]), text_response("끝")],
@@ -137,8 +138,8 @@ def test_every_outward_tool_is_blocked_without_approval(repo, remote, rigs):
     assert probe.attempts == 0 and probe.completed == 0
     assert remote_heads(repo) == ""  # 원격에 아무것도 안 올라감
     assert (rig.session.workspace.primary / "notes.txt").exists()  # 삭제 안 됨
-    assert len(approver.cards) == 3  # 셋 모두 카드가 떴다
-    assert sum("거절했습니다" in t for t in tool_texts(rig)) == 3
+    assert len(approver.cards) == 4  # 넷 모두 카드가 떴다
+    assert sum("거절했습니다" in t for t in tool_texts(rig)) == 4
 
 
 def test_direct_registry_call_cannot_bypass_the_gate(repo, remote, rigs):

@@ -56,7 +56,7 @@ from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import contract_hooks, limitreview
-from ohbuba.kernel.compact import SUMMARY_HEAD, Compactor
+from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
 from ohbuba.kernel.exit import (
     START_LINE,
     Outcome,
@@ -117,6 +117,7 @@ from ohbuba.tools.base import (
     tool_error_text,
 )
 from ohbuba.tools.files_read import mark_prefetched_full
+from ohbuba.tools.screen_capture import prune_old
 from ohbuba.tools.user_tool import ToolContext, build_user_tools
 from ohbuba.tools.web_fetch import normalize_url
 
@@ -269,6 +270,13 @@ def _tool_step(name: str, args: dict[str, Any]) -> str:
     if name.startswith("memory"):
         return "기억 다루는 중"
     return f"{name} 실행 중"
+
+
+def _prune_captures() -> None:
+    try:
+        prune_old()
+    except OSError:
+        pass
 
 
 @dataclass
@@ -444,6 +452,8 @@ class Kernel:
         self._provenance = Provenance(  # 2F-16: 파일·명령 출력은 30글자, 상용구는 겹침에서 뺀다. 웹은 12글자 그대로
             local_window=int(_safety.get("provenance_local_window", 30)),
             boilerplate=tuple(str(x) for x in (_safety.get("provenance_boilerplate") or []) if isinstance(x, str)))
+        _prune_captures()  # 시작할 때도 지운다
+        self._pending_captures: list[dict[str, Any]] = []  # 이번 도구 묶음에서 찍은 화면(이미지 메시지로 붙일 것)
         self._written_hashes: dict[str, str] = {}  # 모델이 files_edit로 쓴 파일의 마지막 내용 해시(읽을 때 같으면 외부 글이 아니다)
         self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
         approval_log = _approval_log_from(config)
@@ -1339,6 +1349,7 @@ class Kernel:
         result_files = run_result_files(self._session)
         unverified = unverified_notes(self._session, result_files, tk_version=local_tk_version()) if result_files else ()
         self._observer.end_run(run.run_id, ending.run_status)
+        _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
@@ -1839,6 +1850,7 @@ class Kernel:
                         return self._time_limit(run)
                     session.conversation.append(
                         self._run_tool(run, call.id, call.name, call.arguments, batched.get(call.id)))
+                self._attach_capture_images(session)  # 도구 결과를 모두 붙인 뒤에 이미지 메시지를 붙인다(호출·결과 짝 유지)
                 continue
 
             if not response.text:
@@ -1954,6 +1966,10 @@ class Kernel:
                                   detail="인자 검사에서 도구 오류: " + exc.what)
             else:
                 result = self._gated_run(run, prepared, verdict)
+        if result.ok and result.meta.get("image_path") and name == "screen_capture":
+            cap = result.meta.get("capture") or {}
+            self._pending_captures.append({"path": result.meta["image_path"], "width": cap.get("width", 0),
+                                           "height": cap.get("height", 0), "at": time.strftime("%H:%M:%S")})
         latency = self._clock.monotonic() - started
         approval_wait = max(0.0, self._approval_wait() - wait0) + self._batch_wait
         self._batch_wait = 0.0  # 묶음 카드의 대기는 그 묶음의 첫 호출에 한 번만 센다
@@ -2010,6 +2026,14 @@ class Kernel:
             fail_reason=result.meta.get("fail_reason") if not result.ok else None,
         )
         return {"role": "tool", "tool_call_id": call_id, "content": text}
+
+    def _attach_capture_images(self, session: Any) -> None:
+        """screen_capture가 찍은 이미지를 표시 문구가 붙은 사용자 역할 메시지로 붙인다. 대화에는 최근 1장만 남긴다."""
+        shots, self._pending_captures = self._pending_captures, []
+        for info in shots:
+            images_to_text(session.conversation)  # 이전 이미지는 글자 표시로
+            session.conversation.append({"role": "user", "content": CAPTURE_HEAD, "x_images": [info["path"]],
+                                         "x_capture": {k: info[k] for k in ("width", "height", "at")}})
 
     def _file_hash(self, args: dict[str, Any]) -> tuple[str, str] | None:
         try:
