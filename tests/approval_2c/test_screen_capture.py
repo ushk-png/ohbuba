@@ -32,6 +32,12 @@ class FakeSh:
             return self.rc, "", "denied" if self.rc else ""
         if "-g" in cmd:
             return 0, f"p\n  pixelWidth: {self.size[0]}\n  pixelHeight: {self.size[1]}\n", ""
+        if cmd[0] == "sips" and "-Z" in cmd:  # 실제 sips는 파일을 새로 써서 권한이 기본값(644)이 된다
+            data = open(cmd[-1], "rb").read()
+            os.remove(cmd[-1])
+            with open(cmd[-1], "wb") as f:
+                f.write(data)
+            os.chmod(cmd[-1], 0o644)
         return 0, "", ""
 
 
