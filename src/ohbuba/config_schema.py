@@ -171,6 +171,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("safety.non_git_edit", str, "warn_once",
        "git이 아닌 폴더의 파일 편집: warn_once(세션당 한 번 경고 카드) | confirm_each(편집마다 카드) | block(막음)"),
     _s("safety.non_git_backup", bool, True, "git이 아닌 폴더에서 처음 수정하기 직전에 원본을 세션 백업 폴더에 복사"),
+    _s("safety.screen_capture_max", int, 20, "한 번의 실행에서 screen_capture로 찍을 수 있는 화면 수(보호 설정)", min=1, max=200),
     _s("safety.provenance_local_window", int, 30,
        "외부 문장 경고: 파일 읽기·파일 검색·명령 출력과 겹침으로 보는 최소 글자 수(웹 출처는 12 그대로)", min=12, max=200),
     _s("safety.provenance_boilerplate", list, [],

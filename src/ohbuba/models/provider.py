@@ -41,7 +41,7 @@ GROK = ProviderSpec(
     price_table="budget.prices_usd_per_mtok",
     cache="요청 머리글 x-grok-conv-id(세션마다 하나로 고정). 유지 시간은 공급자 정책",
     builtin_search=True,
-    input_kinds=("text",),  # 이미지 입력 지원 여부는 C5에서 확인하고 갱신한다
+    input_kinds=("text", "image"),  # grok-4.7은 이미지 입력을 받는다(공급자 문서 확인, 2F-17)
     data_destination="xAI(대화와 파일이 xAI 서버로 전송됨). 보관·학습 정책은 xAI의 약관과 개인정보 처리방침에서 확인",
     error_classes={"401": "permanent", "400": "permanent", "403": "permanent", "429": "transient", "5xx": "transient"},
 )

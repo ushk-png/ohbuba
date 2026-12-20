@@ -33,4 +33,4 @@ def test_both_profiles_allow_one_search_per_target_only_for_comparisons_with_a_h
 
 def test_system_prompt_stays_small():
     # 규칙 다섯 가지를 더하기 전 3,635자(main 9aee7b8). 매 호출에 실리므로 크게 늘지 않게 상한을 둔다
-    assert len(build_system_prompt()) <= 4_500
+    assert len(build_system_prompt()) <= 4_700  # 2F-17: 화면 캡처 한 줄을 더하며 올림(Windows는 OS·셸 이름이 길어 약 10자 더)
