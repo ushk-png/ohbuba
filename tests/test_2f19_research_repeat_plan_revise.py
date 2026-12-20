@@ -44,3 +44,24 @@ def test_skill_import_is_a_deferred_spoken_command_and_path_must_be_in_the_messa
     cmd = next(c for c in reg.COMMANDS if c.name == "스킬 가져오기")
     assert cmd.defer and not cmd.remote_ok and cmd.line == "/스킬 가져오기 {path}"
     assert STORED_TEXT["스킬 가져오기"] == ("path",)  # 경로가 사용자 메시지에 그대로 없으면 카드로 확인한다
+
+
+def _skill(root, name):
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: 시험용 스킬 설명\nsummary: 시험\n---\n\n본문\n", encoding="utf-8")
+
+
+def test_import_by_skill_name_uses_import_dir_then_workspace_skill_pack(tmp_path):
+    import pytest
+
+    from ohbuba.errors import ToolError
+    from ohbuba.skills.store import SkillSettings, SkillStore
+    pack, ws = tmp_path / "pack", tmp_path / "ws"
+    _skill(pack, "alpha-skill")
+    _skill(ws / "skill-pack", "beta-skill")
+    store = SkillStore(tmp_path / "home", SkillSettings(import_dir=str(pack)))
+    assert store.import_path("alpha-skill", cwd=ws).meta["name"] == "alpha-skill"
+    assert store.import_path("beta-skill", cwd=ws).meta["name"] == "beta-skill"
+    with pytest.raises(ToolError, match="찾지 못했습니다"):
+        store.import_path("none-skill", cwd=ws)

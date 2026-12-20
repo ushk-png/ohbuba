@@ -81,9 +81,10 @@ def test_unsupported_os_and_blank_image_warning(tmp_path, mac, monkeypatch):
 def test_storage_permissions_and_prune_only_inside_folder(tmp_path, mac):
     result = sc.ScreenCapture().run({"purpose": "p"}, _env(tmp_path))
     root = sc.captures_dir()
-    assert stat.S_IMODE(root.stat().st_mode) == 0o700
     path = result.meta["image_path"]
-    assert os.path.dirname(path) == str(root) and stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert os.path.dirname(path) == str(root)
+    if os.name != "nt":  # Windows는 POSIX 권한 비트를 갖지 않는다(맥에서만 쓰는 도구)
+        assert stat.S_IMODE(root.stat().st_mode) == 0o700 and stat.S_IMODE(os.stat(path).st_mode) == 0o600
     old = time.time() - 3 * 24 * 3600
     inside = root / "old.png"
     inside.write_bytes(b"x")

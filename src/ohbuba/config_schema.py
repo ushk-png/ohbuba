@@ -160,6 +160,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("skills.max_skills", int, 50, "승인해 둘 수 있는 스킬 개수", min=1, max=500),
     _s("skills.max_loaded_per_conversation", int, 5, "한 대화에서 불러올 수 있는 스킬 개수", min=1, max=50),
     _s("skills.summary_max_chars", int, 60, "스킬·도구 목록에 들어가는 한 줄(summary)의 최대 글자 수", min=10, max=200),
+    _s("skills.import_dir", str, "", "스킬 이름만 적고 가져올 때 찾는 폴더(스킬 폴더들이 든 상위 폴더, 예 ~/skill-pack). 비면 작업 폴더의 skill-pack"),
     _s("skills.find_threshold", int, 20,
        "승인된 스킬이 이 개수를 넘으면 목록에는 이름만 넣고 모델이 skill_find로 찾게 함", min=0, max=500),
     _s("skills.propose_after_task", bool, True, "작업이 끝나면 모델이 '스킬로 저장할까요?'를 한 번 제안함"),

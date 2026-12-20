@@ -17,7 +17,7 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.skills import hints as hints_mod
-from ohbuba.skills.meta import SkillMeta, parse, summary_problem, with_version
+from ohbuba.skills.meta import NAME_RE, SkillMeta, parse, summary_problem, with_version
 
 REGISTRY_NAME = "registry.json"
 SKILLS_DIR = "skills"
@@ -50,6 +50,7 @@ class SkillSettings:
     tools_remote_any: bool = True  # 원격(Telegram·LAN 웹)에서 모든 사용자 도구를 쓰고 그 카드를 원격에서 승인한다(사용자 결정)
     summary_max_chars: int = 60  # 목록 한 줄(summary) 길이 상한
     find_threshold: int = 20  # 승인된 스킬이 이 개수를 넘으면 목록은 이름만, skill_find를 보인다
+    import_dir: str = ""  # 스킬 이름만 적고 가져올 때 찾는 폴더(스킬 폴더들이 든 상위 폴더). 비면 작업 폴더의 skill-pack만 본다
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> SkillSettings:
@@ -68,7 +69,8 @@ class SkillSettings:
                    flag("folder_skills", False), num("versions_kept", 5, 1, 50), num("trash_days", 7, 1, 365),
                    num("max_tools", 0, 0, 1000), num("tool_output_max_kb", 64, 1, 1024),
                    flag("tools_schedule_any", True), flag("tools_remote_any", True),
-                   num("summary_max_chars", 60, 10, 200), num("find_threshold", 20, 0, 500))
+                   num("summary_max_chars", 60, 10, 200), num("find_threshold", 20, 0, 500),
+                   block.get("import_dir") if isinstance(block.get("import_dir"), str) else "")
 
 
 @dataclass
@@ -705,14 +707,29 @@ class SkillStore:
         return draft
 
     # ------------------------------------------------------------ 가져오기
-    def import_path(self, raw: str, *, cwd: Path | None = None) -> Draft:
-        """사용자가 입력한 로컬 경로의 SKILL.md 폴더(또는 파일)를 초안으로 가져온다. URL은 받지 않는다."""
-        text = raw.strip().strip('"').strip("'")
-        if "://" in text:
-            raise ToolError("주소에서는 가져오지 않음", "스킬은 이 컴퓨터의 로컬 경로에서만 가져옵니다.", "파일을 내려받아 경로를 적으세요.")
+    def _resolve_import(self, text: str, cwd: Path | None) -> Path:
+        """경로를 풀어 낸다. 이름만 적었으면(스킬 이름 형식) 가져올 폴더들에서 그 이름의 스킬 폴더를 찾는다."""
+        if NAME_RE.match(text) and not (Path(os.path.expanduser(text)).is_absolute()):
+            base = cwd or Path.cwd()
+            roots = [Path(os.path.expanduser(self.settings.import_dir))] if self.settings.import_dir.strip() else []
+            roots += [base / "skill-pack", base]
+            for root in roots:
+                if (root / text / SKILL_FILE).is_file():
+                    return root / text
+            where = ", ".join(_short(r) for r in roots)
+            raise ToolError("그 이름의 스킬 폴더가 없음", f"`{text}` 폴더(SKILL.md가 든)를 찾지 못했습니다. 찾은 곳: {where}.",
+                            "설정 `skills.import_dir`에 스킬 폴더들이 든 폴더를 적거나, 경로로 가져오세요.")
         path = Path(os.path.expanduser(text))
         if not path.is_absolute():
             path = (cwd or Path.cwd()) / path
+        return path
+
+    def import_path(self, raw: str, *, cwd: Path | None = None) -> Draft:
+        """사용자가 입력한 로컬 경로(또는 스킬 이름)의 SKILL.md 폴더를 초안으로 가져온다. URL은 받지 않는다."""
+        text = raw.strip().strip('"').strip("'")
+        if "://" in text:
+            raise ToolError("주소에서는 가져오지 않음", "스킬은 이 컴퓨터의 로컬 경로에서만 가져옵니다.", "파일을 내려받아 경로를 적으세요.")
+        path = self._resolve_import(text, cwd)
         if path.is_file():
             if path.name != SKILL_FILE:
                 raise ToolError("SKILL.md가 아님", "SKILL.md 파일이나 그 파일이 든 폴더를 적으세요.", "")
