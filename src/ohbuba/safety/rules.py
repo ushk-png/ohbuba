@@ -90,6 +90,10 @@ def opaque_command(command: str) -> bool:
     return bool(_OPAQUE.search(command))
 
 
+# 여러 명령을 한 도구로 부르는 말 명령 도구: 도구 전체를 덮는 규칙은 만들지도 쓰지도 않는다(명령마다 따로 판단한다)(2F-21)
+NO_RULE_TOOLS = frozenset({"ohbuba_command"})
+
+
 class RuleStore:
     def __init__(self, home: Path, cfg: RulesConfig | None = None, clock: Clock | None = None) -> None:
         self.path = home / "approvals" / RULES_NAME
@@ -217,7 +221,7 @@ class RuleStore:
         """이 호출에 맞는 규칙. 읽기·중위험이 아니면 None. 맞으면 마지막 사용 시각을 갱신한다.
 
         `exact`는 사용자 도구의 (인자 + 도구 해시) 글자다. 주어지면 같은 글자의 exact 규칙만 맞는다(다른 종류는 무시)."""
-        if not self.cfg.enabled or self.corrupt or tier not in TIERS:
+        if not self.cfg.enabled or self.corrupt or tier not in TIERS or tool in NO_RULE_TOOLS:
             return None
         ws = real_path(workspace)
         for rule in self.all():
@@ -244,6 +248,8 @@ class RuleStore:
     # ------------------------------------------------------------ 만들기·지우기
     def key_for(self, tool: str, args: dict[str, Any], command: str | None, exact: str | None = None) -> tuple[str, str] | None:
         """이 호출로 만들 수 있는 규칙의 (종류, 설명). 만들 수 없는 호출이면 None."""
+        if tool in NO_RULE_TOOLS:
+            return None
         if exact is not None:
             return ("exact", exact) if exact else None
         if command is not None:
