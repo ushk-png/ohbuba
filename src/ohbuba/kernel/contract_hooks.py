@@ -7,12 +7,16 @@ from typing import Any
 
 from ohbuba.kernel.work_contract import (
     SCOPE_NUDGE_TEXT,
+    extract_deliverables,
     format_requirements_table,
     format_stop_report,
     open_requirements_count,
     open_requirements_notice,
     plan_final_status,
+    seeded_notice,
+    seeded_requirements,
     should_scope_nudge,
+    verify_file_claims,
 )
 from ohbuba.safety import modes as modes_mod
 from ohbuba.safety.plan_grant import (
@@ -81,6 +85,20 @@ def _pending_info(kernel: Any) -> tuple[int, float]:
     return max(0, count), max(0.0, wait)
 
 
+def seed_requirements(kernel: Any, run: Any, message: str) -> None:
+    """모델이 요구사항 목록을 만들지 않아도, 요청의 제출물·개수 요구를 코드가 뽑아 목록으로 둔다(2F-20)."""
+    session = kernel._session
+    if session.requirements or kernel._unattended is not None or session.kind == "scheduled":
+        return
+    items = extract_deliverables(message)
+    if not items:
+        return
+    session.requirements = seeded_requirements(items)
+    session.plan_status = "open"
+    session.conversation.append({"role": "user", "content": seeded_notice(items)})
+    kernel._observer.record_event(run.run_id, "requirements_seeded", f"n={len(items)}")
+
+
 def maybe_nudge_or_check_requirements(kernel: Any, run: Any, text: str) -> bool:
     """최종 답 직전에 되묻기 알림과 미표시 요구사항 알림을 검사한다. True면 루프를 한 번 더 진행한다."""
     session = kernel._session
@@ -123,6 +141,10 @@ def finalize_answer_contract(kernel: Any, run: Any, assembled_text: str) -> str:
     grant_runs = grant.used_runs if grant is not None else 0
     reqs = session.requirements
     if reqs:
+        checked = verify_file_claims(reqs, kernel._session.workspace.primary)
+        if checked != reqs:
+            kernel._observer.record_event(run.run_id, "requirement_downgraded", "installer_missing")
+            reqs = session.requirements = checked
         session.plan_status = plan_final_status(reqs)
         if session.plan_status == "done" and session.plan is not None:
             session.plan = dataclasses.replace(session.plan, completed=len(session.plan.steps))
