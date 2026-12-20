@@ -131,11 +131,11 @@ class ScreenCapture:
             if code != 0 or not path.exists():
                 raise ToolError("화면을 찍지 못함", (err or "screencapture가 실패했습니다").strip()[:200],
                                 "재시도하지 말고 확인하지 못했다고 보고하세요.")
-            os.chmod(path, 0o600)
             code, _, err = _sh(["sips", "-Z", str(MAX_EDGE), str(path)])  # 긴 변을 1,280픽셀 이하로(맥 기본 도구)
             if code != 0:
                 raise ToolError("이미지 크기를 줄이지 못함", (err or "sips가 실패했습니다").strip()[:200],
                                 "재시도하지 말고 확인하지 못했다고 보고하세요.")
+            os.chmod(path, 0o600)  # sips가 파일을 새로 써서 권한이 기본값으로 돌아가므로 줄인 뒤에 정한다
             dims = _size(path)
         except (OSError, subprocess.SubprocessError) as exc:
             path.unlink(missing_ok=True)
