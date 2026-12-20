@@ -197,3 +197,73 @@ def should_scope_nudge(
     if open_requirements_count(requirements) <= 0:
         return False
     return ends_with_question(text)
+
+
+# ---------------------------------------------------------------- 요청에서 제출물 뽑기(2F-20)
+MAX_SEEDED = 12
+MIN_SEEDED = 3  # 이보다 적으면 목록을 만들지 않는다(짧은 요청에는 대조표가 필요 없다)
+_SUBMIT_RE = re.compile(r"([^.\n]+?)(?:을|를)\s*(?:모두\s*)?(?:제출|전달|납품)")
+_COUNT_AT_LEAST_RE = re.compile(r"([가-힣A-Za-z][가-힣A-Za-z0-9 ]{1,20}?)\s*(\d+)\s*개\s*(?:이상|제시|이상을)")
+_MIN_COUNT_RE = re.compile(r"최소\s*(\d+)\s*개(?:의)?\s*([가-힣A-Za-z][가-힣A-Za-z ]{1,16})")
+INSTALLER_EXTS = (".dmg", ".pkg", ".msi", ".exe", ".appimage")
+_SKIP_DIRS = {".git", "node_modules", ".build", "__pycache__", ".venv"}
+
+
+def extract_deliverables(request: str) -> tuple[str, ...]:
+    """요청 글에서 코드가 직접 읽을 수 있는 제출물·개수 요구를 뽑는다(모델 호출 없음). 확실한 형태만 뽑는다."""
+    text = " ".join((request or "").split())
+    out: list[str] = []
+
+    def add(item: str) -> None:
+        item = item.strip(" ,.:;")[:60]
+        if item and item not in out:
+            out.append(item)
+
+    for m in _SUBMIT_RE.finditer(text):
+        head = re.sub(r"^.*?(?:최종적으로|결과로|마지막으로)\s*", "", m.group(1))
+        for part in re.split(r"[,，、]", head):
+            part = re.sub(r"\s*(?:과|와|및)\s*$", "", part.strip())
+            if 1 < len(part) <= 30:
+                add(f"제출물: {part}")
+    for m in _COUNT_AT_LEAST_RE.finditer(text):
+        label = " ".join(m.group(1).split()[-2:])
+        add(f"{label} {m.group(2)}개 이상")
+    for m in _MIN_COUNT_RE.finditer(text):
+        label = " ".join(m.group(2).split()[:2])
+        add(f"{label} 최소 {m.group(1)}개")
+    return tuple(out[:MAX_SEEDED]) if len(out) >= MIN_SEEDED else ()
+
+
+def seeded_requirements(items: tuple[str, ...]) -> tuple[Requirement, ...]:
+    return tuple(Requirement(id=i, text=t) for i, t in enumerate(items, start=1))
+
+
+def seeded_notice(items: tuple[str, ...]) -> str:
+    return (f"{NOTICE_HEAD} 요청에서 제출물·개수 요구 {len(items)}개를 뽑아 요구사항 목록으로 두었습니다: " + "; ".join(items)
+            + ". 끝내기 전에 plan_set의 requirements로 항목마다 상태(done/partial/not_done)와 근거(파일 이름 등)를 적으세요. "
+            "끝낼 때 코드가 완료 대조표를 답에 붙입니다")
+
+
+def has_installer(root: Any) -> bool:
+    """작업 폴더 아래(깊이 5까지)에 설치 파일(.dmg 등)이 있는가."""
+    import os
+    base = str(root)
+    for dirpath, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        if dirpath[len(base):].count(os.sep) >= 5:
+            dirs[:] = []
+        if any(f.lower().endswith(INSTALLER_EXTS) for f in files):
+            return True
+    return False
+
+
+def verify_file_claims(requirements: tuple[Requirement, ...], root: Any) -> tuple[Requirement, ...]:
+    """모델이 done이라 한 '설치 파일' 요구를 코드가 확인한다: 설치 파일이 작업 폴더에 없으면 not_done으로 바꾼다."""
+    if not requirements or not any("설치 파일" in r.text and r.status == "done" for r in requirements):
+        return requirements
+    if has_installer(root):
+        return requirements
+    return tuple(
+        Requirement(r.id, r.text, "not_done", "코드 확인: 작업 폴더에 설치 파일(.dmg, .pkg, .exe, .msi)이 없음")
+        if "설치 파일" in r.text and r.status == "done" else r
+        for r in requirements)

@@ -1329,6 +1329,7 @@ class Kernel:
                 uploads = [".ohbuba/uploads" in message or ".ohbuba" + chr(92) + "uploads" in message]
                 self._session.citation_optional = citation_optional_for(message, uploads)
                 self._memory.note_user_message(self._session.user_texts[-1])
+                contract_hooks.seed_requirements(self, run, message)
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._observer.end_run(run.run_id, "interrupted")
