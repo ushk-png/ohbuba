@@ -339,15 +339,22 @@ class RuleExtensionResult:
     metrics: dict[str, Any]
 
 
+# 조사 도구: 서로 다른 주소·경로를 차례로 읽는 것은 정상 작업이다. 같은 인자를 거듭 부를 때만 반복으로 센다(2F-19)
+RESEARCH_TOOLS = frozenset({"web_fetch", "files_read", "files_search"})
+
+
 def max_consecutive_tool(history: list[Step]) -> tuple[str, int]:
-    """기록에서 같은 도구가 연속으로 호출된 최대 횟수를 구한다."""
+    """기록에서 같은 도구가 연속으로 호출된 최대 횟수를 구한다. 조사 도구는 같은 인자의 연속 호출만 센다."""
     best_name, best_n = "", 0
     cur_name, cur_n = "", 0
+    prev: Step | None = None
     for st in history:
-        if st.name == cur_name:
+        same = st.name == cur_name and (st.name not in RESEARCH_TOOLS or (prev is not None and st.args_key == prev.args_key))
+        if same:
             cur_n += 1
         else:
             cur_name, cur_n = st.name, 1
+        prev = st
         if cur_n > best_n:
             best_name, best_n = cur_name, cur_n
     return best_name, best_n

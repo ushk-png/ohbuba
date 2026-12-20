@@ -16,7 +16,7 @@ from ohbuba.skills.meta import AUTO_SUMMARY, NAMES_ONLY_NOTICE, NO_NOT_FOR
 REMOTE_REFUSED = "스킬 만들기·검토·점검·켜기·끄기·되돌리기·삭제·가져오기는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
 MODEL_REFUSED = "이 스킬 명령은 사용자가 직접 입력해야 합니다. 모델은 스킬을 켜거나 바꿀 수 없습니다."
 USAGE = ("사용법: /스킬 · /스킬 보기 <이름> · /스킬 <이름>(다음 메시지에 불러오기) · /스킬 만들기 <설명> · /스킬 검토 [초안ID|이름] · "
-         "/스킬 점검 <이름>(모델 1번 호출) · /스킬 끄기|켜기 <이름> · /스킬 되돌리기 <이름> [버전] · /스킬 삭제 <이름> 확인 · /스킬 가져오기 <로컬 경로>")
+         "/스킬 점검 <이름>(모델 1번 호출) · /스킬 끄기|켜기 <이름> · /스킬 되돌리기 <이름> [버전] · /스킬 삭제 <이름> 확인 · /스킬 가져오기 <이름|로컬 경로>")
 SUBS = ("목록", "보기", "만들기", "검토", "점검", "끄기", "켜기", "되돌리기", "삭제", "가져오기")
 STATE = {"ok": "켜짐", "off": "꺼짐", "mismatch": "승인 내용과 다름"}
 
@@ -125,7 +125,7 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False) -> s
             return f"스킬 `{name}`을(를) 휴지통으로 보냈습니다({store.settings.trash_days}일 뒤 영구 삭제)."
         if sub == "가져오기":
             if not arg:
-                return "사용법: /스킬 가져오기 <로컬 경로>(URL은 받지 않습니다)"
+                return "사용법: /스킬 가져오기 <스킬 이름|로컬 경로>(URL은 받지 않습니다)"
             draft = store.import_path(arg, cwd=kernel.workspace_root())
             return kernel.review_skill(draft.id)
     except (ToolError, ValueError) as exc:
