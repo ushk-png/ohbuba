@@ -36,6 +36,10 @@ SENSITIVE = [
     re.compile(r"\.keychain(?:-db)?$"),
     re.compile(r"^(?:/private)?/etc/(?:shadow|sudoers)"),  # /private: macOS에서 링크를 푼 /etc
     re.compile(r"ntuser\.dat$"),
+    # A1 8절 비밀 경로 초기 목록 보강: ~/.config 인증 파일, 브라우저 프로필, 어부바 키 파일
+    re.compile(_B + r"\.config/(?:gh/hosts\.yml|[^/]*(?:auth|token|cred|secret|key)[^/]*(?:/|$))"),
+    re.compile(r"(?:google/chrome|chromium|mozilla/firefox|library/safari|bravesoftware/brave-browser|microsoft\s+edge)(?:/|$)"),
+    re.compile(_B + r"\.ohbuba/(?:.*key.*|secrets.*|auth.*|tokens.*)$"),
 ]
 
 
@@ -80,17 +84,17 @@ def _listed(path: str) -> bool:
 
 
 def is_sensitive_path(path: str, *, base: str | None = None, home: str | None = None) -> bool:
-    """입력 글자가 목록에 걸리거나, `base`(작업 폴더)를 주면 링크를 푼 실제 경로가 목록에 걸리면 True."""
+    """입력 글자가 목록에 걸리거나, 링크를 푼 실제 경로가 목록에 걸리면 True."""
     if _listed(path):
         return True
-    if base is None:
-        return False
     word = path.strip()
     if home is not None:
         word = resolve_home(word, home=home)
     if not word:
         return False
     if not os.path.isabs(word):
+        if base is None:
+            return False
         word = os.path.join(base, word)
     real = follow_links(word)
     return real is not None and _listed(real)

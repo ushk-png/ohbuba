@@ -22,18 +22,34 @@ from ohbuba.safety import origin as origin_mod
 from ohbuba.safety import plan_grant as plan_grant_mod
 from ohbuba.safety import rules as rules_mod
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
+from ohbuba.safety.allow_ledger import ActionLog, AllowLedger, ProcessFileLedger
 from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, shell_writes
+from ohbuba.safety.decision import (
+    ActionKind,
+    Channel,
+    DecisionEngine,
+    TargetKind,
+    extract_user_named_folders,
+    is_under_user_named_folder,
+)
 from ohbuba.safety.pathcheck import is_within, real_path
+from ohbuba.safety.paths import expand as paths_expand
 from ohbuba.safety.paths import inside, is_sensitive_path, resolve_home, short_home, shown_sensitive
 from ohbuba.safety.provenance import Provenance
+from ohbuba.safety.readonly_shell import (
+    card_log_entry,
+    classify_shell_command,
+    is_session_once_eligible,
+)
 from ohbuba.safety.scope import (
     PROTECTED_LINK_TEXT,
     SHELL_SCOPE,
     Scope,
     in_captures,
+    is_a1_protected_path,
     is_auth_file,
     local_api_hit,
     protected_link_target,
@@ -165,14 +181,20 @@ class SafetyGate:
         default_mode: str = modes.DEFAULT_MODE,
         message_fn: Callable[[], str] | None = None,
         remote_fn: Callable[[], bool] | None = None,
+        channel_fn: Callable[[], str] | None = None,
         rules: rules_mod.RuleStore | None = None,
         batch: tuple[bool, int] = (True, 20),
+        decision_engine: DecisionEngine | None = None,
+        action_log: ActionLog | None = None,
     ) -> None:
         self._batch = batch  # (묶음 승인 사용, 한 묶음의 최대 항목 수)
         self._policy = policy or RequestPolicy()
         self._default_mode = default_mode if default_mode in modes.MODES else modes.DEFAULT_MODE
         self._message_fn = message_fn  # 이번 작업의 사용자 메시지(요청 출처 판정 전용 필드). 없으면 판정하지 못한다(에이전트가 만든 작업)
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
+        self._channel_fn = channel_fn  # A1 3절: 채널 표시(computer / telegram)
+        self._decision = decision_engine or DecisionEngine(allow_ledger=AllowLedger(), process_file_ledger=ProcessFileLedger())
+        self._action_log = action_log or ActionLog()
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
         self._rules = rules  # 허용 규칙(2C-4). None이면 규칙을 쓰지 않는다
         self._plan_grant: plan_grant_mod.PlanGrant | None = None  # 계획 단위 허용(2F-13, 메모리 전용)
@@ -245,6 +267,10 @@ class SafetyGate:
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail=f"protected_link: 링크가 보호 항목을 가리켜 거부함: {shown}")
                 return Verdict(False, PROTECTED_LINK_TEXT.format(shown=shown), scope=scope.value, protected=True)
+            if self._touches_a1_protected(tool, args, ws_root=ws_root, home=home, oh_home=oh_home):
+                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                                  detail="a1_protected: 판정 규칙·비밀 경로 목록·장부·휴지통·승인 해시 기록 접근 거부")
+                return Verdict(False, REFUSE_PROTECTED_TEXT, scope=scope.value, protected=True)
             pre = getattr(tool, "precheck", None)
             if callable(pre):  # 사용자 도구: 원격·예약에서 쓸 수 있는지, 인자 값 검사(카드 없이 거부)
                 pre(args, env, remote=bool(self._remote_fn()) if self._remote_fn is not None else False,
@@ -292,9 +318,21 @@ class SafetyGate:
                     sensitive += [w for w in risk.reads if w not in sensitive]
                     self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                       action_hash=digest, detail=f"{risk.category}: {risk.detail}")
-                extra = shellrisk.unvetted(command, shell=self._shell, workspace=ws_root, home=home, created=created)
-                if extra:
-                    shell_why = [f"확인({r.label}): {r.detail}" for r in extra]
+                a1_cls = classify_shell_command(command, shell=self._shell, workspace=ws_root, home=home)
+                if a1_cls.is_read_only and not risks:
+                    shell_why = None  # A1 6절: 규칙 기반 읽기 전용 셸 명령 통과
+                    self._action_log.log_read(a1_cls.target_paths[0] if a1_cls.target_paths else ws_root)
+                elif a1_cls.kill_pids and not a1_cls.is_bulk_kill and all(self._decision.process_file_ledger.has_pid(p) for p in a1_cls.kill_pids):
+                    # A1 4절: 어부바가 띄운 프로세스 종료는 장부에 있으면 통과
+                    reasons = [r for r in reasons if "프로세스" not in r and "kill" not in r.lower()]
+                    shell_why = None
+                    if not reasons:
+                        risk_level = "warning"
+                        scope = Scope.REVERSIBLE
+                else:
+                    extra = shellrisk.unvetted(command, shell=self._shell, workspace=ws_root, home=home, created=created)
+                    if extra:
+                        shell_why = [f"확인({r.label}): {r.detail}" for r in extra]
                 protected_write += shell_protected(command, shell=self._shell, ohbuba_home=oh_home, home=home,
                                                    web_port=self._web_port)
                 for outside in shellrisk.outside_paths(command, shell=self._shell, workspace=ws_root, home=home):
@@ -344,13 +382,24 @@ class SafetyGate:
                 raw = args.get(param)
                 if not isinstance(raw, str):
                     continue
-                location = inside(raw, ws_root, home=home)
+                location = self._inside_workspace(raw, env, home=home)
                 if location is not True and not _is_upload(raw):  # 첨부 보관 폴더 읽기는 카드 없이 허용
-                    outside_read = True
-                    what = (getattr(tool, "path_access_labels", None) or {}).get(param, "읽기")
-                    reasons.append(f"작업 공간 밖 {what}: {raw}")
-                    self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,
-                                      action_hash=digest, detail=f"작업 공간 밖 {what}: {raw}")
+                    user_msg = self._message_fn() if self._message_fn is not None else ""
+                    named_folders = extract_user_named_folders(user_msg, home=home)
+                    in_named = scope is Scope.READ and is_under_user_named_folder(raw, named_folders, home=home)
+                    in_folder_grant = scope is Scope.READ and self._decision.allow_ledger.check(
+                        action_kind=ActionKind.READ.value, target_kind=TargetKind.OTHER.value,
+                        action_hash=digest, target_paths=(raw,), run_id=run_id,
+                    ) == "folder_read"
+                    if in_named or in_folder_grant:
+                        outside_read = True
+                        self._action_log.log_read(raw)
+                    else:
+                        outside_read = True
+                        what = (getattr(tool, "path_access_labels", None) or {}).get(param, "읽기")
+                        reasons.append(f"작업 공간 밖 {what}: {raw}")
+                        self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,
+                                          action_hash=digest, detail=f"작업 공간 밖 {what}: {raw}")
                 full = raw if (raw.startswith(("/", "~", "$")) or os.path.isabs(raw)) else f"{ws_root}/{raw}"  # 상대 경로는 작업 폴더 기준(점검 A 낮음 21)
                 if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) and (is_auth_file(full) or in_captures(full, ohbuba_home=oh_home)):
                     protected_read.append(f"OhBuba의 토큰·인증·세션 파일을 읽습니다: {raw}")
@@ -529,7 +578,27 @@ class SafetyGate:
                 if not (protected or sensitive_card) else ()
             if options:
                 card = replace(card, remember_scopes=options, can_remember=True)
+        # A1 5절 세션 한 번 승인 / 비밀 파일 이번 실행 허용 확인(좁은 범위 먼저, 해시 일치 필수)
+        a1_cmd = str(args.get(command_param, "")) if command_param else None
+        a1_cls_card = classify_shell_command(a1_cmd, shell=self._shell, workspace=ws_root, home=home) if a1_cmd else None
+        a1_so_ok = bool(a1_cls_card and is_session_once_eligible(a1_cls_card) and self._mode() != modes.MEDIUM_UP and not any('코드' in r or 'inline_code' in r for r in (shell_why or ())) and not protected and not sensitive and not external and scope not in (Scope.EXTERNAL, Scope.IRREVERSIBLE, Scope.CONFIG))
+        if sensitive_card and sensitive:
+            if self._decision.allow_ledger.check(
+                action_kind=ActionKind.READ.value, target_kind=TargetKind.SECRET_PATH.value,
+                action_hash=digest, target_paths=tuple(sensitive), run_id=run_id,
+            ) == "secret_file_run":
+                return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False, tags=frozenset(tags), scope=scope.value)
+        if a1_so_ok:
+            if self._decision.allow_ledger.check(
+                action_kind=ActionKind.REVERSIBLE_CHANGE.value, target_kind=TargetKind.WORKSPACE.value,
+                action_hash=digest, run_id=run_id,
+            ) == "session_once":
+                return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False, tags=frozenset(tags), scope=scope.value)
+        if a1_cls_card is not None:
+            fw, why_code = card_log_entry(a1_cls_card)
+            self._action_log.log_event("shell_card", tool=name, action_hash=digest, detail=f"{fw}:{why_code}")
         approved = self._approver.ask(card)
+        self._decision.allow_ledger.record_approval_hash(digest, name, decision="approved" if approved else "denied")
         self._log_decision(card, tool, args, approved, source=origin[0].label if origin is not None else "판정 안 함",
                            basis=origin[0].basis if origin is not None else "")
         if not approved and getattr(card, "alt", None) and getattr(self._approver, "last_choice", "") == "alt" \
@@ -551,12 +620,67 @@ class SafetyGate:
                           ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
         if origin is not None and not sensitive_card:
             self._after_approval(card, tool, args, env, origin[1])
+        if a1_so_ok:
+            self._decision.allow_ledger.grant_session_once(digest, run_id=run_id)
         if name == "files_edit" and "nongit_edit" in tags:
             self._nongit_ok = True  # warn_once: 같은 세션에서는 다시 묻지 않는다
         for target in overwrite_backups:  # 덮어쓰기 직전에 원본을 백업한다
             env.backup.prepare(target)
         return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags),
                        scope=scope.value, protected=bool(protected))
+
+    @property
+    def decision_engine(self) -> DecisionEngine:
+        return self._decision
+
+    @property
+    def action_log(self) -> ActionLog:
+        return self._action_log
+
+    def _channel_kind(self) -> Channel:
+        raw = (self._channel_fn() if self._channel_fn is not None else "cli").lower()
+        return Channel.TELEGRAM if raw == "telegram" else Channel.COMPUTER
+
+    def _inside_workspace(self, raw: str, env: ToolEnv, *, home: str) -> bool | None:
+        """경로가 '작업 공간 안'인가(A1 4절 작업 복사본 경로).
+
+        현재 작업 공간(작업 복사본이 있으면 그 복사본) 안이면 True. 작업 복사본이 있을 때 모델이 원래 작업 공간의
+        절대 경로로 읽으면, 도구가 그 경로를 현재 작업 복사본의 같은 위치로 옮겨 읽으므로(Workspace._remap)
+        원래 작업 공간 안이면서 원래 `<저장소>/.ohbuba/` 아래가 아닌 경로도 작업 공간 안으로 본다.
+        다른 작업 복사본(`.ohbuba/worktrees/<다른 id>/`)과 `.ohbuba/` 아래는 작업 공간 밖이다."""
+        ws = env.workspace
+        location = inside(raw, ws.primary.as_posix(), home=home)
+        if location is True or ws.worktree is None:
+            return location
+        expanded = paths_expand(raw, home=home)
+        if expanded is None:
+            return location
+        if not os.path.isabs(expanded):
+            return location  # 상대 경로는 현재 작업 공간(작업 복사본) 기준
+        try:
+            real = os.path.realpath(expanded)
+            orig = os.path.realpath(ws.original_root.as_posix())
+            dot = os.path.realpath(os.path.join(ws.worktree.repo_root.as_posix(), ".ohbuba"))
+        except (OSError, ValueError):
+            return location
+        if is_within(real, dot):
+            return False
+        return True if is_within(real, orig) else location
+
+    def _touches_a1_protected(self, tool: Any, args: dict[str, Any], *, ws_root: str, home: str, oh_home: str) -> bool:
+        """A1 8절 보호 항목(판정 규칙·비밀 경로 목록·장부·승인 해시 기록·휴지통)에 파일·셸 도구가 닿는지 검사."""
+        for param in dict.fromkeys(("path", *getattr(tool, "path_params", ()))):
+            raw = args.get(param)
+            if isinstance(raw, str) and is_a1_protected_path(raw, ohbuba_home=oh_home, home=home, base=ws_root):
+                return True
+        command_param = getattr(tool, "shell_command_param", None)
+        if command_param and isinstance(args.get(command_param), str):
+            cmd = args[command_param]
+            for tok in cmd.replace("\n", " ").split():
+                clean = tok.strip("\'\"(),;&|")
+                if clean and is_a1_protected_path(clean, ohbuba_home=oh_home, home=home, base=ws_root):
+                    return True
+        return False
 
     def _protected_links(self, tool: Any, args: dict[str, Any], *, ws_root: str, home: str,
                          oh_home: str) -> list[tuple[str, str]]:
@@ -839,6 +963,8 @@ class SafetyGate:
             return ()
         if self._approved_kinds.get(self._kind_id(tool, args, env), 0) < rules.cfg.suggest_after:
             exact_same = key[0] in ("shell", "exact")
+            if tier is modes.Tier.READ and rules.cfg.allows("session"):
+                return ("session",)  # A1 4절: 비비밀 읽기 카드는 첫 카드부터 이번 세션 폴더 읽기 허용 버튼 표시
             return ("session",) if early_session and exact_same and rules.cfg.allows("session") else ()
         return tuple(s for s in rules_mod.SCOPES if rules.cfg.allows(s))
 

@@ -483,6 +483,7 @@ class Kernel:
             default_mode=resolve_mode(config.raw)[0],
             message_fn=lambda: session.turn_message,
             remote_fn=lambda: self._turn_remote(),
+            channel_fn=lambda: str(self.turn_origin[0] or 'cli'),
             rules=self._rules,
             batch=_batch_from(config.raw),
         )

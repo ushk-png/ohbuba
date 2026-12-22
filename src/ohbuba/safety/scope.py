@@ -189,6 +189,8 @@ def is_auth_file(raw: str) -> bool:
     path = _norm(raw)
     if path.endswith("/approvals/rules.yaml"):
         return True  # 승인 허용 규칙 파일(2-C): 모델의 파일 도구가 읽거나 고치지 못한다
+    if "/safety/" in path or path.endswith("/safety") or "/trash/" in path or path.endswith("/trash"):
+        return True  # A1 8절 보호 항목: 판정 규칙·비밀 경로 목록·장부·승인 해시 기록·휴지통
     if path.endswith(("/state.db", "/state.db-wal", "/state.db-shm")):
         return True  # 대화 기록·감사 기록 DB(Rev 2.12): 대화 내용과 도구 인자 원문이 들어 있어 모델의 파일 도구가 읽거나 고치지 못한다
     if path.endswith("/config.yaml"):
@@ -299,7 +301,7 @@ def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, we
 
 
 # ------------------------------------------------------------------ 링크로 닿는 보호 항목(2F-7 B4)
-_PROTECTED_DIRS = ("skills", "tools", "registry.json", "skill_trash", "approvals", "captures")  # 스킬·도구 활성 폴더, 등록부, 휴지통, 승인 규칙
+_PROTECTED_DIRS = ("skills", "tools", "registry.json", "skill_trash", "approvals", "captures", "safety", "trash")  # 스킬·도구 활성 폴더, 등록부, 휴지통, 승인 규칙
 PROTECTED_LINK_TEXT = ("오류: 보호된 항목이라 열 수 없습니다: {shown}\n"
                        "이유: 링크가 OhBuba의 보호 항목(인증·비밀·설정·승인 규칙·스킬과 도구의 보호 파일)을 가리킵니다. "
                        "승인 모드와 상관없이 모델의 도구로는 읽기·쓰기·삭제를 하지 않습니다(승인으로 풀 수 없는 항목입니다).\n"
@@ -374,3 +376,28 @@ def shell_protected_links(command: str, *, shell: str, ohbuba_home: str, home: s
             if real is not None and (w, real) not in hits:
                 hits.append((w, real))
     return hits
+
+
+def is_a1_protected_path(raw: str, *, ohbuba_home: str, home: str, base: str | None = None) -> bool:
+    """A1 8절 보호 항목(판정 규칙·비밀 경로 목록·허용 장부·프로세스/파일 장부·승인 해시 기록·휴지통) 여부."""
+    from ohbuba.safety.paths import follow_links, resolve_home
+
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    word = resolve_home(raw.strip(), home=home)
+    if not os.path.isabs(word) and base:
+        word = os.path.join(base, word)
+    candidates = [_norm(word)]
+    real = follow_links(word)
+    if real:
+        candidates.append(_norm(real))
+    protected_suffixes = ("/safety", "/trash", "/approvals/rules.yaml")
+    for root_dir in home_dirs(ohbuba_home):
+        for c in candidates:
+            if not (c == root_dir or c.startswith(root_dir + "/")):
+                continue
+            rel = c[len(root_dir):]
+            for suf in protected_suffixes:
+                if rel == suf or rel.startswith(suf + "/"):
+                    return True
+    return False
