@@ -1,13 +1,16 @@
-// 작업대(Rev 2.39): 오른쪽 접이식 패널, 카드 목록, 상세 창, 창 안 대화. 사용자 글은 textContent로만 그린다(이스케이프).
+// 작업대(Rev 2.39 / Rev 2.49): 오른쪽 접이식 패널, 요약 붙여넣기, 초안 카드(확인·수정·취소), AI 메모, 상세 창.
+// 사용자·외부 글은 textContent로만 그린다(이스케이프).
 (function () {
   "use strict";
   var root = document.getElementById("workbench");
   if (!root) return;
   var $ = function (id) { return document.getElementById(id); };
-  var csrf = "", state = { tasks: [], current: null, ui: { collapsed: false, width: 360 }, busy: false, recent: [] };
-  var filter = "all", openId = null, timer = null;
+  var csrf = "";
+  var state = { tasks: [], drafts: [], current: null, ui: { collapsed: false, width: 360 }, busy: false, recent: [] };
+  var filter = "all", openId = null, timer = null, editingDrafts = {};
   var STATUS = { doing: "진행 중", waiting: "기다림", todo: "할 일", done: "완료" };
   var SOURCE = { ohbuba: "어부바", external: "외부" };
+  var FIELD_LABEL = { title: "제목", topic: "주제", summary: "현황", waiting_for: "기다림", notes: "메모" };
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -28,8 +31,10 @@
     return ensureCsrf().then(function () {
       return fetch("/api/workbench", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } });
     }).then(function (r) { return r.json(); }).then(function (r) {
-      if (poll && (typing() || (!r.error && r.busy === state.busy && JSON.stringify(r.recent) === JSON.stringify(state.recent)))) return r;
-      return take(r);  // 주기 확인은 입력 중이거나 바뀐 것이 없으면 다시 그리지 않는다
+      if (poll && (typing() || (!r.error && r.busy === state.busy
+          && JSON.stringify(r.recent) === JSON.stringify(state.recent)
+          && JSON.stringify(r.drafts || []) === JSON.stringify(state.drafts || [])))) return r;
+      return take(r);
     });
   }
   function post(op, extra) {
@@ -41,10 +46,17 @@
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     }).then(function (r) { return r.json(); }).then(take);
   }
+  function postPaste(text) {
+    return ensureCsrf().then(function () {
+      return fetch("/api/workbench/paste", { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text, csrf: csrf }) });
+    }).then(function (r) { return r.json(); });
+  }
   function take(r) {
     if (r.error) { $("wb-note").textContent = r.error; return r; }
     $("wb-note").textContent = "";
     state = r;
+    if (!Array.isArray(state.drafts)) state.drafts = [];
     render();
     return r;
   }
@@ -58,6 +70,10 @@
     return t.checklist.length ? done + "/" + t.checklist.length : "";
   }
   function safeUrl(v) { return /^https?:\/\//i.test(v) ? v : null; }
+  function titleOf(id) {
+    var t = state.tasks.filter(function (x) { return x.id === id; })[0];
+    return t ? t.title : "(삭제된 작업)";
+  }
 
   // ------------------------------------------------------------ 패널(접기·너비, 서버에 기억)
   function applyUi() {
@@ -70,23 +86,21 @@
   });
   $("wb-resize").addEventListener("mousedown", function (e) {
     e.preventDefault();
-    var startX = e.clientX, startW = root.offsetWidth;
-    function move(ev) { root.style.width = Math.max(240, Math.min(900, startW + startX - ev.clientX)) + "px"; }
+    var startX = e.clientX, startW = root.getBoundingClientRect().width;
+    function move(ev) { root.style.width = Math.max(240, Math.min(900, Math.round(startW + startX - ev.clientX))) + "px"; }
     function up() {
-      document.removeEventListener("mousemove", move);
-      document.removeEventListener("mouseup", up);
-      post("ui", { collapsed: false, width: Math.round(root.offsetWidth) });
+      document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up);
+      post("ui", { collapsed: false, width: Math.max(240, Math.min(900, Math.round(root.getBoundingClientRect().width))) });
     }
-    document.addEventListener("mousemove", move);
-    document.addEventListener("mouseup", up);
+    document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
   });
 
-  // ------------------------------------------------------------ 목록
+  // ------------------------------------------------------------ 필터·새 작업·요약 붙여넣기
   $("wb-filter").addEventListener("click", function (e) {
     var f = e.target.getAttribute && e.target.getAttribute("data-f");
     if (!f) return;
     filter = f;
-    Array.prototype.forEach.call(this.children, function (b) { b.classList.toggle("on", b.getAttribute("data-f") === f); });
+    Array.prototype.forEach.call($("wb-filter").children, function (b) { b.classList.toggle("on", b.getAttribute("data-f") === f); });
     render();
   });
   $("wb-bytopic").addEventListener("change", render);
@@ -97,7 +111,86 @@
     post("create", { title: $("wb-new-title").value, topic: $("wb-new-topic").value, source: $("wb-new-source").value })
       .then(function (r) { if (!r.error) { $("wb-new").reset(); $("wb-new").hidden = true; } });
   });
+  if ($("wb-paste-btn")) {
+    $("wb-paste-btn").addEventListener("click", function () { $("wb-paste").hidden = !$("wb-paste").hidden; });
+  }
+  if ($("wb-paste")) {
+    $("wb-paste").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var text = $("wb-paste-text").value;
+      postPaste(text).then(function (r) {
+        if (r.error) { $("wb-note").textContent = r.error; return; }
+        $("wb-paste").reset();
+        $("wb-paste").hidden = true;
+        state = r;
+        if (!Array.isArray(state.drafts)) state.drafts = [];
+        $("wb-note").textContent = "요약을 외부 글로 전달했습니다. 초안 카드가 올라오면 확인해 주세요.";
+        render();
+      });
+    });
+  }
 
+  // ------------------------------------------------------------ 초안 카드(확인·수정·취소)
+  function renderDrafts() {
+    var box = $("wb-drafts");
+    if (!box) return;
+    var drafts = state.drafts || [];
+    box.hidden = !drafts.length;
+    box.textContent = "";
+    drafts.forEach(function (d) {
+      var wrap = el("div", "wb-draft");
+      var head = el("div", "row");
+      head.appendChild(el("span", "wb-badge", d.kind === "update" ? "기존 작업 반영" : "새 작업 초안"));
+      if (d.external_text) head.appendChild(el("span", "wb-badge wb-ext", "[외부 글]"));
+      wrap.appendChild(head);
+      if (d.kind === "update" && d.target_title) wrap.appendChild(el("div", "hint", "대상: " + d.target_title));
+      var f = d.fields || {};
+      var editing = !!editingDrafts[d.id];
+      var inputs = {};
+      if (editing) {
+        ["title", "topic", "summary", "waiting_for"].forEach(function (k) {
+          if (d.kind === "create" || k in f) {
+            var lbl = el("label", "small", FIELD_LABEL[k]);
+            var inp = el("input"); inp.type = "text"; inp.maxLength = (k === "title" || k === "topic") ? 120 : 300;
+            inp.value = f[k] || "";
+            inputs[k] = inp;
+            wrap.appendChild(lbl); wrap.appendChild(inp);
+          }
+        });
+      } else {
+        if (f.title) wrap.appendChild(el("strong", null, f.title));
+        if (f.topic) wrap.appendChild(el("div", "small", "주제: " + f.topic));
+        if (f.summary) wrap.appendChild(el("div", "small", "현황: " + f.summary));
+        if (f.waiting_for) wrap.appendChild(el("div", "small", "기다림: " + f.waiting_for));
+      }
+      if (d.reason) wrap.appendChild(el("div", "hint", d.reason));
+      if (d.blocked_fields && d.blocked_fields.length) {
+        var names = d.blocked_fields.map(function (k) { return FIELD_LABEL[k] || k; }).join(", ");
+        wrap.appendChild(el("div", "hint", "사용자 수정 칸(" + names + ")은 덮어쓰지 않습니다."));
+      }
+      var btns = el("div", "row");
+      var ok = el("button", "primary small", editing ? "수정 후 확인" : "확인"); ok.type = "button";
+      ok.addEventListener("click", function () {
+        var payload = { draft_id: d.id };
+        if (editing) {
+          var ov = {};
+          Object.keys(inputs).forEach(function (k) { ov[k] = inputs[k].value; });
+          payload.fields = ov;
+        }
+        delete editingDrafts[d.id];
+        post("draft_confirm", payload);
+      });
+      var ed = el("button", "small", editing ? "편집 닫기" : "수정"); ed.type = "button";
+      ed.addEventListener("click", function () { editingDrafts[d.id] = !editingDrafts[d.id]; renderDrafts(); });
+      var cx = el("button", "small", "취소"); cx.type = "button";
+      cx.addEventListener("click", function () { delete editingDrafts[d.id]; post("draft_cancel", { draft_id: d.id }); });
+      btns.appendChild(ok); btns.appendChild(ed); btns.appendChild(cx);
+      wrap.appendChild(btns);
+      box.appendChild(wrap);
+    });
+  }
+
+  // ------------------------------------------------------------ 작업 카드 목록
   function card(t) {
     var b = el("button", "wb-card" + (t.id === state.current ? " current" : ""));
     b.type = "button";
@@ -106,6 +199,10 @@
     if (t.status === "waiting" && t.waiting_for) b.appendChild(el("div", "s", "기다림: " + t.waiting_for));
     var m = el("div", "m");
     m.appendChild(el("span", "wb-badge", SOURCE[t.source] || t.source));
+    if (t.external_text) m.appendChild(el("span", "wb-badge wb-ext", "외부 글"));
+    if (t.completion_suggested && t.status !== "done") m.appendChild(el("span", "wb-badge wb-suggest", "완료로 보임"));
+    var aiCount = (t.ai_notes || []).length;
+    if (aiCount) m.appendChild(el("span", "wb-badge wb-ai", "AI 메모 " + aiCount));
     var bits = [t.topic, progress(t), when(t.updated_at)].filter(Boolean);
     m.appendChild(document.createTextNode(bits.join(" · ")));
     b.appendChild(m);
@@ -139,13 +236,13 @@
   }
   function render() {
     applyUi();
-    var list = state.tasks.filter(function (t) {
-      return ($("wb-trash").checked ? !!t.trashed_at : !t.trashed_at) && (filter === "all" || t.source === filter);
-    });
-    list.sort(function (a, b) { return b.updated_at - a.updated_at; });
+    renderDrafts();
     var box = $("wb-list");
     box.textContent = "";
-    if (!list.length) box.appendChild(el("p", "hint", $("wb-trash").checked ? "휴지통이 비었습니다." : "작업이 없습니다."));
+    var trash = $("wb-trash").checked;
+    var list = state.tasks.filter(function (t) { return !!t.trashed_at === trash && (filter === "all" || t.source === filter); });
+    if (!list.length) box.appendChild(el("p", "hint", trash ? "휴지통이 비었습니다." : "작업이 없습니다."));
+    else if (trash) box.appendChild(group("휴지통", list, false));
     else if ($("wb-bytopic").checked) {
       var topics = {};
       list.forEach(function (t) { (topics[t.topic || "(주제 없음)"] = topics[t.topic || "(주제 없음)"] || []).push(t); });
@@ -155,7 +252,11 @@
   }
 
   // ------------------------------------------------------------ 상세 창
-  function section(title) { var s = el("div"); s.appendChild(el("h4", null, title)); return s; }
+  function section(title, edited) {
+    var s = el("div");
+    s.appendChild(el("h4", null, edited ? title + " (사용자 수정)" : title));
+    return s;
+  }
   function lineInput(placeholder, max, onAdd) {
     var row = el("div", "row"), input = el("input"), add = el("button", null, "추가");
     input.type = "text"; input.maxLength = max; input.placeholder = placeholder; add.type = "button";
@@ -173,7 +274,8 @@
     box.hidden = !t;
     box.textContent = "";
     if (!t) return;
-    var id = t.id;
+    var id = t.id, edited = t.user_edited || [];
+    function isEdited(k) { return edited.indexOf(k) !== -1; }
     // 1. 머리
     var head = el("div", "row");
     head.appendChild(el("strong", null, t.title));
@@ -182,6 +284,12 @@
     head.appendChild(close);
     box.appendChild(head);
     box.appendChild(el("div", "hint", [t.topic, SOURCE[t.source]].filter(Boolean).join(" · ")));
+    if (t.completion_suggested && t.status !== "done") {
+      var sg = el("div", "wb-suggest-box");
+      sg.appendChild(el("span", "wb-badge wb-suggest", "완료로 보임"));
+      sg.appendChild(document.createTextNode(t.completion_suggested_reason || "AI가 완료로 보인다고 표시했습니다. 완료는 [완료 처리] 버튼으로만 합니다."));
+      box.appendChild(sg);
+    }
     var ctl = el("div", "row"), sel = el("select");
     sel.setAttribute("aria-label", "상태");
     ["todo", "doing", "waiting"].forEach(function (s) { var o = el("option", null, STATUS[s]); o.value = s; sel.appendChild(o); });
@@ -195,20 +303,20 @@
     ctl.appendChild(focus);
     box.appendChild(ctl);
     if (t.status === "waiting") {
-      var wf = section("기다리는 것"), wi = el("input"); wi.type = "text"; wi.maxLength = 300; wi.value = t.waiting_for;
+      var wf = section("기다리는 것", isEdited("waiting_for")), wi = el("input"); wi.type = "text"; wi.maxLength = 300; wi.value = t.waiting_for;
       wi.addEventListener("change", function () { post("update", { id: id, waiting_for: wi.value }); });
       wf.appendChild(wi); box.appendChild(wf);
     }
     // 2. 현황
-    var sum = section("현황"), si = el("input"); si.type = "text"; si.maxLength = 300; si.value = t.summary;
+    var sum = section("현황", isEdited("summary")), si = el("input"); si.type = "text"; si.maxLength = 300; si.value = t.summary;
     si.addEventListener("change", function () { post("update", { id: id, summary: si.value }); });
     sum.appendChild(si); box.appendChild(sum);
     // 3. 할 일
     var todo = section("할 일 " + progress(t)), ul = el("ul");
     t.checklist.forEach(function (c, i) {
-      var li = el("li"), cb = el("input"), del = el("button", "small", "삭제");
-      cb.type = "checkbox"; cb.checked = c.checked; del.type = "button";
+      var li = el("li"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!c.checked;
       cb.addEventListener("change", function () { post("check_toggle", { id: id, index: i }); });
+      var del = el("button", null, "×"); del.type = "button"; del.setAttribute("aria-label", "항목 삭제");
       del.addEventListener("click", function () { post("check_delete", { id: id, index: i }); });
       li.appendChild(cb); li.appendChild(el("span", null, c.text)); li.appendChild(del); ul.appendChild(li);
     });
@@ -222,6 +330,21 @@
     log.appendChild(lu);
     log.appendChild(lineInput("한 일 한 줄", 300, function (v, pasted) { post("log_add", { id: id, text: v, external_text: pasted }); }));
     box.appendChild(log);
+    // 4-1. AI 메모(구분 표시)
+    var aiList = t.ai_notes || [];
+    var aiSec = section("AI 메모 (" + aiList.length + ")");
+    if (!aiList.length) aiSec.appendChild(el("div", "hint", "아직 AI 메모가 없습니다."));
+    aiList.forEach(function (n) {
+      var item = el("div", "wb-ai-note"), meta = el("div", "row small");
+      meta.appendChild(el("span", "wb-badge wb-ai", "AI"));
+      if (n.external_text) meta.appendChild(el("span", "wb-badge wb-ext", "[외부 글]"));
+      if (n.completion_suggested) meta.appendChild(el("span", "wb-badge wb-suggest", "완료로 보임"));
+      meta.appendChild(el("span", "hint", when(n.at)));
+      item.appendChild(meta);
+      item.appendChild(el("div", "small", n.text));
+      aiSec.appendChild(item);
+    });
+    box.appendChild(aiSec);
     // 5. 연결(링크는 사용자가 누를 때만 열린다)
     var links = section("연결"), names = { conversations: "대화", outputs: "산출물", tasks: "관련 작업", urls: "외부 링크" };
     Object.keys(names).forEach(function (k) {
@@ -241,7 +364,7 @@
     links.appendChild(lrow);
     box.appendChild(links);
     // 6. 메모
-    var notes = section("메모"), ta = el("textarea"); ta.maxLength = 4000; ta.rows = 4; ta.value = t.notes;
+    var notes = section("메모", isEdited("notes")), ta = el("textarea"); ta.maxLength = 4000; ta.rows = 4; ta.value = t.notes;
     ta.addEventListener("change", function () { post("update", { id: id, notes: ta.value }); });
     notes.appendChild(ta); box.appendChild(notes);
     // 7. 바닥
@@ -261,46 +384,25 @@
       }
     }
     box.appendChild(foot);
-    if (!t.trashed_at && t.status !== "done") box.appendChild(chat(t));
-  }
-  function titleOf(tid) {
-    var x = state.tasks.filter(function (t) { return t.id === tid; })[0];
-    return x ? x.title : tid;
-  }
-
-  // ------------------------------------------------------------ 창 안 대화(같은 엔진, 같은 기록)
-  function chat(t) {
-    var box = el("div", "wb-chat");
-    if (t.id === state.current) {
-      (state.recent || []).forEach(function (m) {
-        box.appendChild(el("div", "line", (m.role === "user" ? "나: " : "어부바: ") + m.text));
-      });
+    // 8. 창 안 대화(이 작업으로 말하기)
+    var chat = el("div", "wb-chat");
+    if (t.id === state.current && state.recent.length) {
+      state.recent.forEach(function (r) { chat.appendChild(el("div", "line", (r.role === "user" ? "나: " : "어부바: ") + r.text)); });
     }
-    var ta = el("textarea"); ta.rows = 2; ta.maxLength = 8000; ta.placeholder = state.busy ? "실행 중" : "이 작업에 대해 말하기";
-    ta.disabled = !!state.busy;
-    var row = el("div", "row"), send = el("button", "primary", state.busy ? "실행 중" : "보내기"), go = el("button", null, "대화창에서 이어가기");
-    send.type = "button"; go.type = "button"; send.disabled = !!state.busy;
-    send.addEventListener("click", function () {
-      var text = ta.value.trim();
-      if (!text || state.busy) return;
-      send.disabled = true;
-      post("chat", { id: t.id }).then(function (r) {
-        if (r.error) { send.disabled = false; return null; }
-        return fetch("/message", { method: "POST", credentials: "same-origin",
-          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text }) })
-          .then(function (x) { return x.json(); }).then(function (x) {
-            if (x.error) $("wb-note").textContent = x.error;
-            return read();
-          });
-      });
-    });
-    go.addEventListener("click", function () { var input = document.getElementById("input"); if (input) input.focus(); });
-    row.appendChild(send); row.appendChild(go);
-    box.appendChild(ta); box.appendChild(row);
-    return box;
+    if (!t.trashed_at && t.status !== "done") {
+      chat.appendChild(lineInput("이 작업으로 말하기", 500, function (v) {
+        if (state.busy) { $("wb-note").textContent = "지금 다른 말이 돌아가는 중입니다."; return; }
+        post("chat", { id: id }).then(function (r) {
+          if (r.error) return;
+          var input = $("msg");
+          if (input && $("send")) { input.value = v; $("send").click(); }
+        });
+      }));
+    }
+    box.appendChild(chat);
   }
 
-  read().catch(function () {});
-  timer = setInterval(function () { if (openId && !state.ui.collapsed && !document.hidden) read(true).catch(function () {}); }, 5000);
-  window.addEventListener("beforeunload", function () { clearInterval(timer); });
+  read(false).catch(function () {});
+  timer = setInterval(function () { if (!document.hidden) read(true).catch(function () {}); }, 4000);
+  window.addEventListener("beforeunload", function () { if (timer) clearInterval(timer); });
 })();

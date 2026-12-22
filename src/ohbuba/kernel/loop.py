@@ -1536,10 +1536,22 @@ class Kernel:
     def _accept(self, user_message: str, run: _RunState, images: tuple[str, ...] = ()) -> None:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
-        session.user_texts.append(user_message)
-        session.turn_message = user_message  # 요청 출처 판정 전용 필드(첨부 안내 블록과 코드 블록은 판정이 뺀다)
         self._gate.turn_external_seen = False  # 2F-27 후속: 턴마다 다시 센다
-        content = user_message
+        self._env.workbench_external = False  # 작업대 2단계: 붙여넣기 외부 요약 여부도 턴마다 초기화
+        pasted = workbench.extract_pasted_summary(user_message)
+        if pasted is not None:
+            safe_prefix, paste_body = pasted
+            safe_msg = safe_prefix or workbench.PASTE_USER_PROMPT
+            session.user_texts.append(safe_msg)
+            session.turn_message = safe_msg  # 외부 요약 본문은 사용자 요청 판정에 넣지 않는다
+            self._provenance.note("작업대 붙여넣기 요약", paste_body)
+            self._gate.turn_external_seen = True
+            self._env.workbench_external = True
+            content = user_message
+        else:
+            session.user_texts.append(user_message)
+            session.turn_message = user_message  # 요청 출처 판정 전용 필드(첨부 안내 블록과 코드 블록은 판정이 뺀다)
+            content = user_message
         snippets = prefetch.collect(
             user_message, session.workspace, max_chars=self._env.limits.output_max_chars
         )

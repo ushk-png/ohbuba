@@ -239,6 +239,7 @@
           <label class="small"><input type="checkbox" id="wb-bytopic"> 주제별</label>
           <label class="small"><input type="checkbox" id="wb-trash"> 휴지통</label>
           <button type="button" id="wb-new-btn" class="primary small">새 작업</button>
+          <button type="button" id="wb-paste-btn" class="small">요약 붙여넣기</button>
         </div>
         <form id="wb-new" class="wb-new" hidden>
           <input id="wb-new-title" maxlength="120" placeholder="제목" aria-label="제목" required>
@@ -246,7 +247,12 @@
           <select id="wb-new-source" aria-label="출처"><option value="ohbuba">어부바</option><option value="external">외부</option></select>
           <button type="submit" class="primary">만들기</button>
         </form>
+        <form id="wb-paste" class="wb-paste" hidden>
+          <textarea id="wb-paste-text" maxlength="16000" rows="4" placeholder="다른 에이전트의 요약을 붙여 넣으세요(외부 글로 표시됨)" aria-label="요약 붙여넣기"></textarea>
+          <div class="row"><span class="hint">외부 글 자료로 전달(임시 상한 16,000자)</span><button type="submit" class="primary small">요약 정리</button></div>
+        </form>
         <p id="wb-note" class="hint" role="status"></p>
+        <section id="wb-drafts" class="wb-drafts" hidden aria-label="초안 카드"></section>
         <div id="wb-list" class="wb-list"></div>
         <section id="wb-detail" class="wb-detail" hidden aria-label="작업 상세"></section>
       </div>

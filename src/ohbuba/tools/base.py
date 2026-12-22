@@ -92,6 +92,7 @@ class ToolEnv:
     skills: Any = None  # 스킬 실행 상태(skills.runtime.SkillContext). 없으면 스킬 도구가 쓸 수 없다고 답한다
     user_tools: Any = None  # 사용자 도구 실행 상태(tools.user_tool.ToolContext). 도구 초안·목록 명령이 쓴다
     apps: Any = None  # 외부 앱 실행 상태(apps.runtime.AppContext). 외부 앱 초안 도구가 쓴다
+    workbench_external: bool = False  # 작업대 붙여넣기 요약(외부 글)을 본 턴인가(커널이 강제로 표시)
 
 
 class Tool(Protocol):

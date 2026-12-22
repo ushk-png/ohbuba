@@ -502,4 +502,12 @@ body.theme-dark{--card-high:#c4d4ff}
 .wb-detail textarea,.wb-detail input[type=text]{width:100%}
 .wb-chat{position:sticky;bottom:0;background:var(--side);border-top:1px solid var(--line);padding-top:.4rem}
 .wb-chat .line{font-size:.82em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wb-paste{display:flex;flex-direction:column;gap:.3rem;margin-bottom:.5rem}
+.wb-paste textarea{width:100%;font-size:.88em}
+.wb-drafts{display:flex;flex-direction:column;gap:.4rem;margin-bottom:.5rem}
+.wb-draft{border:1px dashed var(--accent);border-radius:.7rem;padding:.5rem .6rem;background:var(--soft);display:flex;flex-direction:column;gap:.3rem}
+.wb-draft input[type=text]{width:100%}
+.wb-ai-note{border-left:3px solid var(--accent);padding:.2rem .45rem;margin:.2rem 0;background:var(--soft);border-radius:.3rem;display:flex;flex-direction:column;gap:.15rem}
+.wb-suggest-box{border:1px solid var(--accent);background:var(--soft);border-radius:.5rem;padding:.35rem .5rem;font-size:.86em}
+.wb-badge.wb-suggest,.wb-badge.wb-ext,.wb-badge.wb-ai{border-color:var(--accent)}
 @media (max-width:760px){.workbench{display:none}}

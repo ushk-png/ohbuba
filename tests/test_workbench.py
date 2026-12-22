@@ -85,15 +85,17 @@ def test_done_only_through_the_user_complete_button(home):
 
 
 def test_no_model_tool_can_write_the_workbench():
-    """모델에게 주는 도구 이름·설명 어디에도 작업대를 바꾸는 도구가 없다(1단계는 읽기만)."""
-    from ohbuba.tools import registry
-
-    text = open(registry.__file__, encoding="utf-8").read()
-    assert "workbench" not in text
+    """2단계(Rev 2.49): 작업대 관련 도구는 전용 3개뿐이며 완료·수정·삭제 도구는 없다."""
     import pathlib
 
+    from ohbuba.tools import registry
+
+    reg = registry.default_registry()
+    wb_names = {n for n in reg.names if "workbench" in n}
+    assert wb_names == {"workbench_find", "workbench_propose", "workbench_note"}
     for path in pathlib.Path(registry.__file__).parent.rglob("*.py"):
-        assert "workbench" not in path.read_text(encoding="utf-8"), path.name
+        if path.name not in ("registry.py", "workbench_tools.py", "base.py"):
+            assert "workbench" not in path.read_text(encoding="utf-8"), path.name
 
 
 # ---------------------------------------------------------------- 3. 토큰·Origin
