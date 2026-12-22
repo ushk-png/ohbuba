@@ -1292,6 +1292,8 @@
     "approvals.auto.confirm_by_speech": ["말로 자동 모드를 켜 달라고 할 때", "경고 화면을 엽니다. 말만으로는 켜지지 않습니다.", { warn_screen: "경고 화면 열기" }],
     "safety.remote_restore": ["Telegram에서 백업 복원 허용", "켜면 Telegram이나 다른 기기에서도 /백업 복원을 할 수 있습니다(확인 카드는 그대로). 끄면 이 컴퓨터(웹·CLI)에서만 됩니다."],
     "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업에서 승인 카드를 띄우는 최대 횟수입니다."],
+    "approvals.remind_after_min": ["승인 카드 재알림 간격(분)", "원격 채널의 승인 카드가 이만큼 기다리면 같은 채널로 다시 알립니다(카드당 최대 2회, 0이면 끔)."],
+    "approvals.warn_wait_min": ["승인 대기 사전 안내(분)", "한 작업의 승인 대기 합계가 이만큼이면 미리 알립니다(0이면 끔)."],
     "approvals.plan_grant_enabled": ["계획 단위 승인 카드", "작업 시작 때 이 컴퓨터에서 명령군을 한 번 승인해 작업 끝까지 묻지 않고 실행합니다(메모리 전용)."],
     "approvals.plan_grant_max_minutes": ["계획 단위 허용 유지 시간(분)", "계획 단위 허용이 유지되는 최대 시간(분)입니다."],
     "approvals.plan_grant_max_runs": ["계획 단위 허용 실행 횟수", "계획 단위 허용으로 실행할 수 있는 최대 명령 횟수입니다."],

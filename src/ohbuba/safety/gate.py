@@ -609,7 +609,8 @@ class SafetyGate:
         if not approved:
             custom = getattr(self._approver, "denial_message", None)  # 무인 승인은 거절 이유를 따로 알려 준다
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
-                              detail=("예약 실행에서 하지 않음: " if isinstance(custom, str) and custom else "사용자가 거절함: ")
+                              detail=("예약 실행에서 하지 않음: " if isinstance(custom, str) and custom
+                                      else "응답 없음(시간 초과, 안전하게 거절 처리): " if self.approval_expired() else "사용자가 거절함: ")
                               + " | ".join(reasons))
             return Verdict(
                 False,
