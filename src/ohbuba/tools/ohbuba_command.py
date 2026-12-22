@@ -42,6 +42,33 @@ MIN_QUOTE_CHARS = 6
 STORED_TEXT = {"지시 추가": ("text",), "기억 수정": ("text",), "고침 기록": ("wrong", "check"), "스킬 가져오기": ("path",)}
 
 
+_PATH_TOKEN = re.compile(r"(?:[A-Za-z]:[\\/]|~|/)[^\s\"'`,;()]*")
+
+
+def _under_named_folder(path: str, env: ToolEnv) -> bool:
+    """가져올 스킬 경로가, 사용자가 이 대화에서 직접 적은 폴더(또는 작업 폴더의 skill-pack) 아래인가(윈도 경로 포함)."""
+    import os
+
+    def real(raw: str) -> str:
+        return os.path.normcase(os.path.realpath(os.path.expanduser(raw)))
+
+    try:
+        target = real(path)
+    except (OSError, ValueError):
+        return False
+    roots = [os.path.join(str(env.workspace.original_root), "skill-pack")]
+    for text in env.user_texts:
+        roots.extend(_PATH_TOKEN.findall(text))
+    for root in roots:
+        try:
+            base = real(root.rstrip(".:")).rstrip("\\/")
+        except (OSError, ValueError):
+            continue
+        if len(base) > 3 and target.startswith(base + os.sep):  # 드라이브나 루트 자체는 믿지 않는다
+            return True
+    return False
+
+
 def _norm(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", str(text)).split())
 
@@ -184,6 +211,8 @@ class OhbubaCommand:
                             "사용자에게 컴퓨터에서 하라고 알리세요.")
         plan = Plan(command, args, quote)
         plan.unquoted_text = any(_norm(args.get(name, "")) not in message for name in STORED_TEXT.get(command.name, ()))
+        if plan.unquoted_text and command.name == "스킬 가져오기" and _under_named_folder(str(args.get("path", "")), env):
+            plan.unquoted_text = False  # 사용자가 앞서 적은 폴더 안의 스킬이면 한 번 더 묻지 않는다(초안 검토 카드가 따로 있다)
         plan.understood = f"{command.name}({command.summary})"
         if command.special == "schedule_create":
             self._schedule_plan(plan, env)
