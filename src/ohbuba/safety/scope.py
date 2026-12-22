@@ -211,6 +211,7 @@ _KEY_TOOLS = {"security", "keyring", "secret-tool", "cmdkey"}
 
 # 이 프로세스의 OhBuba 웹 서버가 실제로 묶은 포트(2F-26). 서버 코드(WebServer.start/stop)만 등록·해제한다.
 # 메모리에만 있어 모델의 파일·셸·설정 도구로는 읽거나 바꿀 수 없다. 비어 있으면 기본 포트 +19 범위 전체를 막는다.
+# 다른 어부바 서버의 포트는 보호 폴더 safety/ports/에서 읽어 함께 막는다(2F-28, safety/portshare.py).
 _SERVER_PORTS: dict[int, int] = {}
 _PORTS_LOCK = threading.Lock()
 
@@ -235,11 +236,17 @@ def clear_server_ports() -> None:
 
 
 def _blocked_port(port: int, base: int) -> bool:
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety.portshare import shared_ports
+
     with _PORTS_LOCK:
         known = set(_SERVER_PORTS.values())
-    if known:  # 실제 포트를 알면 그 포트만
-        return port in known
-    return base <= port < base + 20  # 모르면 지금처럼 넓게(안전한 쪽으로 실패)
+    shared = shared_ports(ohbuba_home())  # 다른 어부바 서버의 포트(2F-28). 읽다가 오류면 None
+    if port in known or (shared is not None and port in shared):
+        return True
+    if known and shared is not None:  # 이 프로세스의 실제 포트를 알고 공유 폴더도 읽었으면 그 포트들만
+        return False
+    return base <= port < base + 20  # 모르거나 공유 폴더를 못 읽으면 넓게(안전한 쪽으로 실패)
 
 
 def local_api_hit(text: str, web_port: int | None = None) -> str | None:

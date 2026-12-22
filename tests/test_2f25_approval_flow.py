@@ -49,7 +49,7 @@ def test_remote_card_is_reminded_twice_then_times_out_as_no_response():
     clock.advance(30)  # 세 번째는 보내지 않는다
     time.sleep(0.3)
     assert len([x for x in ch.texts("progress") if x and "응답을 기다립니다" in x]) == 2
-    clock.advance(300)  # 카드 만료(10분)
+    clock.advance(600)  # 카드 만료(15분, 2F-28)
     t.join(3)
     assert out == [False] and gw.last_outcome == "expired"
 

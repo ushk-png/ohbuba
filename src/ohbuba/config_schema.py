@@ -83,7 +83,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("approvals.remote.allow_high_risk_requests", bool, False,
        "원격(Telegram) 요청의 고위험 작업도 알림 후 진행한다(켤 때 경고). 승인 카드를 원격에서 눌러도 되는지는 approve_high_risk_remote"),
     _s("ui.details_always_open", bool, False, "웹 답변의 '자세히'를 항상 펼침"),
-    _s("approvals.card_ttl_min", (int, float), 10, "승인 카드 만료(분)", min=0.5, max=1440),
+    _s("approvals.card_ttl_min", (int, float), 15, "승인 카드 만료(분)", min=0.5, max=1440),
     _s("approvals.confirm_hash_chars", int, 0, "원격 외부 행동 카드의 해시 앞자리 입력 길이(0이면 버튼만). 로컬 전용",
        min=0, max=12),
     _s("approvals.confirm_timeout_sec", (int, float), 120, "해시 입력을 기다리는 시간(초)", min=10, max=3600),

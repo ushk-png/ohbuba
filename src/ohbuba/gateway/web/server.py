@@ -26,6 +26,7 @@ from ohbuba.errors import OhbubaError
 from ohbuba.fileio import write_private
 from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.gateway.web.denial_log import DenialLog
+from ohbuba.safety import portshare
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.scope import register_server_port, unregister_server_port
 from ohbuba.safety.secrets import add_known, forget_known
@@ -142,6 +143,7 @@ class WebServer:
         self.closing = threading.Event()
         self._httpd: _Httpd | None = None
         self._thread: threading.Thread | None = None
+        self._port_entry: Path | None = None  # 공유 폴더에 쓴 이 서버의 포트 항목(2F-28)
         self.connect_flow = ConnectFlow(clock=self._clock)
         self.connect_flow.ctx.api_factory = self._connect_api
         self.telegram_runtime: Any = None
@@ -173,6 +175,10 @@ class WebServer:
         self._httpd.daemon_threads = True
         self.port = self._httpd.server_address[1]
         register_server_port(self, self.port)  # 관문이 이 포트만 OhBuba 서버로 보고 막는다(2F-26)
+        from ohbuba.config import ohbuba_home
+        home = ohbuba_home()
+        portshare.prune_stale(home)  # 확실히 죽은 어부바의 낡은 항목만 정리
+        self._port_entry = portshare.publish(home, self.port)  # 다른 어부바도 이 포트를 막게(2F-28)
         self.started_at = self._clock.time()  # 실행 정보 카드(E4)의 시작 시각
         self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.1},
                                         daemon=True, name="ohbuba-web")
@@ -181,6 +187,8 @@ class WebServer:
     def stop(self) -> None:
         self.closing.set()
         unregister_server_port(self)
+        portshare.withdraw(self._port_entry)
+        self._port_entry = None
         self.adapter.cleanup_stage()
         if self._httpd is not None:
             self._httpd.shutdown()

@@ -113,7 +113,7 @@ def test_c18_an_expired_card_is_denied_alone_and_the_model_continues(rig, server
     th = threading.Thread(target=lambda: done.setdefault("r", kernel_rig.kernel.handle("정리해줘")), daemon=True)
     th.start()
     card_message(server)
-    clock.advance(601)  # approvals.card_ttl_min(10분) 경과
+    clock.advance(901)  # approvals.card_ttl_min(15분, 2F-28) 경과
     th.join(10)
     assert not th.is_alive()
     assert (kernel_rig.session.workspace.primary / "build" / "o.txt").exists()  # 거절된 요청만 실행되지 않았다

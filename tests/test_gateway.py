@@ -133,7 +133,7 @@ def test_expired_card_is_refused_and_origin_channel_is_told_to_retry():
     gw, clock = make()
     a, b = two_channels(gw)
     gw.submit(msg("b"))
-    b.replies = [lambda v: clock.advance(601) or None]  # 10분 지남
+    b.replies = [lambda v: clock.advance(901) or None]  # 15분 지남(2F-28 기본값)
     assert gw.ask(card_for()) is False
     assert b.texts("error") and "다시 보내세요" in b.texts("error")[0]
     assert a.texts("error") == []  # 요청한 채널에만 알린다
@@ -144,7 +144,7 @@ def test_expired_card_cannot_be_approved_late():
     gw, clock = make()
     a, _ = two_channels(gw)
     record = gw.broker.create("shell_run", "h", Risk.WARNING, ("a",))
-    clock.advance(601)
+    clock.advance(901)  # 기본 만료 15분(2F-28)
     assert gw.respond("a", ApprovalReply(record.card_id, True, "u1")).result == "expired"
 
 
@@ -436,7 +436,7 @@ def test_schema_declares_remote_changeability_and_checks():
     assert config_schema.remote_changeable("channels.web.port") is False
     assert config_schema.remote_changeable("not.declared") is False  # 선언이 없으면 로컬 전용
     assert {s.path for s in config_schema.checks_for("port")} == {"channels.web.port"}
-    assert config_schema.BY_PATH["approvals.card_ttl_min"].default == 10
+    assert config_schema.BY_PATH["approvals.card_ttl_min"].default == 15
 
 
 def test_unknown_config_keys_warn_and_are_kept(tmp_path):
@@ -466,7 +466,7 @@ def test_newer_config_version_warns_and_bad_values_fail(tmp_path):
 def test_config_defaults_feed_the_gateway_policy():
     cfg = Config()
     p = cfg.approval_policy()
-    assert (p.card_ttl_min, p.confirm_hash_chars, p.approve_high_risk_remote) == (10, 0, False)
+    assert (p.card_ttl_min, p.confirm_hash_chars, p.approve_high_risk_remote) == (15, 0, False)
     assert (p.max_total_wait_min, p.max_approvals_per_task, cfg.queue_max_waiting) == (30, 30, 5)  # 규칙 변경(2-C): 한 작업의 승인 요청 상한 기본값 5 → 30
     assert cfg.raw["config_version"] == 13
 
