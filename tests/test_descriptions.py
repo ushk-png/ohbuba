@@ -60,7 +60,7 @@ def test_registry_has_the_registered_tools():
         "files_read", "files_search", "files_edit", "files_delete", "shell_run", "git_push", "git_status", "git_log", "git_diff", "git_show",
         "plan_set", "ledger_record", "web_fetch", "session_search", "memory_save", "memory_update",
         "memory_forget", "memory_search", "schedule_create", "ohbuba_command", "skill_load", "skill_find", "skill_draft_write",
-        "tool_draft_write", "app_draft_write", "screen_capture",
+        "tool_draft_write", "app_draft_write", "screen_capture", "doc_read",
     }
 
 
@@ -84,7 +84,7 @@ def test_every_parameter_is_explained_in_the_description(name):
 
 
 # ---- 매 호출에 실리는 도구 정의의 크기(개선 검토 2번): 줄인 크기를 지키고, 줄이면서 규칙 문장을 빼지 않았는지 본다
-DEFINITIONS_MAX_CHARS = 26_150  # 2F-19 말 명령 `스킬 가져오기` +52자(26,050→26,150). 2F-17 화면 캡처 도구 +444자(25,550→26,050). 앞선 값: 줄이기 전 25,924자(main 81188cf). 외부 앱 초안 도구 app_draft_write +726자(24,800→25,526). 새 도구·설명을 더하면 이 값을 함께 고친다
+DEFINITIONS_MAX_CHARS = 26_870  # 2F-12 문서 읽기 도구 doc_read +718자(26,148→26,866자, 26,150→26,870). 2F-19 말 명령 `스킬 가져오기` +52자(26,050→26,150). 2F-17 화면 캡처 도구 +444자(25,550→26,050). 앞선 값: 줄이기 전 25,924자(main 81188cf). 외부 앱 초안 도구 app_draft_write +726자(24,800→25,526). 새 도구·설명을 더하면 이 값을 함께 고친다
 
 
 def test_tool_definitions_stay_within_the_size_budget():
