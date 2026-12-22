@@ -69,6 +69,13 @@ def classify_card(card: Card) -> str:
     return Scope.UNKNOWN.value
 
 
+def remind_text(card: Card, nth: int, waited_sec: float, left_sec: float) -> str:
+    """원격 승인 카드 재알림 문구(번호와 시간만, 카드 내용은 다시 쓰지 않는다)."""
+    left = max(0, int(left_sec // 60))
+    return (f"승인 카드가 {max(1, int(waited_sec // 60))}분째 응답을 기다립니다({nth}번째 알림): {card.title[:60]}. "
+            f"약 {left}분 안에 응답하지 않으면 거절로 처리됩니다.")
+
+
 class Gateway:
     def __init__(
         self,
@@ -487,6 +494,11 @@ class Gateway:
             return False
         state = self.present(card, wait)
         self.last_outcome = state
+        warn_at = self.policy.warn_wait_min * 60
+        if 0 < warn_at <= wait.seconds < self._max_wait_sec and not wait.warned:
+            wait.warned = True
+            self.notify(f"승인 대기 합계가 {wait.seconds / 60:.0f}분입니다(승인 요청 {wait.count}건). "
+                        f"{self._max_wait_sec / 60:g}분이 되면 작업이 멈춥니다. 대기 중인 카드를 승인하거나 거절해 주세요.")
         if wait.seconds >= self._max_wait_sec:
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
         return state == "approved"
@@ -525,8 +537,15 @@ class Gateway:
                 self.respond(name, reply)
             if record.state is not CardState.PENDING:
                 break
+        reminds, next_remind = 0, self.policy.remind_after_min * 60
+        remote_origin = bool(record.origin and self._remote.get(record.origin))
         with self._cond:
             while record.state is CardState.PENDING:
+                if remote_origin and 0 < next_remind <= self._clock.monotonic() - started and reminds < self.policy.max_reminds:
+                    reminds += 1
+                    next_remind += self.policy.remind_after_min * 60
+                    self._send(record.origin, PROGRESS, {"text": remind_text(card, reminds, self._clock.monotonic() - started,
+                                                                              record.expires - self._clock.time()), "persist": True})
                 if self.stop_requested:
                     record.state, record.used = CardState.DENIED, True
                     break
