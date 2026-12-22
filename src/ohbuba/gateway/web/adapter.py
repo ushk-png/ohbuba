@@ -43,6 +43,7 @@ class WebAdapter(ChannelAdapter):
         self.approvals_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 승인 규칙·기록 화면(run.py)
         self.memory_fn: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None  # 웹 '기억' 탭(run.py가 연결)
         self.history_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 대화 기록 사이드바(Rev 2.12)
+        self.workbench_fn: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 작업대(Rev 2.39)
         self.skills_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 '스킬' 묶음(2-E)
         self.tools_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # '스킬과 도구'의 도구 목록
         self.apps_fn: Callable[[bool], dict[str, Any]] | None = None  # 사이드바 '연결된 도구'의 외부 앱 목록(읽기)

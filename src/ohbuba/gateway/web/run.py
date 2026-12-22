@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, TextIO
 
-from ohbuba import auth, interrupt
+from ohbuba import auth, interrupt, workbench
 from ohbuba.attachments.intake import Intake
 from ohbuba.attachments.store import cleanup
 from ohbuba.channel_commands import attach_telegram, register_channel_commands
@@ -456,6 +456,44 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
             "limits.": limits, "commands.": commands, "history.": history}
 
 
+def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """작업대(Rev 2.39) 읽기·쓰기. 서버가 쿠키·Origin·이 컴퓨터·CSRF를 확인한 뒤에만 부른다.
+    대화 id는 화면이 보낸 값이 아니라 지금 커널의 대화 id를 쓴다(작업 창에서 보낸 말은 메인 대화와 같은 기록)."""
+    try:
+        if op == "read":
+            state = workbench.load()
+        else:
+            body = dict(data)
+            if op == "chat":
+                body["conversation_id"] = str(getattr(kernel, "conversation_id", "") or "")
+            state = workbench.apply(op, body)
+    except workbench.WorkbenchError as exc:
+        return 400, {"error": str(exc)}
+    except OSError:
+        return 500, {"error": "작업대 파일을 읽거나 쓰지 못했습니다"}
+    from ohbuba.history import is_busy
+
+    return 200, {"current": state["current"], "ui": state["ui"], "tasks": state["tasks"],
+                 "busy": bool(is_busy(kernel, gateway)), "conversation_id": str(getattr(kernel, "conversation_id", "")),
+                 "recent": _workbench_recent(kernel, state)}
+
+
+def _workbench_recent(kernel: Any, state: dict[str, Any]) -> list[dict[str, str]]:
+    """지금 작업에 연결된 마지막 대화의 최근 3줄(사용자 발화와 답변만)."""
+    task = next((t for t in state["tasks"] if t.get("id") == state["current"]), None)
+    convs = task["links"]["conversations"] if task else []
+    log = getattr(kernel, "_session_log", None)
+    if not convs or log is None:
+        return []
+    try:
+        messages = log.messages_of(convs[-1]["value"])
+    except Exception:  # noqa: BLE001 - 기록을 못 읽으면 줄 없이 보인다
+        return []
+    lines = [{"role": m["role"], "text": str(m.get("content") or "")[:300]} for m in messages
+             if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) and m.get("content")]
+    return lines[-3:]
+
+
 def history_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
     """웹 대화 기록 사이드바. 같은 네트워크의 다른 기기는 history.allow_lan이 켜져 있을 때만 읽는다(바꾸기는 이 컴퓨터만)."""
     from ohbuba import history
@@ -497,6 +535,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.approvals_fn = lambda op, data, local: approvals_api(kernel, op, data, local)
     adapter.model_fn = lambda op, data, local: model_api(kernel, op, data, local)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
+    adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
     adapter.apps_fn = lambda local: apps_api(kernel, local)
