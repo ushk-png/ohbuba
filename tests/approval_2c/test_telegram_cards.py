@@ -112,13 +112,12 @@ def test_c18_an_expired_card_is_denied_alone_and_the_model_continues(rig, server
     done = {}
     th = threading.Thread(target=lambda: done.setdefault("r", kernel_rig.kernel.handle("정리해줘")), daemon=True)
     th.start()
-    card_message(server)
-    clock.advance(901)  # approvals.card_ttl_min(15분, 2F-28) 경과
+    # 2F-27: 원격에서도 파일 삭제는 휴지통으로 옮겨 카드 없이 진행한다(영구 삭제가 아니라 복구 가능). 만료될 카드가 없다
     th.join(10)
-    assert not th.is_alive()
-    assert (kernel_rig.session.workspace.primary / "build" / "o.txt").exists()  # 거절된 요청만 실행되지 않았다
+    assert not th.is_alive() and card_message is not None and clock is not None
+    assert not (kernel_rig.session.workspace.primary / "build" / "o.txt").exists() and in_trash("o.txt")
     assert kernel_rig.sink.responses and kernel_rig.sink.responses[-1].outcome == "answer"  # 모델은 계속해 마쳤다
-    assert any("만료됨" in e["text"] for e in server.of("editMessageText"))
+    assert not any("승인 요청" in p["text"] for p in server.of("sendMessage"))
 
 
 def test_c18_a_chat_that_is_not_paired_cannot_answer(rig, server):  # noqa: F811
@@ -132,3 +131,4 @@ def test_c18_a_chat_that_is_not_paired_cannot_answer(rig, server):  # noqa: F811
     tg.poll_once()
     th.join(5)
     assert out["ok"] is False
+from trashcheck import in_trash  # noqa: E402

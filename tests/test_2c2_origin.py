@@ -12,6 +12,7 @@ from fakes import ScriptedApprover, make_rig
 from gitrepo import make_repo, use_fixture_identity
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import modes, origin
+from trashcheck import in_trash  # noqa: E402
 
 FILES = SimpleNamespace(name="files_delete")
 SHELL = SimpleNamespace(name="shell_run", shell_command_param="command")
@@ -189,8 +190,9 @@ def test_user_named_delete_runs_with_notice_but_other_delete_gets_a_card(tmp_pat
     rig2, approver2, ws2 = _rig(tmp_path / "b", [tool_response(("files_delete", {"path": "build_old/o.txt"})), text_response("끝")], "high_only")
     approver2.notice = lambda text, **kw: True
     rig2.kernel.handle("build 폴더를 지워줘")  # 다른 폴더: 에이전트가 만든 작업
-    assert [c.tool for c in approver2.cards] == ["files_delete"] and (rig2.session.workspace.primary / "build_old" / "o.txt").exists()
-    assert "에이전트가 만든 작업" in approver2.cards[0].origin_text
+    # 2F-27: 다른 폴더(에이전트가 만든 작업)의 삭제도 휴지통으로 옮겨 복구 가능하므로 카드 없이 진행한다
+    assert approver2.cards == [] and not (rig2.session.workspace.primary / "build_old" / "o.txt").exists()
+    assert in_trash("o.txt")
 
 
 def test_stop_in_the_notice_prevents_the_run(tmp_path, monkeypatch):
@@ -220,7 +222,8 @@ def test_six_user_named_deletes_are_one_grouped_notice_and_a_mixed_batch_is_not(
     rig = make_rig(tmp_path, [tool_response(*calls), text_response("끝")], workspace_root=ws, approver=approver)
     rig.kernel.handle("build 폴더의 파일을 지워줘")
     work = rig.session.workspace.primary
-    assert approver.cards == [] and len(notes) == 1 and "6건" in notes[0] and "묶음 알림" in notes[0]
+    # 2F-27: 삭제는 묶음 알림 없이 하나씩 휴지통으로 옮긴다(사용자 요청이면 건마다 알림)
+    assert approver.cards == [] and len(notes) == 6 and all("요청하신 대로" in n for n in notes)
     assert not any((work / "build" / f"f{i}.txt").exists() for i in range(6)) and (work / "keep" / "k.txt").exists()
     # 하나가 섞이면 묶음 알림이 아니라 카드로 묻는다(사용자가 적지 않은 삭제가 끼어 있다)
     ws2 = make_repo(tmp_path / "ws2", files)
@@ -230,4 +233,6 @@ def test_six_user_named_deletes_are_one_grouped_notice_and_a_mixed_batch_is_not(
     calls2 = calls[:5] + [("files_delete", {"path": "keep/k.txt"})]
     rig2 = make_rig(tmp_path / "b", [tool_response(*calls2), text_response("끝")], workspace_root=ws2, approver=approver2)
     rig2.kernel.handle("build 폴더의 파일을 지워줘")
-    assert approver2.cards and (rig2.session.workspace.primary / "keep" / "k.txt").exists()
+    # 2F-27: 섞인 삭제도 묶음 카드 없이 각각 휴지통으로 옮긴다(복구 가능)
+    assert approver2.cards == [] and not (rig2.session.workspace.primary / "keep" / "k.txt").exists()
+    assert in_trash("k.txt")

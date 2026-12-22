@@ -1,4 +1,11 @@
-"""files_delete: 파일 하나를 지운다. 작업 공간 안이라도 삭제는 항상 개별 승인이다.
+"""files_delete: 파일 하나를 지운다.
+
+2F-27(A1 후속): 어부바가 만들지 않은 파일(프로세스·파일 장부에 없는 파일)은 영구 삭제하지 않고 어부바 휴지통
+(`~/.ohbuba/trash`)으로 옮기고 원래 경로를 기록한다. 카드 없이 진행하며 `/휴지통 복원`으로 되돌릴 수 있다.
+어부바가 만든 파일(장부에 있음)은 기존대로 지운다. 휴지통 이동이 실패하면 영구 삭제로 넘어가지 않고, 컴퓨터에서는
+영구 삭제 카드로 묻고 원격에서는 거부한다.
+
+이전 설명: 작업 공간 안이라도 삭제는 항상 개별 승인이다.
 
 git 저장소에서는 작업 복사본의 파일을 지운다(원본은 패치를 합칠 때 바뀐다). git 저장소가 아닌 폴더에서는 되돌릴 방법이
 없으므로 지우기 직전에 원본을 백업한다(files_edit와 같은 보관소, `/백업 복원`). 비밀값·큰 파일처럼 백업하지 못하는 파일만
@@ -6,11 +13,15 @@ git 저장소에서는 작업 복사본의 파일을 지운다(원본은 패치�
 
 from __future__ import annotations
 
+import shutil
 from typing import Any
 
+from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass, ActionPreview
+from ohbuba.safety.allow_ledger import ProcessFileLedger
 from ohbuba.safety.scope import Scope
+from ohbuba.safety.trash import OhbubaTrash
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 NON_GIT_WARNING = "이 폴더는 git 저장소가 아니라서 삭제하면 되돌릴 수 없습니다."
@@ -77,6 +88,35 @@ class FilesDelete:
                 "파일이 아니거나 없습니다.",
                 "경로를 확인하세요. 이미 지워졌다면 할 일이 없습니다.",
             )
+        ledger = getattr(env, "process_file_ledger", None)
+        if ledger is None:
+            ledger = ProcessFileLedger()
+        own = ledger.has_file(path) or shown in env.artifacts.created()
+        if not own:
+            entry = None
+            try:
+                entry = OhbubaTrash(ohbuba_home()).move_to_trash(path)
+            except (OSError, ValueError, shutil.Error):
+                entry = None
+            if entry is not None and not path.exists():
+                env.read_cache.invalidate(path)
+                env.artifacts.record(shown, "삭제")
+                return ToolResult(True, f"[{shown}] 어부바 휴지통으로 옮겼습니다(영구 삭제 아님. "
+                                        f"`/휴지통 복원 {entry.id}`으로 되돌릴 수 있습니다).")
+            # 휴지통 이동 실패: 영구 삭제로 넘어가지 않는다. 원래 자리에 남아 있으면 카드(원격은 거부)로 보낸다.
+            if not path.exists():
+                raise ToolError(
+                    f"휴지통으로 옮기지 못함: {shown}",
+                    "휴지통 이동 중 파일을 확인하지 못해 멈췄습니다. 영구 삭제는 하지 않았습니다.",
+                    "다시 시도하지 말고 사용자에게 알리세요.",
+                )
+            ask = getattr(env, "trash_fallback_ask", None)
+            approved = bool(ask(shown)) if callable(ask) else False
+            if not approved:
+                return ToolResult(False, f"오류: [{shown}]을(를) 휴지통으로 옮기지 못해 지우지 않았습니다."
+                                         "\n이유: 휴지통 이동이 실패하면 영구 삭제로 넘어가지 않고 확인(원격은 거부)합니다."
+                                         "\n다음: 같은 삭제를 다시 시도하지 말고 사용자에게 알리세요.", keep_full=True)
+            # 사용자가 카드에서 영구 삭제를 승인했다: 아래 기존 삭제로 이어 간다
         saved = False
         if not in_git and env.backup is not None:  # 되돌릴 방법이 없으므로 지우기 직전에 원본을 백업한다(files_edit와 같은 보관소)
             saved = env.backup.prepare(path) in ("backup", "done")

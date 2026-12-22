@@ -15,6 +15,8 @@ from common import (
     write_config,
 )
 
+from trashcheck import in_trash  # noqa: E402
+
 MODES = ("high_only", "medium_up")
 
 
@@ -33,7 +35,8 @@ def test_c12_a_user_named_delete_runs_with_a_notice_and_an_unnamed_one_asks(tmp_
     assert rows and rows[-1]["result"] == "알림 후 진행" and "build" in str(rows[-1].get("basis", rows[-1]))
     r2 = Rig2C(tmp_path / "b", monkeypatch, [delete("build/o2.txt"), text_response("끝")], mode=mode, answers=False)
     r2.say("정리해줘")  # 대상이 적히지 않았다: 모델이 고른 삭제
-    assert len(r2.cards) == 1 and (r2.work / "build" / "o2.txt").exists()
+    # 2F-27: 에이전트가 고른 남의 파일 삭제도 휴지통으로 옮겨 복구 가능하므로 카드 없이 진행한다
+    assert r2.cards == [] and not (r2.work / "build" / "o2.txt").exists() and in_trash("o2.txt")
 
 
 # ------------------------------------------------------------------ C13
@@ -46,8 +49,9 @@ def test_c13_similar_outside_and_linked_targets_are_not_user_requests(tmp_path, 
     r = Rig2C(tmp_path, monkeypatch, steps, mode="high_only", answers=False, files=files)
     r.say("build 폴더 지워줘")
     # build_old는 카드. 작업 공간 밖 대상은 카드보다 앞서 도구가 거부한다(더 엄격). 어느 쪽이든 요청으로 인정돼 진행되지는 않는다.
-    assert len(r.cards) >= 1 and r.notes == [] and not user_rows()
-    assert (outside / "z.txt").exists() and (r.work / "build_old" / "x.txt").exists()
+    # 2F-27: build_old 삭제는 휴지통으로 옮겨 복구 가능하다(사용자 요청으로 기록되지는 않는다)
+    assert r.cards == [] and r.notes == [] and not user_rows()
+    assert (outside / "z.txt").exists() and not (r.work / "build_old" / "x.txt").exists() and in_trash("x.txt")
 
 
 def test_c13_a_symlinked_build_pointing_outside_is_not_a_user_request(tmp_path, monkeypatch):
@@ -114,10 +118,13 @@ def test_c15_decision_table(tmp_path, monkeypatch, mode, kind, user):
     r = Rig2C(tmp_path, monkeypatch, [step, text_response("끝")], mode=mode, answers=False)
     r.say(message)
     asked = len(r.cards) > 0
-    expect_card = (not user) and ((kind == "medium" and mode == "medium_up") or (kind == "high" and mode != "auto"))
+    expect_card = (not user) and (kind == "medium" and mode == "medium_up")
+    # 2F-27: 고위험 예시인 파일 삭제는 휴지통으로 옮겨 복구 가능하므로 어느 모드에서도 카드가 없다
     assert asked == expect_card, (mode, kind, user, [c.title for c in r.cards])
-    if kind == "high" and not asked:
-        assert r.notes, "고위험은 카드가 없으면 알림 후 진행이다"
+    if kind == "high" and not asked and user:
+        assert r.notes or in_trash("o1.txt"), "고위험은 카드가 없으면 알림 후 진행이거나 휴지통 이동이다"
+    if kind == "high":
+        assert in_trash("o1.txt")  # 2F-27: 영구 삭제되지 않고 휴지통에 있다
 
 
 # ------------------------------------------------------------------ C16

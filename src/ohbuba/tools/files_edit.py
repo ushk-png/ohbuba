@@ -237,6 +237,9 @@ class FilesEdit:
         ws.fs.write_bytes(path, data)
         env.read_cache.invalidate(path)
         env.artifacts.record(shown, "생성" if created else "수정")
+        ledger = getattr(env, "process_file_ledger", None)
+        if created and ledger is not None:  # 2F-27: 어부바가 만든 파일은 장부에 적어 나중에 지울 때 알아본다
+            ledger.record_file(path)
 
         last = start + len(new_lines) - 1
         lo, hi = max(1, start - 2), min(len(result), max(last, start) + 2)

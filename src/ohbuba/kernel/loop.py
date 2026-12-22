@@ -1538,6 +1538,7 @@ class Kernel:
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         session.user_texts.append(user_message)
         session.turn_message = user_message  # 요청 출처 판정 전용 필드(첨부 안내 블록과 코드 블록은 판정이 뺀다)
+        self._gate.turn_external_seen = False  # 2F-27 후속: 턴마다 다시 센다
         content = user_message
         snippets = prefetch.collect(
             user_message, session.workspace, max_chars=self._env.limits.output_max_chars
@@ -1547,6 +1548,7 @@ class Kernel:
             for snip in snippets:
                 # 사용자가 쓴 글이 아니라 파일에서 온 문장이므로 출처를 남겨 외부 문장 경고에 쓴다
                 self._provenance.note(f"미리 붙인 파일({snip.display})", redact(snip.body))
+                self._gate.turn_external_seen = True
                 self._session.read_texts.append(redact(snip.body))  # 코드가 읽어 붙인 것도 읽은 산출물이다
                 self._note_local_read(f"미리 붙인 파일({snip.display})", snip.body)
                 if snip.complete:
@@ -1555,6 +1557,7 @@ class Kernel:
         picked = self._picked_skill_text(user_message, run)  # 스킬 글은 사용자 요청이 아니다(turn_message에 넣지 않는다)
         if picked:
             content = f"{content}\n\n{picked}"
+            self._gate.turn_external_seen = True  # 2F-27 후속: 사용자가 고른 스킬 글도 외부 글이다
         if session.history_block:  # 이어가기: 인용 블록은 이번 한 번만, 사용자 글 앞에 붙는다(기록·출처 판정에는 들어가지 않는다)
             content = f"{session.history_block}\n\n{content}"
             session.history_block = ""
@@ -2013,6 +2016,7 @@ class Kernel:
         if prepared is not None and getattr(prepared.tool, "external_source", False) and not (
                 result.ok and name == "files_read" and self._is_own_unchanged_file(prepared.args)):
             self._provenance.note(f"{name}({self._source_label(prepared.args)})", text)
+            self._gate.turn_external_seen = True  # 2F-27 후속
             web = result.meta.get("web")
             if result.ok and web:  # 가져온 페이지: 모델에게 보여 준 부분만 근거가 된다
                 shown = redact(str(web["shown"]))
@@ -2020,6 +2024,8 @@ class Kernel:
                     self._session.web_pages.setdefault(key, []).append(shown)
             elif result.ok:
                 self._session.read_texts.append(text)
+        if result.ok and name in ("skill_load", "skill_find"):
+            self._gate.turn_external_seen = True  # 2F-27 후속: 스킬 글·찾기 결과도 외부 글이다
         if result.ok and name == "files_read" and prepared is not None:
             read_path = str(prepared.args.get("path", ""))
             if ".ohbuba" in read_path and "uploads" in read_path:

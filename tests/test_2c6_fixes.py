@@ -48,7 +48,8 @@ def test_reasons_do_not_claim_the_user_asked_for_agent_made_actions(tmp_path, mo
     rig, approver = _rig(tmp_path, monkeypatch, [tool_response(("files_delete", {"path": "build/o.txt"})), text_response("끝")], files,
                          mode="high_only")
     rig.kernel.handle("정리해줘")
-    assert "사용자가 파일 삭제를 요청했습니다" not in approver.cards[0].render()
+    # 2F-27: 삭제는 휴지통으로 옮겨 카드가 없다. 사용자 요청이라고 주장하는 문구도 없다
+    assert approver.cards == [] and in_trash("o.txt")
 
 
 def test_limit_settings_can_be_changed_by_words_when_the_value_is_in_the_users_message(tmp_path, monkeypatch):
@@ -127,11 +128,12 @@ def test_delete_batch_card_lets_the_user_leave_items_out_and_the_model_hears_a_r
     rig, approver = _rig(tmp_path, monkeypatch, [tool_response(*_delete_calls(3)), text_response("끝")], files, mode="high_only")
     approver.take_choice = lambda cid: {"excluded": [1]}
     rig.kernel.handle("임시 파일을 정리해줘")
-    assert len(approver.cards) == 1 and len(approver.cards[0].items) == 3
+    # 2F-27: 묶음 삭제 카드가 없어 항목을 뺄 수도 없다. 셋 모두 휴지통으로 옮겨 복구 가능하다
+    assert approver.cards == []
     work = rig.session.workspace.primary
-    assert not (work / "logs" / "f0.tmp").exists() and (work / "logs" / "f1.tmp").exists() and not (work / "logs" / "f2.tmp").exists()
+    assert all(not (work / "logs" / f"f{i}.tmp").exists() and in_trash(f"f{i}.tmp") for i in range(3))
     text = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
-    assert "묶음 카드에서 뺐습니다" in text
+    assert "묶음 카드에서 뺐습니다" not in text and text.count("휴지통으로 옮겼습니다") == 3  # 2F-27
 
 
 def test_auto_mode_does_not_batch_agent_made_deletes_into_a_card(tmp_path, monkeypatch):
@@ -141,3 +143,4 @@ def test_auto_mode_does_not_batch_agent_made_deletes_into_a_card(tmp_path, monke
     approver.notice = lambda text, **kw: notes.append(text) or True
     rig.kernel.handle("임시 파일을 정리해줘")
     assert approver.cards == [] and len(notes) == 3
+from trashcheck import in_trash  # noqa: E402
