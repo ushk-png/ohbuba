@@ -34,7 +34,7 @@ def test_batch_delete_card_approved_through_the_real_gateway_runs_the_deletes(tm
     rig = make_rig(tmp_path, [tool_response(*[("files_delete", {"path": n}) for n in names]), text_response("지웠습니다")],
                    approver=gw, workspace_root=ws)
     rig.kernel.handle("old 파일을 지워")
-    assert len(ch.views) == 1 and "5건" in ch.views[0].card.title
+    assert ch.views == [] and trash_count() == 5  # 2F-27: 묶음 삭제 카드 없이 휴지통으로 옮긴다
     assert sorted(p.name for p in ws.iterdir()) == ["recent.txt"]
     denials = [r for r in rig.audit.rows() if r["tool"] == "files_delete" and r["kind"] == "denial"]
     assert not denials
@@ -56,7 +56,8 @@ def test_batch_delete_card_rejected_through_the_real_gateway_deletes_nothing(tmp
     rig = make_rig(tmp_path, [tool_response(("files_delete", {"path": "a.tmp"}), ("files_delete", {"path": "b.tmp"})),
                               text_response("안 지움")], approver=gw, workspace_root=ws)
     rig.kernel.handle("지워")
-    assert sorted(p.name for p in ws.iterdir()) == ["a.tmp", "b.tmp"]
+    # 2F-27: 거절할 카드가 없으므로 두 파일은 영구 삭제되지 않고 휴지통에 있다(복구 가능)
+    assert sorted(p.name for p in ws.iterdir()) == [] and in_trash("a.tmp") and in_trash("b.tmp")
 
 
 def test_scheduled_run_result_has_no_memory_setting_line(tmp_path, clock):  # noqa: F811
@@ -91,3 +92,4 @@ def test_slash_memory_from_a_lan_web_device_gets_the_remote_view(tmp_path):
 
 def test_ack_card_text_says_what_the_confirmation_does_and_does_not_allow():
     assert "files_edit" in ACK_NOTE and "멈추고" in ACK_NOTE and "확인 없이 파일을 고치게" not in ACK_NOTE
+from trashcheck import in_trash, trash_count  # noqa: E402

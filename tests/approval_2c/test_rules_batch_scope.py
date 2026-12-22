@@ -56,8 +56,8 @@ def test_c5_high_risk_cards_have_no_rule_buttons_and_hand_written_high_risk_rule
                                                               "last_used": 0, "expires": now + 10**7}]}), encoding="utf-8")
     r = Rig2C(tmp_path, monkeypatch, [delete("a.txt"), delete("b.txt"), text_response("끝")], mode="medium_up", answers=False)
     r.say("정리해줘")
-    assert len(r.cards) == 2  # 손으로 쓴 고위험 규칙은 무시
-    assert all(not c.can_remember and not c.remember_scopes for c in r.cards)  # 고위험 카드에는 규칙 버튼이 없다
+    # 2F-27: 삭제는 휴지통으로 옮겨 카드가 없다(손으로 쓴 고위험 규칙이 쓰이지 않았다는 점은 그대로)
+    assert r.cards == [] and in_trash("a.txt") and in_trash("b.txt")
 
 
 # ------------------------------------------------------------------ C6
@@ -152,7 +152,8 @@ def test_c10_batch_splits_at_20_keeps_high_risk_separate_and_excluded_items_are_
     r.say("고치고 정리해줘")
     batches = [c for c in r.cards if c.tool == "files_edit"]
     deletes = [c for c in r.cards if c.tool == "files_delete"]
-    assert sorted(len(c.items) for c in batches) == [5, 20] and len(deletes) == 1 and not deletes[0].items
+    # 2F-27: 삭제는 휴지통으로 옮겨 카드가 없고, 수정 묶음은 20개에서 나뉜다
+    assert sorted(len(c.items) for c in batches) == [5, 20] and deletes == [] and in_trash("old.txt")
     assert (r.work / "f00.txt").read_text() == "x\n"  # 제외한 항목은 실행되지 않는다
     assert (r.work / "f01.txt").read_text() == "X\n"
     tools_text = " ".join(str(m["content"]) for m in r.rig.session.conversation if m["role"] == "tool")
@@ -200,3 +201,4 @@ def test_c11_preset_is_set_only_by_the_user_plan_text_does_not_widen_it_and_ends
     assert "files_delete" in tools  # 고위험은 언제나 카드
     from ohbuba.gateway.hub import Gateway
     assert Gateway().scope_preset == ""  # 새 세션에는 범위가 없다
+from trashcheck import in_trash  # noqa: E402

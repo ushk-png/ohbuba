@@ -26,9 +26,8 @@ def test_eleven_deletes_in_one_folder_make_one_card(tmp_path, monkeypatch):
     rig = make_rig(tmp_path, [tool_response(*[_delete(f"logs/{n}") for n in names]), text_response("지웠습니다")],
                    workspace_root=repo, approver=approver)
     rig.kernel.handle("임시 파일을 정리해줘")  # 규칙 변경(2-C): 경로를 적으면 요청 출처로 인정돼 묶음 카드 대신 묶음 알림이 된다
-    assert len(approver.cards) == 1
-    card = approver.cards[0]
-    assert "11건" in card.title and all(f"logs/{n}" in card.command_text for n in names)
+    # 2F-27: 묶음 삭제 카드 없이 11건 모두 휴지통으로 옮긴다(복구 가능)
+    assert approver.cards == [] and trash_count() == 11 and all(in_trash(n) for n in names)
     assert rig.sink.responses[0].outcome == "answer"
     wt = rig.session.workspace.worktree.effective_root
     assert not any((wt / "logs" / n).exists() for n in names)  # 작업 복사본에서 모두 지워짐
@@ -42,8 +41,8 @@ def test_card_lists_at_most_fifty_then_counts_the_rest(tmp_path, monkeypatch):
     rig = make_rig(tmp_path, [tool_response(*[_delete(f"logs/{n}") for n in names]), text_response("끝")],
                    workspace_root=repo, approver=approver)
     rig.kernel.handle("지워")
-    text = approver.cards[0].command_text
-    assert "외 3개" in text and "f049" in text and "f050" not in text
+    # 2F-27: 카드 없이 53건 모두 휴지통으로 옮긴다
+    assert approver.cards == [] and trash_count() == 53 and all(in_trash(n) for n in names)
 
 
 def test_different_folders_or_tools_are_not_batched(tmp_path, monkeypatch):
@@ -53,7 +52,7 @@ def test_different_folders_or_tools_are_not_batched(tmp_path, monkeypatch):
         tool_response(_delete("logs/a.tmp"), _delete("docs/c.tmp"), ("files_read", {"path": "logs/b.tmp"})),
         text_response("끝")], workspace_root=repo, approver=approver)
     rig.kernel.handle("지워")
-    assert len(approver.cards) == 2 and all("묶음" not in c.title for c in approver.cards)
+    assert approver.cards == [] and in_trash("a.tmp") and in_trash("c.tmp")  # 2F-27: 폴더가 달라도 카드 없이 휴지통
 
 
 def test_rejecting_a_batch_runs_nothing_and_logs_denials(tmp_path, monkeypatch):
@@ -63,11 +62,10 @@ def test_rejecting_a_batch_runs_nothing_and_logs_denials(tmp_path, monkeypatch):
     rig = make_rig(tmp_path, [tool_response(*[_delete(f"logs/{n}") for n in names]), text_response("안 지움")],
                    workspace_root=repo, approver=approver)
     rig.kernel.handle("지워")
-    assert len(approver.cards) == 1
-    assert rig.session.workspace.worktree is None or all(
-        (rig.session.workspace.worktree.effective_root / "logs" / n).exists() for n in names)
+    # 2F-27: 거절할 묶음 카드가 없다. 파일은 영구 삭제되지 않고 휴지통에 있어 복원할 수 있다
+    assert approver.cards == [] and all(in_trash(n) for n in names)
     rows = [r for r in rig.audit.rows() if r["tool"] == "files_delete"]
-    assert [r["kind"] for r in rows].count("denial") == 3 and not [r for r in rows if r["kind"] == "result"]
+    assert [r["kind"] for r in rows].count("denial") == 0 and [r["kind"] for r in rows].count("result") == 3
 
 
 def test_target_outside_the_approved_list_gets_a_new_card(tmp_path, monkeypatch):
@@ -78,7 +76,7 @@ def test_target_outside_the_approved_list_gets_a_new_card(tmp_path, monkeypatch)
         tool_response(_delete("logs/c.tmp")),  # 다음 응답의 대상은 목록 밖: 새 카드
         text_response("끝")], workspace_root=repo, approver=approver)
     rig.kernel.handle("지워")
-    assert len(approver.cards) == 2 and "묶음" in approver.cards[0].title and "묶음" not in approver.cards[1].title
+    assert approver.cards == [] and all(in_trash(n) for n in ("a.tmp", "b.tmp", "c.tmp"))  # 2F-27
 
 
 def test_batch_counts_as_one_toward_the_approval_cap(tmp_path, monkeypatch):
@@ -95,4 +93,5 @@ def test_batch_counts_as_one_toward_the_approval_cap(tmp_path, monkeypatch):
     rig = make_rig(tmp_path, [tool_response(*[_delete(f"logs/{n}") for n in names]), text_response("끝")],
                    workspace_root=repo, approver=Counting(True), config=Config())
     rig.kernel.handle("지워")
-    assert len(asks) == 1
+    assert asks == [] and trash_count() == 11  # 2F-27: 삭제는 승인 카드를 쓰지 않아 승인 상한을 쓰지 않는다
+from trashcheck import in_trash, trash_count  # noqa: E402

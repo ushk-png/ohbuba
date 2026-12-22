@@ -117,6 +117,21 @@ _QUOTED_LINE_RE = re.compile(r"^\s*>.*$", re.MULTILINE)
 _PATH_TOKEN_RE = re.compile(r"(?:~/|/)[^\s'\"\x60,;()\[\]{}<>]+")
 
 
+# 경로 끝에 붙는 흔한 조사(긴 것부터 본다)
+_KOREAN_PARTICLES = tuple(sorted(
+    ("에서", "에", "를", "을", "은", "는", "이", "가", "의", "로", "으로", "와", "과", "도"),
+    key=len, reverse=True,
+))
+
+
+def _strip_korean_particle(raw: str) -> str | None:
+    """끝에 붙은 가장 긴 조사를 하나 뗀 경로. 조사가 없으면 None."""
+    for particle in _KOREAN_PARTICLES:
+        if raw.endswith(particle) and len(raw) > len(particle):
+            return raw[: -len(particle)]
+    return None
+
+
 def extract_user_named_folders(user_message: str, *, home: str) -> tuple[str, ...]:
     """사용자가 직접 쓴 글에서 말로 지목한 폴더 경로를 뽑는다(외부 붙여넣기 코드블록·인용 제외).
 
@@ -137,6 +152,15 @@ def extract_user_named_folders(user_message: str, *, home: str) -> tuple[str, ..
         # '~' 전체나 루트('/')는 절대 허용하지 않는다
         if real in (home_real, "/"):
             continue
+        if not os.path.isdir(real):
+            # 2F-27: 토큰이 실제 폴더가 아닐 때만 끝에 붙은 조사를 떼고 실제 폴더인지 확인한다
+            stripped = _strip_korean_particle(raw)
+            if stripped is None:
+                continue
+            cand = os.path.realpath(resolve_home(stripped, home=home))
+            if cand in (home_real, "/") or not os.path.isdir(cand):
+                continue
+            real = cand
         if real not in found:
             found.append(real)
     return tuple(found)
