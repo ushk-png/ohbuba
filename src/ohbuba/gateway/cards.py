@@ -41,7 +41,7 @@ class ApprovalPolicy:
     approve_user_tools_remote: bool = False  # skills.tools_remote_any: 사용자 도구 호출의 고위험 카드는 원격에서도 승인(사용자 결정)
     max_total_wait_min: float = 30
     max_approvals_per_task: int = 30
-    remind_after_min: float = 3  # 원격 채널 카드가 이만큼 대기하면 같은 채널로 재알림(0이면 끔)
+    remind_after_min: float = 5  # 원격 채널 카드가 이만큼 대기하면 같은 채널로 재알림(0이면 끔)
     max_reminds: int = 2  # 카드당 재알림 최대 횟수
     warn_wait_min: float = 20  # 한 작업의 승인 대기 합계가 이만큼이면 사전 안내(0이면 끔)
 

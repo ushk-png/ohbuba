@@ -38,7 +38,7 @@ def _wait_for(pred, timeout=3.0):
 
 
 def test_remote_card_is_reminded_twice_then_times_out_as_no_response():
-    gw, clock, ch = _remote_gateway()
+    gw, clock, ch = _remote_gateway(ApprovalPolicy(remind_after_min=3))  # 기본값은 5분(2F-26). 두 번 알림을 보려고 3분으로
     out: list[bool] = []
     t = _ask_in_thread(gw, out)
     assert _wait_for(lambda: ch.views)

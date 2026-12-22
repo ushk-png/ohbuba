@@ -27,6 +27,7 @@ from ohbuba.fileio import write_private
 from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.gateway.web.denial_log import DenialLog
 from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.scope import register_server_port, unregister_server_port
 from ohbuba.safety.secrets import add_known, forget_known
 
 COOKIE = "ohbuba_session"
@@ -171,6 +172,7 @@ class WebServer:
             raise last or OSError("포트를 열 수 없습니다")
         self._httpd.daemon_threads = True
         self.port = self._httpd.server_address[1]
+        register_server_port(self, self.port)  # 관문이 이 포트만 OhBuba 서버로 보고 막는다(2F-26)
         self.started_at = self._clock.time()  # 실행 정보 카드(E4)의 시작 시각
         self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.1},
                                         daemon=True, name="ohbuba-web")
@@ -178,6 +180,7 @@ class WebServer:
 
     def stop(self) -> None:
         self.closing.set()
+        unregister_server_port(self)
         self.adapter.cleanup_stage()
         if self._httpd is not None:
             self._httpd.shutdown()
