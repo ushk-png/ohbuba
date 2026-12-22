@@ -27,3 +27,10 @@ def test_skill_path_under_a_folder_the_user_wrote_is_trusted(tmp_path):
     assert not _under_named_folder(str(tmp_path / "other" / "x"), env)
     assert not _under_named_folder("/etc/passwd", env)
     assert not _under_named_folder(str(pack), env)  # 폴더 자체가 아니라 그 아래만
+
+
+def test_trailing_colon_and_windows_style_names_are_handled(tmp_path):
+    pack = tmp_path / "pack"
+    (pack / "s").mkdir(parents=True)
+    env = _env(tmp_path / "ws", [f"폴더는 {pack}: 여기야"])
+    assert _under_named_folder(str(pack / "s"), env)
