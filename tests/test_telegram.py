@@ -226,7 +226,7 @@ def test_expired_card_is_rejected(rig, server):
     gw, tg, clock = rig()
     th, out = ask_in_thread(gw, card_for())
     approve = card_message(server)["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
-    clock.advance(601)
+    clock.advance(901)  # 기본 만료 15분(2F-28)
     th.join(5)
     assert out["ok"] is False
     assert any("만료됨" in e["text"] for e in server.of("editMessageText"))
