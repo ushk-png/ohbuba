@@ -374,6 +374,25 @@ class _Actions:
     def propose_plan_grant(self, proposal: Any) -> str:
         return contract_hooks.propose_plan_grant(self._k, proposal)
 
+    @property
+    def has_plan_or_requirements(self) -> bool:
+        """이미 계획이나 요구사항 목록이 있는 세션인가(2F-24: 이런 세션의 갱신은 도구 호출 수와 상관없이 허용)."""
+        s = self._k._session
+        return s.plan is not None or bool(s.requirements)
+
+    @property
+    def requirements_count(self) -> int:
+        return len(self._k._session.requirements)
+
+    @property
+    def turn_message(self) -> str:
+        return self._k._session.turn_message
+
+    def requirements_status_text(self) -> str:
+        from ohbuba.kernel.work_contract import format_requirements_table
+        table = format_requirements_table(tuple(self._k._session.requirements), include_disclaimer=False)
+        return table
+
     def plan_matches(self, goal: str, steps: list[str]) -> bool:
         """목표와 단계 구성이 지금 계획과 같은가(같으면 단계 상태 갱신뿐이다)."""
         plan = self._k._session.plan
