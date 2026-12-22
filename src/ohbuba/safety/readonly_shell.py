@@ -73,11 +73,17 @@ class ShellClassification:
     touches_secret: bool = False
 
 
+def _keep_windows_paths(lex: shlex.shlex) -> None:
+    """Windows 경로의 드라이브 콜론과 역슬래시가 낱말을 쪼개거나 지워지지 않게 한다."""
+    lex.wordchars += ":~$" + chr(92) + "@%+,."
+    lex.escape = ""
+
+
 def _split_words(text: str) -> list[str]:
     lex = shlex.shlex(text, posix=True)
     lex.whitespace_split = True
     if os.name == "nt":
-        lex.escape = ""
+        _keep_windows_paths(lex)
     return list(lex)
 
 
@@ -99,7 +105,7 @@ def _split_chain(command: str) -> list[list[str]] | None:
     try:
         lex = shlex.shlex(command, posix=True, punctuation_chars="|;&><")
         if os.name == "nt":
-            lex.escape = ""  # Windows 경로의 역슬래시를 이스케이프로 지우지 않는다(Windows는 분류 범위 밖, 카드 쪽 유지)
+            _keep_windows_paths(lex)  # Windows 경로(드라이브 콜론·역슬래시)를 한 낱말로 유지
         lex.whitespace_split = False
         tokens = list(lex)
     except ValueError:
