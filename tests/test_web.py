@@ -338,7 +338,7 @@ def test_expired_card_is_marked_expired_and_late_approval_is_refused():
         rig.login()
         t, out = _ask_in_thread(rig, card())
         cid = rig.adapter.pending_cards()[0]["card_id"]
-        clock.advance(601)
+        clock.advance(901)  # 기본 만료 15분(2F-28)
         t.join(5)
         assert out["ok"] is False
         items = json.loads(rig.req("GET", "/api/history")[1])["items"]

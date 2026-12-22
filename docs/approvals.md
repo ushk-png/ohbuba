@@ -50,7 +50,7 @@
 
 ## 원격(Telegram) 승인
 
-카드는 이 컴퓨터와 같은 요약(미리보기는 짧게)이 [승인] [거절] 두 버튼과 함께 옵니다. 규칙 버튼은 없습니다. 고위험 카드는 "이 컴퓨터에서 확인해 주세요"로 막힙니다. 두 설정을 구분하세요: `approvals.approve_high_risk_remote`(폰에 뜬 고위험 카드를 폰에서 눌러 승인), `approvals.remote.allow_high_risk_requests`(폰에서 시킨 고위험 작업을 알림 후 진행). 10분(`approvals.card_ttl_min`) 안에 답이 없으면 그 요청만 거절되고 모델은 이어서 작업합니다.
+카드는 이 컴퓨터와 같은 요약(미리보기는 짧게)이 [승인] [거절] 두 버튼과 함께 옵니다. 규칙 버튼은 없습니다. 고위험 카드는 "이 컴퓨터에서 확인해 주세요"로 막힙니다. 두 설정을 구분하세요: `approvals.approve_high_risk_remote`(폰에 뜬 고위험 카드를 폰에서 눌러 승인), `approvals.remote.allow_high_risk_requests`(폰에서 시킨 고위험 작업을 알림 후 진행). 15분(`approvals.card_ttl_min`) 안에 답이 없으면 그 요청만 거절되고 모델은 이어서 작업합니다.
 
 ## 계획 단위 승인과 시간 한도 코드 연장 설정 (2F-13)
 

@@ -72,7 +72,7 @@ def classify_card(card: Card) -> str:
 def remind_text(card: Card, nth: int, waited_sec: float, left_sec: float) -> str:
     """원격 승인 카드 재알림 문구(번호와 시간만, 카드 내용은 다시 쓰지 않는다)."""
     left = max(0, int(left_sec // 60))
-    when = f"약 {left}분 안에" if left >= 1 else "곧"  # 간격 5분·만료 10분이면 두 번째 알림이 만료와 겹친다(2F-26)
+    when = f"약 {left}분 안에" if left >= 1 else "곧"  # 만료가 재알림과 겹치면(예: 간격 5분·만료 10분) "곧"
     return (f"승인 카드가 {max(1, int(waited_sec // 60))}분째 응답을 기다립니다({nth}번째 알림): {card.title[:60]}. "
             f"{when} 응답하지 않으면 거절로 처리됩니다.")
 

@@ -1,7 +1,7 @@
 """승인 카드의 서버 쪽 기록과 채널별 승인 정책.
 
 채널에서 오는 응답에는 카드 ID와 결정(과 확인 입력)만 담긴다. 해시 대조는 서버가 한다.
-카드는 일회용이고 만료(기본 10분)가 있다. 먼저 응답한 쪽만 유효하다.
+카드는 일회용이고 만료(기본 15분)가 있다. 먼저 응답한 쪽만 유효하다.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def risk_of(value: str | None) -> Risk:
 
 @dataclass(frozen=True)
 class ApprovalPolicy:
-    card_ttl_min: float = 10
+    card_ttl_min: float = 15  # 재알림 5분·10분 두 번 뒤 15분에 만료(2F-28)
     confirm_hash_chars: int = 0  # 0이면 버튼만. 원격의 외부 행동 카드에서 해시 앞자리를 입력받을 길이(로컬 전용 설정)
     confirm_timeout_sec: float = 120
     approve_high_risk_remote: bool = False
