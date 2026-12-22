@@ -5,7 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from ohbuba.errors import ToolError
-from ohbuba.kernel.work_contract import parse_requirements
+from ohbuba.kernel.work_contract import (
+    PLAN_MIN_TOOL_USES,
+    REQUIREMENT_EXAMPLE,
+    is_short_followup,
+    is_simple_run_request,
+    parse_requirements,
+)
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
@@ -41,6 +47,17 @@ class PlanSet:
                 "이번 요청에서 아직 다른 도구를 쓰지 않았습니다. 바로 답할 수 있는 요청에는 계획을 만들지 않습니다.",
                 "먼저 files_read나 files_search로 필요한 정보를 확인한 뒤, 여러 단계가 필요할 때만 계획을 세우세요.",
             )
+        # 코드 문 좁히기(2F-24): 도구 호출이 3회 미만인 단순 요청에서는 계획을 만들지 않는다.
+        # 예외: 이미 계획·요구사항이 있는 세션의 갱신, 제출물 추출(2F-20)로 항목 3개 이상이 뽑힌 요청
+        existing = bool(getattr(actions, "has_plan_or_requirements", False))
+        seeded_many = int(getattr(actions, "requirements_count", 0) or 0) >= 3
+        simple = is_simple_run_request(str(getattr(actions, "turn_message", "") or ""))
+        if actions.tool_uses_this_turn < PLAN_MIN_TOOL_USES and simple and not existing and not seeded_many:
+            raise ToolError(
+                "plan_set을 지금은 쓸 수 없음",
+                f"이번 요청의 도구 호출이 {actions.tool_uses_this_turn}회로 적어 계획이 필요 없는 단순 요청입니다.",
+                "계획을 만들지 말고 바로 진행하세요.",
+            )
         # 단계 상태만 갱신하는 호출(목표와 단계 구성이 현재 계획과 같음)은 토큰 상한에서 뺀다(긴 작업의 마지막 완료 표시가 막히지 않게)
         matches = getattr(actions, "plan_matches", None)
         status_only = callable(matches) and bool(matches(str(args["goal"]).strip(), [str(s).strip() for s in args["steps"]]))
@@ -63,12 +80,17 @@ class PlanSet:
                 f"단계는 {len(steps)}개인데 완료 {completed}개입니다.",
                 "완료한 단계 수를 단계 수 이하로 고치세요.",
             )
+        # 짧은 후속 요청(2F-24): 대조표를 다시 쓰지 않고 기존 상태만 보여 준다
+        followup = existing and is_short_followup(str(getattr(actions, "turn_message", "") or ""))
+        if followup and int(getattr(actions, "requirements_count", 0) or 0) > 0:
+            status_text = getattr(actions, "requirements_status_text", lambda: "")()
+            return ToolResult(True, "짧은 후속 요청이라 요구사항 대조표를 다시 쓰지 않았습니다. 기존 상태:\n" + status_text)
         reqs = None
         if "requirements" in args and args["requirements"] is not None:
             try:
                 reqs = parse_requirements(args["requirements"])
             except ValueError as exc:
-                raise ToolError("요구사항 목록 형식이 올바르지 않음", str(exc), "항목 형식을 고쳐 다시 호출하세요.") from exc
+                raise ToolError("요구사항 목록 형식이 올바르지 않음", str(exc), f"항목 형식을 고쳐 다시 호출하세요. {REQUIREMENT_EXAMPLE}") from exc
         set_plan_fn = actions.set_plan
         try:
             set_plan_fn(args["goal"].strip(), steps, completed, requirements=reqs)

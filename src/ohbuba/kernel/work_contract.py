@@ -10,6 +10,10 @@ from dataclasses import dataclass
 from typing import Any
 
 VALID_REQ_STATUSES = ("open", "done", "partial", "not_done")
+# 상태 칸의 한글 별칭(2F-24): 진행 중·대기 → open, 완료 → done
+STATUS_ALIASES = {"진행 중": "open", "진행중": "open", "대기": "open", "대기 중": "open", "완료": "done",
+                  "부분 완료": "partial", "부분완료": "partial", "미완료": "not_done", "미표시": "open"}
+REQUIREMENT_EXAMPLE = '예: "1 | 로그인 화면 구현 | done | src/login.py" (상태는 open/done/partial/not_done)'
 
 DISCLAIMER_LINE = "모델 자체 보고입니다. 코드가 확인한 것이 아닙니다"
 
@@ -74,9 +78,10 @@ def parse_requirements(raw: Any) -> tuple[Requirement, ...]:
         text = str(item.get("text", "")).strip().replace("\n", " ")[:200]
         if not text:
             raise ValueError(f"requirements[{idx}].text는 비어 있을 수 없습니다.")
-        status = str(item.get("status", "open")).strip().lower() or "open"
+        status = " ".join(str(item.get("status", "open")).split()).lower() or "open"
+        status = STATUS_ALIASES.get(status, status)
         if status not in VALID_REQ_STATUSES:
-            raise ValueError(f"requirements[{idx}].status는 {VALID_REQ_STATUSES} 중 하나여야 합니다.")
+            raise ValueError(f"requirements[{idx}].status는 {VALID_REQ_STATUSES} 중 하나여야 합니다. {REQUIREMENT_EXAMPLE}")
         evidence = str(item.get("evidence", "")).strip().replace("\n", " ")[:200]
         out.append(Requirement(id=rid, text=text, status=status, evidence=evidence))
     return tuple(out)
@@ -267,3 +272,32 @@ def verify_file_claims(requirements: tuple[Requirement, ...], root: Any) -> tupl
         Requirement(r.id, r.text, "not_done", "코드 확인: 작업 폴더에 설치 파일(.dmg, .pkg, .exe, .msi)이 없음")
         if "설치 파일" in r.text and r.status == "done" else r
         for r in requirements)
+
+
+# ---------------------------------------------------------------- 계획 도구 정리(2F-24)
+PLAN_MIN_TOOL_USES = 3  # 단순 실행 요청에서 이번 턴 도구 호출이 이보다 적으면 plan_set을 막는다
+SHORT_FOLLOWUP_MAX_CHARS = 20
+_SHORT_FOLLOWUP_RE = re.compile(
+    r"(다\s*(한|했|된|됐)\s*(거야|건가|거니|니|나요|어요|어)?\s*\??$"
+    r"|끝났|완료\s*(됐|했)|^(다시\s*)?(실행|시작|계속)(해|시켜)?\s*(줘|주세요|줄래)?[.!]?$"
+    r"|어떻게\s*(됐|돼)|진행\s*(상황|됐)|상태\s*(어때|는|알려))"
+)
+_SIMPLE_RUN_RE = re.compile(
+    r"(실행|시작|켜|띄워|돌려|구동|조회|확인|보여|알려|상태|열어)(\s*(해|시켜))?\s*(줘|주세요|줄래)?|\b(run|start|launch|show|status)\b",
+    re.I)
+_MULTI_STEP_RE = re.compile(r"(만들|구현|작성|수정|고치|추가|삭제|정리|설치|배포|빌드|리팩터|그리고|\s및\s|,|，)")
+SIMPLE_RUN_MAX_CHARS = 60
+
+
+def is_short_followup(message: str) -> bool:
+    """'다 한 거야?', '실행해줘' 같은 짧은 후속 요청인가."""
+    text = " ".join((message or "").split())
+    return 0 < len(text) <= SHORT_FOLLOWUP_MAX_CHARS and _SHORT_FOLLOWUP_RE.search(text) is not None
+
+
+def is_simple_run_request(message: str) -> bool:
+    """'이 컴퓨터의 나노봇 스킬을 실행해줘'처럼 실행·조회 하나짜리 단순 요청인가(여러 단계 작업 표현이 없을 때)."""
+    text = " ".join((message or "").split())
+    if not text or len(text) > SIMPLE_RUN_MAX_CHARS or _MULTI_STEP_RE.search(text):
+        return False
+    return _SIMPLE_RUN_RE.search(text) is not None or is_short_followup(text)

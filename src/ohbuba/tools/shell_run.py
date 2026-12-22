@@ -25,6 +25,7 @@ from ohbuba.restart import ENV_DEV, ENV_SERVICE
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
+from ohbuba.tools.truncate import truncate_shell_output
 
 SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 # 이름을 `_`로 나눈 조각이 이것과 똑같으면 비밀로 본다(점검 A S10). 조각 비교라 git 작성자 정보 변수, PWD·OLDPWD, PATH는 남는다
@@ -250,6 +251,11 @@ class ShellRun:
             note = f"\n…[출력이 {len(text)}글자라 마지막 {HARD_OUTPUT_CAP}글자만 보임]"
             text = text[-HARD_OUTPUT_CAP:]
         if proc.returncode == 0:
+            # 출력 자르기(2F-24): 성공한 긴 출력은 앞 40줄 + 끝 60줄을 보이고 셸용 잘림 안내를 붙인다
+            cut = truncate_shell_output(f"{text}{note}", max_chars=limits.output_max_chars,
+                                        max_lines=limits.output_max_lines)
+            if cut.truncated:
+                return ToolResult(True, f"종료 코드 0\n{cut.text}", truncated=True)
             return ToolResult(True, f"종료 코드 0\n{text}{note}")
         # 실패한 명령의 출력은 자르지 않는다
         return ToolResult(False, f"종료 코드 {proc.returncode}(실패)\n{text}{note}", keep_full=True)
