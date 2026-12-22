@@ -36,6 +36,7 @@ from ohbuba.safety.decision import (
     is_under_user_named_folder,
 )
 from ohbuba.safety.pathcheck import is_within, real_path
+from ohbuba.safety.paths import expand as paths_expand
 from ohbuba.safety.paths import inside, is_sensitive_path, resolve_home, short_home, shown_sensitive
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.readonly_shell import (
@@ -259,10 +260,6 @@ class SafetyGate:
                                  read_only=scope is Scope.READ and not getattr(tool, "shell_command_param", None)):
                 raise ToolError(f"{name}을 실행하지 않음: 스킬 보호 경로", skill_guard.DENY_TEXT,
                                 "재시도하지 말고 다른 방법으로 진행하세요. 스킬은 skill_load로 읽습니다.")
-            if self._touches_a1_protected(tool, args, ws_root=ws_root, home=home, oh_home=oh_home):
-                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
-                                  detail="a1_protected: 판정 규칙·비밀 경로 목록·장부·휴지통·승인 해시 기록 접근 거부")
-                return Verdict(False, REFUSE_PROTECTED_TEXT, scope=scope.value, protected=True)
             linked = self._protected_links(tool, args, ws_root=ws_root, home=home, oh_home=oh_home)
             if linked:  # 링크로 보호 항목에 닿는다(2F-7 B4): 승인 모드와 요청 출처에 상관없이 카드 없이 거부
                 shown = ", ".join(f"{short_home(w, home=home)} → {shown_target(r, ohbuba_home=oh_home, home=home)}"
@@ -270,6 +267,10 @@ class SafetyGate:
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail=f"protected_link: 링크가 보호 항목을 가리켜 거부함: {shown}")
                 return Verdict(False, PROTECTED_LINK_TEXT.format(shown=shown), scope=scope.value, protected=True)
+            if self._touches_a1_protected(tool, args, ws_root=ws_root, home=home, oh_home=oh_home):
+                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
+                                  detail="a1_protected: 판정 규칙·비밀 경로 목록·장부·휴지통·승인 해시 기록 접근 거부")
+                return Verdict(False, REFUSE_PROTECTED_TEXT, scope=scope.value, protected=True)
             pre = getattr(tool, "precheck", None)
             if callable(pre):  # 사용자 도구: 원격·예약에서 쓸 수 있는지, 인자 값 검사(카드 없이 거부)
                 pre(args, env, remote=bool(self._remote_fn()) if self._remote_fn is not None else False,
@@ -381,7 +382,7 @@ class SafetyGate:
                 raw = args.get(param)
                 if not isinstance(raw, str):
                     continue
-                location = inside(raw, ws_root, home=home)
+                location = self._inside_workspace(raw, env, home=home)
                 if location is not True and not _is_upload(raw):  # 첨부 보관 폴더 읽기는 카드 없이 허용
                     user_msg = self._message_fn() if self._message_fn is not None else ""
                     named_folders = extract_user_named_folders(user_msg, home=home)
@@ -639,6 +640,32 @@ class SafetyGate:
     def _channel_kind(self) -> Channel:
         raw = (self._channel_fn() if self._channel_fn is not None else "cli").lower()
         return Channel.TELEGRAM if raw == "telegram" else Channel.COMPUTER
+
+    def _inside_workspace(self, raw: str, env: ToolEnv, *, home: str) -> bool | None:
+        """경로가 '작업 공간 안'인가(A1 4절 작업 복사본 경로).
+
+        현재 작업 공간(작업 복사본이 있으면 그 복사본) 안이면 True. 작업 복사본이 있을 때 모델이 원래 작업 공간의
+        절대 경로로 읽으면, 도구가 그 경로를 현재 작업 복사본의 같은 위치로 옮겨 읽으므로(Workspace._remap)
+        원래 작업 공간 안이면서 원래 `<저장소>/.ohbuba/` 아래가 아닌 경로도 작업 공간 안으로 본다.
+        다른 작업 복사본(`.ohbuba/worktrees/<다른 id>/`)과 `.ohbuba/` 아래는 작업 공간 밖이다."""
+        ws = env.workspace
+        location = inside(raw, ws.primary.as_posix(), home=home)
+        if location is True or ws.worktree is None:
+            return location
+        expanded = paths_expand(raw, home=home)
+        if expanded is None:
+            return location
+        if not os.path.isabs(expanded):
+            return location  # 상대 경로는 현재 작업 공간(작업 복사본) 기준
+        try:
+            real = os.path.realpath(expanded)
+            orig = os.path.realpath(ws.original_root.as_posix())
+            dot = os.path.realpath(os.path.join(ws.worktree.repo_root.as_posix(), ".ohbuba"))
+        except (OSError, ValueError):
+            return location
+        if is_within(real, dot):
+            return False
+        return True if is_within(real, orig) else location
 
     def _touches_a1_protected(self, tool: Any, args: dict[str, Any], *, ws_root: str, home: str, oh_home: str) -> bool:
         """A1 8절 보호 항목(판정 규칙·비밀 경로 목록·장부·승인 해시 기록·휴지통)에 파일·셸 도구가 닿는지 검사."""

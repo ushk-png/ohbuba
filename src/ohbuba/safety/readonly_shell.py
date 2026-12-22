@@ -73,12 +73,20 @@ class ShellClassification:
     touches_secret: bool = False
 
 
+def _split_words(text: str) -> list[str]:
+    lex = shlex.shlex(text, posix=True)
+    lex.whitespace_split = True
+    if os.name == "nt":
+        lex.escape = ""
+    return list(lex)
+
+
 def _first_word(command: str) -> str:
     stripped = command.strip()
     if not stripped:
         return ""
     try:
-        tokens = shlex.split(stripped, posix=True)
+        tokens = _split_words(stripped)
         return os.path.basename(tokens[0]) if tokens else ""
     except ValueError:
         return os.path.basename(stripped.split()[0])
@@ -90,6 +98,8 @@ def _split_chain(command: str) -> list[list[str]] | None:
         return None
     try:
         lex = shlex.shlex(command, posix=True, punctuation_chars="|;&><")
+        if os.name == "nt":
+            lex.escape = ""  # Windows 경로의 역슬래시를 이스케이프로 지우지 않는다(Windows는 분류 범위 밖, 카드 쪽 유지)
         lex.whitespace_split = False
         tokens = list(lex)
     except ValueError:
@@ -284,7 +294,7 @@ def _analyze_risks(
     ws_real = os.path.realpath(workspace)
 
     try:
-        tokens = shlex.split(command, posix=True)
+        tokens = _split_words(command)
     except ValueError:
         tokens = command.split()
 

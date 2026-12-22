@@ -128,8 +128,8 @@ def test_2_secret_path_and_symlink_card(tmp_path: Path, monkeypatch: pytest.Monk
     assert is_sensitive_path(str(link), base=str(ws), home=str(fake_home)) is True
 
 
-# --------------------------------------------------------------------------- 3. 지목 폴더 읽기(4절, 9절 3번)
-def test_3_user_named_folder_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+# --------------------------------------------------------------------------- 3-1. 지목 폴더 읽기(4절, 9절 3-1번)
+def test_3_1_user_named_folder_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_home, _oh, ws, _env = _make_env(tmp_path, monkeypatch)
     parent = fake_home / "projects"
     target_dir = parent / "app"
@@ -151,6 +151,49 @@ def test_3_user_named_folder_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     pasted_msg = "검색 결과:\n```\n~/projects/app\n```\n> ~/projects/app"
     pasted_named = extract_user_named_folders(pasted_msg, home=str(fake_home))
     assert is_under_user_named_folder(str(child_file), pasted_named, home=str(fake_home)) is False
+
+
+# --------------------------------------------------------------------------- 3. 작업 복사본(4절, 9절 3번)
+def test_3_worktree_reads_current_passes_other_worktree_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("OHBUBA_HOME", str(fake_home / ".ohbuba"))
+    from fakes import ScriptedApprover, make_rig
+    from gitrepo import make_repo
+    from ohbuba.models.fake import FakeModel, text_response, tool_response
+
+    ws = make_repo(tmp_path / "ws", {"a.txt": "hello\n", "src/b.py": "print(1)\n"})
+    other = ws / ".ohbuba" / "worktrees" / "oldsess1"
+    other.mkdir(parents=True)
+    (other / "a.txt").write_text("old\n", encoding="utf-8")
+    approver = ScriptedApprover(False)
+    rig = make_rig(
+        tmp_path,
+        [tool_response(("files_edit", {"path": "a.txt", "start_line": 1, "end_line": 1,
+                                       "old_text": "hello", "new_text": "hello2"})), text_response("편집")],
+        approver=approver, workspace_root=ws,
+    )
+    rig.kernel.handle("a.txt 고쳐줘")
+    workspace = rig.session.workspace
+    assert workspace.worktree is not None
+    current = workspace.primary
+
+    def read_cards(path: str) -> int:
+        before = len(approver.cards)
+        rig.kernel._model = FakeModel([tool_response(("files_read", {"path": path})), text_response("읽음")])
+        rig.kernel.handle("읽어줘")
+        return len(approver.cards) - before
+
+    # 통과: 현재 실행의 작업 복사본 안 읽기, 그리고 원래 작업 공간 절대 경로(현재 복사본의 같은 위치로 옮겨 읽음)
+    assert read_cards(str(current / "src" / "b.py")) == 0
+    assert read_cards("src/b.py") == 0
+    assert read_cards(str(ws / "src" / "b.py")) == 0
+    # 카드: 다른 작업 복사본, .ohbuba/worktrees 폴더 자체
+    assert read_cards(str(other / "a.txt")) == 1
+    assert read_cards(str(ws / ".ohbuba" / "worktrees")) == 1
 
 
 # --------------------------------------------------------------------------- 4. 장부(PID/파일) + 휴지통(4절, 7절, 9절 4번)
