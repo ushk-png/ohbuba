@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
 from enum import StrEnum
 from typing import Any
 
@@ -208,13 +209,46 @@ _CLI_READONLY = {"doctor", "channels", "--help", "-h", "help", "--version", "-v"
 _KEY_TOOLS = {"security", "keyring", "secret-tool", "cmdkey"}
 
 
+# 이 프로세스의 OhBuba 웹 서버가 실제로 묶은 포트(2F-26). 서버 코드(WebServer.start/stop)만 등록·해제한다.
+# 메모리에만 있어 모델의 파일·셸·설정 도구로는 읽거나 바꿀 수 없다. 비어 있으면 기본 포트 +19 범위 전체를 막는다.
+_SERVER_PORTS: dict[int, int] = {}
+_PORTS_LOCK = threading.Lock()
+
+
+def register_server_port(owner: object, port: int) -> None:
+    """서버가 포트를 묶은 뒤 부른다. 값이 이상하면 등록을 모두 비워 넓게 막는 쪽으로 돌아간다."""
+    with _PORTS_LOCK:
+        if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+            _SERVER_PORTS.clear()
+            return
+        _SERVER_PORTS[id(owner)] = port
+
+
+def unregister_server_port(owner: object) -> None:
+    with _PORTS_LOCK:
+        _SERVER_PORTS.pop(id(owner), None)
+
+
+def clear_server_ports() -> None:
+    with _PORTS_LOCK:
+        _SERVER_PORTS.clear()
+
+
+def _blocked_port(port: int, base: int) -> bool:
+    with _PORTS_LOCK:
+        known = set(_SERVER_PORTS.values())
+    if known:  # 실제 포트를 알면 그 포트만
+        return port in known
+    return base <= port < base + 20  # 모르면 지금처럼 넓게(안전한 쪽으로 실패)
+
+
 def local_api_hit(text: str, web_port: int | None = None) -> str | None:
     """실행 중인 OhBuba 웹 서버(로컬 주소)를 부르는가. 부르면 그 조각."""
     base = web_port or 8765
     for m in _LOCAL_HOST.finditer(text):
         port = int(m.group(1)) if m.group(1) else None
         rest = text[m.end():m.end() + 40]
-        if (port is not None and base <= port < base + 20) or _WEB_PATHS.match(rest):
+        if (port is not None and _blocked_port(port, base)) or _WEB_PATHS.match(rest):
             words = rest.split()
             return m.group(0) + (words[0] if words and not rest[:1].isspace() else "")
     return None
