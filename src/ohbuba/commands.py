@@ -325,6 +325,27 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
                           telegram=channel == "telegram")
     if name == "/기억":
         return kernel.memory_command(rest, remote=channel not in (None, "cli", "web") or user == "web-remote")
+    if name == "/휴지통":  # 2F-27: 어부바 휴지통(files_delete가 옮긴 남의 파일) 보기와 복원
+        from ohbuba.config import ohbuba_home
+        from ohbuba.safety.trash import OhbubaTrash
+
+        trash = OhbubaTrash(ohbuba_home())
+        sub, _, arg = rest.partition(" ")
+        if sub in ("", "목록"):
+            entries = trash.list_entries()
+            if not entries:
+                return "어부바 휴지통이 비어 있습니다."
+            return "\n".join(["어부바 휴지통:", *[f"{e.id}: {e.original_path}" for e in entries]])
+        if sub == "복원" and arg.strip():
+            if channel not in (None, "cli", "web") or user == "web-remote":
+                return "원격에서는 휴지통 복원을 할 수 없습니다. 컴퓨터에서 `/휴지통 복원 <번호>`를 실행해 주세요."
+            try:
+                dst = trash.restore(arg.strip())
+            except (OSError, ValueError) as exc:
+                return f"휴지통 복원을 하지 못했습니다: {exc}"
+            return f"복원했습니다: {dst}"
+        return "사용법: /휴지통 목록 · /휴지통 복원 <번호>"
+
     if name == "/백업":
         from ohbuba.config import ohbuba_home
         from ohbuba.safety import backup

@@ -121,11 +121,12 @@ def run_cli(tmp_path, monkeypatch, level, steps):
     return code, out.getvalue(), err.getvalue(), cfg_path
 
 
-@pytest.mark.parametrize("old,cards,notice", [("few", 1, False), ("always", 2, True), ("all", 1, True)])
+@pytest.mark.parametrize("old,cards,notice", [("few", 0, False), ("always", 1, True), ("all", 0, True)])
 def test_c19_old_levels_map_to_the_new_modes_keep_the_old_key_and_never_start_auto(tmp_path, monkeypatch, old, cards, notice):
     steps = [shell("git status"), delete("build/o1.txt"), text_response("끝")]  # 중위험 예시는 안전 목록의 명령(점검 A S1)
     code, out, err, cfg = run_cli(tmp_path, monkeypatch, old, steps)
-    assert out.count("┌─ 승인이 필요합니다") == cards, out[:400]  # all은 자동이 아니라 고위험만 확인이라 삭제는 카드가 뜬다
+    # 2F-27: 삭제는 휴지통으로 옮겨 카드가 없다. always는 git status 카드 1장만 남는다
+    assert out.count("┌─ 승인이 필요합니다") == cards, out[:400]
     assert ("승인 모드로 바뀌었습니다" in err) == notice
     assert f"default_level: {old}" in cfg.read_text(encoding="utf-8")  # 옛 키는 지워지지 않는다
 
@@ -158,10 +159,10 @@ def test_c20_case_only_paths_follow_the_os(tmp_path, monkeypatch):
 def test_c21_cards_use_the_code_judged_origin_text_instead_of_fixed_phrases(tmp_path, monkeypatch):
     r = Rig2C(tmp_path, monkeypatch, [delete("build/o1.txt", "정리가 필요합니다"), text_response("끝")], mode="high_only", answers=False)
     r.say("정리해줘")
-    text = r.cards[0].render()
+    # 2F-27: 삭제는 휴지통으로 옮겨 카드가 없으므로, 카드 문구 대신 휴지통 이동(복구 가능)을 확인한다
+    assert r.cards == [] and in_trash("o1.txt")
     for phrase in ("사용자가 파일 삭제를 요청했습니다", "모델이 작업을 위해", "판단했습니다"):
-        assert phrase not in text
-    assert "요청 출처" in text and "에이전트가 만든 작업" in text
+        assert all(phrase not in t for t in r.notes)
 
 
 def test_c21_a_request_containing_a_secret_does_not_match_and_asks(tmp_path, monkeypatch):
@@ -170,8 +171,9 @@ def test_c21_a_request_containing_a_secret_does_not_match_and_asks(tmp_path, mon
     r = Rig2C(tmp_path, monkeypatch, [delete(name), text_response("끝")], mode="high_only", answers=False,
               files={f"build/{secret}.txt": "k\n", "a.txt": "x\n"})
     r.say(f"{name} 지워줘")
-    assert len(r.cards) == 1 and "에이전트가 만든 작업" in r.cards[0].render()
-    assert secret not in r.cards[0].render()
+    # 2F-27: 비밀값이 든 요청은 여전히 사용자 요청으로 맞지 않지만, 삭제는 휴지통으로 옮겨 카드 없이 진행한다
+    assert r.cards == [] and in_trash(f"{secret}.txt")
+    assert all(secret not in t for t in r.notes)
 
 
 # ------------------------------------------------------------------ C22
@@ -221,3 +223,4 @@ def test_c23_no_same_kind_checkbox_remote_web_cannot_change_the_mode_and_db_file
             p = Path(str(base) + suffix)
             if p.exists():
                 assert oct(p.stat().st_mode & 0o777) == "0o600", p.name
+from trashcheck import in_trash  # noqa: E402

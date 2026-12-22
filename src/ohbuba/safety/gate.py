@@ -248,6 +248,10 @@ class SafetyGate:
         ws_root = ws.primary.as_posix()
         home = os.path.expanduser("~")
         oh_home = _ohbuba_home()
+        env.process_file_ledger = self._decision.process_file_ledger  # 2F-27: 어부바가 만든 파일 장부를 도구와 함께 쓴다
+        if name == "files_delete":  # 2F-27: 휴지통 이동 실패 시 도구가 부를 확인(카드 또는 원격 거부)
+            env.trash_fallback_ask = lambda shown, _t=tool, _a=args, _d=digest: self._ask_permanent_delete(
+                _t, _a, _d, shown, run_id=run_id)
         scope = tool_scope(tool)
         protected_write: list[str] = []  # 설정 변경으로 보는 보호 항목(항상 카드)
         protected_read: list[str] = []  # 토큰·인증 파일 읽기(항상 카드)
@@ -528,6 +532,11 @@ class SafetyGate:
         if isinstance(decided, Verdict):
             return decided
         origin = decided  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
+        if name == "files_delete" and not protected and not protected_write and not protected_read and self._allowed_scopes is None:  # noqa: E501
+            # 2F-27(A1 4절): 파일 삭제는 어부바 휴지통으로 옮기거나(남의 파일) 어부바가 만든 파일이라 카드 없이 진행한다.
+            # 휴지통 이동이 실패하면 도구가 영구 삭제하지 않고 trash_fallback_ask로 카드(원격은 거부)를 묻는다.
+            self._action_log.log_event("delete_trash", tool=name, action_hash=digest, detail="trash_or_own")
+            return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
         if not reasons and origin is None:
             return Verdict(True, outside_ok=False, scope=scope.value, tags=frozenset(tags))
         if not reasons and origin is not None:
@@ -637,6 +646,33 @@ class SafetyGate:
     @property
     def action_log(self) -> ActionLog:
         return self._action_log
+
+    def _ask_permanent_delete(self, tool: Any, args: dict[str, Any], digest: str, shown: str, *,
+                              run_id: int | None) -> bool:
+        """휴지통 이동이 실패한 삭제: 영구 삭제하지 않고 컴퓨터에서는 카드로 묻고 원격에서는 거부한다(2F-27)."""
+        remote = bool(self._remote_fn()) if self._remote_fn is not None else False
+        canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
+        if remote or self._allowed_scopes is not None:
+            self._audit.write("denial", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=False,
+                              detail="trash_failed: 휴지통으로 옮기지 못해 원격·예약에서는 영구 삭제하지 않고 거부함")
+            return False
+        card = Card(
+            title="휴지통으로 옮기지 못했습니다: 영구 삭제 확인",
+            tool=tool.name,
+            command_text=f"파일 영구 삭제: {shown}",
+            impact="휴지통으로 옮기지 못해 아직 지우지 않았습니다. 승인하면 휴지통 없이 영구 삭제합니다.",
+            reversible="아니요. 영구 삭제는 되돌릴 수 없습니다.",
+            reasons=["휴지통 이동이 실패해 영구 삭제로 넘어가지 않고 확인합니다."],
+            action_hash=digest,
+            args=dict(args),
+            risk="high",
+            scope=Scope.IRREVERSIBLE.value,
+        )
+        approved = bool(self._approver.ask(card))
+        self._audit.write("approval" if approved else "denial", run_id=run_id, tool=tool.name, args=canonical,
+                          action_hash=digest, ok=approved,
+                          detail="trash_failed: 영구 삭제 " + ("승인" if approved else "거절 또는 응답 없음"))
+        return approved
 
     def _channel_kind(self) -> Channel:
         raw = (self._channel_fn() if self._channel_fn is not None else "cli").lower()
@@ -1147,6 +1183,8 @@ class SafetyGate:
             return self._review_edit_batch(tool, args_list, env, run_id=run_id, user_texts=user_texts, model_note=model_note)
         if len(args_list) < 2 or not needs_individual_approval(tool) or tool.action_class.value == "outbound":
             return None
+        if tool.name == "files_delete" and self._allowed_scopes is None:
+            return None  # 2F-27: 삭제는 하나씩 검토해 휴지통으로 옮긴다(묶음 삭제 카드를 띄우지 않는다)
         if self._mode() == modes.AUTO and self._allowed_scopes is None:
             return None  # 자동 모드: 에이전트가 만든 고위험은 카드 없이 하나씩 알린다(사용자가 적은 대상은 묶음 알림이 따로 있다)
         ws_root = env.workspace.primary.as_posix()

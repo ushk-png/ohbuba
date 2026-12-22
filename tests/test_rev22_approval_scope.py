@@ -198,9 +198,9 @@ def test_a6_delete_external_send_and_server_command_show_cards_under_few(tmp_pat
         tool_response(("shell_run", {"command": "sudo systemctl restart nginx"})),
         text_response("끝")])
     rig.kernel.handle("지우고 보내고 다시 켜 줘")
-    assert [(t, s) for t, s, _ in scopes(ch)] == [("files_delete", "irreversible"), ("shell_run", "external"),
-                                                  ("shell_run", "system")]
-    assert (repo / "notes.txt").exists()
+    # 2F-27: 삭제는 휴지통으로 옮겨 카드가 없다. 외부 전송·시스템 명령 카드는 그대로다
+    assert [(t, s) for t, s, _ in scopes(ch)] == [("shell_run", "external"), ("shell_run", "system")]
+    assert (repo / "notes.txt").exists() and in_trash("notes.txt")
 
 
 # ---------------------------------------------------------------- U3-6
@@ -229,3 +229,4 @@ def test_v2_save_message_comes_from_verified_apply_result(tmp_path, ohbuba_home,
     # 반영 함수가 실패하거나 확인되지 않으면(True가 아니면) "저장됨, 재시작 후 적용"
     assert apply_live({"a.b": 1}, {"a.b": lambda k, v: None})["message"] == NEEDS_RESTART
     assert apply_live({"a.b": 1}, {"a.": lambda k, v: 1 / 0})["restart"] is True
+from trashcheck import in_trash  # noqa: E402

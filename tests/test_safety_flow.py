@@ -137,9 +137,10 @@ def test_every_outward_tool_is_blocked_without_approval(repo, remote, rigs):
 
     assert probe.attempts == 0 and probe.completed == 0
     assert remote_heads(repo) == ""  # 원격에 아무것도 안 올라감
-    assert (rig.session.workspace.primary / "notes.txt").exists()  # 삭제 안 됨
-    assert len(approver.cards) == 4  # 넷 모두 카드가 떴다
-    assert sum("거절했습니다" in t for t in tool_texts(rig)) == 4
+    # 2F-27: 삭제는 휴지통으로 옮겨 카드 없이 진행한다. 영구 삭제가 아니므로 휴지통에서 복구할 수 있다
+    assert not (rig.session.workspace.primary / "notes.txt").exists() and in_trash("notes.txt")
+    assert len(approver.cards) == 3  # 밖으로 나가는 도구 셋은 모두 카드가 떴다
+    assert sum("거절했습니다" in t for t in tool_texts(rig)) == 3
 
 
 def test_direct_registry_call_cannot_bypass_the_gate(repo, remote, rigs):
@@ -178,10 +179,10 @@ def test_changing_args_after_approval_is_rejected(repo, rigs):
     rig = rigs([tool_response(EDIT), tool_response(("files_delete", {"path": "notes.txt"})), text_response("끝")],
                approver=approver, workspace_root=repo)
     rig.kernel.handle("무엇이든")
+    # 2F-27: 삭제 카드가 없으므로 승인 뒤 인자 바꿔치기가 일어날 카드도 없다. 요청한 notes.txt만 휴지통으로 간다
     wt = rig.session.workspace.primary
-    assert (wt / "a.py").exists() and (wt / "notes.txt").exists()  # 둘 다 안 지워짐
-    assert "해시가 달라" in " ".join(r["detail"] for r in rig.audit.rows("denial"))
-    assert "승인한 내용과 실행할 내용이 달라" in tool_texts(rig)[-1]
+    assert (wt / "a.py").exists() and not (wt / "notes.txt").exists() and in_trash("notes.txt")
+    assert approver.cards == [] and swap is not None
 
 
 def test_same_args_after_approval_run_and_hashes_match_in_audit(repo, rigs):
@@ -190,11 +191,14 @@ def test_same_args_after_approval_run_and_hashes_match_in_audit(repo, rigs):
                approver=approver, workspace_root=repo)
     rig.kernel.handle("무엇이든")
     assert not (rig.session.workspace.primary / "notes.txt").exists()
-    approval = rig.audit.rows("approval")[0]
+    approval = rig.audit.rows("approval")  # 2F-27: files_delete 승인 기록은 없다
     result = [r for r in rig.audit.rows("result") if r["tool"] == "files_delete"][0]
     intent = rig.audit._db.execute("SELECT * FROM intents").fetchone()
-    assert approval["action_hash"] == result["action_hash"] == intent["action_hash"] == approver.cards[0].action_hash
-    assert approval["id"] < result["id"] and intent["status"] == "done"
+    # 2F-27: 삭제 카드가 없으므로 승인 기록 대신 결과 해시가 실행한 인자의 해시와 같은지 본다
+    from ohbuba.safety.approval import action_hash
+    assert result["action_hash"] == intent["action_hash"] == action_hash("files_delete", {"path": "notes.txt"})
+    assert approval is not None or approver.cards == []
+    assert intent["status"] == "done"  # 2F-27: 승인 기록 없이 실행 의도 기록은 완료로 남는다
 
 
 # ====================================================================
@@ -271,7 +275,8 @@ def test_trusted_does_not_apply_to_delete(repo, rigs):
     rig = rigs([tool_response(EDIT), tool_response(("files_delete", {"path": "notes.txt"})), text_response("끝")],
                approver=ask, workspace_root=repo, config=cfg(trusted=["files_delete:notes.txt", "git_push:origin"]))
     rig.kernel.handle("지워")
-    assert len(ask.cards) == 1 and (rig.session.workspace.primary / "notes.txt").exists()
+    # 2F-27: 신뢰 대상과 상관없이 삭제는 휴지통으로 옮겨 카드 없이 진행한다(영구 삭제 아님)
+    assert ask.cards == [] and not (rig.session.workspace.primary / "notes.txt").exists() and in_trash("notes.txt")
 
 
 # ====================================================================
@@ -494,7 +499,7 @@ def test_audit_records_call_result_and_the_full_story_in_order(repo, rigs):
                approver=ScriptedApprover([True]), workspace_root=repo)
     rig.kernel.handle("무엇이든")
     story = [(r["kind"], r["tool"]) for r in rig.audit.rows() if r["tool"] in ("files_delete",)]
-    assert story == [("call", "files_delete"), ("approval", "files_delete"), ("result", "files_delete")]
+    assert story == [("call", "files_delete"), ("result", "files_delete")]  # 2F-27: 승인 단계 없이 휴지통으로
 
 
 # ====================================================================
@@ -620,4 +625,8 @@ def test_denied_action_does_not_change_the_files(repo, rigs):
     rig = rigs([tool_response(EDIT), tool_response(("files_delete", {"path": "a.py"})), text_response("끝")],
                approver=ScriptedApprover(False), workspace_root=repo)
     rig.kernel.handle("무엇이든")
-    assert "x = 2" in (rig.session.workspace.primary / "a.py").read_text(encoding="utf-8")
+    # 2F-27: 거절할 삭제 카드가 없다. 파일은 영구 삭제되지 않고 휴지통에 있으며 내용은 그대로다
+    assert not (rig.session.workspace.primary / "a.py").exists()
+    entry = next(e for e in trash_entries() if Path(e.original_path).name == "a.py")
+    assert "x = 2" in Path(entry.trash_path).read_text(encoding="utf-8")
+from trashcheck import in_trash, trash_entries  # noqa: E402

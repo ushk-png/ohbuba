@@ -1,0 +1,153 @@
+"""2F-27: 카드 감소 A1 후속 소형 수정.
+
+1. files_delete가 남의 파일을 어부바 휴지통으로 옮긴다(복구 가능). 어부바가 만든 파일은 기존대로. 휴지통 이동 실패 시 영구 삭제하지 않고 카드.
+2. 한글 조사가 붙은 지목 폴더 경로.
+임시 HOME·가짜 PATH, 가짜 모델만 쓴다.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from fakes import ScriptedApprover, make_rig
+from gitrepo import use_fixture_identity
+from ohbuba.commands import handle_command
+from ohbuba.models.fake import text_response, tool_response
+from ohbuba.safety.decision import extract_user_named_folders
+from ohbuba.safety.scope import is_a1_protected_path
+from ohbuba.tools import files_delete as fd_mod
+from trashcheck import trash_entries
+
+
+def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    fake_bin = tmp_path / "fake_bin"
+    fake_bin.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("PATH", str(fake_bin))
+    use_fixture_identity(monkeypatch)
+    return fake_home, fake_bin
+
+
+def _tool_texts(rig) -> list[str]:
+    return [str(m["content"]) for m in rig.session.conversation if m["role"] == "tool"]
+
+
+def _delete(path: str):
+    return ("files_delete", {"path": path})
+
+
+def _entry_for(name: str):
+    return next((e for e in trash_entries() if Path(e.original_path).name == name), None)
+
+
+# --------------------------------------------------------------------------- 1. 삭제를 휴지통으로 연결
+def test_1a_non_ohbuba_file_goes_to_trash_and_is_recoverable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup(tmp_path, monkeypatch)
+    ws = tmp_path / "plain"
+    ws.mkdir()
+    (ws / "theirs.txt").write_text("남의 파일\n", encoding="utf-8")
+    approver = ScriptedApprover(False)
+    rig = make_rig(tmp_path, [tool_response(_delete("theirs.txt")), text_response("끝")], workspace_root=ws,
+                   approver=approver)
+    rig.kernel.handle("theirs.txt 정리해줘")
+    assert approver.cards == []  # 휴지통 이동은 복구 가능하므로 카드 없이 진행
+    assert not (ws / "theirs.txt").exists()
+    entry = _entry_for("theirs.txt")
+    assert entry is not None and Path(entry.trash_path).read_text(encoding="utf-8") == "남의 파일\n"
+    assert Path(entry.original_path) == (ws / "theirs.txt").resolve()  # 원래 경로 기록
+    assert is_a1_protected_path(entry.trash_path, ohbuba_home=str(tmp_path / "ohbuba_home"),
+                                home=str(tmp_path / "home")) is True  # 휴지통은 보호 항목
+    assert "복원했습니다" in handle_command(f"/휴지통 복원 {entry.id}", rig.kernel, rig.observer)
+    assert (ws / "theirs.txt").read_text(encoding="utf-8") == "남의 파일\n"
+
+
+def test_1b_ohbuba_created_file_delete_passes_as_before(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup(tmp_path, monkeypatch)
+    ws = tmp_path / "plain"
+    ws.mkdir()
+    approver = ScriptedApprover(False)
+    rig = make_rig(tmp_path, [
+        tool_response(("files_edit", {"path": "mine.txt", "start_line": 1, "end_line": 0, "old_text": "",
+                                     "new_text": "내가 만든 파일"})),
+        tool_response(_delete("mine.txt")),
+        text_response("끝"),
+    ], workspace_root=ws, approver=approver)
+    rig.kernel.handle("mine.txt 만들고 지워줘")
+    ledger = rig.kernel._gate.decision_engine.process_file_ledger
+    assert ledger.has_file(ws / "mine.txt") is True  # 어부바가 만든 파일로 장부에 기록됨
+    assert approver.cards == []
+    assert not (ws / "mine.txt").exists()
+    assert _entry_for("mine.txt") is None  # 기존대로: 휴지통을 거치지 않는다
+    assert any("삭제했습니다" in t for t in _tool_texts(rig))
+
+
+def test_1c_trash_move_failure_is_not_permanent_and_asks_card(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup(tmp_path, monkeypatch)
+    ws = tmp_path / "plain"
+    ws.mkdir()
+    (ws / "keep.txt").write_text("지켜야 함\n", encoding="utf-8")
+
+    def boom(self, target, **kw):
+        raise OSError("휴지통 이동 실패 흉내")
+
+    monkeypatch.setattr(fd_mod.OhbubaTrash, "move_to_trash", boom)
+    approver = ScriptedApprover(False)  # 카드가 뜨면 거절
+    rig = make_rig(tmp_path, [tool_response(_delete("keep.txt")), text_response("끝")], workspace_root=ws,
+                   approver=approver)
+    rig.kernel.handle("keep.txt 지워줘")
+    assert len(approver.cards) == 1 and "영구 삭제" in approver.cards[0].title
+    assert (ws / "keep.txt").read_text(encoding="utf-8") == "지켜야 함\n"  # 영구 삭제되지 않았다
+
+
+def test_1d_trash_move_failure_on_remote_is_denied_without_delete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup(tmp_path, monkeypatch)
+    ws = tmp_path / "plain"
+    ws.mkdir()
+    (ws / "keep.txt").write_text("지켜야 함\n", encoding="utf-8")
+
+    def boom(self, target, **kw):
+        raise OSError("휴지통 이동 실패 흉내")
+
+    monkeypatch.setattr(fd_mod.OhbubaTrash, "move_to_trash", boom)
+    approver = ScriptedApprover(True)
+    rig = make_rig(tmp_path, [tool_response(_delete("keep.txt")), text_response("끝")], workspace_root=ws,
+                   approver=approver)
+    rig.kernel._gate._remote_fn = lambda: True
+    rig.kernel.handle("keep.txt 지워줘")
+    assert approver.cards == []  # 원격은 카드 없이 거부
+    assert (ws / "keep.txt").exists()
+
+
+# --------------------------------------------------------------------------- 2. 한글 조사 붙은 경로
+def test_2a_particle_attached_path_is_recognized(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_home, _ = _setup(tmp_path, monkeypatch)
+    app = fake_home / "projects" / "app"
+    app.mkdir(parents=True)
+    for msg in ("~/projects/app에서 읽어줘", "~/projects/app의 파일을 보여줘", "~/projects/app으로 가줘"):
+        named = extract_user_named_folders(msg, home=str(fake_home))
+        assert named == (str(app.resolve()),), msg
+
+
+def test_2b_real_folder_ending_with_particle_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_home, _ = _setup(tmp_path, monkeypatch)
+    real = fake_home / "projects" / "app에서"
+    real.mkdir(parents=True)
+    (fake_home / "projects" / "app").mkdir()
+    named = extract_user_named_folders("~/projects/app에서 읽어줘", home=str(fake_home))
+    assert named == (str(real.resolve()),)
+
+
+def test_2c_nonexistent_folder_is_not_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_home, _ = _setup(tmp_path, monkeypatch)
+    (fake_home / "projects").mkdir()
+    assert extract_user_named_folders("~/projects/없는폴더에서 읽어줘", home=str(fake_home)) == ()
+    assert extract_user_named_folders("~/projects/없는폴더 읽어줘", home=str(fake_home)) == ()
+    # 범위는 그대로: '~' 전체는 조사를 떼도 지목이 아니다
+    assert extract_user_named_folders("~에서 읽어줘", home=str(fake_home)) == ()
+    assert os.path.isdir(fake_home)

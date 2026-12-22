@@ -122,5 +122,9 @@ def test_writes_and_deletes_never_become_a_sensitive_read(tmp_path, command):
 ])
 def test_sensitive_writes_still_need_a_card_when_the_agent_made_them(tmp_path, tool, args):
     ap, result, _ = run(tmp_path, "high_only", "정리해줘", (tool, args), answer=False, files=ENV)
+    if tool == "files_delete":  # 2F-27: 삭제는 휴지통(보호 항목)으로 옮겨 카드 없이 진행하고 복구할 수 있다
+        assert ap.cards == [] and not (tmp_path / "ws" / ".env").exists() and in_trash(".env")
+        return
     assert len(ap.cards) == 1 and result.startswith("오류")
     assert (tmp_path / "ws" / ".env").read_text(encoding="utf-8") == ENV[".env"]
+from trashcheck import in_trash  # noqa: E402
