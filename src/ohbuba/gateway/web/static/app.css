@@ -476,3 +476,30 @@ body.theme-dark{--card-high:#c4d4ff}
 #btn-stop-now::before{width:.6rem;height:.6rem}
 .send{width:1.75rem;height:1.75rem}
 .send svg{width:14px;height:14px}
+/* 작업대(Rev 2.39): 오른쪽 접이식 패널 */
+.workbench{position:relative;display:flex;flex-direction:column;width:360px;min-width:240px;max-width:60vw;border-left:1px solid var(--line);background:var(--side);min-height:0}
+.workbench.collapsed{width:auto!important;min-width:0}
+.workbench.collapsed .wb-body,.workbench.collapsed .wb-resize{display:none}
+.wb-toggle{margin:.4rem;font-size:.85em}
+.workbench.collapsed .wb-toggle{writing-mode:vertical-rl;padding:.6rem .3rem}
+.wb-resize{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize}
+.wb-body{display:flex;flex-direction:column;min-height:0;flex:1;overflow:auto;padding:0 .6rem .6rem}
+.wb-head{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin-bottom:.4rem}
+.wb-filter button{padding:.2rem .55rem;font-size:.85em;border-radius:.5rem}
+.wb-filter button.on{background:var(--soft);border-color:var(--accent)}
+.wb-new{display:flex;flex-direction:column;gap:.3rem;margin-bottom:.5rem}
+.wb-group h3{font-size:.85em;color:var(--muted);margin:.6rem 0 .3rem}
+.wb-card{display:block;width:100%;text-align:left;margin-bottom:.4rem;padding:.5rem .6rem;border:1px solid var(--line);border-radius:.7rem;background:var(--card)}
+.wb-card.current{border:2px solid var(--accent)}
+.wb-card .t{font-weight:600}
+.wb-card .s,.wb-card .m{font-size:.82em;color:var(--muted)}
+.wb-badge{display:inline-block;font-size:.75em;border:1px solid var(--line);border-radius:.4rem;padding:0 .3rem;margin-right:.3rem}
+.wb-detail{border-top:1px solid var(--line);padding-top:.5rem;display:flex;flex-direction:column;gap:.5rem}
+.wb-detail h4{margin:.2rem 0;font-size:.85em;color:var(--muted)}
+.wb-detail .row{display:flex;gap:.3rem;align-items:center;flex-wrap:wrap}
+.wb-detail ul{list-style:none;padding:0;margin:0}
+.wb-detail li{display:flex;gap:.3rem;align-items:center;font-size:.9em}
+.wb-detail textarea,.wb-detail input[type=text]{width:100%}
+.wb-chat{position:sticky;bottom:0;background:var(--side);border-top:1px solid var(--line);padding-top:.4rem}
+.wb-chat .line{font-size:.82em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:760px){.workbench{display:none}}
