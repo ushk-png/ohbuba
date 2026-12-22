@@ -193,6 +193,7 @@ class SafetyGate:
         self._message_fn = message_fn  # 이번 작업의 사용자 메시지(요청 출처 판정 전용 필드). 없으면 판정하지 못한다(에이전트가 만든 작업)
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
         self._channel_fn = channel_fn  # A1 3절: 채널 표시(computer / telegram)
+        self.turn_external_seen = False  # 2F-27 후속: 이번 턴에 외부 글(파일·도구 출력·스킬 글)을 모델이 보았는가
         self._decision = decision_engine or DecisionEngine(allow_ledger=AllowLedger(), process_file_ledger=ProcessFileLedger())
         self._action_log = action_log or ActionLog()
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
@@ -523,16 +524,28 @@ class SafetyGate:
 
             reasons.append(f"예약 실행의 승인 범위 밖입니다({label(scope.value)}). 예약을 만들 때 허용한 분류만 확인 없이 합니다.")
 
+        delete_keep_card = False
+        if name == "files_delete":
+            raw_del = args.get("path")
+            secret_del = isinstance(raw_del, str) and is_sensitive_path(raw_del, base=ws_root, home=home)
+            # 원격에서는 고위험 사용자 요청이 에이전트 작업으로 낮춰지므로, 사용자가 대상을 적었는지는 글자 비교로 따로 본다
+            named_by_user = origin_mod.judge(tool, args, self._message_fn() if self._message_fn is not None else "",
+                                             workspace=ws_root, high_risk=True,
+                                             exclude_code_blocks=self._policy.exclude_code_blocks).user
+            external_del = external or (self.turn_external_seen and not named_by_user)
+            delete_keep_card = bool(secret_del or external_del)
+            if delete_keep_card and not any("삭제 카드 유지" in r for r in reasons):
+                reasons.append("삭제 카드 유지: 비밀 파일 삭제 또는 외부 글(파일·도구 출력·스킬 글)을 본 뒤의 삭제입니다.")
         decided = self._decide_by_origin(
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
             nongit_card=nongit_card, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
             overwrite_backups=overwrite_backups, run_id=run_id, digest=digest, canonical=canonical,
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
             shell_why=shell_why, external=external)
-        if isinstance(decided, Verdict):
+        if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
             return decided
-        origin = decided  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
-        if name == "files_delete" and not protected and not protected_write and not protected_read and self._allowed_scopes is None:  # noqa: E501
+        origin = decided if not isinstance(decided, Verdict) else None  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
+        if name == "files_delete" and not delete_keep_card and not protected and not protected_write and not protected_read and self._allowed_scopes is None:  # noqa: E501
             # 2F-27(A1 4절): 파일 삭제는 어부바 휴지통으로 옮기거나(남의 파일) 어부바가 만든 파일이라 카드 없이 진행한다.
             # 휴지통 이동이 실패하면 도구가 영구 삭제하지 않고 trash_fallback_ask로 카드(원격은 거부)를 묻는다.
             self._action_log.log_event("delete_trash", tool=name, action_hash=digest, detail="trash_or_own")

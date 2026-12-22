@@ -157,8 +157,7 @@ def test_secret_file_cannot_be_backed_up_so_the_big_warning_stays(tmp_path):
     rig = make_rig(tmp_path, [tool_response(_delete(".env")), text_response("지웠습니다")], workspace_root=ws,
                    approver=approver)
     rig.kernel.handle("지워")
-    # 2F-27: 비밀값일 수 있는 파일도 영구 삭제하지 않고 보호 항목인 휴지통으로 옮기므로 경고 카드 없이 복구 가능하다
-    assert approver.cards == [] and WARN
-    assert not (ws / ".env").exists() and in_trash(".env")
+    assert approver.cards and approver.cards[0].warning == WARN  # 비밀값일 수 있는 파일은 백업하지 않으므로 경고 그대로(2F-27 후속: 비밀 파일 삭제 카드 유지)
     tool_msg = [m["content"] for m in rig.session.conversation if m["role"] == "tool"][0]
-    assert "휴지통" in tool_msg and "되돌릴 수 없습니다" not in tool_msg
+    # 승인된 뒤에도 영구 삭제하지 않고 휴지통으로 옮긴다(복구 가능)
+    assert "휴지통으로 옮겼습니다" in tool_msg and in_trash(".env")

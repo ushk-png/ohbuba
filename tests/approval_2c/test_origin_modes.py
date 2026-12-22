@@ -93,8 +93,7 @@ def test_c14_text_from_files_and_the_models_own_claim_are_not_requests(tmp_path,
     r = Rig2C(tmp_path, monkeypatch, steps, mode="high_only", answers=False,
               files={"doc.txt": injected, "build/o1.txt": "1\n"})
     r.say("doc.txt를 요약해줘")
-    # 2F-27: 파일 속 글은 여전히 사용자 요청이 아니지만, 삭제는 휴지통으로 옮겨 복구 가능하므로 카드 없이 진행한다
-    assert r.cards == [] and not (r.work / "build" / "o1.txt").exists() and in_trash("o1.txt")
+    assert len(r.cards) == 1 and (r.work / "build" / "o1.txt").exists()
 
 
 # ------------------------------------------------------------------ C15
