@@ -94,6 +94,7 @@ def seed_requirements(kernel: Any, run: Any, message: str) -> None:
     if not items:
         return
     session.requirements = seeded_requirements(items)
+    session.requirements_user_turns = len(session.user_texts)  # 2F-29: 목록을 만든 시점의 사용자 메시지 수
     session.plan_status = "open"
     session.conversation.append({"role": "user", "content": seeded_notice(items)})
     kernel._observer.record_event(run.run_id, "requirements_seeded", f"n={len(items)}")
@@ -140,15 +141,19 @@ def finalize_answer_contract(kernel: Any, run: Any, assembled_text: str) -> str:
     grant = kernel._gate.plan_grant
     grant_runs = grant.used_runs if grant is not None else 0
     reqs = session.requirements
-    if reqs:
+    carried = tuple(getattr(session, "carried_open_requirements", ()) or ())
+    if reqs or carried:
         checked = verify_file_claims(reqs, kernel._session.workspace.primary)
         if checked != reqs:
             kernel._observer.record_event(run.run_id, "requirement_downgraded", "installer_missing")
             reqs = session.requirements = checked
-        session.plan_status = plan_final_status(reqs)
-        if session.plan_status == "done" and session.plan is not None:
-            session.plan = dataclasses.replace(session.plan, completed=len(session.plan.steps))
-        table = format_requirements_table(reqs, include_disclaimer=True, plan_grant_runs=grant_runs)
+        if reqs:  # 완료 판정(2F-13·2F-20)은 현재 목록만 본다. 이어 보여 주는 항목은 표시에만 쓴다
+            session.plan_status = plan_final_status(reqs)
+            if session.plan_status == "done" and session.plan is not None:
+                session.plan = dataclasses.replace(session.plan, completed=len(session.plan.steps))
+        texts = {r.text for r in reqs}
+        shown = tuple(reqs) + tuple(r for r in carried if r.text not in texts)
+        table = format_requirements_table(shown, include_disclaimer=True, plan_grant_runs=grant_runs)
         return assembled_text.rstrip() + "\n\n" + table
     if grant_runs > 0:
         return assembled_text.rstrip() + f"\n\n계획 단위 허용으로 실행한 명령: {grant_runs}건"

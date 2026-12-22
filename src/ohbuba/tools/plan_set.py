@@ -91,11 +91,30 @@ class PlanSet:
                 reqs = parse_requirements(args["requirements"])
             except ValueError as exc:
                 raise ToolError("요구사항 목록 형식이 올바르지 않음", str(exc), f"항목 형식을 고쳐 다시 호출하세요. {REQUIREMENT_EXAMPLE}") from exc
+        # 작업 도중 사용자가 방향을 바꿔 요구사항 목록을 새로 쓰면, 이전 목록에서 끝나지 않은 항목을
+        # 완료 대조표에 열린 상태로 계속 보여 주기 위해 따로 기억한다(2F-29). 상태 자체는 바꾸지 않는다.
+        session = getattr(getattr(actions, "_k", None), "_session", None)
+        before = tuple(getattr(session, "requirements", ()) or ()) if session is not None else ()
         set_plan_fn = actions.set_plan
         try:
             set_plan_fn(args["goal"].strip(), steps, completed, requirements=reqs)
         except TypeError:
             set_plan_fn(args["goal"].strip(), steps, completed)
+        if reqs is not None and session is not None and tuple(reqs) != before:
+            user_turns = len(getattr(session, "user_texts", ()) or ())
+            since = int(getattr(session, "requirements_user_turns", user_turns) or 0)
+            carried = tuple(getattr(session, "carried_open_requirements", ()) or ())
+            # 목록을 만든 뒤 사용자가 새 메시지를 보낸 경우(작업 도중 개입)에만 이전의 열린 항목을 이어 보여 준다
+            if before and user_turns > since:
+                current_texts = {r.text for r in reqs}
+                kept: list[Any] = []
+                seen = set(current_texts)
+                for r in (*carried, *before):
+                    if r.status != "done" and r.text not in seen:
+                        kept.append(r)
+                        seen.add(r.text)
+                session.carried_open_requirements = tuple(kept)
+            session.requirements_user_turns = user_turns
         notes = [f"계획을 저장했습니다(전체 {len(steps)}단계, 남은 {len(steps) - completed}단계)."]
         if reqs is not None:
             notes.append(f"요구사항 {len(reqs)}개 저장됨.")
