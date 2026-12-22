@@ -342,7 +342,8 @@ def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, we
 
 
 # ------------------------------------------------------------------ 링크로 닿는 보호 항목(2F-7 B4)
-_PROTECTED_DIRS = ("skills", "tools", "registry.json", "skill_trash", "approvals", "captures", "safety", "trash")  # 스킬·도구 활성 폴더, 등록부, 휴지통, 승인 규칙
+_PROTECTED_DIRS = ("skills", "tools", "registry.json", "skill_trash", "approvals", "captures", "safety", "trash",
+                   "workbench")  # 스킬·도구 활성 폴더, 등록부, 휴지통, 승인 규칙
 PROTECTED_LINK_TEXT = ("오류: 보호된 항목이라 열 수 없습니다: {shown}\n"
                        "이유: 링크가 OhBuba의 보호 항목(인증·비밀·설정·승인 규칙·스킬과 도구의 보호 파일)을 가리킵니다. "
                        "승인 모드와 상관없이 모델의 도구로는 읽기·쓰기·삭제를 하지 않습니다(승인으로 풀 수 없는 항목입니다).\n"
@@ -432,7 +433,7 @@ def is_a1_protected_path(raw: str, *, ohbuba_home: str, home: str, base: str | N
     real = follow_links(word)
     if real:
         candidates.append(_norm(real))
-    protected_suffixes = ("/safety", "/trash", "/approvals/rules.yaml")
+    protected_suffixes = ("/safety", "/trash", "/approvals/rules.yaml", "/workbench")  # 작업대(Rev 2.39)도 보호 항목
     for root_dir in home_dirs(ohbuba_home):
         for c in candidates:
             if not (c == root_dir or c.startswith(root_dir + "/")):

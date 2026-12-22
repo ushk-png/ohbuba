@@ -32,6 +32,7 @@ class TailState:
     plan: Plan | None = None
     artifacts: tuple[str, ...] = ()  # "경로(수정)" 형식, 오래된 것부터
     max_tokens: int = 300
+    workbench: str = ""  # 지금 작업의 요약(작업대 Rev 2.39). 자체 상한 300토큰이라 꼬리 예산과 따로 붙인다
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,8 @@ def assemble(
 ) -> Assembled:
     """입력을 바꾸지 않고 새 목록을 돌려준다(복사본이므로 호출자가 고쳐도 대화가 안 바뀐다)."""
     content, dropped = build_tail_text(tail)
+    if tail.workbench:
+        content = f"{content}\n\n{tail.workbench}"
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     messages.extend(copy.deepcopy(list(conversation)))
     messages.append({"role": "user", "content": content})

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ohbuba import prefetch, worktree
+from ohbuba import prefetch, workbench, worktree
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
 from ohbuba.checks.runner import TIMED_OUT_NOTE
@@ -1529,6 +1529,7 @@ class Kernel:
             plan=self._session.plan,
             artifacts=artifacts,
             max_tokens=self._config.limit("tail_max_tokens"),
+            workbench=workbench.current_brief(),
         )
 
     # ------------------------------------------------------------ 접수와 미리 붙이기

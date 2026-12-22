@@ -228,6 +228,29 @@
       <input type="checkbox" id="set-enter" hidden>
       </div>
     </aside>
+    <aside id="workbench" class="workbench" aria-label="작업대">
+      <button type="button" id="wb-toggle" class="wb-toggle" aria-expanded="true" aria-controls="wb-body" title="작업대 접기·펴기">작업대</button>
+      <div id="wb-resize" class="wb-resize" title="끌어서 너비 바꾸기" aria-hidden="true"></div>
+      <div id="wb-body" class="wb-body">
+        <div class="wb-head">
+          <div id="wb-filter" class="wb-filter" role="group" aria-label="출처 필터">
+            <button type="button" data-f="all" class="on">전체</button><button type="button" data-f="ohbuba">어부바</button><button type="button" data-f="external">외부</button>
+          </div>
+          <label class="small"><input type="checkbox" id="wb-bytopic"> 주제별</label>
+          <label class="small"><input type="checkbox" id="wb-trash"> 휴지통</label>
+          <button type="button" id="wb-new-btn" class="primary small">새 작업</button>
+        </div>
+        <form id="wb-new" class="wb-new" hidden>
+          <input id="wb-new-title" maxlength="120" placeholder="제목" aria-label="제목" required>
+          <input id="wb-new-topic" maxlength="120" placeholder="주제" aria-label="주제">
+          <select id="wb-new-source" aria-label="출처"><option value="ohbuba">어부바</option><option value="external">외부</option></select>
+          <button type="submit" class="primary">만들기</button>
+        </form>
+        <p id="wb-note" class="hint" role="status"></p>
+        <div id="wb-list" class="wb-list"></div>
+        <section id="wb-detail" class="wb-detail" hidden aria-label="작업 상세"></section>
+      </div>
+    </aside>
   </main>
   <section id="guide" class="guide" role="dialog" aria-modal="true" aria-label="처음 실행 안내" hidden><div id="guide-box" class="guide-box"></div></section>
 </div>
@@ -237,5 +260,6 @@
 <script src="/guide.js"></script>
 <script src="/history.js"></script>
 <script src="/app.js"></script>
+<script src="/workbench.js"></script>
 </body>
 </html>

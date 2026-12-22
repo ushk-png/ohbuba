@@ -23,7 +23,8 @@ POST_PATHS = ["/message", "/approve", "/unstage", "/stop", "/command", "/upload"
               "/api/approvals/preset", "/api/approvals/auto", "/api/approvals/level",
               "/api/connect/telegram/token", "/api/connect/telegram/pairing", "/api/connect/telegram/users/remove",
               "/api/connect/telegram/unlock", "/api/connect/telegram/reconnect", "/api/connect/web/lan",
-              "/api/connect/web/port", "/api/connect/disconnect", "/api/connect/restart"]
+              "/api/connect/web/port", "/api/connect/disconnect", "/api/connect/restart",
+              "/api/workbench"]
 
 GATE_ERRORS = {"허용되지 않은 Host입니다", "같은 출처의 요청만 받습니다"}
 
@@ -52,7 +53,7 @@ def rig(tmp_path, monkeypatch):
     r.gw.note_choice = recorder("note_choice", None)
     a.memory_fn = recorder("memory_fn", {"ok": True})
     a.schedule_fn = recorder("schedule_fn", (200, {}))
-    for name in ("history_fn", "skills_fn", "tools_fn", "approvals_fn", "model_fn"):
+    for name in ("history_fn", "skills_fn", "tools_fn", "approvals_fn", "model_fn", "workbench_fn"):
         setattr(a, name, recorder(name, (200, {})))
     handler = r.server._httpd.RequestHandlerClass
     for name in ("_body", "_upload"):  # 문지기를 지나야만 본문을 읽는다. 읽었다면 처리기가 값을 바꿀 수 있었다는 뜻

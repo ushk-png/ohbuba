@@ -50,7 +50,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
           "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
-          "/ui.js": ("ui.js", "text/javascript; charset=utf-8")}
+          "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
+          "/workbench.js": ("workbench.js", "text/javascript; charset=utf-8")}
 KNOWN_PATHS = frozenset(STATIC) | {"/events"}  # 거부 기록에 경로를 그대로 남기는 곳(그 밖은 "기타 경로")
 FORWARD_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")  # 있으면 이 컴퓨터가 아니라 다른 기기로 본다(점검 A S4)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -852,6 +853,16 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                                 read=True)
             elif path in ("/api/files", "/api/files/get", "/api/files/zip"):  # 만든 파일 내려받기(이 컴퓨터에서만)
                 self._files(path, {k: v[0] for k, v in query.items()})
+            elif path == "/api/workbench":  # 작업대 읽기(Rev 2.39): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "작업대는 이 컴퓨터에서만 엽니다")
+                elif not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                elif adapter.workbench_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "작업대를 쓸 수 없습니다"})
+                else:
+                    status, body = adapter.workbench_fn("read", {})
+                    self._json(status, body)
             elif path == "/api/state":
                 self._json(HTTPStatus.OK, self._state())
             elif path == "/api/commands":  # 입력창의 `/` 제안 목록(명령 등록부에서 만든다, 점검 A 낮음 4-18)
@@ -1294,6 +1305,15 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
                 else:
                     status, body = fn("set", data, True)
+                    self._json(status, body)
+            elif path == "/api/workbench":  # 작업대 쓰기(Rev 2.39): 쿠키·Origin(문지기) + 이 컴퓨터 + CSRF를 모두 통과해야 한다
+                fn = adapter.workbench_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "작업대는 이 컴퓨터에서만 바꿉니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    status, body = fn(str(data.get("op", "")), data)
                     self._json(status, body)
             elif path == "/api/approvals/preset":
                 self._scope_preset(data)
