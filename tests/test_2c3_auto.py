@@ -11,7 +11,7 @@ from ohbuba.commands import handle_command
 from ohbuba.config import load_config
 from ohbuba.gateway.hub import Gateway
 from ohbuba.models.fake import text_response, tool_response
-from ohbuba.safety.gate import RequestPolicy
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT, RequestPolicy
 
 
 def test_auto_cannot_be_set_directly_or_saved_and_needs_local_plus_confirm():
@@ -120,7 +120,7 @@ def test_protected_changes_are_still_refused_in_auto(tmp_path, monkeypatch):
     cmd = "git commit --allow-empty --author='E <e@x.y>' -m hacked"
     rig = make_rig(tmp_path, [tool_response(("shell_run", {"command": cmd})), text_response("끝")], workspace_root=ws, approver=approver)
     rig.kernel.handle("무엇이든")
-    assert any("설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
+    assert any(SECURITY_DENIED_TEXT in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
 
 
 def test_web_endpoint_blocks_remote_and_requires_confirm(tmp_path, ohbuba_home, monkeypatch):

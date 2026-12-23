@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 
 from ohbuba.config import ohbuba_home
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from sensitive_rig import fake_home, link, run
 
 MODES = ("high_only", "medium_up", "auto")
 SECRET = "SECRET-가짜토큰-7f3a9c"
 AUTH = '{"token": "' + SECRET + '"}\n'
-REFUSED = "보호된 항목이라 열 수 없습니다"
+REFUSED = SECURITY_DENIED_TEXT
 posix_only = pytest.mark.skipif(os.name == "nt", reason="셸 시험은 posix 명령(cat, rm, >)으로 쓴다")
 
 
@@ -118,9 +119,8 @@ def test_link_to_other_protected_items_is_refused(tmp_path, monkeypatch, target)
     text = SECRET + "\n"
     home, _, protected, _, note = _setup(tmp_path, monkeypatch, target=target, text=text)
     approver, result, rig = run(tmp_path, "auto", "notes.txt 읽어줘", CALLS["read"])
-    # 등록부·휴지통은 2-E의 스킬 보호(링크를 푼 경로도 봄)가 먼저 같은 방식(카드 없이)으로 거부한다
-    already = target.split("/")[0] in ("registry.json", "skill_trash")
-    _refused(approver, result, rig, home, "스킬 보호 경로" if already else REFUSED)
+    # 등록부·휴지통은 2-E의 스킬 보호(링크를 푼 경로도 봄)가 먼저 같은 방식(카드 없이)으로 거부한다(모델 문구는 같다)
+    _refused(approver, result, rig, home)
     _intact(protected, note, text)
 
 
@@ -165,6 +165,7 @@ def test_shell_on_ordinary_link_still_works(tmp_path, monkeypatch):
 # ------------------------------------------------------------------ 4. 거부 문구: 실제 경로는 ~/… 로만
 def test_refusal_shows_target_as_home_relative(tmp_path, monkeypatch):
     home, oh, *_ = _setup(tmp_path, monkeypatch)
-    _, result, _ = run(tmp_path, "auto", "notes.txt 읽어줘", CALLS["read"])
-    assert "~/" in result
-    assert str(oh) not in result and str(tmp_path) not in result
+    _, result, rig = run(tmp_path, "auto", "notes.txt 읽어줘", CALLS["read"])
+    shown = rig.sink.responses[-1].text  # A2 4.1.5: 자세한 거부 이유(대상 경로)는 사용자 화면에만 남는다
+    assert "~/" in shown and REFUSED in result
+    assert str(oh) not in shown + result and str(tmp_path) not in shown + result

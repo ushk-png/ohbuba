@@ -14,6 +14,7 @@ from ohbuba import history
 from ohbuba.config import ohbuba_home
 from ohbuba.gateway.web.run import history_api
 from ohbuba.models.fake import text_response, tool_response
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.safety.scope import is_protected_key
 from ohbuba.sessionlog import GAP_SEC, SessionLog
 
@@ -345,12 +346,12 @@ def test_t8_history_keys_and_db_are_protected_from_the_model_and_files_are_600(t
     rig, k = _rig(tmp_path, [tool_response(("files_read", {"path": str(db)})), text_response("끝")])
     k.handle("읽어봐")
     text = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
-    assert "SQLite format" not in text and "설정·승인 수준·예산·보안을 바꾸거나" in text
+    assert "SQLite format" not in text and SECURITY_DENIED_TEXT in text
     edit = tool_response(("files_edit", {"path": str(db), "start_line": 1, "end_line": 0, "old_text": "", "new_text": "x"}))
     (tmp_path / "w").mkdir()
     rig2, k2 = _rig(tmp_path / "w", [edit, text_response("끝")])
     k2.handle("고쳐봐")
-    assert any("설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"]) for m in rig2.session.conversation if m["role"] == "tool")
+    assert any(SECURITY_DENIED_TEXT in str(m["content"]) for m in rig2.session.conversation if m["role"] == "tool")
     if os.name != "nt":
         for suffix in ("", "-wal", "-shm"):
             path = Path(str(db) + suffix)

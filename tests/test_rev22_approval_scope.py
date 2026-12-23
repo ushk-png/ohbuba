@@ -20,6 +20,7 @@ from ohbuba.gateway.base import ApprovalReply, ChannelAdapter
 from ohbuba.gateway.hub import Gateway
 from ohbuba.gateway.registry import Capabilities, SecurityDecl
 from ohbuba.models.fake import text_response, tool_response
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.safety.scope import LABELS, Scope, tool_scope
 from ohbuba.tools.base import ToolRegistry
 from ohbuba.tools.registry import default_registry
@@ -77,7 +78,7 @@ def edit_config_call():
 def refused(rig):
     """규칙 변경(2-C): 에이전트가 만든 보호 항목 변경은 카드 없이 거부된다. 거부 안내를 받은 도구 결과 수."""
     return [m["content"] for m in rig.session.conversation
-            if m["role"] == "tool" and "설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"])]
+            if m["role"] == "tool" and SECURITY_DENIED_TEXT in str(m["content"])]
 
 
 def scopes(ch):

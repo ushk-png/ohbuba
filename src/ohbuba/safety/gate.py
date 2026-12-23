@@ -29,6 +29,7 @@ from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, shell_writes
 from ohbuba.safety.decision import (
     A2_RULES,
+    SHELL_PUSH_GUIDE,
     ActionKind,
     Channel,
     DecisionEngine,
@@ -48,7 +49,6 @@ from ohbuba.safety.readonly_shell import (
     is_session_once_eligible,
 )
 from ohbuba.safety.scope import (
-    PROTECTED_LINK_TEXT,
     SHELL_SCOPE,
     Scope,
     in_captures,
@@ -79,10 +79,9 @@ def _ohbuba_home() -> str:
 NON_GIT_EDIT_WARNING = ("이 폴더는 git 저장소가 아니라 자동 되돌리기가 없습니다. 수정 전 원본을 백업해 두지만, "
                         "백업은 세션 단위이며 ~/.ohbuba/ 아래에 보관됩니다. 계속할까요?")
 NON_GIT_OVERWRITE_WARNING = "이 폴더는 git 저장소가 아니라서 덮어쓰면 되돌릴 수 없습니다(원본은 백업해 둡니다)."
-REFUSE_PROTECTED_TEXT = (
-    "오류: 이 행동을 하지 않았습니다.\n이유: 설정·승인 수준·예산·보안을 바꾸거나 오부바 자신을 고치는 일은 사용자가 직접 요청한 "
-    "경우에만 할 수 있습니다(설정·규칙·인증 파일을 읽는 것도 포함). 이번 사용자 메시지에는 이 대상이 적혀 있지 않습니다(승인으로 풀 수 없는 항목입니다).\n"
-    "다음: 다시 시도하지 말고, 필요하면 사용자에게 설정 화면에서 직접 바꾸라고 안내하세요.")
+# A2 4.1.5: 보안 거부(보호 항목, 비밀 경로·비밀 값, 꼬리표 때문에 막힌 행동)는 사유와 상관없이 모델에게 같은 문구로 알린다.
+# 자세한 이유는 감사 기록과 사용자 화면(실행 끝의 알림 줄)에만 남긴다. 올바른 경로 안내(예: 푸시는 git_push)는 그대로 알린다.
+SECURITY_DENIED_TEXT = "오류: 허용되지 않음\n다음: 같은 시도를 반복하지 말고, 필요하면 사용자에게 알리세요."
 NON_GIT_SHELL_NOTE = "이 폴더는 git이 아니라서, 셸 명령으로 바뀌는 파일은 백업되지 않을 수 있습니다."  # X1: 세션당 한 번
 BATCH_SHOWN_MAX = 50  # 묶음 카드에 보여 주는 대상 수(넘으면 "외 N개")
 
@@ -272,19 +271,17 @@ class SafetyGate:
         try:
             if skill_guard.check(tool, args, ohbuba_home=oh_home, home=home, ws_root=ws_root,
                                  read_only=scope is Scope.READ and not getattr(tool, "shell_command_param", None)):
-                raise ToolError(f"{name}을 실행하지 않음: 스킬 보호 경로", skill_guard.DENY_TEXT,
-                                "재시도하지 말고 다른 방법으로 진행하세요. 스킬은 skill_load로 읽습니다.")
+                return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
+                                             detail=f"스킬 보호 경로: {skill_guard.DENY_TEXT}")
             linked = self._protected_links(tool, args, ws_root=ws_root, home=home, oh_home=oh_home)
             if linked:  # 링크로 보호 항목에 닿는다(2F-7 B4): 승인 모드와 요청 출처에 상관없이 카드 없이 거부
                 shown = ", ".join(f"{short_home(w, home=home)} → {shown_target(r, ohbuba_home=oh_home, home=home)}"
                                   for w, r in linked)
-                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
-                                  detail=f"protected_link: 링크가 보호 항목을 가리켜 거부함: {shown}")
-                return Verdict(False, PROTECTED_LINK_TEXT.format(shown=shown), scope=scope.value, protected=True)
+                return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
+                                             detail=f"protected_link: 링크가 보호 항목을 가리켜 거부함: {shown}")
             if self._touches_a1_protected(tool, args, ws_root=ws_root, home=home, oh_home=oh_home):
-                self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
-                                  detail="a1_protected: 판정 규칙·비밀 경로 목록·장부·휴지통·승인 해시 기록 접근 거부")
-                return Verdict(False, REFUSE_PROTECTED_TEXT, scope=scope.value, protected=True)
+                return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
+                                             detail="a1_protected: 판정 규칙·비밀 경로 목록·장부·휴지통·승인 해시 기록 접근 거부")
             pre = getattr(tool, "precheck", None)
             if callable(pre):  # 사용자 도구: 원격·예약에서 쓸 수 있는지, 인자 값 검사(카드 없이 거부)
                 pre(args, env, remote=bool(self._remote_fn()) if self._remote_fn is not None else False,
@@ -448,11 +445,8 @@ class SafetyGate:
                 if hit:
                     protected_write.append(f"실행 중인 OhBuba 웹 서버를 직접 부릅니다({hit}).")
                 if redact(raw) != raw:  # 비밀 값 모양은 카드 없이 실행을 거부한다
-                    raise ToolError(
-                        f"{name}을 실행하지 않음: 주소에 비밀 값처럼 보이는 문자열이 있음",
-                        "키, 토큰, 비밀번호 모양의 문자열이 주소로 나가면 되돌릴 수 없습니다.",
-                        "재시도하지 말고, 사용자에게 알리세요. 주소에는 비밀 값을 넣지 않습니다.",
-                    )
+                    return self._security_denied(name, scope, run_id=run_id, canonical=redact(canonical), digest=digest,
+                                                 detail="secret_in_url: 주소에 키·토큰·비밀번호 모양의 문자열이 있음")
                 for tag, text in tool.risks(args, env) if callable(getattr(tool, "risks", None)) else []:
                     reasons.append(text)
                     tags.add(tag)
@@ -666,11 +660,10 @@ class SafetyGate:
                               detail=("예약 실행에서 하지 않음: " if isinstance(custom, str) and custom
                                       else "응답 없음(시간 초과, 안전하게 거절 처리): " if self.approval_expired() else "사용자가 거절함: ")
                               + " | ".join(reasons))
-            return Verdict(
-                False,
-                custom if isinstance(custom, str) and custom else self._denial_text(),
-                carded=True, scope=scope.value, protected=bool(protected),
-            )
+            text = custom if isinstance(custom, str) and custom else self._denial_text()
+            if shell_push:  # 올바른 경로 안내는 거부 뒤에도 그대로 알린다(A2 4.1.5)
+                text += "\n안내: " + SHELL_PUSH_GUIDE
+            return Verdict(False, text, carded=True, scope=scope.value, protected=bool(protected))
         # 2F-32: 승인 모드 규칙으로 카드 없이 자동 통과한 호출은 사용자가 누른 승인과 구분해 적는다(판정과 승인 기록은 그대로)
         outcome = getattr(self._approver, "last_outcome", None)
         card_id = str(getattr(self._approver, "last_card_id", "") or "")
@@ -687,6 +680,13 @@ class SafetyGate:
             env.backup.prepare(target)
         return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags),
                        scope=scope.value, protected=bool(protected))
+
+    def _security_denied(self, name: str, scope: Scope, *, run_id: int | None, canonical: str, digest: str,
+                         detail: str) -> Verdict:
+        """보안 거부(A2 4.1.5): 감사 기록과 사용자 알림에는 자세한 이유, 모델에게는 일정한 문구."""
+        self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False, detail=detail)
+        self._notes.append(f"보안 거부({name}): {detail}")
+        return Verdict(False, SECURITY_DENIED_TEXT, scope=scope.value, protected=True)
 
     @property
     def decision_engine(self) -> DecisionEngine:
@@ -870,7 +870,8 @@ class SafetyGate:
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                               detail="에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 거부함: " + " | ".join([*protected_write, *reasons]))
             self._log_row(tool, args, tier, origin, "거부", card_id="")
-            return Verdict(False, REFUSE_PROTECTED_TEXT, scope=scope.value, protected=True)
+            self._notes.append(f"보안 거부({name}): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.")
+            return Verdict(False, SECURITY_DENIED_TEXT, scope=scope.value, protected=True)
         if action is modes.Action.NOTICE:
             verdict = self._proceed_with_notice(tool, args, env, tier=tier, origin=origin, scope=scope, reasons=reasons,
                                                 preview=preview, overwrite_backups=overwrite_backups, run_id=run_id,
