@@ -1,23 +1,31 @@
-"""doc_read: PDF, Word(.docx), Excel(.xlsx), 텍스트(.txt) 읽기 전용 도구(2F-12).
+"""doc_read: PDF, Word(.docx), Excel(.xlsx), 텍스트(.txt), 한글(.hwp, .hwpx) 읽기 전용 도구(2F-12).
 
-한글(.hwp, .hwpx)은 별도 버전 승인 전까지 미지원으로 거부한다.
+한글(.hwp, .hwpx)은 선택 설치 묶음 hwp(rhwp-python==0.8.1)가 있을 때 격리된 자식 프로세스에서 텍스트만 읽는다.
 """
 
 from __future__ import annotations
 
 import io
+import json
+import os
 import re
+import subprocess
+import sys
+import threading
 import time
 import zipfile
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
 from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
+from ohbuba.proctree import KILL_WAIT_SEC, group_kwargs, kill_tree
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
@@ -60,17 +68,9 @@ _UNSUPPORTED_REASONS: dict[str, tuple[str, str]] = {
         "구형 Excel(.xls) 형식은 지원하지 않습니다.",
         "외부 변환 도구를 쓰지 않으므로 .xlsx 또는 PDF로 저장한 뒤 다시 요청하세요.",
     ),
-    ".hwp": (
-        "한글(.hwp) 문서는 아직 파서 버전 승인을 받지 않아 지원하지 않습니다(승인 대기).",
-        "사용자 승인이 완료되면 지원됩니다. 급하면 PDF나 .txt로 저장해 요청하세요.",
-    ),
-    ".hwpx": (
-        "한글(.hwpx) 문서는 아직 파서 버전 승인을 받지 않아 지원하지 않습니다(승인 대기).",
-        "사용자 승인이 완료되면 지원됩니다. 급하면 PDF나 .txt로 저장해 요청하세요.",
-    ),
 }
 
-_SUPPORTED_EXTS = frozenset({".pdf", ".docx", ".xlsx", ".txt"})
+_SUPPORTED_EXTS = frozenset({".pdf", ".docx", ".xlsx", ".txt", ".hwp", ".hwpx"})
 _SCANNED_MIN_CHARS = 10
 _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _SS_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -339,7 +339,7 @@ def _read_pdf(
         raise ToolError(
             "PDF 읽기 라이브러리(pypdf)가 설치되어 있지 않음",
             "doc_read의 PDF 기능에 pypdf가 필요합니다.",
-            "사용자에게 pip install 'ohbuba[documents]' 또는 ohbuba[attachments] 설치를 안내하세요.",
+            "사용자에게 ohbuba 재설치(pip install --force-reinstall ohbuba) 또는 pip install 'pypdf>=5' 설치를 안내하세요.",
         ) from exc
 
     try:
@@ -445,7 +445,7 @@ def _read_docx(
         raise ToolError(
             "Word 읽기 라이브러리(python-docx)가 설치되어 있지 않음",
             "doc_read의 .docx 기능에 python-docx가 필요합니다.",
-            "사용자에게 pip install 'ohbuba[documents]' 설치를 안내하세요.",
+            "사용자에게 ohbuba 재설치(pip install --force-reinstall ohbuba) 또는 해당 라이브러리 설치를 안내하세요.",
         ) from exc
 
     try:
@@ -573,7 +573,7 @@ def _read_xlsx(
         raise ToolError(
             "Excel 읽기 라이브러리(openpyxl)가 설치되어 있지 않음",
             "doc_read의 .xlsx 기능에 openpyxl이 필요합니다.",
-            "사용자에게 pip install 'ohbuba[documents]' 설치를 안내하세요.",
+            "사용자에게 ohbuba 재설치(pip install --force-reinstall ohbuba) 또는 해당 라이브러리 설치를 안내하세요.",
         ) from exc
 
     min_row = 1
@@ -740,6 +740,333 @@ def _read_txt(data: bytes, *, shown: str) -> tuple[str, str]:
     )
 
 
+# ------------------------------------------------------------------ 한글(.hwp, .hwpx): 격리 자식 프로세스
+_HWP_EXTS = frozenset({".hwp", ".hwpx"})
+_HWP3_MAGIC = b"HWP Document File V3"
+_HWP_WORKER = Path(__file__).with_name("_hwp_worker.py")  # 시험에서 가짜 자식으로 바꿀 수 있다
+_HWP_ENV_ALLOW = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE")
+_HWP_ENV_ALLOW_WINDOWS = ("SYSTEMROOT", "WINDIR", "COMSPEC", "USERPROFILE", "LOCALAPPDATA", "APPDATA")
+_HWP_MIN_STDOUT_CAP = 256 * 1024
+_HWP_INSTALL_HINT = 'pip install "ohbuba[hwp]"'
+_HWP_TEXT_NOTE = "텍스트만 추출: 그림과 일부 배치 정보는 빠지고, 표·각주·머리말 등은 일부만 나올 수 있음"
+
+
+def _hwp_child_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """자식에 넘길 최소 환경변수. 허용 목록만 넘기고 비밀처럼 보이는 이름은 뺀다."""
+    from ohbuba.tools.shell_run import has_url_password, is_secret_name
+
+    src = os.environ if base is None else base
+    names = list(_HWP_ENV_ALLOW)
+    if sys.platform == "win32":
+        names += list(_HWP_ENV_ALLOW_WINDOWS)
+    env = {n: src[n] for n in names if n in src and not is_secret_name(n) and not has_url_password(src[n])}
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _check_hwpx_container(data: bytes, *, shown: str, limits: DocLimits, deadline: float) -> None:
+    """자식을 띄우기 전에 .hwpx(ZIP)의 서명, 암호화 항목, 압축 해제 크기를 확인한다."""
+    if data.startswith(_OLE_MAGIC):
+        raise ToolError(
+            f"암호가 걸렸거나 다른 형식인 파일: {shown}",
+            ".hwpx 확장자지만 OLE 복합 문서 머리글(.hwp 또는 암호화된 문서)입니다.",
+            "암호를 추측하거나 입력하지 않습니다. 실제 형식을 확인하라고 사용자에게 알리세요.",
+        )
+    if not data.startswith(_ZIP_MAGIC):
+        raise ToolError(
+            f"확장자와 실제 파일 형식이 다름: {shown}",
+            ".hwpx 확장자이지만 ZIP 서명(PK\\x03\\x04)이 없습니다.",
+            "이름만 바꾼 파일이거나 손상된 문서입니다. 실제 형식을 확인하라고 사용자에게 알리세요.",
+        )
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            infos = zf.infolist()
+            declared_total = 0
+            for info in infos:
+                _check_deadline(deadline, shown, limits.timeout_sec)
+                if info.flag_bits & 0x1:
+                    raise ToolError(
+                        f"암호가 걸린 한글 문서: {shown}",
+                        "암호화된 한글 문서(.hwpx)라 읽을 수 없습니다. ZIP 내부 항목이 암호화되어 있습니다.",
+                        "암호를 추측하거나 입력하지 않습니다. 사용자에게 암호가 걸려 있다고 알리세요.",
+                    )
+                declared_total += max(info.file_size, 0)
+                if declared_total > limits.max_zip_uncompressed_bytes:
+                    raise ToolError(
+                        f"압축 해제 크기 상한 초과: {shown}",
+                        f"문서 내부 압축 해제 예상 크기가 상한({_format_mb(limits.max_zip_uncompressed_bytes)})을 넘습니다.",
+                        "압축 폭탄 가능성이 있어 읽지 않습니다. 문서를 나누어 다시 요청하세요.",
+                    )
+            actual_total = 0
+            for info in infos:
+                with zf.open(info, "r") as member:
+                    while True:
+                        _check_deadline(deadline, shown, limits.timeout_sec)
+                        chunk = member.read(_CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        actual_total += len(chunk)
+                        if actual_total > limits.max_zip_uncompressed_bytes:
+                            raise ToolError(
+                                f"압축 해제 크기 상한 초과: {shown}",
+                                f"실제 압축 해제 크기가 상한({_format_mb(limits.max_zip_uncompressed_bytes)})을 넘습니다.",
+                                "압축 폭탄 가능성이 있어 읽지 않습니다. 문서를 나누어 다시 요청하세요.",
+                            )
+    except ToolError:
+        raise
+    except (RuntimeError, NotImplementedError) as exc:
+        if "encrypted" in str(exc).lower() or "password" in str(exc).lower():
+            raise ToolError(
+                f"암호가 걸린 한글 문서: {shown}",
+                "암호화된 한글 문서(.hwpx)라 읽을 수 없습니다.",
+                "암호를 추측하거나 입력하지 않습니다. 사용자에게 암호가 걸려 있다고 알리세요.",
+            ) from exc
+        raise ToolError(
+            f"한글(.hwpx) 압축을 풀지 못함: {shown}",
+            f"지원하지 않는 압축 방식이거나 손상된 문서입니다: {str(exc)[:160]}",
+            "파일이 정상 한글 문서인지 사용자에게 확인하세요.",
+        ) from exc
+    except zipfile.BadZipFile as exc:
+        raise ToolError(
+            f"손상되었거나 형식이 다른 .hwpx: {shown}",
+            f"유효한 .hwpx(ZIP) 파일이 아닙니다: {exc}",
+            "파일이 손상되었거나 이름만 바꾼 파일일 수 있습니다. 사용자에게 확인하세요.",
+        ) from exc
+
+
+def _check_hwp_header(data: bytes, *, shown: str) -> None:
+    if data.startswith(_OLE_MAGIC) or data.startswith(b"HWP Document File"):
+        return
+    if data.startswith(_ZIP_MAGIC):
+        raise ToolError(
+            f"확장자와 실제 파일 형식이 다름: {shown}",
+            ".hwp 확장자이지만 ZIP 형식(.hwpx, .docx 등)입니다.",
+            "확장자를 실제 형식에 맞게 바꾸어 다시 요청하라고 사용자에게 알리세요.",
+        )
+    raise ToolError(
+        f"확장자와 실제 파일 형식이 다르거나 손상됨: {shown}",
+        ".hwp 확장자이지만 한글 문서 머리글(OLE 복합 문서 또는 'HWP Document File')이 없습니다.",
+        "이름만 바꾼 파일이거나 손상된 문서입니다. 실제 형식을 확인하라고 사용자에게 알리세요.",
+    )
+
+
+def _hwp_error(code: str, shown: str, detail: str) -> ToolError:
+    short = detail.strip().replace("\n", " ")[:200]
+    if code == "not_installed":
+        return ToolError(
+            f"한글 읽기 라이브러리(rhwp-python)가 설치되어 있지 않음: {shown}",
+            "doc_read의 .hwp/.hwpx 기능에는 선택 설치 묶음 hwp(rhwp-python==0.8.1)가 필요합니다.",
+            f"사용자에게 {_HWP_INSTALL_HINT} 설치를 안내하세요. 또는 한글에서 PDF나 .txt로 저장해 요청하세요.",
+        )
+    if code == "import_error":
+        return ToolError(
+            f"한글 파서 환경 오류: {shown}",
+            f"한글 읽기 라이브러리(rhwp-python)를 불러오지 못했습니다: {short}",
+            "내용을 추측하지 않습니다. 설치 상태를 사용자에게 알리고, 필요하면 PDF나 .txt로 저장해 요청하세요.",
+        )
+    if code == "encrypted":
+        return ToolError(
+            f"암호가 걸린 한글 문서: {shown}",
+            "암호화된 한글 문서라 읽을 수 없습니다.",
+            "암호를 추측하거나 입력하지 않습니다. 사용자에게 암호가 걸려 있다고 알리세요.",
+        )
+    if code == "drm":
+        return ToolError(
+            f"DRM으로 보호된 한글 문서: {shown}",
+            "DRM으로 보호된 한글 문서라 읽을 수 없습니다.",
+            "보호를 해제하지 않습니다. 사용자에게 보호된 문서라고 알리세요.",
+        )
+    if code == "distribution":
+        return ToolError(
+            f"배포용으로 잠긴 한글 문서: {shown}",
+            "배포용으로 잠긴 한글 문서라 읽을 수 없습니다.",
+            "잠금을 풀지 않습니다. 사용자에게 배포용 문서라고 알리세요.",
+        )
+    if code == "hwp3":
+        return ToolError(
+            f"구형 한글 형식: {shown}",
+            "구형 HWP 3.0 형식이라 읽을 수 없습니다.",
+            "한글에서 .hwpx, PDF 또는 .txt로 저장해 다시 요청하세요.",
+        )
+    if code in ("unsupported", "io_error"):
+        return ToolError(
+            f"한글 문서를 읽지 못함: {shown}",
+            f"한글 파서가 지원하지 않거나 열 수 없는 파일입니다: {short}",
+            "내용을 추측하지 않습니다. 파일이 정상 한글 문서인지 사용자에게 확인하세요.",
+        )
+    return ToolError(
+        f"한글 문서를 읽지 못함(손상 또는 지원하지 않는 구조): {shown}",
+        f"한글 파서가 문서를 해석하지 못했습니다: {short}",
+        "내용을 추측하지 않습니다. 파일이 정상 한글 문서인지 사용자에게 확인하세요.",
+    )
+
+
+def _run_hwp_worker(
+    path: Path,
+    *,
+    shown: str,
+    timeout_sec: float,
+    stdout_cap: int,
+) -> dict[str, Any]:
+    """격리 모드(-I) 자식으로 한글 문서를 읽고 JSON 객체 하나를 검증해 돌려준다."""
+    argv = [sys.executable, "-I", str(_HWP_WORKER), str(path)]
+    # 파이프는 직접 만들어 읽기 끝을 부모가 읽는다(자식 출력은 부모가 상한까지 읽는다).
+    out_r, out_w = os.pipe()
+    err_r, err_w = os.pipe()
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=out_w,
+            stderr=err_w,
+            env=_hwp_child_env(),
+            **group_kwargs(),
+        )
+    except OSError as exc:
+        for fd in (out_r, err_r):
+            os.close(fd)
+        raise ToolError(
+            f"한글 파서 오류: {shown}",
+            f"한글 읽기 자식 프로세스를 시작하지 못했습니다: {exc.__class__.__name__}",
+            "내용을 추측하지 않습니다. 사용자에게 알리세요.",
+        ) from exc
+    finally:
+        os.close(out_w)
+        os.close(err_w)
+
+    out_buf = bytearray()
+    state = {"overflow": False}
+
+    def _pump_out() -> None:
+        while True:
+            try:
+                chunk = os.read(out_r, 65_536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            out_buf.extend(chunk)
+            if len(out_buf) > stdout_cap:
+                state["overflow"] = True
+                kill_tree(proc)
+                return
+
+    def _drain_err() -> None:
+        while True:
+            try:
+                if not os.read(err_r, 65_536):
+                    return
+            except OSError:
+                return
+
+    threads = [threading.Thread(target=_pump_out, daemon=True), threading.Thread(target=_drain_err, daemon=True)]
+    for t in threads:
+        t.start()
+    deadline = time.monotonic() + timeout_sec
+    timed_out = False
+    while True:
+        if state["overflow"]:
+            break
+        if proc.poll() is not None and not any(t.is_alive() for t in threads):
+            break
+        if time.monotonic() > deadline:
+            timed_out = True
+            kill_tree(proc)
+            break
+        time.sleep(0.02)
+    for t in threads:
+        t.join(KILL_WAIT_SEC)
+    try:
+        proc.wait(timeout=KILL_WAIT_SEC)
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
+    for fd in (out_r, err_r):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    if state["overflow"]:
+        raise ToolError(
+            f"한글 문서 추출 결과가 너무 큼: {shown}",
+            f"자식 프로세스의 출력이 상한({stdout_cap:,}바이트)을 넘어 읽기를 멈추고 자식을 종료했습니다.",
+            "내용을 추측하지 않습니다. 문서를 나누거나 PDF·.txt로 저장해 다시 요청하세요.",
+        )
+    if timed_out:
+        raise ToolError(
+            f"문서 읽기 시간 초과({timeout_sec:g}초): {shown}",
+            "한글 문서를 읽는 자식 프로세스가 허용된 시간을 넘어 종료했습니다.",
+            "재시도하지 말고, 문서를 나누거나 PDF·.txt로 저장해 다시 요청하세요.",
+        )
+    if proc.returncode != 0:
+        raise ToolError(
+            f"한글 파서 오류: {shown}",
+            f"한글 읽기 자식 프로세스가 비정상 종료했습니다(종료 코드 {proc.returncode}).",
+            "내용을 추측하지 않습니다. 파일이 정상 한글 문서인지 사용자에게 확인하세요.",
+        )
+    try:
+        obj = json.loads(bytes(out_buf).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ToolError(
+            f"한글 파서 오류: {shown}",
+            "한글 읽기 자식 프로세스의 출력이 올바른 JSON이 아닙니다.",
+            "내용을 추측하지 않습니다. 파일이 정상 한글 문서인지 사용자에게 확인하세요.",
+        ) from exc
+    if not isinstance(obj, dict) or not isinstance(obj.get("ok"), bool):
+        raise ToolError(
+            f"한글 파서 오류: {shown}",
+            "한글 읽기 자식 프로세스의 출력 형식이 올바르지 않습니다.",
+            "내용을 추측하지 않습니다. 파일이 정상 한글 문서인지 사용자에게 확인하세요.",
+        )
+    return obj
+
+
+def _read_hwp(
+    path: Path,
+    data: bytes,
+    *,
+    ext: str,
+    shown: str,
+    limits: DocLimits,
+    output_max_chars: int,
+) -> tuple[str, str]:
+    deadline = time.monotonic() + limits.timeout_sec
+    if ext == ".hwpx":
+        _check_hwpx_container(data, shown=shown, limits=limits, deadline=deadline)
+    else:
+        _check_hwp_header(data, shown=shown)
+    remaining = max(0.1, deadline - time.monotonic())
+    stdout_cap = max(output_max_chars * 8, _HWP_MIN_STDOUT_CAP)
+    obj = _run_hwp_worker(path, shown=shown, timeout_sec=remaining, stdout_cap=stdout_cap)
+    if not obj["ok"]:
+        code = obj.get("code")
+        detail = obj.get("error")
+        raise _hwp_error(code if isinstance(code, str) else "parse_error", shown,
+                         detail if isinstance(detail, str) else "")
+    text = obj.get("text")
+    if not isinstance(text, str):
+        raise ToolError(
+            f"한글 파서 오류: {shown}",
+            "한글 읽기 자식 프로세스의 결과에 텍스트가 없습니다.",
+            "내용을 추측하지 않습니다. 사용자에게 알리세요.",
+        )
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    notes = [_HWP_TEXT_NOTE]
+    if obj.get("hwp3") is True:
+        notes.append("구형 HWP 3.0 형식(일부만 지원되어 빠진 부분이 있을 수 있음)")
+    if obj.get("distribution") is True:
+        notes.append("배포용 문서 표시가 있으나 텍스트는 추출됨")
+    paras = obj.get("paragraph_count")
+    secs = obj.get("section_count")
+    if isinstance(paras, int) and isinstance(secs, int):
+        notes.insert(0, f"구역 {secs}개, 문단 {paras}개")
+    if not text.strip():
+        return "(추출된 글자 없음: 글자가 없는 문서이거나 그림 등 텍스트로 추출되지 않는 내용만 있습니다. 내용을 추측하지 않습니다.)", ", ".join(notes)
+    return text, ", ".join(notes)
+
+
+
 def _run_with_timeout(fn: Any, *, timeout_sec: float, shown: str) -> tuple[str, str]:
     executor = ThreadPoolExecutor(max_workers=1)
     future = executor.submit(fn)
@@ -802,7 +1129,7 @@ class DocRead:
         if ext not in _SUPPORTED_EXTS:
             raise ToolError(
                 f"지원하지 않는 형식({ext or '확장자 없음'}): {shown}",
-                "doc_read가 지원하는 형식은 .pdf, .docx, .xlsx, .txt 입니다.",
+                "doc_read가 지원하는 형식은 .pdf, .docx, .xlsx, .txt, .hwp, .hwpx 입니다.",
                 "일반 코드·설정 파일은 files_read를 쓰세요. 다른 형식은 사용자에게 알리세요.",
             )
 
@@ -848,7 +1175,14 @@ class DocRead:
                 )
             return _read_txt(data, shown=shown)
 
-        body, meta_note = _run_with_timeout(_extract, timeout_sec=self.limits.timeout_sec, shown=shown)
+        if ext in _HWP_EXTS:
+            # 한글은 자식 프로세스 안에서 시간·출력 상한을 직접 지킨다(스레드 시간 제한을 겹치지 않는다).
+            body, meta_note = _read_hwp(
+                path, data, ext=ext, shown=shown, limits=self.limits,
+                output_max_chars=env.limits.output_max_chars,
+            )
+        else:
+            body, meta_note = _run_with_timeout(_extract, timeout_sec=self.limits.timeout_sec, shown=shown)
         full = _wrap_document(shown, ext.lstrip(".").upper(), meta_note, body)
         cut = truncate_text(
             full,

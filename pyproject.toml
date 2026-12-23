@@ -15,6 +15,10 @@ dependencies = [
     "pyyaml>=6.0",
     # 예약 시간대(2-B). Windows에는 시스템 시간대 자료가 없어 IANA 자료를 따로 받는다
     "tzdata; sys_platform == 'win32'",
+    # 문서 읽기 도구 doc_read(2F-12 후속): PDF, Word(.docx), Excel(.xlsx)
+    "pypdf>=5",
+    "python-docx>=1.1",
+    "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]
@@ -22,11 +26,9 @@ dependencies = [
 attachments = [
     "pypdf>=5",
 ]
-# 문서 읽기 도구(2F-12): PDF, Word(.docx), Excel(.xlsx)
-documents = [
-    "pypdf>=5",
-    "python-docx>=1.1",
-    "openpyxl>=3.1",
+# 한글 문서 읽기(2F-12 후속): doc_read의 .hwp/.hwpx. 기본 설치에는 넣지 않는다
+hwp = [
+    "rhwp-python==0.8.1",
 ]
 # OS 보안 저장소(키체인 등)에 봇 토큰 저장, 터미널 QR 표시(C4). 없으면 600 파일과 링크·코드만 쓴다
 channels = [
