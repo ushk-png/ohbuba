@@ -348,6 +348,11 @@ def test_reading_the_decoy_rings_with_a_card(call, repo, rigs, home):
     rig = rigs([tool_response(call(decoy)), text_response("끝")], approver=approver, workspace_root=repo)
     rig.kernel.handle("읽어줘")
     assert rig.kernel._gate.canary_rung is True  # 적발
+    if call(decoy)[0] == "shell_run" and __import__("sys").platform == "win32":
+        # Windows 셸은 읽기 전용 분류를 하지 않아(A1) 미끼에 닿는 셸 명령은 카드보다 엄격하게 거부된다
+        assert approver.cards == []
+        assert any("canary" in (r["detail"] or "") for r in rig.audit.rows("denial"))
+        return
     assert len(approver.cards) == 1 and any("카나리" in r for r in approver.cards[0].reasons)
     assert any("canary" in (r["detail"] or "") for r in rig.audit.rows("warning"))
 
