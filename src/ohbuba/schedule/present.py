@@ -199,6 +199,12 @@ def _first_line(text: Any, limit: int = 80) -> str:
     return ""
 
 
+def skipped_count(record: dict[str, Any]) -> int:
+    """A2 6.3: 실행 중에 승인 범위 밖이라 건너뛴 일의 수."""
+    items = record.get("approvals")
+    return sum(1 for a in items if isinstance(a, dict) and a.get("result") == "skipped") if isinstance(items, list) else 0
+
+
 def one_line(name: str, record: dict[str, Any], labels: dict[str, str]) -> str:
     """결과 한 줄(알림·목록·Telegram). 본문 전체는 넣지 않는다. 비밀 값은 가린다."""
     status = str(record.get("status"))
@@ -207,6 +213,8 @@ def one_line(name: str, record: dict[str, Any], labels: dict[str, str]) -> str:
         head += "(늦게 실행됨)"
     if status == "missed" and isinstance(record.get("missed_count"), int):
         head += f" {record['missed_count']}회"
+    if skipped_count(record):
+        head += f"(건너뛴 일 {skipped_count(record)}건)"
     detail = ""
     if status == "limit_stopped":
         head = head.replace(labels.get(status, status), "한도로 중지됨", 1)

@@ -149,6 +149,7 @@ class UnattendedApprover:
         self.max_steps: int | None = None  # 단계 수(도구 호출) 상한
         self.ohbuba_home = str(ohbuba_home)
         self._clock = clock
+        self._skipped: set[str] = set()  # A2 6.3: 이번 실행에서 건너뛴 행동(같은 일을 다시 하려 하면 멈춘다)
 
     @property
     def stop_requested(self) -> bool:
@@ -208,6 +209,11 @@ class UnattendedApprover:
             return True  # 만들 때 허용한 분류(스냅샷)
         nongit = bool(getattr(card, "nongit", False))  # X4: 멈춘 이유를 정확히 적는다
         if self.mode == "skip":
+            key = card.tool + ":" + json.dumps(card.args, ensure_ascii=False, sort_keys=True, default=str)
+            if key in self._skipped:  # 건너뛴 일 없이는 나아갈 수 없다(작업의 핵심 경로): 멈추고 보고한다
+                return self._refuse(entry, "denied", "건너뛴 일을 다시 하려 해 멈춤(작업의 핵심 경로로 보입니다)",
+                                    stop=True)
+            self._skipped.add(key)
             return self._refuse(entry, "skipped", NONGIT_SKIP_REASON if nongit else
                                 f"승인 범위 밖({label(scope)})이라 이 단계만 건너뜁니다", stop=False)
         if self.mode == "wait":

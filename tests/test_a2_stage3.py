@@ -378,3 +378,49 @@ def test_default_mode_gets_no_suggestion(tmp_path, repo, home):
     rig = make_rig(tmp_path, [text_response("하나")], approver=ScriptedApprover(True), workspace_root=repo)
     rig.kernel.handle("안녕")
     assert MODE_HINT_TEXT[:20] not in _shown(rig)
+
+
+# --------------------------------------------------------------------------- 6.3 무인 실행(사용자 결정: 기존 방식 두고 더하기)
+def _sched(mode="skip"):
+    return type("S", (), {"approval_scope": ["read"], "on_approval_needed": mode, "memory": "read"})()
+
+
+def _card(path):
+    from ohbuba.safety.approval import Card, action_hash
+
+    args = {"path": path}
+    return Card("파일 수정", "files_edit", path, "i", "r", [], action_hash=action_hash("files_edit", args), args=args,
+                scope="reversible")
+
+
+def test_out_of_scope_is_skipped_and_recorded_then_a_retry_stops(home):
+    from ohbuba.schedule.unattended import UnattendedApprover
+
+    ua = UnattendedApprover(_sched(), ohbuba_home=ohbuba_home())
+    assert ua.ask(_card("a.py")) is False and ua.stop_reason is None  # 범위 밖은 건너뜀
+    assert ua.approvals[-1]["result"] == "skipped"
+    assert ua.ask(_card("b.py")) is False and ua.stop_reason is None  # 다른 일은 따로 건너뜀
+    assert ua.ask(_card("a.py")) is False and ua.stop_reason  # 같은 일을 다시 하려 함: 핵심 경로로 보고 멈춤
+    assert "핵심 경로" in ua.stop_reason
+
+
+def test_in_scope_proceeds_and_stop_mode_is_unchanged(home):
+    from ohbuba.safety.approval import Card, action_hash
+    from ohbuba.schedule.unattended import UnattendedApprover
+
+    read = Card("읽기", "files_read", "a", "i", "r", [], action_hash=action_hash("files_read", {}), args={}, scope="read")
+    assert UnattendedApprover(_sched(), ohbuba_home=ohbuba_home()).ask(read) is True  # 범위 안은 진행
+    stop = UnattendedApprover(_sched("stop"), ohbuba_home=ohbuba_home())
+    assert stop.ask(_card("a.py")) is False and stop.stop_reason  # 기존 멈춤 방식 그대로
+
+
+def test_skipped_work_sends_the_end_notice_even_when_completed():
+    from ohbuba.schedule.notify import Notifier
+    from ohbuba.schedule.present import one_line
+    from ohbuba.schedule.scheduler import STATUS_LABELS
+
+    done = {"status": "completed", "approvals": [{"result": "approved"}]}
+    skipped = {"status": "completed", "approvals": [{"result": "skipped"}, {"result": "skipped"}]}
+    assert Notifier._kind(done, "on_issue") == "none"
+    assert Notifier._kind(skipped, "on_issue") == "issue"  # 건너뛴 일이 있으면 종료 알림
+    assert "건너뛴 일 2건" in one_line("정리", skipped, STATUS_LABELS)
