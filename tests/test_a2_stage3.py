@@ -424,3 +424,47 @@ def test_skipped_work_sends_the_end_notice_even_when_completed():
     assert Notifier._kind(done, "on_issue") == "none"
     assert Notifier._kind(skipped, "on_issue") == "issue"  # 건너뛴 일이 있으면 종료 알림
     assert "건너뛴 일 2건" in one_line("정리", skipped, STATUS_LABELS)
+
+
+# --------------------------------------------------------------------------- 6.4 카드 학습
+def _learn_rig(tmp_path, repo, runs=1):
+    approver = ScriptedApprover(True)
+    approver.approval_mode = "medium_up"
+    cmd = ("shell_run", {"command": "touch made.txt"})
+    steps = []
+    for _ in range(runs):
+        steps += [tool_response(cmd), tool_response(cmd), tool_response(cmd), text_response("끝")]
+    return make_rig(tmp_path, steps, approver=approver, workspace_root=repo), approver
+
+
+def test_repeated_approvals_get_one_rule_suggestion_at_the_end_and_no_rule_without_approval(tmp_path, repo, home):
+    if sys.platform == "win32":
+        pytest.skip("POSIX 셸 명령 모양으로 확인한다")
+    rig, approver = _learn_rig(tmp_path, repo, runs=2)
+    rig.kernel.handle("파일 만들어줘")
+    assert len(approver.cards) >= 3
+    first = _shown(rig)
+    assert "규칙으로 만들까요" in first and first.count("규칙으로 만들까요") == 1
+    rig.kernel.handle("한 번 더 만들어줘")
+    assert "규칙으로 만들까요" not in _shown(rig)  # 같은 종류는 한 번만 제안
+    assert rig.kernel._rules.count() == 0  # 사용자가 규칙 버튼을 누르지 않으면 규칙이 생기지 않는다
+
+
+def test_suggestions_are_capped_at_three_per_run(home):
+    from ohbuba.safety.gate import LEARN_MAX_PER_RUN
+
+    assert LEARN_MAX_PER_RUN == 3
+
+
+def test_rules_expire_and_the_model_cannot_touch_the_rule_file(tmp_path, home):
+    from ohbuba.safety.rules import RulesConfig, RuleStore
+    from ohbuba.safety.scope import is_a1_protected_path
+
+    clock = type("C", (), {"t": 1000.0, "time": lambda self: self.t, "monotonic": lambda self: self.t})()
+    store = RuleStore(ohbuba_home(), RulesConfig(DEFAULTS), clock=clock)
+    made = store.add("folder", "shell_run", "shell", "touch made.txt", "medium", str(tmp_path))
+    assert store.count() == 1 and made.expires == 1000.0 + 30 * 86400  # 기본 30일
+    clock.t = made.expires + 1
+    assert not store.match("shell_run", {"command": "touch made.txt"}, tier="medium", workspace=str(tmp_path),
+                           command="touch made.txt")  # 유효 기간(기본 30일)이 지나면 쓰지 않는다
+    assert is_a1_protected_path(str(store.path), ohbuba_home=str(ohbuba_home()), home=str(home))

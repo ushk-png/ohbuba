@@ -1423,7 +1423,7 @@ class Kernel:
             tools_used=ending.tools_used,
             failed_check=ending.failed_check,
             unchecked_answer=ending.unchecked_answer,
-            memory_notes=(*limit_notes, *self._memory.drain_events(), *self._gate.drain_notes(),
+            memory_notes=(*limit_notes, *self._memory.drain_events(), *self._learned_notes(),
                           *self.drain_skill_notices()),
             receipt=receipt,
             stop_report=stop_report,
@@ -1439,6 +1439,11 @@ class Kernel:
         if not run.tools_used and not run.receipt.promised_only and run.receipt == Receipt():
             return None
         return format_receipt(run.receipt)
+
+    def _learned_notes(self) -> tuple[str, ...]:
+        """실행 끝에 모은 카드 학습 제안(A2 6.4)과 게이트 안내."""
+        self._gate.learning_suggestions()
+        return self._gate.drain_notes()
 
     @staticmethod
     def _count_receipt(run: _RunState, name: str, tool: Any, result: ToolResult) -> None:

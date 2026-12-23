@@ -77,6 +77,7 @@ def _ohbuba_home() -> str:
 
     return str(ohbuba_home())
 
+LEARN_MAX_PER_RUN = 3  # A2 6.4: 한 실행이 끝날 때 보이는 규칙 제안 수 상한
 MODE_HINT_TEXT = ("지금 승인 모드가 '중위험까지 확인'이라 되돌릴 수 있는 작업에도 카드가 뜹니다. 카드를 줄이려면 기본값 "
                   "'고위험만 확인'으로 바꿀 수 있습니다: 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.")
 NON_GIT_EDIT_WARNING = ("이 폴더는 git 저장소가 아니라 자동 되돌리기가 없습니다. 수정 전 원본을 백업해 두지만, "
@@ -198,6 +199,8 @@ class SafetyGate:
         self._run_outside: set[str] = set()
         self._run_outside_bytes = 0
         self._run_deletes = 0
+        self._learn_run: dict[tuple[str, str, str, str], str] = {}  # A2 6.4: 이번 실행에 카드로 허용한 종류 → 보일 이름
+        self._learn_offered: set[tuple[str, str, str, str]] = set()  # 이 세션에 규칙 제안을 이미 보인 종류(한 번만)
         self._mode_hint_shown = False  # A2 6.6: '중위험까지 확인' 안내를 이 세션에서 보였는가(세션당 한 번)
         self._telegram_limits_fn = telegram_limits_fn  # A2 6.1: 텔레그램 읽기 허용 폴더(설정 파일에서 그때그때 읽는다)
         self._batch = batch  # (묶음 승인 사용, 한 묶음의 최대 항목 수)
@@ -255,6 +258,26 @@ class SafetyGate:
         """실행마다 다시 세는 것(카나리, 자동 통과 상한)을 되돌린다."""
         self.canary_rung = False
         self._run_outside, self._run_outside_bytes, self._run_deletes = set(), 0, 0
+        self._learn_run = {}
+
+    def learning_suggestions(self) -> None:
+        """A2 6.4: 같은 종류의 카드를 계속 허용했으면 실행이 끝날 때 모아 한 번 제안한다(실행당 최대 3개, 종류마다 한 번).
+
+        제안만 한다. 규칙은 사용자가 다음 카드의 규칙 버튼을 눌러야 생기고(보호 항목 approvals/rules.yaml, 유효 기간),
+        모델은 규칙을 읽거나 쓸 수 없다."""
+        rules = self._rules
+        if rules is None or not rules.cfg.enabled or rules.corrupt or self._allowed_scopes is not None:
+            return
+        shown = 0
+        for kind_id, what in self._learn_run.items():
+            if shown >= LEARN_MAX_PER_RUN:
+                break
+            if kind_id in self._learn_offered or self._approved_kinds.get(kind_id, 0) < rules.cfg.suggest_after:
+                continue
+            self._learn_offered.add(kind_id)
+            shown += 1
+            self._notes.append(f"같은 종류를 {self._approved_kinds[kind_id]}번 허용했습니다: {what}. 이 종류를 규칙으로 "
+                               "만들까요? 다음 카드의 규칙 버튼을 누르면 규칙이 됩니다(유효 기간이 있고 /승인 규칙에서 지울 수 있음).")
 
     def _count_outside(self, raw: str, home: str) -> None:
         real = os.path.realpath(resolve_home(raw, home=home))
@@ -1239,6 +1262,7 @@ class SafetyGate:
             return
         kind_id = self._kind_id(tool, args, env)
         self._approved_kinds[kind_id] = self._approved_kinds.get(kind_id, 0) + 1
+        self._learn_run.setdefault(kind_id, redact(f"{tool.name} {kind_id[1]}".strip())[:80])
         take = getattr(self._approver, "take_choice", None)
         choice = take(getattr(self._approver, "last_card_id", "")) if callable(take) else None
         scope = (choice or {}).get("remember") or ""
