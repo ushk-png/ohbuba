@@ -1,13 +1,13 @@
 name: ci
 
-# PR에서는 ubuntu 한 작업만 돌려 빨리 끝낸다. 세 OS 전체는 main 병합 뒤, 하루 한 번, 수동 실행 때 돈다.
+# PR에서는 ubuntu 한 작업만 돌려 빨리 끝낸다. 세 OS 전체는 main 병합 뒤, 주 한 번, 수동 실행 때 돈다.
 # macOS 작업은 GitHub 실행 컴퓨터를 기다리다 취소되는 일이 잦아 사용자의 맥 미니 실행기(self-hosted)에서 돈다.
 on:
   push:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "0 18 * * *"  # 매일 03:00 KST
+    - cron: "0 18 * * 6"  # 매주 일요일 03:00 KST(토요일 18:00 UTC)
   workflow_dispatch:
 
 # 같은 PR에 새 커밋이 오면 앞의 검사를 멈춘다. main 실행은 병합마다 결과가 남도록 멈추지 않는다.
