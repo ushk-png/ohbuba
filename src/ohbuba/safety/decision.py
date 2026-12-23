@@ -93,6 +93,12 @@ class DecisionInput:
     is_high_risk_always: bool = False  # 푸시, 발송, 관리자, 서비스 재시작, 전역 설치, 커밋 작성자 변경
     base_reasons: tuple[str, ...] = ()
 
+    # A2 단계 1: 푸시 전용 도구의 사전 검사와 셸 직접 푸시·발송
+    is_push: bool = False  # 푸시 전용 도구(git_push) 호출
+    push_check_passed: bool = False  # 허용 원격·보호 브랜치·추가된 줄 비밀 검사·크기 상한을 모두 통과
+    has_strong_tag: bool = False  # 강한 출처 꼬리표가 붙은 실행(A2 단계 2에서 채운다)
+    is_shell_push_or_send: bool = False  # 셸에서 직접 하는 푸시·발송·업로드(git push, mail, scp, curl 업로드 등)
+
 
 @dataclass(frozen=True)
 class DecisionRule:
@@ -260,6 +266,53 @@ def _default_rules() -> tuple[DecisionRule, ...]:
 
 
 DEFAULT_RULES: tuple[DecisionRule, ...] = _default_rules()
+
+
+# --------------------------------------------------------------------------- A2 규칙 목록(카드 감소 A2)
+# 푸시 자동 통과(사전 검사를 모두 통과하고 강한 꼬리표가 없을 때 통과 + 기록)는 코드로 넣되,
+# 출처 꼬리표 시험(A2 단계 2)이 통과하기 전까지는 꺼 둔다(항상 카드).
+PUSH_AUTO_PASS_ENABLED = False
+
+# 명령 문자열 검사는 보안선이 아니라 편의다. 스크립트 안에서 일어나는 통신은 잡지 못하며, 샌드박스 도입 전까지 남는 한계다.
+SHELL_PUSH_GUIDE = "셸에서 직접 하는 푸시·발송은 항상 확인합니다. 푸시는 git_push 도구로 하세요(키는 셸에 넘기지 않습니다)."
+
+
+def _a2_rules() -> tuple[DecisionRule, ...]:
+    return (
+        DecisionRule(
+            name="a2_shell_push_or_send_card",
+            condition=lambda d: d.is_shell_push_or_send,
+            verdict=VerdictKind.CARD,
+            reason=SHELL_PUSH_GUIDE,
+        ),
+        DecisionRule(
+            name="a2_push_precheck_failed_card",
+            condition=lambda d: d.is_push and not d.push_check_passed,
+            verdict=VerdictKind.CARD,
+            reason="푸시 사전 검사를 통과하지 못했습니다(허용 원격 목록·보호 브랜치·비밀 검사·크기 상한).",
+        ),
+        DecisionRule(
+            name="a2_push_strong_tag_card",
+            condition=lambda d: d.is_push and d.has_strong_tag,
+            verdict=VerdictKind.CARD,
+            reason="외부 글(웹·메신저·가져온 문서 등)을 읽은 실행의 푸시라 확인합니다.",
+        ),
+        DecisionRule(
+            name="a2_push_auto_pass_off_card",
+            condition=lambda d: d.is_push and d.push_check_passed and not PUSH_AUTO_PASS_ENABLED,
+            verdict=VerdictKind.CARD,
+            reason="푸시 자동 통과가 아직 꺼져 있어 확인합니다.",
+        ),
+        DecisionRule(
+            name="a2_push_precheck_allow_log",
+            condition=lambda d: d.is_push and d.push_check_passed and not d.has_strong_tag and PUSH_AUTO_PASS_ENABLED,
+            verdict=VerdictKind.ALLOW_LOG,
+            reason="푸시 사전 검사를 모두 통과했습니다(통과 + 기록).",
+        ),
+    )
+
+
+A2_RULES: tuple[DecisionRule, ...] = _a2_rules()
 
 
 class DecisionEngine:

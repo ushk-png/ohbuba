@@ -28,10 +28,13 @@ from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, shell_writes
 from ohbuba.safety.decision import (
+    A2_RULES,
     ActionKind,
     Channel,
     DecisionEngine,
+    DecisionInput,
     TargetKind,
+    VerdictKind,
     extract_user_named_folders,
     is_under_user_named_folder,
 )
@@ -195,6 +198,10 @@ class SafetyGate:
         self._channel_fn = channel_fn  # A1 3절: 채널 표시(computer / telegram)
         self.turn_external_seen = False  # 2F-27 후속: 이번 턴에 외부 글(파일·도구 출력·스킬 글)을 모델이 보았는가
         self._decision = decision_engine or DecisionEngine(allow_ledger=AllowLedger(), process_file_ledger=ProcessFileLedger())
+        # 카드 감소 A2: A2 규칙은 판정 모듈의 규칙 목록(DecisionRule)으로 평가하고, 게이트의 기존 판정과 합쳐 더 엄격한 쪽을 따른다.
+        # 같은 장부를 쓰므로 허용 장부 규칙(외부 행동은 어떤 허용으로도 풀리지 않음)도 그대로 지켜진다.
+        self._a2 = DecisionEngine(rules=A2_RULES, allow_ledger=self._decision.allow_ledger,
+                                  process_file_ledger=self._decision.process_file_ledger)
         self._action_log = action_log or ActionLog()
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
         self._rules = rules  # 허용 규칙(2C-4). None이면 규칙을 쓰지 않는다
@@ -259,6 +266,8 @@ class SafetyGate:
         sensitive: list[str] = []  # 이 호출이 읽는 민감 경로(2F-2 B3)
         shell_why: list[str] | None = None  # 셸 명령이 안전 목록 밖이면 카드에 붙일 이유(점검 A S1). None이면 셸이 아니거나 안전
         external = False  # 외부 글의 문장이 인자에 그대로 들어 있다(점검 A S2: 모든 모드에서 카드)
+        push_check = None  # A2: 푸시 전용 도구의 사전 검사 결과
+        shell_push = False  # A2: 셸에서 직접 하는 푸시·발송(명령 문자열 검사, 보안선이 아니라 편의)
 
         try:
             if skill_guard.check(tool, args, ohbuba_home=oh_home, home=home, ws_root=ws_root,
@@ -291,6 +300,12 @@ class SafetyGate:
                     risk_level = "high"
                     scope = strongest(scope, Scope.IRREVERSIBLE)
 
+            check_fn = getattr(tool, "push_check", None)
+            if callable(check_fn):  # A2 4.1.2: 푸시 사전 검사(도구 안에서 실행). 카드에 변경 파일·커밋 수·비밀 검사 결과를 보인다
+                push_check = check_fn(args, env)
+                reasons.append(f"푸시 사전 검사: {push_check.summary()}")
+                reasons.extend(f"푸시 사전 검사 실패: {why}" for why in push_check.failures())
+
             always = getattr(tool, "protected_reason", None)
             if isinstance(always, str) and always:  # 도구가 선언한 보호 항목(예: 예약 저장, 2B-4): 언제나 카드
                 protected_write.append(always)
@@ -309,6 +324,7 @@ class SafetyGate:
                 command = str(args.get(command_param, ""))
                 created = env.artifacts.created() if self._delete_exempt else frozenset()
                 risks = shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home, created=created)
+                shell_push = any(r.category == "exfil" for r in risks)  # A2 4.1.3: 읽기 전용 분류·모드와 상관없이 카드
                 if any(r.category in ("delete", "delete_outside") for r in risks) and not env.workspace.in_git():
                     warning = NON_GIT_WARNING  # git이 아니면 되돌릴 방법이 없다: 카드 맨 위에 크게 표시
                 if any(r.category == "delete" for r in risks):  # 카드에 실행할 명령과 함께 대상 범위를 보인다
@@ -536,12 +552,26 @@ class SafetyGate:
             delete_keep_card = bool(secret_del or external_del)
             if delete_keep_card and not any("삭제 카드 유지" in r for r in reasons):
                 reasons.append("삭제 카드 유지: 비밀 파일 삭제 또는 외부 글(파일·도구 출력·스킬 글)을 본 뒤의 삭제입니다.")
+        a2 = self._a2.evaluate(DecisionInput(
+            action_kind=ActionKind.OUTBOUND if (push_check is not None or shell_push) else ActionKind.READ,
+            target_kind=TargetKind.OTHER, tool_name=name, action_hash=digest, mode=self._mode(),
+            is_push=push_check is not None, push_check_passed=bool(push_check is not None and push_check.passed),
+            is_shell_push_or_send=shell_push), run_id=run_id)
+        a2_card = bool(a2.matched_rules) and a2.verdict is VerdictKind.CARD
+        if a2_card:
+            reasons.extend(r for r in a2.reasons if r not in reasons)
+        elif a2.matched_rules and a2.verdict is VerdictKind.ALLOW_LOG and not protected and not external \
+                and self._allowed_scopes is None:
+            # A2 푸시 자동 통과(단계 2에서 켠다): 사전 검사를 모두 통과했고 강한 꼬리표가 없다 → 통과 + 기록
+            self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
+                              detail="자동 통과(푸시 사전 검사 통과, 통과 + 기록): " + " | ".join(reasons))
+            return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
         decided = self._decide_by_origin(
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
             nongit_card=nongit_card, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
             overwrite_backups=overwrite_backups, run_id=run_id, digest=digest, canonical=canonical,
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
-            shell_why=shell_why, external=external)
+            shell_why=shell_why, external=external, a2_card=a2_card)
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
             return decided
         origin = decided if not isinstance(decided, Verdict) else None  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
@@ -577,6 +607,8 @@ class SafetyGate:
             and target in self._trusted
             and tool.action_class.value == "outbound"
             and getattr(tool, "approval", "none") != "each"
+            # A2: 신뢰 대상은 허용 원격 목록을 대신할 뿐, 보호 브랜치·비밀 검사·크기 상한에 걸리면 카드를 생략하지 않는다
+            and (push_check is None or push_check.passed_except_remote)
         ):  # 신뢰 대상(초깃값은 비어 있음): 카드는 생략하되 기록은 남긴다
             self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                               ok=True, detail=f"신뢰 대상: {target}")
@@ -785,7 +817,7 @@ class SafetyGate:
                           overwrite_backups: list[Path], run_id: int | None, digest: str, canonical: str,
                           tags: frozenset[str], outside_read: bool, model_note: str | None,
                           sensitive: tuple[str, ...] = (), shell_why: list[str] | None = None,
-                          external: bool = False):
+                          external: bool = False, a2_card: bool = False):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -811,8 +843,9 @@ class SafetyGate:
             action = modes.Action.CARD  # 사용자가 시킨 것이어도 내용을 카드로 확인하는 도구(예약 만들기 등)
         needs_grant = needs_individual_approval(tool) or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED)
         grant = Grant(name, digest) if needs_grant else None
-        if external and action is not modes.Action.REFUSE:
+        if (external or a2_card) and action is not modes.Action.REFUSE:
             # 점검 A S2: 외부 글에서 온 문장이 인자에 있으면 어떤 모드에서도(자동 포함), 요청 출처·허용 규칙과 상관없이 카드
+            # A2: 판정 모듈의 A2 규칙이 카드로 정한 행동(셸 직접 푸시·발송, 푸시 사전 검사)도 모드·요청 출처와 상관없이 카드
             return origin, tier, True
         unnamed = bool(sensitive) and tier is not modes.Tier.PROTECTED \
             and not (origin.user and self._user_wrote(tool, sensitive, env))
