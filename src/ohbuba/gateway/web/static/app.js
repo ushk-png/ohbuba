@@ -49,6 +49,34 @@
     return bar;
   }
 
+  // A2 6.5: 카드 없이 한 일의 요약. 기본은 접혀 있고 약한 꼬리표 푸시와 건너뛴 일은 접혀 있어도 보인다.
+  // 휴지통으로 옮긴 줄에는 복구 버튼(서버가 만든 /휴지통 복원 명령을 그대로 보낸다)
+  function renderAutoSummary(rows) {
+    var box = el("div", "auto-summary");
+    rows.filter(function (r) { return r.top; }).forEach(function (r) {
+      box.appendChild(el("div", "auto-top", r.kind + ": " + r.text));
+    });
+    var d = el("details", "auto-detail"); d.open = false;
+    d.appendChild(el("summary", "", "자동 처리 요약 " + rows.length + "건"));
+    var table = el("table", "auto-table");
+    rows.forEach(function (r) {
+      var tr = el("tr", "");
+      tr.appendChild(el("td", "", r.kind));
+      tr.appendChild(el("td", "", r.text));
+      var cell = el("td", "");
+      if (r.restore && /^\/휴지통 복원 [0-9a-f]+$/.test(r.restore)) {
+        var b = el("button", "small", "복구"); b.type = "button";
+        b.onclick = function () { b.disabled = true; api("/command", { text: r.restore }).then(function () { b.textContent = "복구함"; }); };
+        cell.appendChild(b);
+      }
+      tr.appendChild(cell);
+      table.appendChild(tr);
+    });
+    d.appendChild(table);
+    box.appendChild(d);
+    return box;
+  }
+
   function render(item) {
     var node;
     if (item.type === "user") { node = el("div", "msg me", item.text); }
@@ -61,6 +89,7 @@
         node.classList.add("stopped");
       }
       node.appendChild(body);
+      if (item.auto_summary && item.auto_summary.length) node.appendChild(renderAutoSummary(item.auto_summary));
       if (item.outcome === "paused") node.appendChild(resumeButton());
       node.appendChild(messageActions(node, body));
       (item.memory_notes || []).forEach(function (n) {

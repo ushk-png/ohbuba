@@ -60,6 +60,7 @@ from ohbuba.history import HistorySettings, continuation_block, effective_retent
 from ohbuba.kernel import contract_hooks, limitreview
 from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
 from ohbuba.kernel.exit import (
+    AUTO_SUMMARY_TITLE,
     START_LINE,
     Outcome,
     PatchInfo,
@@ -1471,7 +1472,7 @@ class Kernel:
         cap = AUTO_SUMMARY_ROWS - 3  # 제목·머리·구분 줄을 빼고 남는 줄
         if len(rows) > cap:
             rows = [*rows[: cap - 1], f"| … | 외 {len(rows) - cap + 1}건 |"]
-        return (redact("\n".join(["자동 처리 요약(카드 없이 한 일)", "| 종류 | 내용 |", "| --- | --- |", *rows])),)
+        return (redact("\n".join([AUTO_SUMMARY_TITLE, "| 종류 | 내용 |", "| --- | --- |", *rows])),)
 
     @staticmethod
     def _count_receipt(run: _RunState, name: str, tool: Any, result: ToolResult) -> None:

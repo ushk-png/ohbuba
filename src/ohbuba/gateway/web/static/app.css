@@ -511,3 +511,9 @@ body.theme-dark{--card-high:#c4d4ff}
 .wb-suggest-box{border:1px solid var(--accent);background:var(--soft);border-radius:.5rem;padding:.35rem .5rem;font-size:.86em}
 .wb-badge.wb-suggest,.wb-badge.wb-ext,.wb-badge.wb-ai{border-color:var(--accent)}
 @media (max-width:760px){.workbench{display:none}}
+
+/* A2 6.5 자동 처리 요약 */
+.auto-summary { margin-top: 6px; font-size: 0.9em; }
+.auto-summary .auto-top { color: var(--warn, #a15c00); }
+.auto-summary table { border-collapse: collapse; margin-top: 4px; }
+.auto-summary td { padding: 2px 8px 2px 0; vertical-align: top; }

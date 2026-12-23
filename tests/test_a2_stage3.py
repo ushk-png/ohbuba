@@ -513,3 +513,24 @@ def test_no_summary_when_nothing_was_auto_processed(tmp_path, repo, home):
     rig = make_rig(tmp_path, [text_response("안녕하세요")], approver=ScriptedApprover(True), workspace_root=repo)
     rig.kernel.handle("안녕")
     assert _summary(rig) == []
+
+
+def test_web_screen_folds_the_summary_and_gives_each_trash_move_a_restore_button(tmp_path, home):
+    from pathlib import Path as _P
+
+    from ohbuba.gateway.web.adapter import split_auto_summary
+
+    names = ["a.txt", "b.txt"]
+    ws = make_repo(tmp_path / "ws5", {n: "x\n" for n in names})
+    steps = [tool_response(("files_delete", {"path": n})) for n in names] + [text_response("지웠습니다")]
+    rig = make_rig(tmp_path, steps, approver=ScriptedApprover(True), workspace_root=ws)
+    rig.kernel.handle("a.txt, b.txt 지워줘")
+    body, rows = split_auto_summary(rig.sink.responses[-1].text)
+    assert "자동 처리 요약" not in body and "지웠습니다" in body  # 본문에서 떼어 접힌 표로
+    assert len(rows) == 2 and all(r["kind"] == "휴지통" and r["restore"].startswith("/휴지통 복원 ") for r in rows)
+    assert all("/휴지통 복원" not in r["text"] for r in rows)
+    _, top = split_auto_summary("답\n\n자동 처리 요약(카드 없이 한 일)\n| 종류 | 내용 |\n| --- | --- |\n"
+                                "| 푸시(약한 꼬리표) | host/repo 커밋 1개 |")
+    assert top[0]["top"] is True  # 약한 꼬리표 푸시는 접혀 있어도 보인다
+    js = (_P(__file__).resolve().parents[1] / "src/ohbuba/gateway/web/static/app.js").read_text(encoding="utf-8")
+    assert "function renderAutoSummary" in js and "d.open = false" in js and '"복구"' in js  # 기본 접힘, 복구 버튼
