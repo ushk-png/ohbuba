@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ohbuba import prefetch, workbench, worktree
+from ohbuba import prefetch, telegram_limits, workbench, worktree
 from ohbuba.attachments.names import uploads_root
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
@@ -134,6 +134,18 @@ LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작�
 MAINTENANCE_EVERY_SEC = 86400.0  # 하루 한 번 정리(점검 B S9)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
+
+
+def _auto_pass_caps(raw: dict[str, Any]) -> tuple[int, int, int]:
+    """설정 safety.auto_pass.*(A2 6.2): (밖 읽기 파일 수, 밖 읽기 바이트, 카드 없는 삭제 수)."""
+    s = raw.get("safety") if isinstance(raw.get("safety"), dict) else {}
+    a = s.get("auto_pass") if isinstance(s.get("auto_pass"), dict) else {}
+
+    def num(key: str, default: int) -> int:
+        value = a.get(key, default)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else default
+
+    return num("max_outside_files", 50), num("max_outside_mb", 10) * 1024 * 1024, num("max_deletes", 10)
 
 
 def _batch_from(raw: dict[str, Any]) -> tuple[bool, int]:
@@ -509,6 +521,8 @@ class Kernel:
             channel_fn=lambda: str(self.turn_origin[0] or 'cli'),
             rules=self._rules,
             batch=_batch_from(config.raw),
+            telegram_limits_fn=lambda: telegram_limits.load(self.config_path),
+            auto_pass_caps=_auto_pass_caps(config.raw),
         )
         self._model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(카드의 "모델의 설명(참고)")
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)
@@ -1542,7 +1556,7 @@ class Kernel:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         self._gate.turn_external_seen = False  # 2F-27 후속: 턴마다 다시 센다
-        self._gate.canary_rung = False  # A2 5.5: 카나리도 실행마다 다시 센다
+        self._gate.new_run()  # A2 5.5·6.2: 카나리와 자동 통과 상한은 실행마다 다시 센다
         self._env.workbench_external = False  # 작업대 2단계: 붙여넣기 외부 요약 여부도 턴마다 초기화
         pasted = workbench.extract_pasted_summary(user_message)
         if pasted is not None:

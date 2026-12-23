@@ -25,6 +25,7 @@ def test_eleven_deletes_in_one_folder_make_one_card(tmp_path, monkeypatch):
     approver = ScriptedApprover(True)
     rig = make_rig(tmp_path, [tool_response(*[_delete(f"logs/{n}") for n in names]), text_response("지웠습니다")],
                    workspace_root=repo, approver=approver)
+    rig.kernel._gate._caps = (50, 10 * 1024 * 1024, 100)  # A2 6.2 삭제 상한(기본 10건)은 이 시험의 대상이 아니다
     rig.kernel.handle("임시 파일을 정리해줘")  # 규칙 변경(2-C): 경로를 적으면 요청 출처로 인정돼 묶음 카드 대신 묶음 알림이 된다
     # 2F-27: 묶음 삭제 카드 없이 11건 모두 휴지통으로 옮긴다(복구 가능)
     assert approver.cards == [] and trash_count() == 11 and all(in_trash(n) for n in names)
@@ -40,6 +41,7 @@ def test_card_lists_at_most_fifty_then_counts_the_rest(tmp_path, monkeypatch):
     approver = ScriptedApprover(True)
     rig = make_rig(tmp_path, [tool_response(*[_delete(f"logs/{n}") for n in names]), text_response("끝")],
                    workspace_root=repo, approver=approver)
+    rig.kernel._gate._caps = (50, 10 * 1024 * 1024, 100)  # A2 6.2 삭제 상한(기본 10건)은 이 시험의 대상이 아니다
     rig.kernel.handle("지워")
     # 2F-27: 카드 없이 53건 모두 휴지통으로 옮긴다
     assert approver.cards == [] and trash_count() == 53 and all(in_trash(n) for n in names)
@@ -92,6 +94,7 @@ def test_batch_counts_as_one_toward_the_approval_cap(tmp_path, monkeypatch):
 
     rig = make_rig(tmp_path, [tool_response(*[_delete(f"logs/{n}") for n in names]), text_response("끝")],
                    workspace_root=repo, approver=Counting(True), config=Config())
+    rig.kernel._gate._caps = (50, 10 * 1024 * 1024, 100)  # A2 6.2 삭제 상한(기본 10건)은 이 시험의 대상이 아니다
     rig.kernel.handle("지워")
     assert asks == [] and trash_count() == 11  # 2F-27: 삭제는 승인 카드를 쓰지 않아 승인 상한을 쓰지 않는다
 from trashcheck import in_trash, trash_count  # noqa: E402

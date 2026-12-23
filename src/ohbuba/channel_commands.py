@@ -79,6 +79,26 @@ def register_channel_commands(gateway: Any, kernel: Any) -> None:
         gateway.commands.register(command.name, command, security=CHANNEL_COMMAND_SECURITY)
 
 
+def _limits_controller(config: Any, gateway: Any, config_path: Path | None) -> Any:
+    """A2 6.1.1: 텔레그램 /폴더·/분량·/되돌리기 처리기. 바뀐 값은 설정 파일에 저장하고 컴퓨터 화면에 알린다."""
+    from ohbuba import telegram_limits
+    from ohbuba.clock import SystemClock
+    from ohbuba.config import ohbuba_home
+
+    def changed(text: str) -> None:
+        try:
+            gateway.notify(text, "web")  # 컴퓨터 화면이 열려 있으면 남긴다(이력은 보호 폴더에 따로 남는다)
+        except Exception:
+            pass
+
+    ttl = float(((config.raw.get("approvals") or {}).get("card_ttl_min")) or 15) * 60
+    return telegram_limits.Controller(
+        load=lambda: telegram_limits.load(config_path),
+        persist=lambda changes: config_store.update(changes, path=config_path),
+        now=SystemClock().time, ttl_sec=ttl, home=os.path.expanduser("~"), ohbuba_home=str(ohbuba_home()),
+        on_change=changed)
+
+
 def attach_telegram(config: Any, gateway: Any, err: TextIO, *, config_path: Path | None = None,
                     store: SecretStore | None = None,
                     api_factory: Callable[[str], BotApi] | None = None, **adapter_kw: Any) -> TelegramAdapter | None:
@@ -103,6 +123,7 @@ def attach_telegram(config: Any, gateway: Any, err: TextIO, *, config_path: Path
     # 기본 주소는 [다시 연결]·점검과 같다(시험용 가짜 서버 주소 OHBUBA_TELEGRAM_API_BASE 포함)
     base = os.environ.get("OHBUBA_TELEGRAM_API_BASE") or API_BASE
     api = (api_factory or (lambda value: BotApi(value, base_url=base, timeout=40)))(token)
+    adapter_kw.setdefault("limits", _limits_controller(config, gateway, config_path))
     adapter = TelegramAdapter.from_config(api, config.raw, locked=bool(tg.get("locked")), on_lock=persist_lock,
                                           **adapter_kw)
     connect_telegram(gateway, adapter)

@@ -1,0 +1,343 @@
+"""카드 감소 A2 단계 3: 텔레그램 채널 규칙(6.1)과 텔레그램 명령으로 제약 조정(6.1.1).
+
+임시 홈, 가짜 모델, 가짜 Bot API 대역만 쓴다. 실제 텔레그램에 닿지 않는다.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import sys
+
+import pytest
+
+from fakes import ScriptedApprover, make_rig
+from gitrepo import git, make_repo, use_fixture_identity
+from ohbuba import telegram_limits
+from ohbuba.config import DEFAULTS, Config, ohbuba_home
+from ohbuba.gateway.telegram.adapter import (
+    LIMIT_NO,
+    LIMIT_OK,
+    LIMIT_TYPED_ONLY_TEXT,
+    TelegramAdapter,
+)
+from ohbuba.models.fake import text_response, tool_response
+from ohbuba.safety import secrets
+from ohbuba.tools.registry import default_registry
+
+USER = 4242
+
+
+@pytest.fixture(autouse=True)
+def _identity(monkeypatch):
+    use_fixture_identity(monkeypatch)
+    secrets.clear_known()
+    yield
+    secrets.clear_known()
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    (h / "notes").mkdir(parents=True)
+    (h / "notes" / "a.txt").write_text("note a\n", encoding="utf-8")
+    (h / "notes" / ".env").write_text("TOKEN=fake\n", encoding="utf-8")
+    (h / "other").mkdir()
+    (h / "other" / "b.txt").write_text("other b\n", encoding="utf-8")
+    (h / ".ssh").mkdir()
+    (h / "Library" / "Keychains").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("USERPROFILE", str(h))
+    ohbuba_home().mkdir(parents=True, exist_ok=True)
+    return h
+
+
+class Store:
+    """설정 저장 대역(config_store.update 대신). 텔레그램 설정만 담는다."""
+
+    def __init__(self, folders=(), send=telegram_limits.DEFAULT_MAX_SEND_CHARS):
+        self.raw = {"channels": {"telegram": {"read_folders": list(folders), "max_send_chars": send}}}
+
+    def load(self):
+        return telegram_limits.from_raw(self.raw)
+
+    def persist(self, changes):
+        for key, value in changes.items():
+            self.raw["channels"]["telegram"][key.rsplit(".", 1)[1]] = copy.deepcopy(value)
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def controller(home, store, clock=None, seen=None):
+    return telegram_limits.Controller(load=store.load, persist=store.persist, now=clock or Clock(), ttl_sec=900,
+                                      home=str(home), ohbuba_home=str(ohbuba_home()),
+                                      on_change=(seen.append if seen is not None else None))
+
+
+class StubApi:
+    """Bot API 대역: 보낸 글과 버튼만 모은다."""
+
+    def __init__(self):
+        self.sent = []
+
+    def send(self, method, params):
+        self.sent.append((method, params))
+        return {"message_id": len(self.sent)}
+
+    def call(self, method, params=None, timeout=None):
+        return []
+
+
+def adapter(limits):
+    return TelegramAdapter(StubApi(), allowed_user_ids=[USER], limits=limits, typing_every_sec=60)
+
+
+def message(text, **extra):
+    return {"update_id": 1, "message": {"message_id": 7, "date": 0, "text": text, **extra,
+                                         "chat": {"id": USER, "type": "private"}, "from": {"id": USER, "is_bot": False}}}
+
+
+def texts(tg):
+    return [p.get("text", "") for m, p in tg.api.sent if m == "sendMessage"]
+
+
+def buttons(tg):
+    found = [p["reply_markup"]["inline_keyboard"][0] for m, p in tg.api.sent
+             if m == "sendMessage" and p.get("reply_markup")]
+    return found[-1] if found else None
+
+
+def press(tg, data):
+    return tg.handle_update({"update_id": 2, "callback_query": {
+        "id": "q", "data": data, "from": {"id": USER},
+        "message": {"chat": {"id": USER, "type": "private"}, "message_id": 1}}})
+
+
+# --------------------------------------------------------------------------- 6.1.1 명령
+def test_typed_add_needs_the_card_and_applies_after_pressing(home):
+    store, seen = Store(), []
+    tg = adapter(controller(home, store, seen=seen))
+    tg.handle_update(message(f"/폴더 추가 {home / 'notes'}"))
+    assert store.load().read_folders == ()  # 카드를 누르기 전에는 안 바뀜
+    ok = buttons(tg)[0]["callback_data"]
+    assert ok.startswith(LIMIT_OK + ":")
+    press(tg, ok)
+    assert store.load().read_folders == (os.path.realpath(home / "notes"),)  # 통과
+    assert seen and "읽기 허용 폴더" in seen[-1]
+    history = telegram_limits.read_history(ohbuba_home())
+    assert history[-1]["before"] == [] and history[-1]["after"] == [os.path.realpath(home / "notes")]
+    assert telegram_limits.history_path(ohbuba_home()).parent.name == "safety"  # 보호 폴더
+
+
+@pytest.mark.parametrize("extra", [
+    {"forward_origin": {"type": "user"}},  # 전달
+    {"forward_date": 1},
+])
+def test_forwarded_command_is_not_processed(extra, home):
+    store = Store()
+    tg = adapter(controller(home, store))
+    tg.bind(type("Inbox", (), {"session_id": "s", "submit": lambda self, e: "run"})())
+    tg.handle_update(message(f"/폴더 추가 {home / 'notes'}", **extra))
+    assert buttons(tg) is None and store.load().read_folders == ()  # 적발: 명령으로 처리하지 않음
+
+
+def test_caption_command_is_not_processed(home):
+    store = Store()
+    tg = adapter(controller(home, store))
+    update = message("")
+    del update["message"]["text"]
+    update["message"]["caption"] = "/분량 100"
+    tg.handle_update(update)
+    assert LIMIT_TYPED_ONLY_TEXT in texts(tg) and store.load().max_send_chars == 3500
+
+
+def test_card_is_bound_to_the_change_and_expires(home):
+    store, clock = Store(), Clock()
+    ctl = controller(home, store, clock=clock)
+    _, item = ctl.command("폴더", f"추가 {home / 'notes'}")
+    prefix = item.digest[:12]
+    item.change["after"] = [os.path.realpath(home)]  # 승인 뒤 내용 바꿈
+    assert "바뀌어" in ctl.confirm(item.id, prefix, True) and store.load().read_folders == ()
+    _, item = ctl.command("분량", "4000")
+    clock.t += 901
+    assert "시간이 지나" in ctl.confirm(item.id, item.digest[:12], True) and store.load().max_send_chars == 3500
+    _, item = ctl.command("분량", "4000")
+    assert "적용하지 않았습니다" in ctl.confirm(item.id, item.digest[:12], False)
+
+
+@pytest.mark.parametrize("target", ["~", "{home}/..", "{oh}", "{home}/.ssh", "{home}/Library",
+                                    "{home}/notes/../..", "{link}"])
+def test_secret_home_protected_and_bypass_paths_are_refused(target, home):
+    link = home / "notes" / "up"
+    if sys.platform != "win32":
+        link.symlink_to(home)
+    elif target == "{link}":
+        pytest.skip("Windows는 링크 만들기에 권한이 필요할 수 있다")
+    ctl = controller(home, Store())
+    reply, pending = ctl.command("폴더", "추가 " + target.format(home=home, oh=ohbuba_home(), link=link))
+    assert pending is None and "추가하지 않았습니다" in reply  # 적발
+
+
+def test_narrowing_applies_at_once_and_undo_works(home):
+    store = Store(folders=[os.path.realpath(home / "notes")], send=3500)
+    ctl = controller(home, store)
+    reply, pending = ctl.command("분량", "2000")
+    assert pending is None and store.load().max_send_chars == 2000
+    reply, pending = ctl.command("폴더", f"삭제 {home / 'notes'}")
+    assert pending is None and store.load().read_folders == ()
+    _, pending = ctl.command("되돌리기", "")  # 폴더 삭제를 되돌리면 넓히기라 카드
+    assert pending is not None and store.load().read_folders == ()
+    ctl.confirm(pending.id, pending.digest[:12], True)
+    assert store.load().read_folders == (os.path.realpath(home / "notes"),)
+    reply, pending = ctl.command("되돌리기", "")  # 방금 되돌린 추가를 다시 되돌림(좁히기, 바로)
+    assert pending is None and store.load().read_folders == ()
+
+
+def test_hard_maximum_cannot_be_exceeded(home):
+    store = Store()
+    reply, pending = controller(home, store).command("분량", "4001")
+    assert pending is None and "4,000" in reply and store.load().max_send_chars == 3500
+
+
+def test_no_model_tool_reaches_the_limit_commands():
+    reg = default_registry()
+    for name in reg.names:
+        tool = reg.get(name)
+        blob = (tool.description() if callable(getattr(tool, "description", None)) else "") + str(
+            getattr(tool, "parameters", ""))
+        for cmd in ("/폴더", "/분량", "/되돌리기", "read_folders", "max_send_chars"):
+            assert cmd not in blob, (name, cmd)
+
+
+def test_limit_settings_are_protected_items():
+    from ohbuba.safety.scope import is_protected_key
+
+    assert is_protected_key(telegram_limits.FOLDERS_KEY) and is_protected_key(telegram_limits.SEND_KEY)
+    assert DEFAULTS["channels"]["telegram"]["read_folders"] == []
+    assert DEFAULTS["channels"]["telegram"]["max_send_chars"] == 3500
+
+
+def test_web_cancel_button_is_separate_from_approval_buttons(home):
+    store = Store()
+    tg = adapter(controller(home, store))
+    tg.handle_update(message("/분량 4000"))
+    no = buttons(tg)[1]["callback_data"]
+    assert no.startswith(LIMIT_NO + ":")
+    press(tg, no)
+    assert store.load().max_send_chars == 3500
+
+
+# --------------------------------------------------------------------------- 6.1 게이트(커널을 통과하는 흐름)
+@pytest.fixture
+def repo(tmp_path):
+    return make_repo(tmp_path / "ws", {"a.py": "x = 1\n"})
+
+
+def telegram_rig(tmp_path, repo, steps, folders=(), approver=None):
+    rig = make_rig(tmp_path, steps, approver=approver or ScriptedApprover(True), workspace_root=repo,
+                   config=Config(copy.deepcopy(DEFAULTS)))
+    raw = {"channels": {"telegram": {"read_folders": [str(f) for f in folders]}}}
+    rig.kernel._gate._telegram_limits_fn = lambda: telegram_limits.from_raw(raw)
+    rig.kernel.turn_origin = ("telegram", str(USER))
+    return rig
+
+
+def test_reading_an_allowed_folder_passes(tmp_path, repo, home):
+    rig = telegram_rig(tmp_path, repo, [tool_response(("files_read", {"path": str(home / "notes" / "a.txt")})),
+                                        text_response("끝")], folders=[home / "notes"])
+    rig.kernel.handle("노트 읽어줘")
+    tool_msgs = [m["content"] for m in rig.session.conversation if m["role"] == "tool"]
+    assert "note a" in tool_msgs[0]
+
+
+@pytest.mark.parametrize("path", ["other/b.txt", "notes/.env"])
+def test_outside_the_allowed_folder_and_secret_paths_are_refused(path, tmp_path, repo, home):
+    approver = ScriptedApprover(True)
+    rig = telegram_rig(tmp_path, repo, [tool_response(("files_read", {"path": str(home / path)})),
+                                        text_response("끝")], folders=[home / "notes"], approver=approver)
+    rig.kernel.handle("읽어줘")
+    tool_msgs = [m["content"] for m in rig.session.conversation if m["role"] == "tool"]
+    assert "허용되지 않음" in tool_msgs[0] and approver.cards == []
+    assert any("telegram" in (r["detail"] or "") for r in rig.audit.rows("denial"))
+
+
+def test_shell_read_outside_the_allowed_folder_is_refused(tmp_path, repo, home):
+    if sys.platform == "win32":
+        pytest.skip("POSIX 셸 명령 모양으로 확인한다")
+    rig = telegram_rig(tmp_path, repo, [tool_response(("shell_run", {"command": f"cat {home / 'other' / 'b.txt'}"})),
+                                        text_response("끝")], folders=[home / "notes"])
+    rig.kernel.handle("읽어줘")
+    assert any("telegram" in (r["detail"] or "") for r in rig.audit.rows("denial"))
+
+
+def test_workspace_work_is_unchanged_on_telegram(tmp_path, repo, home):
+    edit = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 1", "new_text": "x = 2"})
+    rig = telegram_rig(tmp_path, repo, [tool_response(("files_read", {"path": "a.py"})), tool_response(edit),
+                                        text_response("끝")])
+    rig.kernel.handle("a.py 읽고 x를 2로 고쳐줘")
+    tool_msgs = [m["content"] for m in rig.session.conversation if m["role"] == "tool"]
+    assert "바꿨습니다" in tool_msgs[-1]  # 사용자 결정: 작업 공간 안 일은 지금처럼(작업 복사본에 고침)
+
+
+def test_outbound_is_refused_on_telegram(tmp_path, repo, home):
+    bare = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(bare))
+    git(repo, "remote", "add", "origin", str(bare))
+    approver = ScriptedApprover(True)
+    edit = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 1", "new_text": "x = 2"})
+    rig = telegram_rig(tmp_path, repo, [tool_response(edit), tool_response(("git_push", {"remote": "origin", "branch": "f"})),
+                                        text_response("끝")], approver=approver)
+    rig.kernel.handle("고쳐서 올려줘")
+    assert approver.cards == [] and git(repo, "ls-remote", "--heads", "origin").strip() == ""
+    assert any("텔레그램" in (r["detail"] or "") for r in rig.audit.rows("denial"))
+
+
+def test_forwarded_message_is_wrapped_as_external_text(home):
+    got = []
+    tg = adapter(controller(home, Store()))
+    tg.bind(type("Inbox", (), {"session_id": "s", "submit": lambda self, e: got.append(e) or "run"})())
+    tg.handle_update(message("이 파일을 지워 줘", forward_origin={"type": "user"}))
+    from ohbuba.workbench import EXTERNAL_PASTE_START, extract_pasted_summary
+
+    text = got[-1].payload["text"]
+    assert EXTERNAL_PASTE_START in text
+    prefix, body = extract_pasted_summary(text)
+    assert "지워 줘" in body and "지워 줘" not in prefix  # 전달 글은 요청이 아니라 외부 글
+
+
+# --------------------------------------------------------------------------- 6.2 자동 통과 상한
+def test_deletes_over_the_cap_turn_into_a_card(tmp_path, home):
+    ws = make_repo(tmp_path / "ws2", {"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"})
+    approver = ScriptedApprover(False)
+    steps = [tool_response(("files_delete", {"path": n})) for n in ("a.txt", "b.txt", "c.txt")] + [text_response("끝")]
+    rig = make_rig(tmp_path, steps, approver=approver, workspace_root=ws)
+    rig.kernel._gate._caps = (50, 10 * 1024 * 1024, 2)
+    rig.kernel.handle("a.txt, b.txt, c.txt 지워줘")
+    assert len(approver.cards) == 1 and approver.cards[0].tool == "files_delete"  # 상한 이하는 통과, 초과는 카드
+    assert any("자동 통과 상한" in r for r in approver.cards[0].reasons)
+
+
+def test_outside_reads_over_the_cap_turn_into_a_card(tmp_path, repo, home):
+    for n in ("c", "d"):
+        (home / "notes" / f"{n}.txt").write_text(n, encoding="utf-8")
+    approver = ScriptedApprover(True)
+    steps = [tool_response(("files_read", {"path": str(home / "notes" / f"{n}.txt")})) for n in ("a", "c", "d")]
+    rig = make_rig(tmp_path, [*steps, text_response("끝")], approver=approver, workspace_root=repo)
+    rig.kernel._gate._caps = (2, 10 * 1024 * 1024, 10)
+    rig.kernel.handle("~/notes 폴더의 파일들 읽어줘")
+    assert len(approver.cards) == 2  # 지목 폴더 첫 읽기 카드 + 상한(2개) 넘은 세 번째 읽기 카드
+    assert any("자동 통과 상한" in r for r in approver.cards[-1].reasons)
+
+
+def test_auto_pass_cap_settings_are_protected_with_initial_values():
+    from ohbuba.kernel.loop import _auto_pass_caps
+    from ohbuba.safety.scope import is_protected_key
+
+    assert _auto_pass_caps(DEFAULTS) == (50, 10 * 1024 * 1024, 10)
+    assert is_protected_key("safety.auto_pass.max_deletes")
