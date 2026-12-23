@@ -284,7 +284,8 @@ def test_shell_and_check_commands_do_not_receive_secret_variables(tmp_path, monk
     monkeypatch.setenv("OHBUBA_PERSIST_SESSIONS", "1")
     ws = tmp_path / "w"
     ws.mkdir()
-    printer = f'"{sys.executable}" -c "import os; print(sorted(os.environ))"'
+    py = f'"{sys.executable}"' if sys.platform != "win32" else f"& '{sys.executable}'"  # PowerShell은 &로 부른다
+    printer = f'{py} -c "import os; print(sorted(os.environ))"'
     result = ToolRegistry([ShellRun()]).execute("shell_run", json.dumps({"command": printer}),
                                                 ToolEnv(Workspace([ws]), ToolLimits()))
     assert "PATH" in result.text and "A2_FAKE_TOKEN" not in result.text and "OHBUBA_PERSIST_SESSIONS" not in result.text
