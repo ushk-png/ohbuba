@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ohbuba.tools.app_draft import AppDraftWrite
 from ohbuba.tools.base import ToolRegistry
+from ohbuba.tools.doc_read import DocRead
 from ohbuba.tools.files_delete import FilesDelete
 from ohbuba.tools.files_edit import FilesEdit
 from ohbuba.tools.files_read import FilesRead
@@ -27,4 +28,4 @@ def default_registry() -> ToolRegistry:
     return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), ShellRun(), GitStatus(), GitLog(), GitDiff(), GitShow(), GitPush(), PlanSet(), LedgerRecord(), WebFetch(),
                           SessionSearch(), MemorySave(), MemoryUpdate(), MemoryForget(), MemorySearch(),
                           ScheduleCreate(), OhbubaCommand(), SkillLoad(), SkillFind(), SkillDraftWrite(), ToolDraftWrite(),
-                          AppDraftWrite(), ScreenCapture(), WorkbenchFind(), WorkbenchPropose(), WorkbenchNote()])
+                          AppDraftWrite(), ScreenCapture(), WorkbenchFind(), WorkbenchPropose(), WorkbenchNote(), DocRead()])
