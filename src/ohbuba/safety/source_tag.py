@@ -32,6 +32,7 @@ _NETWORK_SHELL = re.compile(
     r"(?i)(?:^|[\s;&|(])(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|scp|sftp|rsync|ssh|nc|ncat)(?:\.exe)?(?=\s|$)"
     r"|\bgit\s+(?:clone|fetch|pull)\b|\bgh\s+(?:repo\s+clone|api|release\s+download)\b|\bpip\s+download\b"
 )
+_RUN_AS = frozenset({"sudo", "doas", "su", "xargs", "runas", "gsudo", "pkexec"})
 _CLONE = re.compile(r"\bgit\s+clone\s+(?:-{1,2}[\w-]+(?:[ =]\S+)?\s+)*(?P<url>\S+)(?:\s+(?P<dir>[^\s;&|]+))?")
 
 
@@ -39,8 +40,21 @@ def stronger(a: str, b: str) -> str:
     return a if _RANK.get(a, 0) >= _RANK.get(b, 0) else b
 
 
-def is_network_shell(command: str) -> bool:
-    return bool(_NETWORK_SHELL.search(command or ""))
+def is_network_shell(command: str, *, shell: str | None = None) -> bool:
+    """명령의 각 토막 머리가 네트워크 명령인가(`echo curl ...`처럼 글자로만 들어 있는 것은 아니다)."""
+    from ohbuba.safety.shellrisk import _base, _first_cmd, _split
+
+    try:
+        segs = _split(command or "", shell or ("powershell" if os.name == "nt" else "posix"))
+    except ValueError:  # 따옴표가 맞지 않는 등 나눌 수 없으면 글자로 찾는다(넓게 본다)
+        return bool(_NETWORK_SHELL.search(command or ""))
+    for seg in segs:
+        i = _first_cmd(seg.words)
+        while i < len(seg.words) and (_base(seg.words[i]) in _RUN_AS or seg.words[i].startswith("-")):
+            i += 1  # sudo·xargs 같은 앞머리와 그 옵션은 건너뛴다
+        if i < len(seg.words) and _NETWORK_SHELL.match(" ".join([_base(seg.words[i]), *seg.words[i + 1:]])):
+            return True
+    return False
 
 
 def clone_target(command: str, cwd: str) -> str | None:

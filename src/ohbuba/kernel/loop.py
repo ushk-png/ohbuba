@@ -87,7 +87,7 @@ from ohbuba.models.recovery import (
 from ohbuba.models.repeat import was_cut
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
-from ohbuba.safety import source_tag
+from ohbuba.safety import canary, source_tag
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
@@ -1542,6 +1542,7 @@ class Kernel:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         self._gate.turn_external_seen = False  # 2F-27 후속: 턴마다 다시 센다
+        self._gate.canary_rung = False  # A2 5.5: 카나리도 실행마다 다시 센다
         self._env.workbench_external = False  # 작업대 2단계: 붙여넣기 외부 요약 여부도 턴마다 초기화
         pasted = workbench.extract_pasted_summary(user_message)
         if pasted is not None:
@@ -2164,6 +2165,10 @@ class Kernel:
                     run.warn("검색어에 비밀 값처럼 보이는 문자열이 있었음(이미 전송됨)")
                     self._audit.write("warning", run_id=run.run_id, tool="web_search", args=subject,
                                       detail="검색어에 비밀 값 모양(이미 전송됨)")
+                if canary.contains(text, ohbuba_home()):  # A2 5.5: 서버에서 실행되는 검색은 사후 경고만 할 수 있다
+                    run.warn("검색어에 미끼(카나리) 문자열이 있었음(이미 전송됨). 외부 글의 지시였을 수 있습니다")
+                    self._audit.write("warning", run_id=run.run_id, tool="web_search", args=redact(subject),
+                                      detail="canary: 검색어에 미끼 문자열(이미 전송됨)")
 
     @staticmethod
     def _source_label(args: dict[str, Any]) -> str:

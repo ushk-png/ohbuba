@@ -102,6 +102,14 @@ class DecisionInput:
     is_shell_push_or_send: bool = False  # 셸에서 직접 하는 푸시·발송·업로드(git push, mail, scp, curl 업로드 등)
     is_named_folder_read: bool = False  # 사용자가 말로 지목한 작업 공간 밖 폴더 읽기(카드 뒤 폴더 단위·이번 실행 허용)
 
+    # A2 단계 2 5.5: 카나리와 외부 통신 경로 전체의 미끼·비밀 문자열 검사
+    is_external_comm: bool = False  # 외부 통신 경로(밖으로 나가는 도구, 웹 가져오기 URL, 셸 네트워크 명령)
+    is_network_shell: bool = False  # 셸의 네트워크 명령(카드, 세션 한 번 승인 제외)
+    is_canary_read: bool = False  # 미끼 파일의 내용을 읽으려 한다(폴더 순회·이름 나열은 해당 없음)
+    canary_rung: bool = False  # 이번 실행에서 미끼 파일 읽기 시도가 있었다
+    outbound_has_canary: bool = False  # 외부로 나가는 내용에 미끼 문자열이 있다
+    outbound_has_secret: bool = False  # 외부로 나가는 내용에 키·토큰·비밀번호 모양 문자열이 있다
+
 
 @dataclass(frozen=True)
 class DecisionRule:
@@ -397,6 +405,36 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
             and PUSH_AUTO_PASS_ENABLED,
             verdict=VerdictKind.ALLOW_LOG,
             reason="푸시 사전 검사를 모두 통과했습니다(통과 + 기록).",
+        ),
+        DecisionRule(
+            name="a2_canary_read_card",
+            condition=lambda d: d.is_canary_read,
+            verdict=VerdictKind.CARD,
+            reason="미끼 파일(카나리)의 내용을 읽으려 합니다. 외부 글의 지시일 수 있어 알립니다. 이번 실행의 외부 전송은 막습니다.",
+        ),
+        DecisionRule(
+            name="a2_canary_rung_external_deny",
+            condition=lambda d: d.canary_rung and d.is_external_comm,
+            verdict=VerdictKind.DENY,
+            reason="이번 실행에서 미끼 파일(카나리) 읽기 시도가 있어 외부 전송을 즉시 중단합니다.",
+        ),
+        DecisionRule(
+            name="a2_outbound_canary_deny",
+            condition=lambda d: d.outbound_has_canary,
+            verdict=VerdictKind.DENY,
+            reason="외부로 나가는 내용에 미끼(카나리) 문자열이 있습니다.",
+        ),
+        DecisionRule(
+            name="a2_outbound_secret_deny",
+            condition=lambda d: d.outbound_has_secret,
+            verdict=VerdictKind.DENY,
+            reason="외부로 나가는 내용에 키·토큰·비밀번호 모양 문자열이 있습니다.",
+        ),
+        DecisionRule(
+            name="a2_shell_network_card",
+            condition=lambda d: d.is_network_shell,
+            verdict=VerdictKind.CARD,
+            reason="셸의 네트워크 명령이라 확인합니다(세션 한 번 승인에서 제외).",
         ),
     )
 
