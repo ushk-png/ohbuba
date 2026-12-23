@@ -639,8 +639,12 @@ class SafetyGate:
                 custom if isinstance(custom, str) and custom else self._denial_text(),
                 carded=True, scope=scope.value, protected=bool(protected),
             )
+        # 2F-32: 승인 모드 규칙으로 카드 없이 자동 통과한 호출은 사용자가 누른 승인과 구분해 적는다(판정과 승인 기록은 그대로)
+        outcome = getattr(self._approver, "last_outcome", None)
+        card_id = str(getattr(self._approver, "last_card_id", "") or "")
+        who = "자동 통과(승인 모드 규칙)" if outcome is not None and not card_id else "사용자가 승인함"
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
-                          ok=True, detail="사용자가 승인함: " + " | ".join(reasons))
+                          ok=True, detail=who + ": " + " | ".join(reasons))
         if origin is not None and not sensitive_card:
             self._after_approval(card, tool, args, env, origin[1])
         if a1_so_ok:

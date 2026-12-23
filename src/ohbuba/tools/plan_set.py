@@ -6,8 +6,10 @@ from typing import Any
 
 from ohbuba.errors import ToolError
 from ohbuba.kernel.work_contract import (
+    MIN_SEEDED,
     PLAN_MIN_TOOL_USES,
     REQUIREMENT_EXAMPLE,
+    extract_deliverables,
     is_short_followup,
     is_simple_run_request,
     parse_requirements,
@@ -40,8 +42,11 @@ class PlanSet:
         actions = env.actions
         if actions is None:
             raise ToolError("계획을 저장할 수 없음", "이 환경에는 계획 저장소가 없습니다.", "계획 없이 진행하세요.")
-        # 바로 답하는 경로 차단: 이번 요청에서 다른 도구를 한 번도 쓰지 않았다면 계획은 필요 없다
-        if actions.tool_uses_this_turn == 0:
+        # 바로 답하는 경로 차단: 이번 요청에서 다른 도구를 한 번도 쓰지 않았다면 계획은 필요 없다.
+        # 예외(2F-32): 제출물 추출(2F-20)로 항목이 기준(MIN_SEEDED) 이상 뽑힌 큰 요청은 첫 호출부터 계획을 세울 수 있다
+        turn_message = str(getattr(actions, "turn_message", "") or "")
+        big_request = len(extract_deliverables(turn_message)) >= MIN_SEEDED
+        if actions.tool_uses_this_turn == 0 and not big_request:
             raise ToolError(
                 "plan_set을 지금은 쓸 수 없음",
                 "이번 요청에서 아직 다른 도구를 쓰지 않았습니다. 바로 답할 수 있는 요청에는 계획을 만들지 않습니다.",
@@ -50,8 +55,8 @@ class PlanSet:
         # 코드 문 좁히기(2F-24): 도구 호출이 3회 미만인 단순 요청에서는 계획을 만들지 않는다.
         # 예외: 이미 계획·요구사항이 있는 세션의 갱신, 제출물 추출(2F-20)로 항목 3개 이상이 뽑힌 요청
         existing = bool(getattr(actions, "has_plan_or_requirements", False))
-        seeded_many = int(getattr(actions, "requirements_count", 0) or 0) >= 3
-        simple = is_simple_run_request(str(getattr(actions, "turn_message", "") or ""))
+        seeded_many = int(getattr(actions, "requirements_count", 0) or 0) >= MIN_SEEDED
+        simple = is_simple_run_request(turn_message)
         if actions.tool_uses_this_turn < PLAN_MIN_TOOL_USES and simple and not existing and not seeded_many:
             raise ToolError(
                 "plan_set을 지금은 쓸 수 없음",
