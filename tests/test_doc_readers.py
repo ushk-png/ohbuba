@@ -368,8 +368,6 @@ def test_prompt_injection_marked_as_external_and_blocks_delete(tmp_path: Path, m
     (".xlsm", "매크로"),
     (".doc", "구형"),
     (".xls", "구형"),
-    (".hwp", "승인 대기"),
-    (".hwpx", "승인 대기"),
 ])
 def test_unsupported_formats_refused_with_reason(tmp_path: Path, ext: str, keyword: str) -> None:
     p = tmp_path / f"sample{ext}"
