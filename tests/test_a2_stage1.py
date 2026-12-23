@@ -344,7 +344,8 @@ def test_folder_grant_is_limited_to_this_run():
     assert hit == "folder_read" and other is None
 
 
-@pytest.mark.parametrize("case", ["secret", "home", "ohbuba", "parent"])
+@pytest.mark.parametrize("case", ["secret", "home", "ohbuba", pytest.param("parent", marks=pytest.mark.skipif(
+    sys.platform == "win32", reason="지목 폴더 추출은 '~/'·'/'로 시작하는 경로만 알아본다(드라이브 경로는 A1부터 지목으로 보지 않음)"))])
 def test_named_folder_refusals_have_no_card(tmp_path, monkeypatch, rigs, case):
     home, named, ws = _named_setup(tmp_path, monkeypatch)
     oh = home / ".ohbuba"
