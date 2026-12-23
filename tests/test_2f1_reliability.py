@@ -100,6 +100,7 @@ def test_a1_stop_cancels_waiting_messages_and_later_message_still_runs():
 
 
 # ------------------------------------------------------------------ A2 예외 격리
+@pytest.mark.serial  # 웹 화면이 8초 안에 켜져야 한다. macOS 병렬 실행에선 이름 조회가 겹쳐 늦어진다
 def test_a2_handler_exception_fails_only_that_task_and_web_loop_keeps_running(tmp_path, monkeypatch):
     secrets_mod.add_known(SECRET)
     config = load_config()

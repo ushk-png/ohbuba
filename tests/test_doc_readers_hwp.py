@@ -169,7 +169,9 @@ def test_pyproject_default_install_and_hwp_extra() -> None:
     assert extras["hwp"] == ["rhwp-python==0.8.1"]
     assert extras["attachments"] == ["pypdf>=5"]
     assert extras["channels"] == ["keyring>=25", "qrcode>=8"]
-    assert extras["dev"] == ["pypdf>=5", "python-docx>=1.1", "openpyxl>=3.1", "pytest>=8", "ruff>=0.6"]
+    assert extras["dev"] == [
+        "pypdf>=5", "python-docx>=1.1", "openpyxl>=3.1", "pytest>=8", "pytest-xdist>=3", "ruff>=0.6",
+    ]
     assert not any("rhwp" in d for d in extras["dev"])
 
 

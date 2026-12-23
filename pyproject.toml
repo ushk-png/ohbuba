@@ -40,6 +40,8 @@ dev = [
     "python-docx>=1.1",
     "openpyxl>=3.1",
     "pytest>=8",
+    # CI에서 시험을 여러 프로세스로 나눠 돌린다(pytest -n auto)
+    "pytest-xdist>=3",
     "ruff>=0.6",
 ]
 
@@ -56,6 +58,11 @@ ohbuba = ["tools/descriptions/*.md", "prompts/*.md", "profiles/*.md",
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    # CI에서 병렬(-n auto)로 돌리지 않고 따로 하나씩 돌리는 시험. macOS에서 웹 서버가 켜질 때의 이름 조회
+    # (http.server의 socket.getfqdn)가 여러 프로세스에서 겹치면 수 초씩 느려져 시간 제한에 걸린다
+    "serial: CI에서 병렬로 돌리지 않는 시험",
+]
 
 [tool.ruff]
 line-length = 100
