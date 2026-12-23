@@ -26,6 +26,7 @@ from ohbuba.apps.names import KEY_PREFIX
 from ohbuba.apps.store import AppStore
 
 BODY_MAX = 1024 * 1024
+DRAIN_TIMEOUT = 3.0  # 거절한 요청의 본문을 비우는 데 쓰는 최대 시간(초)
 ANSWER_TIMEOUT = 120.0
 ROLES = ("system", "user", "assistant")
 HOSTS = ("127.0.0.1", "localhost")
@@ -181,6 +182,29 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(401, "키가 없거나 맞지 않습니다")
         return found
 
+    def _drain_body(self) -> None:
+        """거절 응답을 보낸 뒤 본문을 BODY_MAX와 DRAIN_TIMEOUT 안에서만 읽어 버리고 닫는다(어디에도 남기지 않는다)."""
+        self.close_connection = True
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if length <= 0 or length > BODY_MAX:  # 상한 초과나 비정상 길이는 읽지 않고 닫는다
+            return
+        deadline = time.monotonic() + DRAIN_TIMEOUT
+        try:
+            while length > 0:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(min(length, 65536))
+                if not chunk:
+                    return
+                length -= len(chunk)
+        except OSError:
+            return
+
     def do_GET(self) -> None:  # noqa: N802 - http.server 이름
         if self.path == "/health":
             self._json(200, {"ok": True}) if self._host_ok() else self._error(403, "127.0.0.1에서만 받습니다")
@@ -198,6 +222,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         client = self._client()
         if client is None:
+            self._drain_body()  # 401·403 응답을 보낸 뒤에만: 안 읽은 본문이 남은 채 닫으면 클라이언트가 응답을 못 읽는다
             return
         try:
             length = int(self.headers.get("Content-Length") or "0")
