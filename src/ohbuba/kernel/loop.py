@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ohbuba import prefetch, workbench, worktree
+from ohbuba import prefetch, telegram_limits, workbench, worktree
 from ohbuba.attachments.names import uploads_root
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
@@ -509,6 +509,7 @@ class Kernel:
             channel_fn=lambda: str(self.turn_origin[0] or 'cli'),
             rules=self._rules,
             batch=_batch_from(config.raw),
+            telegram_limits_fn=lambda: telegram_limits.load(self.config_path),
         )
         self._model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(카드의 "모델의 설명(참고)")
         self.config_path: Path | None = None  # 웹 실행이 --config 경로를 넣는다(설정 감시가 본다)

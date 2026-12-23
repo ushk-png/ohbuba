@@ -362,6 +362,12 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
             reason="외부 글을 읽은 실행이라 텔레그램에서는 외부 행동과 비밀 읽기를 하지 않습니다(컴퓨터에서 확인).",
         ),
         DecisionRule(
+            name="a2_telegram_outbound_deny",
+            condition=lambda d: d.channel is Channel.TELEGRAM and d.action_kind is ActionKind.OUTBOUND,
+            verdict=VerdictKind.DENY,
+            reason="텔레그램에서는 외부로 나가는 행동(푸시·발송)을 하지 않습니다. 컴퓨터에서 확인하세요.",
+        ),
+        DecisionRule(
             name="a2_strong_tag_outbound_or_secret_card",
             condition=lambda d: d.has_strong_tag and not d.is_push
             and (d.action_kind is ActionKind.OUTBOUND or d.target_kind is TargetKind.SECRET_PATH),

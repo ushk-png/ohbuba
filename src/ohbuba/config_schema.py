@@ -43,6 +43,8 @@ SETTINGS: tuple[Setting, ...] = (
     _s("channels.telegram.allowed_user_ids", list, [], "허용 사용자 숫자 ID(페어링이 채움)", check="allowed_users"),
     _s("channels.telegram.max_message_parts", int, 5, "긴 답을 나눠 보낼 최대 조각 수", min=1, max=20),
     _s("channels.telegram.locked", bool, False, "/잠금 상태(폰의 /잠금이 켜고, ohbuba connect telegram이 끈다)"),
+    _s("channels.telegram.read_folders", list, [], "텔레그램에서 읽을 수 있는 작업 공간 밖 폴더(A2 6.1). 빈 목록이면 밖은 읽지 않음. 폰의 /폴더로 조정"),
+    _s("channels.telegram.max_send_chars", int, 3500, "텔레그램 답 한 번에 보낼 양(글자 수, A2 6.1). 폰의 /분량으로 조정, 최대 4,000", min=1, max=4000),
     _s("ui.theme", str, "system", "화면 테마", choices=("system", "light", "dark"), remote_changeable=True),
     _s("ui.font_size", str, "normal", "글자 크기", choices=("small", "normal", "large"), remote_changeable=True),
     _s("ui.enter_to_send", bool, True, "Enter로 보내기", remote_changeable=True),

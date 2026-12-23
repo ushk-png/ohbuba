@@ -189,7 +189,9 @@ class SafetyGate:
         batch: tuple[bool, int] = (True, 20),
         decision_engine: DecisionEngine | None = None,
         action_log: ActionLog | None = None,
+        telegram_limits_fn: Callable[[], Any] | None = None,
     ) -> None:
+        self._telegram_limits_fn = telegram_limits_fn  # A2 6.1: 텔레그램 읽기 허용 폴더(설정 파일에서 그때그때 읽는다)
         self._batch = batch  # (묶음 승인 사용, 한 묶음의 최대 항목 수)
         self._policy = policy or RequestPolicy()
         self._default_mode = default_mode if default_mode in modes.MODES else modes.DEFAULT_MODE
@@ -385,6 +387,12 @@ class SafetyGate:
                                                    skip=(lambda w: canary.is_decoy(w, ohbuba_home=oh_home, home=home,
                                                                                    base=ws_root)) if canary_read else None)
                 for outside in shellrisk.outside_paths(command, shell=self._shell, workspace=ws_root, home=home):
+                    if self._channel_kind() is Channel.TELEGRAM:  # A2 6.1: 셸로 밖을 읽는 것도 허용 폴더 안만
+                        why = self._telegram_outside(outside, home=home, ws_root=ws_root)
+                        if why:
+                            return self._security_denied(name, scope, run_id=run_id, canonical=canonical,
+                                                         digest=digest, detail=f"telegram: {why}: "
+                                                         f"{short_home(outside, home=home)}")
                     self._audit.write("read_outside", run_id=run_id, tool=name, action_hash=digest,
                                       detail=f"작업 공간 밖 경로를 다룸: {outside}")
 
@@ -432,7 +440,16 @@ class SafetyGate:
                 if not isinstance(raw, str):
                     continue
                 location = self._inside_workspace(raw, env, home=home)
-                if location is not True and not _is_upload(raw):  # 첨부 보관 폴더 읽기는 카드 없이 허용
+                if location is not True and not _is_upload(raw) and scope is Scope.READ \
+                        and self._channel_kind() is Channel.TELEGRAM:
+                    # A2 6.1(사용자 결정 2026-12-23: 작업 공간 밖 읽기만 제한): 텔레그램은 읽기 허용 폴더 안만 읽는다
+                    why = self._telegram_outside(raw, home=home, ws_root=ws_root)
+                    if why:
+                        return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
+                                                     detail=f"telegram: {why}: {short_home(raw, home=home)}")
+                    outside_read = True
+                    self._action_log.log_read(raw)
+                elif location is not True and not _is_upload(raw):  # 첨부 보관 폴더 읽기는 카드 없이 허용
                     user_msg = self._message_fn() if self._message_fn is not None else ""
                     if scope is Scope.READ:  # A2: 지목 폴더라도 '~'·상위·보호 폴더·비밀 경로·링크 탈출은 카드 없이 거부
                         refusal = named_folder_refusal(raw, user_msg, home=home, ohbuba_home=oh_home,
@@ -824,6 +841,17 @@ class SafetyGate:
         if is_within(real, dot):
             return False
         return True if is_within(real, orig) else location
+
+    def _telegram_outside(self, raw: str, *, home: str, ws_root: str) -> str | None:
+        """텔레그램에서 작업 공간 밖 경로를 읽을 수 없는 이유(없으면 None). 비밀 경로는 허용 폴더 안이라도 거부."""
+        from ohbuba import telegram_limits
+
+        if is_sensitive_path(raw, base=ws_root, home=home):
+            return "비밀 경로"
+        limits = self._telegram_limits_fn() if self._telegram_limits_fn is not None else telegram_limits.Limits()
+        if not telegram_limits.in_read_folders(raw, limits.read_folders, home=home):
+            return telegram_limits.OUTSIDE_TEXT
+        return None
 
     def _decoy_access(self, tool: Any, args: dict[str, Any], *, ws_root: str, home: str, oh_home: str) -> str | None:
         """A2 5.5: 미끼 파일에 닿는 방식. 'read'(내용 읽기), 'other'(바꾸기·지우기·읽어서 넘기기), None(닿지 않음).
