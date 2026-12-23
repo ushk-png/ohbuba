@@ -21,11 +21,11 @@ from ohbuba.tools.session_search import SessionSearch
 from ohbuba.tools.shell_run import ShellRun
 from ohbuba.tools.skill_tools import SkillDraftWrite, SkillFind, SkillLoad, ToolDraftWrite
 from ohbuba.tools.web_fetch import WebFetch
-from ohbuba.tools.workbench_tools import WorkbenchFind, WorkbenchNote, WorkbenchPropose
+from ohbuba.tools.workbench_tools import WorkbenchCreate, WorkbenchFind, WorkbenchUpdate
 
 
 def default_registry() -> ToolRegistry:
     return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), ShellRun(), GitStatus(), GitLog(), GitDiff(), GitShow(), GitPush(), PlanSet(), LedgerRecord(), WebFetch(),
                           SessionSearch(), MemorySave(), MemoryUpdate(), MemoryForget(), MemorySearch(),
                           ScheduleCreate(), OhbubaCommand(), SkillLoad(), SkillFind(), SkillDraftWrite(), ToolDraftWrite(),
-                          AppDraftWrite(), ScreenCapture(), WorkbenchFind(), WorkbenchPropose(), WorkbenchNote(), DocRead()])
+                          AppDraftWrite(), ScreenCapture(), WorkbenchFind(), WorkbenchCreate(), WorkbenchUpdate(), DocRead()])

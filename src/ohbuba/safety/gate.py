@@ -718,6 +718,18 @@ class SafetyGate:
                 self.auto_pushes.append({"repo": push_check.remote_key, "commits": push_check.commits,
                                          "tag": self.run_tag, "at": self._clock_now()})
             return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
+        if getattr(tool, "workbench_write", False) and not protected and not external and not a2_card \
+                and self._allowed_scopes is None:
+            # 작업카드 단계 1: 작업카드 도구의 내부 쓰기는 판정 모듈의 규칙 하나로 통과 + 기록(승인 카드 없음, 사용자 결정).
+            # 행동 종류는 되돌릴 수 있는 변경(되돌리기 묶음)·대상은 어부바 자체 저장소로 넘긴다. 예약 실행은 기존 흐름을 따른다
+            wb = self._decision.evaluate(DecisionInput(
+                action_kind=ActionKind.REVERSIBLE_CHANGE, target_kind=TargetKind.OHBUBA_CREATED, tool_name=name,
+                action_hash=digest, mode=self._mode(), channel=self._channel_kind(), is_workbench_write=True),
+                run_id=run_id)
+            if wb.verdict is VerdictKind.ALLOW_LOG:
+                self._audit.write("approval", run_id=run_id, tool=name, args=redact(canonical), action_hash=digest,
+                                  ok=True, detail="작업카드 내부 쓰기(통과 + 기록): " + " | ".join(wb.reasons))
+                return Verdict(True, carded=False, tags=frozenset(tags), scope=scope.value)
         decided = self._decide_by_origin(
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
             nongit_card=nongit_card, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
