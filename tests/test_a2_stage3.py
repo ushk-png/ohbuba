@@ -341,3 +341,13 @@ def test_auto_pass_cap_settings_are_protected_with_initial_values():
 
     assert _auto_pass_caps(DEFAULTS) == (50, 10 * 1024 * 1024, 10)
     assert is_protected_key("safety.auto_pass.max_deletes")
+
+
+# --------------------------------------------------------------------------- 6.1 보낼 양(조각 하나 기준, 사용자 결정)
+def test_each_piece_is_capped_at_the_send_amount_and_follows_the_setting(home):
+    store = Store(send=1000)
+    tg = adapter(controller(home, store))
+    assert tg.message_limit() == 1000
+    store.persist({telegram_limits.SEND_KEY: 4000})
+    assert tg.message_limit() == 4000  # /분량으로 바꾼 값이 다시 시작 없이 바로 적용
+    assert TelegramAdapter(StubApi(), allowed_user_ids=[USER]).message_limit() == 3500  # 기본값

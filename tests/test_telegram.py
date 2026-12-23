@@ -293,7 +293,8 @@ def test_long_reply_is_split_and_secret_on_boundary_is_masked(rig, server):
     text = "가" * 4090 + KEY + "나" * 3000  # 가리지 않으면 키가 4096자 경계에 걸친다
     gw.run_pending(lambda t: gw.deliver(Response("answer", text, "")))
     sent = server.texts(USER)
-    assert len(sent) == 2 and all(len(s) <= 4096 for s in sent)
+    # A2 6.1(사용자 결정): 한 조각은 '한 번에 보낼 양'(기본 3,500자)까지
+    assert len(sent) == 3 and all(len(s) <= 3500 for s in sent)
     assert all("Qw3Er4Ty" not in s and "xai-" not in s for s in sent)
     assert "[비밀:xai키]" in "".join(sent)
 
@@ -316,7 +317,7 @@ def test_sends_are_spaced_one_per_second_and_follow_429_retry_after(rig, server)
     server.fail_next["sendMessage"] = [(429, "Too Many Requests: retry after 3", 3)]
     text = "\n".join("마" * 4000 for _ in range(3))
     gw.run_pending(lambda t: gw.deliver(Response("answer", text, "")))
-    assert len(server.texts(USER)) == 3 and len(server.rejected) == 1
+    assert len(server.texts(USER)) == 4 and len(server.rejected) == 1  # A2 6.1: 4,000자 줄 셋이 3,500자 조각 넷이 된다
     assert 3 in sleeps  # 429가 알려 준 시간
     assert sum(1 for s in sleeps if 0.99 <= s <= 1.0) >= 2  # 같은 채팅에 초당 1건
 
