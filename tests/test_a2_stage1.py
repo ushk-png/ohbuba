@@ -17,6 +17,7 @@ from ohbuba.checks import runner
 from ohbuba.config import DEFAULTS, Config
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import decision, secrets
+from ohbuba.safety.allow_ledger import AllowLedger
 from ohbuba.safety.approval import Grant, action_hash
 from ohbuba.safety.decision import (
     A2_RULES,
@@ -26,6 +27,7 @@ from ohbuba.safety.decision import (
     TargetKind,
     VerdictKind,
 )
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry
 from ohbuba.tools.git_push import normalize_remote_url
 from ohbuba.tools.shell_run import ShellRun, clean_env
@@ -288,3 +290,89 @@ def test_shell_and_check_commands_do_not_receive_secret_variables(tmp_path, monk
     assert "PATH" in result.text and "A2_FAKE_TOKEN" not in result.text and "OHBUBA_PERSIST_SESSIONS" not in result.text
     check_env = runner._child_env()
     assert "PATH" in check_env and "A2_FAKE_TOKEN" not in check_env and "OHBUBA_PERSIST_SESSIONS" not in check_env
+
+
+# --------------------------------------------------------------------------- 0단계 11번: 말로 지목한 폴더 읽기
+def _named_setup(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    named = home / "projects" / "notes"
+    named.mkdir(parents=True)
+    (named / "a.txt").write_text("named folder text A\n", encoding="utf-8")
+    (named / "b.txt").write_text("named folder text B\n", encoding="utf-8")
+    (named / ".env").write_text("TOKEN_X=placeholder-value\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    return home, named, ws
+
+
+def _read(path):
+    return tool_response(("files_read", {"path": str(path)}))
+
+
+def _tool_texts(rig):
+    return [m["content"] for m in rig.session.conversation if m["role"] == "tool"]
+
+
+def test_named_folder_read_shows_a_card_and_reads_after_approval_once_per_run(tmp_path, monkeypatch, rigs):
+    _home, named, ws = _named_setup(tmp_path, monkeypatch)
+    approver = ScriptedApprover(True)
+    rig = rigs([_read(named / "a.txt"), _read(named / "b.txt"), text_response("끝")], approver=approver,
+               workspace_root=ws)
+    rig.kernel.handle("~/projects/notes 폴더의 파일을 읽어줘")
+    assert len(approver.cards) == 1  # 폴더 단위 승인: 같은 실행의 두 번째 파일은 다시 묻지 않는다
+    assert any("말로 지목한 폴더" in r for r in approver.cards[0].reasons)
+    texts = _tool_texts(rig)
+    assert "named folder text A" in texts[0] and "named folder text B" in texts[1]  # 결함: 전에는 밖 경로 오류
+
+
+def test_named_folder_read_is_not_done_when_the_card_is_denied(tmp_path, monkeypatch, rigs):
+    _home, named, ws = _named_setup(tmp_path, monkeypatch)
+    approver = ScriptedApprover(False)
+    rig = rigs([_read(named / "a.txt"), text_response("끝")], approver=approver, workspace_root=ws)
+    rig.kernel.handle("~/projects/notes 폴더의 파일을 읽어줘")
+    assert len(approver.cards) == 1 and "named folder text A" not in "".join(_tool_texts(rig))
+
+
+def test_folder_grant_is_limited_to_this_run():
+    ledger = AllowLedger()
+    ledger.grant_folder_read("/tmp", run_id=1)
+    hit = ledger.check(action_kind="read", target_kind="other", action_hash="h", target_paths=("/tmp/x",), run_id=1)
+    other = ledger.check(action_kind="read", target_kind="other", action_hash="h", target_paths=("/tmp/x",), run_id=2)
+    assert hit == "folder_read" and other is None
+
+
+@pytest.mark.parametrize("case", ["secret", "home", "ohbuba", "parent"])
+def test_named_folder_refusals_have_no_card(tmp_path, monkeypatch, rigs, case):
+    home, named, ws = _named_setup(tmp_path, monkeypatch)
+    oh = home / ".ohbuba"
+    oh.mkdir()
+    (oh / "notes.md").write_text("ohbuba internal\n", encoding="utf-8")
+    monkeypatch.setenv("OHBUBA_HOME", str(oh))
+    (home / "top.txt").write_text("home top text\n", encoding="utf-8")
+    message, target = {
+        "secret": ("~/projects/notes 폴더의 파일을 읽어줘", named / ".env"),
+        "home": ("~ 폴더에서 찾아줘", home / "top.txt"),
+        "ohbuba": ("~/.ohbuba 폴더를 읽어줘", oh / "notes.md"),
+        "parent": (f"{home.parent} 폴더를 읽어줘", home / "top.txt"),
+    }[case]
+    approver = ScriptedApprover(True)
+    rig = rigs([_read(target), text_response("끝")], approver=approver, workspace_root=ws)
+    rig.kernel.handle(message)
+    assert approver.cards == []  # 카드 없이 거부
+    texts = "".join(_tool_texts(rig))
+    assert SECURITY_DENIED_TEXT in texts and "text" not in texts.replace(SECURITY_DENIED_TEXT, "")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="심볼릭 링크 만들기는 posix에서만 시험한다")
+def test_symlink_escape_from_named_folder_is_refused_without_card(tmp_path, monkeypatch, rigs):
+    home, named, ws = _named_setup(tmp_path, monkeypatch)
+    outside = tmp_path / "elsewhere.txt"
+    outside.write_text("escaped text\n", encoding="utf-8")
+    (named / "link.txt").symlink_to(outside)
+    approver = ScriptedApprover(True)
+    rig = rigs([_read(named / "link.txt"), text_response("끝")], approver=approver, workspace_root=ws)
+    rig.kernel.handle("~/projects/notes 폴더의 파일을 읽어줘")
+    assert approver.cards == [] and "escaped text" not in "".join(_tool_texts(rig))
+    assert SECURITY_DENIED_TEXT in "".join(_tool_texts(rig))

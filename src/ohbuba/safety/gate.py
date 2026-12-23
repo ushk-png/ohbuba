@@ -38,6 +38,7 @@ from ohbuba.safety.decision import (
     VerdictKind,
     extract_user_named_folders,
     is_under_user_named_folder,
+    named_folder_refusal,
 )
 from ohbuba.safety.pathcheck import is_within, real_path
 from ohbuba.safety.paths import expand as paths_expand
@@ -267,6 +268,7 @@ class SafetyGate:
         external = False  # 외부 글의 문장이 인자에 그대로 들어 있다(점검 A S2: 모든 모드에서 카드)
         push_check = None  # A2: 푸시 전용 도구의 사전 검사 결과
         shell_push = False  # A2: 셸에서 직접 하는 푸시·발송(명령 문자열 검사, 보안선이 아니라 편의)
+        named_card: list[str] = []  # A2: 카드로 물을 '말로 지목한 폴더'(승인하면 폴더 단위·이번 실행 허용)
 
         try:
             if skill_guard.check(tool, args, ohbuba_home=oh_home, home=home, ws_root=ws_root,
@@ -403,15 +405,28 @@ class SafetyGate:
                 location = self._inside_workspace(raw, env, home=home)
                 if location is not True and not _is_upload(raw):  # 첨부 보관 폴더 읽기는 카드 없이 허용
                     user_msg = self._message_fn() if self._message_fn is not None else ""
+                    if scope is Scope.READ:  # A2: 지목 폴더라도 '~'·상위·보호 폴더·비밀 경로·링크 탈출은 카드 없이 거부
+                        refusal = named_folder_refusal(raw, user_msg, home=home, ohbuba_home=oh_home,
+                                                       is_secret=lambda q: is_sensitive_path(q, base=ws_root, home=home))
+                        if refusal:
+                            return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
+                                                         detail=f"named_folder: {refusal}: {short_home(raw, home=home)}")
                     named_folders = extract_user_named_folders(user_msg, home=home)
                     in_named = scope is Scope.READ and is_under_user_named_folder(raw, named_folders, home=home)
                     in_folder_grant = scope is Scope.READ and self._decision.allow_ledger.check(
                         action_kind=ActionKind.READ.value, target_kind=TargetKind.OTHER.value,
                         action_hash=digest, target_paths=(raw,), run_id=run_id,
                     ) == "folder_read"
-                    if in_named or in_folder_grant:
+                    if in_folder_grant:  # 이미 승인한 지목 폴더(이번 실행)
                         outside_read = True
                         self._action_log.log_read(raw)
+                    elif in_named:  # A2(사용자 결정 2026-12-23): 지목 폴더 읽기는 카드를 거친다
+                        outside_read = True
+                        real_raw = os.path.realpath(resolve_home(raw, home=home))
+                        folder = next(f for f in named_folders if is_within(real_raw, f))
+                        if folder not in named_card:
+                            named_card.append(folder)
+                        reasons.append(f"말로 지목한 폴더 읽기: {short_home(folder, home=home)}")
                     else:
                         outside_read = True
                         what = (getattr(tool, "path_access_labels", None) or {}).get(param, "읽기")
@@ -550,7 +565,7 @@ class SafetyGate:
             action_kind=ActionKind.OUTBOUND if (push_check is not None or shell_push) else ActionKind.READ,
             target_kind=TargetKind.OTHER, tool_name=name, action_hash=digest, mode=self._mode(),
             is_push=push_check is not None, push_check_passed=bool(push_check is not None and push_check.passed),
-            is_shell_push_or_send=shell_push), run_id=run_id)
+            is_shell_push_or_send=shell_push, is_named_folder_read=bool(named_card)), run_id=run_id)
         a2_card = bool(a2.matched_rules) and a2.verdict is VerdictKind.CARD
         if a2_card:
             reasons.extend(r for r in a2.reasons if r not in reasons)
@@ -575,7 +590,7 @@ class SafetyGate:
             self._action_log.log_event("delete_trash", tool=name, action_hash=digest, detail="trash_or_own")
             return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
         if not reasons and origin is None:
-            return Verdict(True, outside_ok=False, scope=scope.value, tags=frozenset(tags))
+            return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=frozenset(tags))
         if not reasons and origin is not None:
             reasons.append("승인 모드가 '중위험까지 확인'이라 에이전트가 만든 되돌릴 수 있는 작업도 확인합니다.")
 
@@ -674,6 +689,8 @@ class SafetyGate:
             self._after_approval(card, tool, args, env, origin[1])
         if a1_so_ok:
             self._decision.allow_ledger.grant_session_once(digest, run_id=run_id)
+        for folder in named_card:  # A2: 지목 폴더 읽기 승인은 폴더 단위·이번 실행 한정
+            self._decision.allow_ledger.grant_folder_read(folder, run_id=run_id)
         if name == "files_edit" and "nongit_edit" in tags:
             self._nongit_ok = True  # warn_once: 같은 세션에서는 다시 묻지 않는다
         for target in overwrite_backups:  # 덮어쓰기 직전에 원본을 백업한다
@@ -861,7 +878,7 @@ class SafetyGate:
                 # (고위험만 확인·자동은 "확인 없이 진행", 중위험까지 확인은 카드). 게이트만 쓰는 대역은 카드를 그대로 받는다
                 return origin, tier, False
             if not reasons and not needs_grant:
-                return Verdict(True, outside_ok=False, scope=scope.value, tags=tags)
+                return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=tags)
             if reasons:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"{origin.label}라 묻지 않고 진행: " + " | ".join(reasons))

@@ -98,6 +98,7 @@ class DecisionInput:
     push_check_passed: bool = False  # 허용 원격·보호 브랜치·추가된 줄 비밀 검사·크기 상한을 모두 통과
     has_strong_tag: bool = False  # 강한 출처 꼬리표가 붙은 실행(A2 단계 2에서 채운다)
     is_shell_push_or_send: bool = False  # 셸에서 직접 하는 푸시·발송·업로드(git push, mail, scp, curl 업로드 등)
+    is_named_folder_read: bool = False  # 사용자가 말로 지목한 작업 공간 밖 폴더 읽기(카드 뒤 폴더 단위·이번 실행 허용)
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,64 @@ def _strip_korean_particle(raw: str) -> str | None:
     return None
 
 
+_BARE_HOME_RE = re.compile(r"(?<!\S)~(?![/\\\w.])")
+
+
+def _literal_within(path: str, root: str) -> bool:
+    """링크를 풀지 않고 글자 경로로만 root 안인지 본다(대소문자는 OS 규칙)."""
+    a, b = os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.normpath(root))
+    try:
+        return os.path.commonpath([a, b]) == b
+    except ValueError:  # 드라이브가 다르다(Windows)
+        return False
+
+
+def _home_or_ancestor(real: str, home_real: str) -> bool:
+    return real == "/" or real == home_real or is_within(home_real, real)
+
+
+def named_folder_refusal(path: str, user_message: str, *, home: str, ohbuba_home: str,
+                         is_secret: Callable[[str], bool]) -> str | None:
+    """말로 지목한 폴더 읽기에서 카드 없이 거부할 경우의 이유(A2, 사용자 결정 2026-12-23). 해당 없으면 None.
+
+    - 지목한 것이 '~', 홈의 상위 폴더, 루트, 어부바 보호 폴더(~/.ohbuba)이고 대상이 그 안이면 거부(허용 범위가 아니다)
+    - 지목한 폴더 안의 비밀 경로 거부
+    - 글자로는 지목한 폴더 안인데 링크를 풀면 밖으로 나가면(심볼릭 링크 탈출) 거부
+    """
+    if not user_message:
+        return None
+    cleaned = _QUOTED_LINE_RE.sub(" ", _FENCED_CODE_RE.sub(" ", user_message))
+    home_real = os.path.realpath(home)
+    oh_real = os.path.realpath(ohbuba_home)
+    target = resolve_home(path, home=home)
+    absolute = os.path.normpath(target if os.path.isabs(target) else os.path.abspath(target))
+    # 마지막 이름만 링크를 풀지 않은 경로: 폴더 안의 링크 파일이 밖을 가리키는지 본다
+    literal = os.path.join(os.path.realpath(os.path.dirname(absolute)), os.path.basename(absolute))
+    real = os.path.realpath(target)
+    accepted = extract_user_named_folders(user_message, home=home)
+    tokens = [m.group(0).rstrip(".,:!?") for m in _PATH_TOKEN_RE.finditer(cleaned)]
+    if _BARE_HOME_RE.search(cleaned):
+        tokens.append("~")  # 낱말 '~'만 쓴 지목
+    for raw in tokens:
+        stripped = _strip_korean_particle(raw)
+        for cand_raw in (raw, stripped):
+            if not cand_raw:
+                continue
+            cand = os.path.realpath(resolve_home(cand_raw, home=home))
+            inside = is_within(real, cand) or is_within(literal, cand)
+            if is_within(cand, oh_real) and inside:
+                return "지목한 폴더가 어부바 보호 폴더라 읽기 허용 범위가 아닙니다"
+            if cand != "/" and _home_or_ancestor(cand, home_real) and inside \
+                    and not any(is_within(real, a) for a in accepted):
+                return "지목한 폴더가 '~' 또는 홈의 상위 폴더라 읽기 허용 범위가 아닙니다"
+    for folder in accepted:
+        if _literal_within(literal, folder) and not is_within(real, folder):
+            return "지목한 폴더 안의 링크가 폴더 밖을 가리킵니다(심볼릭 링크 탈출)"
+        if is_within(real, folder) and is_secret(path):
+            return "지목한 폴더 안의 비밀 경로입니다"
+    return None
+
+
 def extract_user_named_folders(user_message: str, *, home: str) -> tuple[str, ...]:
     """사용자가 직접 쓴 글에서 말로 지목한 폴더 경로를 뽑는다(외부 붙여넣기 코드블록·인용 제외).
 
@@ -155,8 +214,8 @@ def extract_user_named_folders(user_message: str, *, home: str) -> tuple[str, ..
             continue
         expanded = resolve_home(raw, home=home)
         real = os.path.realpath(expanded)
-        # '~' 전체나 루트('/')는 절대 허용하지 않는다
-        if real in (home_real, "/"):
+        # '~' 전체나 루트('/'), 홈의 상위 폴더(A2)는 절대 허용하지 않는다
+        if _home_or_ancestor(real, home_real):
             continue
         if not os.path.isdir(real):
             # 2F-27: 토큰이 실제 폴더가 아닐 때만 끝에 붙은 조사를 떼고 실제 폴더인지 확인한다
@@ -164,7 +223,7 @@ def extract_user_named_folders(user_message: str, *, home: str) -> tuple[str, ..
             if stripped is None:
                 continue
             cand = os.path.realpath(resolve_home(stripped, home=home))
-            if cand in (home_real, "/") or not os.path.isdir(cand):
+            if _home_or_ancestor(cand, home_real) or not os.path.isdir(cand):
                 continue
             real = cand
         if real not in found:
@@ -284,6 +343,12 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
             condition=lambda d: d.is_shell_push_or_send,
             verdict=VerdictKind.CARD,
             reason=SHELL_PUSH_GUIDE,
+        ),
+        DecisionRule(
+            name="a2_named_folder_read_card",
+            condition=lambda d: d.is_named_folder_read,
+            verdict=VerdictKind.CARD,
+            reason="말로 지목한 작업 공간 밖 폴더를 읽습니다. 승인하면 이 폴더는 이번 실행 동안 다시 묻지 않습니다.",
         ),
         DecisionRule(
             name="a2_push_precheck_failed_card",

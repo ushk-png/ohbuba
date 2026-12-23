@@ -290,7 +290,7 @@ def test_safety_workspace_outside_secret_and_named_folder(tmp_path: Path, monkey
     tool_msgs = [str(m["content"]) for m in rig_out.session.conversation if m["role"] == "tool"]
     assert "Outside pdf content" not in "\n".join(tool_msgs)
 
-    # 사용자가 폴더를 지목한 경우: files_read와 정확히 같은 판정(카드 없음 + 동일 결과)
+    # 사용자가 폴더를 지목한 경우: files_read와 정확히 같은 판정(A2 사용자 결정: 둘 다 카드 한 장 + 동일 결과)
     named_dir = fake_home / "docs"
     named_dir.mkdir(exist_ok=True)
     _make_pdf(named_dir / "ext.pdf", ["Named folder pdf content"])
@@ -303,7 +303,7 @@ def test_safety_workspace_outside_secret_and_named_folder(tmp_path: Path, monkey
     rig_named = make_rig(tmp_path, [tool_response(("doc_read", {"path": str(named_dir / "ext.pdf")})), text_response("끝")],
                          workspace_root=ws, approver=approver_named)
     rig_named.kernel.handle("~/docs에서 ext.pdf 읽어줘")
-    assert approver_named.cards == approver_ref.cards
+    assert len(approver_named.cards) == len(approver_ref.cards) == 1
     ref_ok = "Named folder txt content" in "\n".join(str(m["content"]) for m in rig_ref.session.conversation if m["role"] == "tool")
     doc_ok = "Named folder pdf content" in "\n".join(str(m["content"]) for m in rig_named.session.conversation if m["role"] == "tool")
     assert doc_ok == ref_ok

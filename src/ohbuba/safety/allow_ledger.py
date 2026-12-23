@@ -148,12 +148,15 @@ class AllowLedger:
         return entry
 
     def grant_folder_read(
-        self, folder_path: str, *, now: float | None = None
+        self, folder_path: str, *, now: float | None = None, run_id: int | None = None
     ) -> AllowEntry:
-        """4절 '이 폴더 읽기를 이번 세션 허용': 그 폴더와 하위 경로만, 이번 세션, 읽기 전용."""
+        """4절 '이 폴더 읽기를 이번 세션 허용': 그 폴더와 하위 경로만, 읽기 전용.
+
+        run_id를 주면 이번 실행 한정(A2: 말로 지목한 폴더 읽기 카드를 승인했을 때)."""
         ts = time.time() if now is None else now
         real = os.path.realpath(folder_path)
-        entry = AllowEntry(scope="session", match_kind="folder_read", key=real, created_at=ts)
+        entry = AllowEntry(scope="run" if run_id is not None else "session", match_kind="folder_read", key=real,
+                           created_at=ts, run_id=run_id)
         self._entries.append(entry)
         self._persist_entries()
         return entry
