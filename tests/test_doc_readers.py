@@ -498,8 +498,20 @@ def test_no_external_fetch_no_dtd_and_no_formula_eval(tmp_path: Path, monkeypatc
         calls.append(kwargs)
         return real_load(*args, **kwargs)
     monkeypatch.setattr(openpyxl, "load_workbook", spy_load)
+    # 2F-33: Excel은 자식 프로세스(_doc_worker)에서 읽으므로 본체의 monkeypatch가 닿지 않는다.
+    # 검증 내용은 그대로 두고 대상만 자식 쪽 읽기 함수로 옮긴다.
     res = tool.run({"path": "cached.xlsx"}, env)
     assert res.ok and "\t42" in res.text
+    from ohbuba.tools import _doc_worker
+    body, _meta = _doc_worker._read_xlsx(
+        (tmp_path / "cached.xlsx").read_bytes(),
+        shown="cached.xlsx",
+        sheet_arg=None,
+        rows_arg=None,
+        limits=DocLimits(),
+        deadline=time.monotonic() + 30,
+    )
+    assert "\t42" in body
     assert calls and all(c.get("keep_links") is False and c.get("keep_vba") is False for c in calls)
 
     # 외부 하이퍼링크 관계가 있어도 네트워크 없이 정상 텍스트만 추출

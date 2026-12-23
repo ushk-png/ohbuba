@@ -1,6 +1,8 @@
 """doc_read: PDF, Word(.docx), Excel(.xlsx), 텍스트(.txt), 한글(.hwp, .hwpx) 읽기 전용 도구(2F-12).
 
+PDF, Word(.docx), Excel(.xlsx)은 격리된 자식 프로세스(_doc_worker.py)에서 읽는다(2F-33).
 한글(.hwp, .hwpx)은 선택 설치 묶음 hwp(rhwp-python==0.8.1)가 있을 때 격리된 자식 프로세스에서 텍스트만 읽는다.
+.txt는 단순 파일 읽기라 본체에서 읽는다.
 """
 
 from __future__ import annotations
@@ -8,20 +10,18 @@ from __future__ import annotations
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
 import time
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from xml.etree import ElementTree as ET
 
 from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
@@ -110,82 +110,6 @@ def _wrap_document(shown: str, fmt: str, meta_note: str, body: str) -> str:
         return f"{header}\n{notice}\n--- 본문 시작 ---\n{body}\n--- 본문 끝 ---"
     return f"{header}\n{notice}\n(본문 없음)"
 
-
-def _parse_range_list(spec: str, *, total: int, label: str, param: str) -> list[int]:
-    """'1-5', '3', '1,3-5' 형태를 1-based 정렬 중복 제거 목록으로 바꾼다."""
-    raw = spec.strip()
-    if not raw:
-        raise ToolError(f"{param} 값이 비어 있음", f"{label} 범위가 비어 있습니다.", f'예: {param}="1-5"')
-    result: list[int] = []
-    seen: set[int] = set()
-    for part in raw.split(","):
-        item = part.strip()
-        m = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", item)
-        if not m:
-            raise ToolError(
-                f"{param} 형식이 올바르지 않음: {item}",
-                f"{label} 범위는 숫자 또는 '시작-끝' 형식(쉼표 구분 가능)이어야 합니다.",
-                f'예: {param}="1-5" 또는 {param}="1,3"',
-            )
-        start = int(m.group(1))
-        end = int(m.group(2)) if m.group(2) is not None else start
-        if start < 1 or end < start:
-            raise ToolError(
-                f"{param} 범위가 잘못됨: {item}",
-                f"시작({start})은 1 이상이고 끝({end})은 시작 이상이어야 합니다.",
-                f'1~{total} 사이에서 {param}="1-{min(5, total)}"처럼 지정하세요.',
-            )
-        if end > total:
-            raise ToolError(
-                f"{param}이 전체 {label} 수를 넘음: {item}",
-                f"이 문서는 전체 {total}{label}인데 {end}{label}을 요청했습니다.",
-                f"1~{total} 범위로 다시 지정하세요.",
-            )
-        for num in range(start, end + 1):
-            if num not in seen:
-                seen.add(num)
-                result.append(num)
-    return result
-
-
-def _parse_single_row_range(spec: str) -> tuple[int, int]:
-    """Excel rows 인자('1-50' 또는 '10')를 (min_row, max_row)로 바꾼다."""
-    raw = spec.strip()
-    m = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", raw)
-    if not m:
-        raise ToolError(
-            f"rows 형식이 올바르지 않음: {spec}",
-            "rows는 '시작-끝' 또는 단일 행 번호여야 합니다.",
-            '예: rows="1-50" 또는 rows="10"',
-        )
-    start = int(m.group(1))
-    end = int(m.group(2)) if m.group(2) is not None else start
-    if start < 1 or end < start:
-        raise ToolError(
-            f"rows 범위가 잘못됨: {spec}",
-            f"시작 행({start})은 1 이상이고 끝 행({end})은 시작 이상이어야 합니다.",
-            '예: rows="1-50"',
-        )
-    return start, end
-
-
-def _safe_xml_root(xml_bytes: bytes, shown: str) -> ET.Element:
-    """외부 엔티티/DTD 선언이 섞인 XML을 거부하고 표준 라이브러리로 파싱한다."""
-    head = xml_bytes[:4096].upper()
-    if b"<!ENTITY" in head or b"<!DOCTYPE" in head:
-        raise ToolError(
-            f"안전하지 않은 XML 선언 감지: {shown}",
-            "문서 내부 XML에 DTD/엔티티 선언이 포함되어 있어 읽지 않습니다.",
-            "재시도하지 말고, 신뢰할 수 있는 원본 문서인지 사용자에게 확인하세요.",
-        )
-    try:
-        return ET.fromstring(xml_bytes)
-    except ET.ParseError as exc:
-        raise ToolError(
-            f"문서 내부 XML 파싱 실패: {shown}",
-            f"문서가 손상되었거나 형식이 올바르지 않습니다: {exc}",
-            "파일이 정상 문서인지 사용자에게 확인하세요.",
-        ) from exc
 
 
 def _validate_office_zip(
@@ -317,377 +241,6 @@ def _validate_office_zip(
             "매크로가 없는 .docx/.xlsx 또는 PDF로 저장해 달라고 알리세요.",
         )
     return meta_files
-
-
-def _read_pdf(
-    data: bytes,
-    *,
-    shown: str,
-    pages_arg: str | None,
-    limits: DocLimits,
-    deadline: float,
-) -> tuple[str, str]:
-    if not data.lstrip(b"\r\n\t ").startswith(b"%PDF-"):
-        raise ToolError(
-            f"확장자와 실제 파일 형식이 다름: {shown}",
-            ".pdf 확장자이지만 파일 머리에 PDF 서명(%PDF-)이 없습니다.",
-            "이름만 바꾼 파일일 수 있습니다. 실제 형식을 확인하라고 사용자에게 알리세요.",
-        )
-    try:
-        from pypdf import PdfReader
-    except ImportError as exc:
-        raise ToolError(
-            "PDF 읽기 라이브러리(pypdf)가 설치되어 있지 않음",
-            "doc_read의 PDF 기능에 pypdf가 필요합니다.",
-            "사용자에게 ohbuba 재설치(pip install --force-reinstall ohbuba) 또는 pip install 'pypdf>=5' 설치를 안내하세요.",
-        ) from exc
-
-    try:
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted:
-            raise ToolError(
-                f"암호가 걸린 PDF: {shown}",
-                "이 PDF는 암호로 보호되어 있어 열지 않습니다.",
-                "암호를 추측하거나 입력하지 않습니다. 사용자에게 암호가 걸려 있다고 알리세요.",
-            )
-        total_pages = len(reader.pages)
-        if pages_arg is not None:
-            selected = _parse_range_list(pages_arg, total=total_pages, label="쪽", param="pages")
-            if len(selected) > limits.max_pdf_pages:
-                raise ToolError(
-                    f"PDF 쪽 수 상한 초과: {shown}",
-                    f"요청한 쪽 수({len(selected)}쪽)가 상한({limits.max_pdf_pages}쪽)을 넘습니다.",
-                    f'pages="1-{min(20, limits.max_pdf_pages)}"처럼 범위를 좁혀 다시 요청하세요.',
-                )
-        else:
-            if total_pages > limits.max_pdf_pages:
-                raise ToolError(
-                    f"PDF 쪽 수 상한 초과: {shown}",
-                    f"이 PDF는 전체 {total_pages}쪽이라 상한({limits.max_pdf_pages}쪽)을 넘습니다.",
-                    f'pages="1-{min(20, total_pages)}"처럼 쪽 범위를 지정해 다시 요청하세요.',
-                )
-            selected = list(range(1, total_pages + 1))
-
-        parts: list[str] = []
-        empty_pages: list[int] = []
-        total_non_ws = 0
-        for page_num in selected:
-            _check_deadline(deadline, shown, limits.timeout_sec)
-            page_text = (reader.pages[page_num - 1].extract_text() or "").strip()
-            non_ws = len(re.sub(r"\s+", "", page_text))
-            total_non_ws += non_ws
-            if non_ws == 0:
-                empty_pages.append(page_num)
-                parts.append(f"[쪽 {page_num}] (추출된 글자 없음)")
-            else:
-                parts.append(f"[쪽 {page_num}]\n{page_text}")
-    except ToolError:
-        raise
-    except Exception as exc:
-        msg = str(exc).lower()
-        if "encrypt" in msg or "password" in msg:
-            raise ToolError(
-                f"암호가 걸린 PDF: {shown}",
-                "이 PDF는 암호로 보호되어 있어 열지 않습니다.",
-                "암호를 추측하거나 입력하지 않습니다. 사용자에게 암호가 걸려 있다고 알리세요.",
-            ) from exc
-        raise ToolError(
-            f"PDF를 읽지 못함: {shown}",
-            f"손상되었거나 지원하지 않는 PDF 구조일 수 있습니다: {exc}",
-            "파일 상태를 사용자에게 알리세요.",
-        ) from exc
-
-    meta = f"전체 {total_pages}쪽 중 {len(selected)}쪽 읽음"
-    if total_non_ws < _SCANNED_MIN_CHARS:
-        return (
-            "스캔 이미지로 보이며 이 도구로는 읽을 수 없음 "
-            "(글자가 거의 추출되지 않았습니다. OCR은 지원하지 않으며 내용을 추측하지 않습니다.)",
-            f"{meta}, 글자 없음(스캔 의심)",
-        )
-    if empty_pages:
-        shown_empty = ", ".join(str(p) for p in empty_pages[:10])
-        suffix = f" 외 {len(empty_pages) - 10}쪽" if len(empty_pages) > 10 else ""
-        meta += f", 글자 없는 쪽: {shown_empty}{suffix}"
-    return "\n\n".join(parts), meta
-
-
-def _extract_docx_footnotes(xml_bytes: bytes | None, shown: str) -> tuple[list[str], str]:
-    if not xml_bytes:
-        return [], "각주: 없음"
-    root = _safe_xml_root(xml_bytes, shown)
-    notes: list[str] = []
-    for fn in root.findall(f"{_W_NS}footnote"):
-        fn_type = fn.attrib.get(f"{_W_NS}type", "")
-        if fn_type in ("separator", "continuationSeparator"):
-            continue
-        fn_id = fn.attrib.get(f"{_W_NS}id", "?")
-        text = "".join(t.text or "" for t in fn.iter(f"{_W_NS}t")).strip()
-        if text:
-            notes.append(f"[{fn_id}] {text}")
-    if notes:
-        return notes, f"각주 {len(notes)}개"
-    return [], "각주: 없음"
-
-
-def _read_docx(
-    data: bytes,
-    *,
-    shown: str,
-    limits: DocLimits,
-    deadline: float,
-) -> tuple[str, str]:
-    meta_files = _validate_office_zip(data, ext=".docx", shown=shown, limits=limits, deadline=deadline)
-    try:
-        from docx import Document
-        from docx.table import Table
-        from docx.text.paragraph import Paragraph
-    except ImportError as exc:
-        raise ToolError(
-            "Word 읽기 라이브러리(python-docx)가 설치되어 있지 않음",
-            "doc_read의 .docx 기능에 python-docx가 필요합니다.",
-            "사용자에게 ohbuba 재설치(pip install --force-reinstall ohbuba) 또는 해당 라이브러리 설치를 안내하세요.",
-        ) from exc
-
-    try:
-        doc = Document(io.BytesIO(data))
-        sections_out: list[str] = []
-
-        headers: list[str] = []
-        footers: list[str] = []
-        seen_headers: set[str] = set()
-        seen_footers: set[str] = set()
-        for sec in doc.sections:
-            _check_deadline(deadline, shown, limits.timeout_sec)
-            for p in sec.header.paragraphs:
-                txt = p.text.strip()
-                if txt and txt not in seen_headers:
-                    seen_headers.add(txt)
-                    headers.append(txt)
-            for p in sec.footer.paragraphs:
-                txt = p.text.strip()
-                if txt and txt not in seen_footers:
-                    seen_footers.add(txt)
-                    footers.append(txt)
-
-        if headers:
-            sections_out.append("[머리말]\n" + "\n".join(headers))
-
-        body_lines: list[str] = []
-        table_count = 0
-        for child in doc.element.body.iterchildren():
-            _check_deadline(deadline, shown, limits.timeout_sec)
-            if child.tag == f"{_W_NS}p":
-                txt = Paragraph(child, doc).text.strip()
-                if txt:
-                    body_lines.append(txt)
-            elif child.tag == f"{_W_NS}tbl":
-                table_count += 1
-                tbl = Table(child, doc)
-                body_lines.append(f"[표 {table_count}]")
-                for row in tbl.rows:
-                    _check_deadline(deadline, shown, limits.timeout_sec)
-                    cells: list[str] = []
-                    prev_tc = None
-                    for cell in row.cells:
-                        if cell._tc is prev_tc:
-                            continue  # 가로 병합 셀 중복 출력 방지
-                        prev_tc = cell._tc
-                        cells.append(" ".join(cell.text.splitlines()).strip())
-                    body_lines.append(" | ".join(cells))
-
-        if body_lines:
-            sections_out.append("\n".join(body_lines))
-
-        if footers:
-            sections_out.append("[꼬리말]\n" + "\n".join(footers))
-
-        footnotes, fn_status = _extract_docx_footnotes(meta_files.get("word/footnotes.xml"), shown)
-        if footnotes:
-            sections_out.append("[각주]\n" + "\n".join(footnotes))
-    except ToolError:
-        raise
-    except Exception as exc:
-        raise ToolError(
-            f"Word(.docx) 파일을 읽지 못함: {shown}",
-            f"문서가 손상되었거나 지원하지 않는 구조입니다: {exc}",
-            "파일 상태를 사용자에게 알리세요.",
-        ) from exc
-
-    meta_parts = [f"표 {table_count}개"]
-    if headers:
-        meta_parts.append(f"머리말 {len(headers)}줄")
-    if footers:
-        meta_parts.append(f"꼬리말 {len(footers)}줄")
-    meta_parts.append(fn_status)
-    return "\n\n".join(sections_out), ", ".join(meta_parts)
-
-
-def _xlsx_sheet_xml_path(meta_files: dict[str, bytes], sheet_name: str, shown: str) -> str | None:
-    wb_raw = meta_files.get("xl/workbook.xml")
-    rels_raw = meta_files.get("xl/_rels/workbook.xml.rels")
-    if not wb_raw or not rels_raw:
-        return None
-    wb_root = _safe_xml_root(wb_raw, shown)
-    rid = None
-    for el in wb_root.iter(f"{_SS_NS}sheet"):
-        if el.attrib.get("name") == sheet_name:
-            rid = el.attrib.get(f"{_REL_NS}id")
-            break
-    if not rid:
-        return None
-    rels_root = _safe_xml_root(rels_raw, shown)
-    for rel in rels_root.iter(f"{_PKG_REL_NS}Relationship"):
-        if rel.attrib.get("Id") == rid:
-            target = rel.attrib.get("Target", "").replace("\\", "/").lstrip("/")
-            if not target.startswith("xl/"):
-                target = f"xl/{target}"
-            return target.lower()
-    return None
-
-
-def _xlsx_merged_ranges(meta_files: dict[str, bytes], sheet_name: str, shown: str) -> list[str]:
-    xml_path = _xlsx_sheet_xml_path(meta_files, sheet_name, shown)
-    if not xml_path or xml_path not in meta_files:
-        return []
-    root = _safe_xml_root(meta_files[xml_path], shown)
-    return [
-        el.attrib["ref"]
-        for el in root.iter(f"{_SS_NS}mergeCell")
-        if "ref" in el.attrib
-    ]
-
-
-def _read_xlsx(
-    data: bytes,
-    *,
-    shown: str,
-    sheet_arg: str | None,
-    rows_arg: str | None,
-    limits: DocLimits,
-    deadline: float,
-) -> tuple[str, str]:
-    meta_files = _validate_office_zip(data, ext=".xlsx", shown=shown, limits=limits, deadline=deadline)
-    try:
-        from openpyxl import load_workbook
-    except ImportError as exc:
-        raise ToolError(
-            "Excel 읽기 라이브러리(openpyxl)가 설치되어 있지 않음",
-            "doc_read의 .xlsx 기능에 openpyxl이 필요합니다.",
-            "사용자에게 ohbuba 재설치(pip install --force-reinstall ohbuba) 또는 해당 라이브러리 설치를 안내하세요.",
-        ) from exc
-
-    min_row = 1
-    max_row: int | None = None
-    if rows_arg is not None:
-        min_row, max_row = _parse_single_row_range(rows_arg)
-
-    wb_val = None
-    wb_fml = None
-    try:
-        wb_val = load_workbook(
-            io.BytesIO(data), read_only=True, data_only=True, keep_vba=False, keep_links=False
-        )
-        sheet_names = list(wb_val.sheetnames)
-        if not sheet_names:
-            return "", "시트 없음"
-
-        if sheet_arg is None or not sheet_arg.strip():
-            target_name = sheet_names[0]
-        elif sheet_arg in sheet_names:
-            target_name = sheet_arg
-        elif sheet_arg.strip().isdigit() and 1 <= int(sheet_arg.strip()) <= len(sheet_names):
-            target_name = sheet_names[int(sheet_arg.strip()) - 1]
-        else:
-            raise ToolError(
-                f"시트를 찾을 수 없음: {sheet_arg}",
-                f"사용 가능한 시트: {', '.join(sheet_names)}",
-                "sheet 인자에 위 시트 이름 또는 1부터 시작하는 번호를 지정하세요.",
-            )
-
-        ws_val = wb_val[target_name]
-        raw_rows: list[tuple[int, list[Any]]] = []
-        scanned_cells = 0
-        has_none = False
-        for row_idx, row in enumerate(
-            ws_val.iter_rows(min_row=min_row, max_row=max_row, values_only=True),
-            start=min_row,
-        ):
-            _check_deadline(deadline, shown, limits.timeout_sec)
-            scanned_cells += len(row)
-            if scanned_cells > limits.max_excel_cells:
-                raise ToolError(
-                    f"Excel 셀 수 상한 초과: {shown}",
-                    f"시트 '{target_name}'에서 읽은 셀 수가 상한({limits.max_excel_cells:,}개)을 넘습니다.",
-                    'sheet와 rows="1-100"처럼 범위를 좁혀 다시 요청하세요.',
-                )
-            vals = list(row)
-            if any(v is None for v in vals):
-                has_none = True
-            raw_rows.append((row_idx, vals))
-
-        formula_rows: dict[int, tuple[Any, ...]] = {}
-        formula_fallback_count = 0
-        if has_none and raw_rows:
-            wb_fml = load_workbook(
-                io.BytesIO(data), read_only=True, data_only=False, keep_vba=False, keep_links=False
-            )
-            ws_fml = wb_fml[target_name]
-            last_row = raw_rows[-1][0]
-            for row_idx, row in enumerate(
-                ws_fml.iter_rows(min_row=min_row, max_row=last_row, values_only=True),
-                start=min_row,
-            ):
-                _check_deadline(deadline, shown, limits.timeout_sec)
-                formula_rows[row_idx] = row
-
-        lines: list[str] = [f"시트 목록: {', '.join(sheet_names)}", f"선택 시트: {target_name}"]
-        merged = _xlsx_merged_ranges(meta_files, target_name, shown)
-        if merged:
-            shown_merged = ", ".join(merged[:30])
-            more = f" 외 {len(merged) - 30}개" if len(merged) > 30 else ""
-            lines.append(f"[병합 셀: {shown_merged}{more}]")
-
-        data_lines: list[str] = []
-        for row_idx, vals in raw_rows:
-            fml_row = formula_rows.get(row_idx, ())
-            rendered: list[str] = []
-            for col_idx, val in enumerate(vals):
-                if val is None:
-                    fv = fml_row[col_idx] if col_idx < len(fml_row) else None
-                    if isinstance(fv, str) and fv.startswith("="):
-                        rendered.append(f"[수식: {fv}]")
-                        formula_fallback_count += 1
-                    else:
-                        rendered.append("")
-                else:
-                    rendered.append(str(val).replace("\n", " "))
-            while rendered and rendered[-1] == "":
-                rendered.pop()
-            if rendered:
-                data_lines.append(f"R{row_idx}\t" + "\t".join(rendered))
-
-        lines.extend(data_lines)
-        meta_parts = [f"시트 {len(sheet_names)}개 중 '{target_name}'", f"스캔 셀 {scanned_cells:,}개"]
-        if rows_arg is not None:
-            meta_parts.append(f"행 범위 {min_row}-{max_row}")
-        if merged:
-            meta_parts.append(f"병합 셀 {len(merged)}개")
-        if formula_fallback_count:
-            meta_parts.append(f"미계산 수식 {formula_fallback_count}개 표시")
-        return "\n".join(lines), ", ".join(meta_parts)
-    except ToolError:
-        raise
-    except Exception as exc:
-        raise ToolError(
-            f"Excel(.xlsx) 파일을 읽지 못함: {shown}",
-            f"문서가 손상되었거나 지원하지 않는 구조입니다: {exc}",
-            "파일 상태를 사용자에게 알리세요.",
-        ) from exc
-    finally:
-        if wb_val is not None:
-            wb_val.close()
-        if wb_fml is not None:
-            wb_fml.close()
 
 
 def _read_txt(data: bytes, *, shown: str) -> tuple[str, str]:
@@ -902,15 +455,25 @@ def _hwp_error(code: str, shown: str, detail: str) -> ToolError:
     )
 
 
-def _run_hwp_worker(
-    path: Path,
+@dataclass(frozen=True)
+class _WorkerRun:
+    """격리 자식 한 번의 실행 결과. status: ok, start_failed, overflow, timeout, crashed."""
+
+    status: str
+    returncode: int | None = None
+    out: bytes = b""
+    error_name: str = ""
+
+
+def _run_isolated_worker(
+    worker: Path,
+    args: Sequence[str],
     *,
-    shown: str,
     timeout_sec: float,
     stdout_cap: int,
-) -> dict[str, Any]:
-    """격리 모드(-I) 자식으로 한글 문서를 읽고 JSON 객체 하나를 검증해 돌려준다."""
-    argv = [sys.executable, "-I", str(_HWP_WORKER), str(path)]
+) -> _WorkerRun:
+    """격리 모드(-I) 자식 프로세스로 worker를 띄우고 표준 출력을 상한까지만 읽는다(한글과 공통)."""
+    argv = [sys.executable, "-I", str(worker), *args]
     # 파이프는 직접 만들어 읽기 끝을 부모가 읽는다(자식 출력은 부모가 상한까지 읽는다).
     out_r, out_w = os.pipe()
     err_r, err_w = os.pipe()
@@ -926,11 +489,7 @@ def _run_hwp_worker(
     except OSError as exc:
         for fd in (out_r, err_r):
             os.close(fd)
-        raise ToolError(
-            f"한글 파서 오류: {shown}",
-            f"한글 읽기 자식 프로세스를 시작하지 못했습니다: {exc.__class__.__name__}",
-            "내용을 추측하지 않습니다. 사용자에게 알리세요.",
-        ) from exc
+        return _WorkerRun("start_failed", error_name=exc.__class__.__name__)
     finally:
         os.close(out_w)
         os.close(err_w)
@@ -988,25 +547,49 @@ def _run_hwp_worker(
             pass
 
     if state["overflow"]:
+        return _WorkerRun("overflow", proc.returncode, bytes(out_buf))
+    if timed_out:
+        return _WorkerRun("timeout", proc.returncode, bytes(out_buf))
+    if proc.returncode != 0:
+        return _WorkerRun("crashed", proc.returncode, bytes(out_buf))
+    return _WorkerRun("ok", proc.returncode, bytes(out_buf))
+
+
+def _run_hwp_worker(
+    path: Path,
+    *,
+    shown: str,
+    timeout_sec: float,
+    stdout_cap: int,
+) -> dict[str, Any]:
+    """격리 모드(-I) 자식으로 한글 문서를 읽고 JSON 객체 하나를 검증해 돌려준다."""
+    run = _run_isolated_worker(_HWP_WORKER, [str(path)], timeout_sec=timeout_sec, stdout_cap=stdout_cap)
+    if run.status == "start_failed":
+        raise ToolError(
+            f"한글 파서 오류: {shown}",
+            f"한글 읽기 자식 프로세스를 시작하지 못했습니다: {run.error_name}",
+            "내용을 추측하지 않습니다. 사용자에게 알리세요.",
+        )
+    if run.status == "overflow":
         raise ToolError(
             f"한글 문서 추출 결과가 너무 큼: {shown}",
             f"자식 프로세스의 출력이 상한({stdout_cap:,}바이트)을 넘어 읽기를 멈추고 자식을 종료했습니다.",
             "내용을 추측하지 않습니다. 문서를 나누거나 PDF·.txt로 저장해 다시 요청하세요.",
         )
-    if timed_out:
+    if run.status == "timeout":
         raise ToolError(
             f"문서 읽기 시간 초과({timeout_sec:g}초): {shown}",
             "한글 문서를 읽는 자식 프로세스가 허용된 시간을 넘어 종료했습니다.",
             "재시도하지 말고, 문서를 나누거나 PDF·.txt로 저장해 다시 요청하세요.",
         )
-    if proc.returncode != 0:
+    if run.status == "crashed":
         raise ToolError(
             f"한글 파서 오류: {shown}",
-            f"한글 읽기 자식 프로세스가 비정상 종료했습니다(종료 코드 {proc.returncode}).",
+            f"한글 읽기 자식 프로세스가 비정상 종료했습니다(종료 코드 {run.returncode}).",
             "내용을 추측하지 않습니다. 파일이 정상 한글 문서인지 사용자에게 확인하세요.",
         )
     try:
-        obj = json.loads(bytes(out_buf).decode("utf-8"))
+        obj = json.loads(run.out.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise ToolError(
             f"한글 파서 오류: {shown}",
@@ -1065,6 +648,100 @@ def _read_hwp(
         return "(추출된 글자 없음: 글자가 없는 문서이거나 그림 등 텍스트로 추출되지 않는 내용만 있습니다. 내용을 추측하지 않습니다.)", ", ".join(notes)
     return text, ", ".join(notes)
 
+
+
+# ------------------------------------------------------------------ PDF·Word·Excel: 격리 자식 프로세스(2F-33)
+_DOC_WORKER = Path(__file__).with_name("_doc_worker.py")  # 시험에서 가짜 자식으로 바꿀 수 있다
+_DOC_FORMAT_NAMES = {".pdf": "PDF", ".docx": "Word(.docx)", ".xlsx": "Excel(.xlsx)"}
+
+
+def _doc_parser_error(shown: str, why: str) -> ToolError:
+    return ToolError(
+        f"문서 파서 오류: {shown}",
+        why,
+        "내용을 추측하지 않습니다. 파일이 정상 문서인지 사용자에게 확인하세요.",
+    )
+
+
+def _read_doc_in_child(
+    path: Path,
+    data: bytes,
+    *,
+    ext: str,
+    shown: str,
+    pages_arg: Any,
+    sheet_arg: Any,
+    rows_arg: Any,
+    limits: DocLimits,
+    deadline: float,
+    output_max_chars: int,
+) -> tuple[str, str]:
+    """본체 사전 검사를 마친 뒤 PDF·Word·Excel을 자식 프로세스에서 읽고 (본문, 머리말 부가 정보)를 돌려준다."""
+    name = _DOC_FORMAT_NAMES[ext]
+    if ext == ".pdf":
+        if not data.lstrip(b"\r\n\t ").startswith(b"%PDF-"):
+            raise ToolError(
+                f"확장자와 실제 파일 형식이 다름: {shown}",
+                ".pdf 확장자이지만 파일 머리에 PDF 서명(%PDF-)이 없습니다.",
+                "이름만 바꾼 파일일 수 있습니다. 실제 형식을 확인하라고 사용자에게 알리세요.",
+            )
+    else:
+        _validate_office_zip(data, ext=ext, shown=shown, limits=limits, deadline=deadline)
+    _check_deadline(deadline, shown, limits.timeout_sec)
+
+    options: dict[str, Any] = {
+        "shown": shown,
+        "max_pdf_pages": limits.max_pdf_pages,
+        "max_excel_cells": limits.max_excel_cells,
+        "max_zip_uncompressed_bytes": limits.max_zip_uncompressed_bytes,
+        "timeout_sec": limits.timeout_sec,
+    }
+    if ext == ".pdf" and pages_arg is not None:
+        options["pages"] = pages_arg
+    if ext == ".xlsx":
+        if sheet_arg is not None:
+            options["sheet"] = sheet_arg
+        if rows_arg is not None:
+            options["rows"] = rows_arg
+    remaining = max(0.1, deadline - time.monotonic())
+    stdout_cap = max(output_max_chars * 8, _HWP_MIN_STDOUT_CAP)
+    run = _run_isolated_worker(
+        _DOC_WORKER,
+        [ext.lstrip("."), str(path), json.dumps(options, ensure_ascii=False)],
+        timeout_sec=remaining,
+        stdout_cap=stdout_cap,
+    )
+    if run.status == "start_failed":
+        raise _doc_parser_error(shown, f"{name} 읽기 자식 프로세스를 시작하지 못했습니다: {run.error_name}")
+    if run.status == "overflow":
+        raise ToolError(
+            f"{name} 추출 결과가 너무 큼: {shown}",
+            f"자식 프로세스의 출력이 상한({stdout_cap:,}바이트)을 넘어 읽기를 멈추고 자식을 종료했습니다.",
+            "내용을 추측하지 않습니다. 쪽 범위(pages)나 시트·행 범위(sheet, rows)를 줄여 다시 요청하세요.",
+        )
+    if run.status == "timeout":
+        raise ToolError(
+            f"문서 읽기 시간 초과({limits.timeout_sec:g}초): {shown}",
+            "문서를 읽는 데 허용된 시간을 넘었습니다.",
+            "재시도하지 말고, 쪽 범위(pages)나 시트·행 범위(sheet, rows)를 줄여 다시 요청하세요.",
+        )
+    if run.status == "crashed":
+        raise _doc_parser_error(shown, f"{name} 읽기 자식 프로세스가 비정상 종료했습니다(종료 코드 {run.returncode}).")
+    try:
+        obj = json.loads(run.out.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise _doc_parser_error(shown, f"{name} 읽기 자식 프로세스의 출력이 올바른 JSON이 아닙니다.") from exc
+    if not isinstance(obj, dict) or not isinstance(obj.get("ok"), bool):
+        raise _doc_parser_error(shown, f"{name} 읽기 자식 프로세스의 출력 형식이 올바르지 않습니다.")
+    if not obj["ok"]:
+        what, why, nxt = obj.get("what"), obj.get("why"), obj.get("next")
+        if not (isinstance(what, str) and isinstance(why, str) and isinstance(nxt, str)):
+            raise _doc_parser_error(shown, f"{name} 읽기 자식 프로세스의 출력 형식이 올바르지 않습니다.")
+        raise ToolError(what, why, nxt)
+    body, meta = obj.get("body"), obj.get("meta")
+    if not isinstance(body, str) or not isinstance(meta, str):
+        raise _doc_parser_error(shown, f"{name} 읽기 자식 프로세스의 결과에 본문이 없습니다.")
+    return body, meta
 
 
 def _run_with_timeout(fn: Any, *, timeout_sec: float, shown: str) -> tuple[str, str]:
@@ -1159,30 +836,23 @@ class DocRead:
         rows_arg = args.get("rows")
         deadline = time.monotonic() + self.limits.timeout_sec
 
-        def _extract() -> tuple[str, str]:
-            if ext == ".pdf":
-                return _read_pdf(data, shown=shown, pages_arg=pages_arg, limits=self.limits, deadline=deadline)
-            if ext == ".docx":
-                return _read_docx(data, shown=shown, limits=self.limits, deadline=deadline)
-            if ext == ".xlsx":
-                return _read_xlsx(
-                    data,
-                    shown=shown,
-                    sheet_arg=sheet_arg,
-                    rows_arg=rows_arg,
-                    limits=self.limits,
-                    deadline=deadline,
-                )
-            return _read_txt(data, shown=shown)
-
         if ext in _HWP_EXTS:
             # 한글은 자식 프로세스 안에서 시간·출력 상한을 직접 지킨다(스레드 시간 제한을 겹치지 않는다).
             body, meta_note = _read_hwp(
                 path, data, ext=ext, shown=shown, limits=self.limits,
                 output_max_chars=env.limits.output_max_chars,
             )
+        elif ext in _DOC_FORMAT_NAMES:
+            # PDF·Word·Excel은 격리된 자식 프로세스에서 읽는다(2F-33). 사전 검사는 자식을 띄우기 전에 본체에서 한다.
+            body, meta_note = _read_doc_in_child(
+                path, data, ext=ext, shown=shown, pages_arg=pages_arg, sheet_arg=sheet_arg, rows_arg=rows_arg,
+                limits=self.limits, deadline=deadline, output_max_chars=env.limits.output_max_chars,
+            )
         else:
-            body, meta_note = _run_with_timeout(_extract, timeout_sec=self.limits.timeout_sec, shown=shown)
+            # .txt는 단순 파일 읽기라 본체에서 읽고, 스레드 시간 제한은 여기에만 남는다.
+            body, meta_note = _run_with_timeout(
+                lambda: _read_txt(data, shown=shown), timeout_sec=self.limits.timeout_sec, shown=shown
+            )
         full = _wrap_document(shown, ext.lstrip(".").upper(), meta_note, body)
         cut = truncate_text(
             full,
