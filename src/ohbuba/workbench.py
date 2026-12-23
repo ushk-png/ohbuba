@@ -243,6 +243,7 @@ def find_candidates(query: str, *, limit: int = 5) -> dict[str, Any]:
                 "topic": topic,
                 "status": task["status"],
                 "score": score,
+                "external_text": _has_external(task),  # A2 5.3: 이 후보를 읽은 실행에 출처 꼬리표를 다시 붙인다
             })
     scored.sort(key=lambda r: (-r["score"], r["title"]))
     top = scored[:capped]
@@ -436,6 +437,7 @@ def apply(op: str, body: dict[str, Any]) -> dict[str, Any]:
                 if key in body:
                     task[key] = _text(body[key], limit, what, required=key == "title")
                     _mark_user_edited(task, key)
+                    task["external_text"] = False  # A2 5.3: 사용자가 고친 항목은 외부 글 표시를 해제한다
             if "status" in body:
                 status = body["status"]
                 if status == "done":

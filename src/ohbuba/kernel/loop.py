@@ -1526,6 +1526,7 @@ class Kernel:
 
     def _tail(self) -> TailState:
         artifacts = tuple(f"{p}({a})" for p, a in self._env.artifacts.recent(5))
+        self._tag_brief()  # A2 5.3: 외부 글 표시가 있는 작업대 요약을 읽는 실행에 꼬리표
         return TailState(
             profile=self._session.profile,
             instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
@@ -1858,7 +1859,7 @@ class Kernel:
             )
             self._record_searches(run, response.searches)
             if response.searches:
-                self._gate.note_tag(source_tag.STRONG)  # A2 5.1: 검색 결과는 외부 글이다
+                self._tag(source_tag.STRONG)  # A2 5.1: 검색 결과는 외부 글이다
             if not run.soft_limit_warned and (
                 self._observer.run_tokens(run.run_id) > self._config.task_soft_limit_tokens
             ):
@@ -2034,7 +2035,7 @@ class Kernel:
         if prepared is not None and getattr(prepared.tool, "external_source", False) and not (
                 result.ok and name == "files_read" and self._is_own_unchanged_file(prepared.args)):
             self._provenance.note(f"{name}({self._source_label(prepared.args)})", text)
-            self._gate.note_tag(self._source_tag(prepared.tool, prepared.args))  # A2 5.1: 실행 단위 출처 꼬리표(강·약)
+            self._tag(self._source_tag(prepared.tool, prepared.args))  # A2 5.1: 실행 단위 출처 꼬리표(강·약)
             web = result.meta.get("web")
             if result.ok and web:  # 가져온 페이지: 모델에게 보여 준 부분만 근거가 된다
                 shown = redact(str(web["shown"]))
@@ -2043,9 +2044,11 @@ class Kernel:
             elif result.ok:
                 self._session.read_texts.append(text)
         if result.ok and name in ("skill_load", "skill_find"):
-            self._gate.turn_external_seen = True  # 2F-27 후속: 스킬 글·찾기 결과도 외부 글이다(강한 꼬리표)
+            self._tag(source_tag.STRONG)  # 2F-27 후속: 스킬 글·찾기 결과도 외부 글이다(강한 꼬리표)
         if name == "screen_capture" and prepared is not None:
-            self._gate.note_tag(source_tag.STRONG)  # A2 5.1: 화면 이미지 속 글은 외부 글이다
+            self._tag(source_tag.STRONG)  # A2 5.1: 화면 이미지 속 글은 외부 글이다
+        if result.ok and name == "workbench_find" and '"external_text": true' in result.text:
+            self._tag(source_tag.STRONG)  # A2 5.3: 외부 글 표시가 있는 작업대 항목을 읽은 실행
         if result.ok and prepared is not None and getattr(prepared.tool, "shell_command_param", None):
             cloned = source_tag.clone_target(str(prepared.args.get("command", "")), str(self._env.workspace.primary))
             if cloned and cloned not in self._cloned_dirs:
@@ -2107,6 +2110,17 @@ class Kernel:
         found = self._file_hash(args)
         if found is not None:
             self._written_hashes[found[0]] = found[1]
+
+    def _tag_brief(self) -> None:
+        """작업대 요약에 외부 글 표시가 있으면 이 실행에 강한 꼬리표(A2 5.3: 저장된 외부 글을 '내 자료'로 읽지 않게)."""
+        if workbench.EXTERNAL_MARK in workbench.current_brief():
+            self._tag(source_tag.STRONG)
+
+    def _tag(self, tag: str) -> None:
+        """실행 꼬리표를 더하고, 꼬리표가 붙은 실행에서 저장하는 작업대 항목에 외부 글 표시가 붙게 한다(A2 5.3)."""
+        self._gate.note_tag(tag)
+        if self._gate.run_tag == source_tag.STRONG:  # 약한 꼬리표(셸 출력 등)까지 표시하면 다음 실행이 모두 강한 꼬리표가 된다
+            self._env.workbench_external = True
 
     def _source_tag(self, tool: Any, args: dict[str, Any]) -> str:
         ws = self._env.workspace
