@@ -1315,6 +1315,18 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     status, body = fn(str(data.get("op", "")), data)
                     self._json(status, body)
+            elif path == "/api/workbench/paste":  # 작업대 요약 붙여넣기(Rev 2.49): 쿠키·Origin + 이 컴퓨터 + CSRF
+                fn = adapter.workbench_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "작업대는 이 컴퓨터에서만 바꿉니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    status, body = fn("paste", data)
+                    if status == 200 and body.get("message"):
+                        body["result"] = adapter.post_message(body.pop("message"), local=True,
+                                                              session_id=server.session_id)
+                    self._json(status, body)
             elif path == "/api/approvals/preset":
                 self._scope_preset(data)
             elif path == "/api/approvals/auto":

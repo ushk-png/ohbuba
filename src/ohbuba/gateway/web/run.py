@@ -459,8 +459,12 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
 def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     """작업대(Rev 2.39) 읽기·쓰기. 서버가 쿠키·Origin·이 컴퓨터·CSRF를 확인한 뒤에만 부른다.
     대화 id는 화면이 보낸 값이 아니라 지금 커널의 대화 id를 쓴다(작업 창에서 보낸 말은 메인 대화와 같은 기록)."""
+    message: str | None = None
     try:
         if op == "read":
+            state = workbench.load()
+        elif op == "paste":
+            message = workbench.wrap_pasted_summary(data.get("text", ""))
             state = workbench.load()
         else:
             body = dict(data)
@@ -473,9 +477,15 @@ def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> t
         return 500, {"error": "작업대 파일을 읽거나 쓰지 못했습니다"}
     from ohbuba.history import is_busy
 
-    return 200, {"current": state["current"], "ui": state["ui"], "tasks": state["tasks"],
-                 "busy": bool(is_busy(kernel, gateway)), "conversation_id": str(getattr(kernel, "conversation_id", "")),
-                 "recent": _workbench_recent(kernel, state)}
+    payload: dict[str, Any] = {
+        "current": state["current"], "ui": state["ui"], "tasks": state["tasks"],
+        "drafts": state.get("drafts", []), "paste_limit": workbench.MAX_PASTE_CHARS,
+        "busy": bool(is_busy(kernel, gateway)), "conversation_id": str(getattr(kernel, "conversation_id", "")),
+        "recent": _workbench_recent(kernel, state),
+    }
+    if message is not None:
+        payload["message"] = message
+    return 200, payload
 
 
 def _workbench_recent(kernel: Any, state: dict[str, Any]) -> list[dict[str, str]]:
