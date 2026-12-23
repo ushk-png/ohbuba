@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import queue
+import re
 import secrets
 import tempfile
 import threading
@@ -22,6 +23,7 @@ from ohbuba.gateway.cards import ApprovalPolicy, Risk, risk_of
 from ohbuba.gateway.events import AGENT_RESPONSE, ERROR, PROGRESS, USER_MESSAGE, Attachment, Event
 from ohbuba.gateway.registry import Capabilities, SecurityDecl
 from ohbuba.gateway.web.markdown import to_html
+from ohbuba.kernel.exit import AUTO_SUMMARY_TITLE
 from ohbuba.safety.secrets import redact
 
 # 로컬(이 컴퓨터)에서 접속하면 높음, 원격(같은 와이파이, 터널)이면 중간
@@ -163,7 +165,8 @@ class WebAdapter(ChannelAdapter):
             if "files" in payload:  # 이번 실행의 결과 파일(마지막 조각에만 실린다). 새 실행이 시작되면 비워진다
                 self.result_files = [dict(f) for f in payload["files"] if isinstance(f, dict)]
             body, notes = split_memory_notes(text)
-            self._emit("item", {"type": "assistant", "text": body, "html": to_html(body),
+            body, summary = split_auto_summary(body)
+            self._emit("item", {"type": "assistant", "text": body, "html": to_html(body), "auto_summary": summary,
                                 "status": str(payload.get("status", "")), "outcome": payload.get("outcome"),
                                 "memory_notes": notes, "steps": self.take_steps(),
                                 "part": int(payload.get("part") or 1)})
@@ -320,6 +323,29 @@ def split_memory_notes(text: str) -> tuple[str, list[dict[str, str]]]:
     if not notes:
         return text, []
     return "\n".join(lines).rstrip(), notes
+
+
+_RESTORE_CMD = re.compile(r"`(/휴지통 복원 [0-9a-f]+)`")
+_TOP_KINDS = ("푸시(약한 꼬리표)", "건너뜀")  # 접혀 있어도 보이는 줄(A2 6.5)
+
+
+def split_auto_summary(text: str) -> tuple[str, list[dict[str, Any]]]:
+    """A2 6.5: 답 아래의 자동 처리 요약 표를 떼어 화면의 접힌 표(줄마다 종류·내용·복구 명령)로 바꾼다(웹에서만)."""
+    start = text.find(AUTO_SUMMARY_TITLE)
+    if start == -1:
+        return text, []
+    end = text.find("\n\n", start)
+    block = text[start:] if end == -1 else text[start:end]
+    rows: list[dict[str, Any]] = []
+    for line in block.splitlines()[1:]:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 2 or cells[0] in ("종류", "---"):
+            continue
+        found = _RESTORE_CMD.search(cells[1])
+        rows.append({"kind": cells[0], "text": _RESTORE_CMD.sub("", cells[1]).replace(" → ", "").strip(),
+                     "restore": found.group(1) if found else "", "top": cells[0] in _TOP_KINDS})
+    rest = (text[:start] + ("" if end == -1 else text[end + 2:])).rstrip()
+    return rest, rows
 
 
 def _redact_tree(value: Any) -> Any:

@@ -60,6 +60,7 @@ from ohbuba.history import HistorySettings, continuation_block, effective_retent
 from ohbuba.kernel import contract_hooks, limitreview
 from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
 from ohbuba.kernel.exit import (
+    AUTO_SUMMARY_TITLE,
     START_LINE,
     Outcome,
     PatchInfo,
@@ -134,6 +135,8 @@ LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작�
 MAINTENANCE_EVERY_SEC = 86400.0  # 하루 한 번 정리(점검 B S9)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
+_RESTORE = re.compile(r"/휴지통 복원 ([0-9a-f]+)")  # A2 6.5
+AUTO_SUMMARY_ROWS = 10  # 자동 처리 요약 최대 줄 수
 
 
 def _auto_pass_caps(raw: dict[str, Any]) -> tuple[int, int, int]:
@@ -301,6 +304,7 @@ def _prune_captures() -> None:
 class _RunState:
     run_id: int
     started: float
+    auto_deleted: list[str] = field(default_factory=list)  # A2 6.5: 카드 없이 휴지통으로 옮긴 것(복원 명령 포함 한 줄)
     wait_base: float = 0.0  # 시작할 때까지 쌓인 승인 대기 시간(실행 시간 상한에서 뺀다)
     calls: int = 0
     last_input_tokens: int | None = None
@@ -1423,7 +1427,7 @@ class Kernel:
             tools_used=ending.tools_used,
             failed_check=ending.failed_check,
             unchecked_answer=ending.unchecked_answer,
-            memory_notes=(*limit_notes, *self._memory.drain_events(), *self._gate.drain_notes(),
+            memory_notes=(*limit_notes, *self._memory.drain_events(), *self._learned_notes(run),
                           *self.drain_skill_notices()),
             receipt=receipt,
             stop_report=stop_report,
@@ -1439,6 +1443,36 @@ class Kernel:
         if not run.tools_used and not run.receipt.promised_only and run.receipt == Receipt():
             return None
         return format_receipt(run.receipt)
+
+    def _learned_notes(self, run: _RunState | None = None) -> tuple[str, ...]:
+        """실행 끝에 모은 자동 처리 요약(A2 6.5), 카드 학습 제안(A2 6.4)과 게이트 안내."""
+        self._gate.learning_suggestions()
+        summary = self._auto_summary(run) if run is not None else ()
+        return (*summary, *self._gate.drain_notes())
+
+    def _auto_summary(self, run: _RunState) -> tuple[str, ...]:
+        """A2 6.5: 카드 없이 자동으로 통과시킨 일을 한 표(10줄 이내)로. 약한 꼬리표 푸시와 건너뛴 일이 맨 위."""
+        top: list[str] = []
+        rest: list[str] = []
+        for push in self._gate.auto_pushes:
+            line = f"| 푸시 | {push['repo']} 커밋 {push['commits']}개 |"
+            (top if push.get("tag") == source_tag.WEAK else rest).append(
+                line.replace("| 푸시 |", "| 푸시(약한 꼬리표) |") if push.get("tag") == source_tag.WEAK else line)
+        for item in getattr(self._unattended, "approvals", None) or []:
+            if isinstance(item, dict) and item.get("result") == "skipped":
+                top.append(f"| 건너뜀 | {item.get('tool', '')}: {str(item.get('what', ''))[:60]} |")
+        for item in run.auto_deleted:
+            rest.append(f"| 휴지통 | {item} |")
+        outside, size = self._gate.run_outside()
+        if outside:
+            rest.append(f"| 밖 읽기 | 파일 {outside}개({size / 1048576:.1f}MB) |")
+        rows = [*top, *rest]
+        if not rows:
+            return ()
+        cap = AUTO_SUMMARY_ROWS - 3  # 제목·머리·구분 줄을 빼고 남는 줄
+        if len(rows) > cap:
+            rows = [*rows[: cap - 1], f"| … | 외 {len(rows) - cap + 1}건 |"]
+        return (redact("\n".join([AUTO_SUMMARY_TITLE, "| 종류 | 내용 |", "| --- | --- |", *rows])),)
 
     @staticmethod
     def _count_receipt(run: _RunState, name: str, tool: Any, result: ToolResult) -> None:
@@ -1557,6 +1591,7 @@ class Kernel:
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         self._gate.turn_external_seen = False  # 2F-27 후속: 턴마다 다시 센다
         self._gate.new_run()  # A2 5.5·6.2: 카나리와 자동 통과 상한은 실행마다 다시 센다
+        self._gate.mode_hint()  # A2 6.6: '중위험까지 확인'이면 기본값으로 바꾸기를 세션당 한 번 제안
         self._env.workbench_external = False  # 작업대 2단계: 붙여넣기 외부 요약 여부도 턴마다 초기화
         pasted = workbench.extract_pasted_summary(user_message)
         if pasted is not None:
@@ -2033,6 +2068,11 @@ class Kernel:
                                   detail="인자 검사에서 도구 오류: " + exc.what)
             else:
                 result = self._gated_run(run, prepared, verdict)
+        if name == "files_delete" and result.ok and prepared is not None \
+                and action_hash(name, prepared.args) in self._gate.auto_deletes:
+            found = _RESTORE.search(result.text)  # A2 6.5: 자동 처리 요약의 복구 명령
+            what = str((prepared.args if prepared is not None else {}).get("path", ""))[:80]
+            run.auto_deleted.append(f"{what} → `/휴지통 복원 {found.group(1)}`" if found else what)
         if result.ok and result.meta.get("image_path") and name == "screen_capture":
             cap = result.meta.get("capture") or {}
             self._pending_captures.append({"path": result.meta["image_path"], "width": cap.get("width", 0),

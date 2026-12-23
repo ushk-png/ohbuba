@@ -296,6 +296,9 @@ class Gateway:
         channel = self.origin if self.origin in self._adapters else next(iter(self._adapters), "")
         entry = self.channels.get(channel)
         limit = entry.capabilities.max_message_chars if entry else None
+        live = getattr(self._adapters.get(channel), "message_limit", None)
+        if callable(live):  # A2 6.1: 텔레그램은 한 번에 보낼 양(설정 파일의 지금 값)으로 나눈다
+            limit = live()
         parts = render_for_channel(response.text, limit)
         status = "\n".join(render_for_channel(response.status, None))
         for index, part in enumerate(parts, 1):

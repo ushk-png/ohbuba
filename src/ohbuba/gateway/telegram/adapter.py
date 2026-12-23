@@ -601,8 +601,13 @@ class TelegramAdapter(ChannelAdapter):
             return []
         text = str(payload.get("text") or "")
         if parts > self.max_parts and part == self.max_parts:
-            return [text[: MESSAGE_MAX_CHARS - len(MORE_TEXT)] + MORE_TEXT]
+            return [text[: self.message_limit() - len(MORE_TEXT)] + MORE_TEXT]
         return [text]  # 호출 수·시간·금액 줄은 붙이지 않는다(/상태에서 본다)
+
+    def message_limit(self) -> int:
+        """A2 6.1(사용자 결정 2026-12-23: 조각 하나 기준): 메시지 한 조각의 글자 수 상한. 조각 수 상한은 그대로."""
+        cap = self.limits.load().max_send_chars if self.limits is not None else telegram_limits.DEFAULT_MAX_SEND_CHARS
+        return max(len(MORE_TEXT) + 1, min(cap, MESSAGE_MAX_CHARS))
 
     def _chats(self) -> list[int]:
         return [int(u) for u in sorted(self._allowed)]  # 개인 채팅의 채팅 ID는 사용자 ID와 같다

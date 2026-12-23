@@ -341,3 +341,196 @@ def test_auto_pass_cap_settings_are_protected_with_initial_values():
 
     assert _auto_pass_caps(DEFAULTS) == (50, 10 * 1024 * 1024, 10)
     assert is_protected_key("safety.auto_pass.max_deletes")
+
+
+# --------------------------------------------------------------------------- 6.1 보낼 양(조각 하나 기준, 사용자 결정)
+def test_each_piece_is_capped_at_the_send_amount_and_follows_the_setting(home):
+    store = Store(send=1000)
+    tg = adapter(controller(home, store))
+    assert tg.message_limit() == 1000
+    store.persist({telegram_limits.SEND_KEY: 4000})
+    assert tg.message_limit() == 4000  # /분량으로 바꾼 값이 다시 시작 없이 바로 적용
+    assert TelegramAdapter(StubApi(), allowed_user_ids=[USER]).message_limit() == 3500  # 기본값
+
+
+# --------------------------------------------------------------------------- 6.6 모드 확인
+def _shown(rig):
+    r = rig.sink.responses[-1]
+    return f"{r.text}\n{r.status}"
+
+
+def test_medium_up_mode_gets_one_suggestion_and_the_mode_is_not_changed(tmp_path, repo, home):
+    from ohbuba.safety.gate import MODE_HINT_TEXT
+
+    approver = ScriptedApprover(True)
+    approver.approval_mode = "medium_up"
+    rig = make_rig(tmp_path, [text_response("하나"), text_response("둘")], approver=approver, workspace_root=repo)
+    rig.kernel.handle("안녕")
+    assert "고위험만 확인" in _shown(rig) and MODE_HINT_TEXT[:20] in _shown(rig)
+    rig.kernel.handle("또 안녕")
+    assert MODE_HINT_TEXT[:20] not in _shown(rig)  # 세션당 한 번
+    assert approver.approval_mode == "medium_up"  # 코드가 바꾸지 않는다
+
+
+def test_default_mode_gets_no_suggestion(tmp_path, repo, home):
+    from ohbuba.safety.gate import MODE_HINT_TEXT
+
+    rig = make_rig(tmp_path, [text_response("하나")], approver=ScriptedApprover(True), workspace_root=repo)
+    rig.kernel.handle("안녕")
+    assert MODE_HINT_TEXT[:20] not in _shown(rig)
+
+
+# --------------------------------------------------------------------------- 6.3 무인 실행(사용자 결정: 기존 방식 두고 더하기)
+def _sched(mode="skip"):
+    return type("S", (), {"approval_scope": ["read"], "on_approval_needed": mode, "memory": "read"})()
+
+
+def _card(path):
+    from ohbuba.safety.approval import Card, action_hash
+
+    args = {"path": path}
+    return Card("파일 수정", "files_edit", path, "i", "r", [], action_hash=action_hash("files_edit", args), args=args,
+                scope="reversible")
+
+
+def test_out_of_scope_is_skipped_and_recorded_then_a_retry_stops(home):
+    from ohbuba.schedule.unattended import UnattendedApprover
+
+    ua = UnattendedApprover(_sched(), ohbuba_home=ohbuba_home())
+    assert ua.ask(_card("a.py")) is False and ua.stop_reason is None  # 범위 밖은 건너뜀
+    assert ua.approvals[-1]["result"] == "skipped"
+    assert ua.ask(_card("b.py")) is False and ua.stop_reason is None  # 다른 일은 따로 건너뜀
+    assert ua.ask(_card("a.py")) is False and ua.stop_reason  # 같은 일을 다시 하려 함: 핵심 경로로 보고 멈춤
+    assert "핵심 경로" in ua.stop_reason
+
+
+def test_in_scope_proceeds_and_stop_mode_is_unchanged(home):
+    from ohbuba.safety.approval import Card, action_hash
+    from ohbuba.schedule.unattended import UnattendedApprover
+
+    read = Card("읽기", "files_read", "a", "i", "r", [], action_hash=action_hash("files_read", {}), args={}, scope="read")
+    assert UnattendedApprover(_sched(), ohbuba_home=ohbuba_home()).ask(read) is True  # 범위 안은 진행
+    stop = UnattendedApprover(_sched("stop"), ohbuba_home=ohbuba_home())
+    assert stop.ask(_card("a.py")) is False and stop.stop_reason  # 기존 멈춤 방식 그대로
+
+
+def test_skipped_work_sends_the_end_notice_even_when_completed():
+    from ohbuba.schedule.notify import Notifier
+    from ohbuba.schedule.present import one_line
+    from ohbuba.schedule.scheduler import STATUS_LABELS
+
+    done = {"status": "completed", "approvals": [{"result": "approved"}]}
+    skipped = {"status": "completed", "approvals": [{"result": "skipped"}, {"result": "skipped"}]}
+    assert Notifier._kind(done, "on_issue") == "none"
+    assert Notifier._kind(skipped, "on_issue") == "issue"  # 건너뛴 일이 있으면 종료 알림
+    assert "건너뛴 일 2건" in one_line("정리", skipped, STATUS_LABELS)
+
+
+# --------------------------------------------------------------------------- 6.4 카드 학습
+def _learn_rig(tmp_path, repo, runs=1):
+    approver = ScriptedApprover(True)
+    approver.approval_mode = "medium_up"
+    cmd = ("shell_run", {"command": "touch made.txt"})
+    steps = []
+    for _ in range(runs):
+        steps += [tool_response(cmd), tool_response(cmd), tool_response(cmd), text_response("끝")]
+    return make_rig(tmp_path, steps, approver=approver, workspace_root=repo), approver
+
+
+def test_repeated_approvals_get_one_rule_suggestion_at_the_end_and_no_rule_without_approval(tmp_path, repo, home):
+    if sys.platform == "win32":
+        pytest.skip("POSIX 셸 명령 모양으로 확인한다")
+    rig, approver = _learn_rig(tmp_path, repo, runs=2)
+    rig.kernel.handle("파일 만들어줘")
+    assert len(approver.cards) >= 3
+    first = _shown(rig)
+    assert "규칙으로 만들까요" in first and first.count("규칙으로 만들까요") == 1
+    rig.kernel.handle("한 번 더 만들어줘")
+    assert "규칙으로 만들까요" not in _shown(rig)  # 같은 종류는 한 번만 제안
+    assert rig.kernel._rules.count() == 0  # 사용자가 규칙 버튼을 누르지 않으면 규칙이 생기지 않는다
+
+
+def test_suggestions_are_capped_at_three_per_run(home):
+    from ohbuba.safety.gate import LEARN_MAX_PER_RUN
+
+    assert LEARN_MAX_PER_RUN == 3
+
+
+def test_rules_expire_and_the_model_cannot_touch_the_rule_file(tmp_path, home):
+    from ohbuba.safety.rules import RulesConfig, RuleStore
+    from ohbuba.safety.scope import is_a1_protected_path
+
+    clock = type("C", (), {"t": 1000.0, "time": lambda self: self.t, "monotonic": lambda self: self.t})()
+    store = RuleStore(ohbuba_home(), RulesConfig(DEFAULTS), clock=clock)
+    made = store.add("folder", "shell_run", "shell", "touch made.txt", "medium", str(tmp_path))
+    assert store.count() == 1 and made.expires == 1000.0 + 30 * 86400  # 기본 30일
+    clock.t = made.expires + 1
+    assert not store.match("shell_run", {"command": "touch made.txt"}, tier="medium", workspace=str(tmp_path),
+                           command="touch made.txt")  # 유효 기간(기본 30일)이 지나면 쓰지 않는다
+    assert is_a1_protected_path(str(store.path), ohbuba_home=str(ohbuba_home()), home=str(home))
+
+
+# --------------------------------------------------------------------------- 6.5 자동 처리 요약
+def _summary(rig):
+    text = rig.sink.responses[-1].text
+    if "자동 처리 요약" not in text:
+        return []
+    block = text[text.index("자동 처리 요약"):].split("\n\n")[0]
+    return block.splitlines()
+
+
+def test_summary_lists_trash_moves_with_the_restore_command_within_ten_lines(tmp_path, home):
+    names = [f"f{i}.txt" for i in range(12)]
+    ws = make_repo(tmp_path / "ws3", {n: "x\n" for n in names})
+    steps = [tool_response(("files_delete", {"path": n})) for n in names] + [text_response("끝")]
+    rig = make_rig(tmp_path, steps, approver=ScriptedApprover(True), workspace_root=ws)
+    rig.kernel._gate._caps = (50, 10 * 1024 * 1024, 100)
+    rig.kernel.handle("f0.txt부터 f11.txt까지 지워줘")
+    lines = _summary(rig)
+    assert lines and len(lines) <= 10
+    assert "/휴지통 복원" in lines[3] and "외" in lines[-1]
+
+
+def test_weak_tag_push_is_listed_at_the_top(tmp_path, home):
+    repo = make_repo(tmp_path / "ws4", {"a.py": "x = 1\n"})
+    bare = tmp_path / "remote4.git"
+    git(tmp_path, "init", "-q", "--bare", str(bare))
+    git(repo, "remote", "add", "origin", str(bare))
+    (home / "Downloads").mkdir()
+    (home / "Downloads" / "r.txt").write_text("readme\n", encoding="utf-8")
+    raw = copy.deepcopy(DEFAULTS)
+    raw["safety"]["push"]["allowed_remotes"] = [str(bare)]
+    edit = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 1", "new_text": "x = 2"})
+    steps = [tool_response(("files_read", {"path": str(home / "Downloads" / "r.txt")})), tool_response(edit),
+             tool_response(("git_push", {"remote": "origin", "branch": "feat"})), text_response("끝")]
+    rig = make_rig(tmp_path, steps, approver=ScriptedApprover(True), workspace_root=repo, config=Config(raw))
+    rig.kernel.handle("~/Downloads 폴더의 r.txt 읽고 고쳐서 올려줘")
+    lines = _summary(rig)
+    assert lines and "푸시(약한 꼬리표)" in lines[3]
+
+
+def test_no_summary_when_nothing_was_auto_processed(tmp_path, repo, home):
+    rig = make_rig(tmp_path, [text_response("안녕하세요")], approver=ScriptedApprover(True), workspace_root=repo)
+    rig.kernel.handle("안녕")
+    assert _summary(rig) == []
+
+
+def test_web_screen_folds_the_summary_and_gives_each_trash_move_a_restore_button(tmp_path, home):
+    from pathlib import Path as _P
+
+    from ohbuba.gateway.web.adapter import split_auto_summary
+
+    names = ["a.txt", "b.txt"]
+    ws = make_repo(tmp_path / "ws5", {n: "x\n" for n in names})
+    steps = [tool_response(("files_delete", {"path": n})) for n in names] + [text_response("지웠습니다")]
+    rig = make_rig(tmp_path, steps, approver=ScriptedApprover(True), workspace_root=ws)
+    rig.kernel.handle("a.txt, b.txt 지워줘")
+    body, rows = split_auto_summary(rig.sink.responses[-1].text)
+    assert "자동 처리 요약" not in body and "지웠습니다" in body  # 본문에서 떼어 접힌 표로
+    assert len(rows) == 2 and all(r["kind"] == "휴지통" and r["restore"].startswith("/휴지통 복원 ") for r in rows)
+    assert all("/휴지통 복원" not in r["text"] for r in rows)
+    _, top = split_auto_summary("답\n\n자동 처리 요약(카드 없이 한 일)\n| 종류 | 내용 |\n| --- | --- |\n"
+                                "| 푸시(약한 꼬리표) | host/repo 커밋 1개 |")
+    assert top[0]["top"] is True  # 약한 꼬리표 푸시는 접혀 있어도 보인다
+    js = (_P(__file__).resolve().parents[1] / "src/ohbuba/gateway/web/static/app.js").read_text(encoding="utf-8")
+    assert "function renderAutoSummary" in js and "d.open = false" in js and '"복구"' in js  # 기본 접힘, 복구 버튼

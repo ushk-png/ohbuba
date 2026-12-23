@@ -16,7 +16,7 @@ from datetime import datetime, time
 from typing import Any
 
 from ohbuba.safety.secrets import redact
-from ohbuba.schedule.present import one_line
+from ohbuba.schedule.present import one_line, skipped_count
 from ohbuba.schedule.scheduler import FINAL, STATUS_LABELS, _iso
 from ohbuba.schedule.spec import zone
 
@@ -85,6 +85,8 @@ class Notifier:
         status = rec.get("status")
         if rec.get("notice_sent") or rec.get("limit") or status == "paused":
             return "none"  # 따로 한 번 알렸다(파일 조작, 비용 상한은 기간마다 한 번, 전체 정지는 정지할 때 한 번)
+        if status == "completed" and skipped_count(rec):  # A2 6.3: 건너뛴 일이 있으면 완료여도 바로 알린다
+            return "issue"
         if status == "completed":
             return {"always": "result", "on_issue": "none", "digest": "digest"}.get(mode, "result")
         return "issue"  # 한도, 승인 필요, 오류, 놓침, 중단됨, 건너뜀: 어떤 방식이든 바로 보낸다

@@ -12,6 +12,8 @@ from typing import Literal, Protocol
 from ohbuba.errors import OhbubaError
 from ohbuba.safety.secrets import redact
 
+AUTO_SUMMARY_TITLE = "자동 처리 요약(카드 없이 한 일)"  # A2 6.5: 커널이 답 아래에 붙이고 웹 화면이 접힌 표로 바꾼다
+
 START_LINE = "받았습니다. 작업을 시작합니다"  # 작업 시작 때 보이는 기본 줄(게이트웨이의 진행 줄과 "답변 먼저" 줄이 함께 쓴다)
 
 Outcome = Literal["answer", "time_limit", "error", "paused"]
