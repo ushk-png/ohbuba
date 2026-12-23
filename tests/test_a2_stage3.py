@@ -468,3 +468,48 @@ def test_rules_expire_and_the_model_cannot_touch_the_rule_file(tmp_path, home):
     assert not store.match("shell_run", {"command": "touch made.txt"}, tier="medium", workspace=str(tmp_path),
                            command="touch made.txt")  # 유효 기간(기본 30일)이 지나면 쓰지 않는다
     assert is_a1_protected_path(str(store.path), ohbuba_home=str(ohbuba_home()), home=str(home))
+
+
+# --------------------------------------------------------------------------- 6.5 자동 처리 요약
+def _summary(rig):
+    text = rig.sink.responses[-1].text
+    if "자동 처리 요약" not in text:
+        return []
+    block = text[text.index("자동 처리 요약"):].split("\n\n")[0]
+    return block.splitlines()
+
+
+def test_summary_lists_trash_moves_with_the_restore_command_within_ten_lines(tmp_path, home):
+    names = [f"f{i}.txt" for i in range(12)]
+    ws = make_repo(tmp_path / "ws3", {n: "x\n" for n in names})
+    steps = [tool_response(("files_delete", {"path": n})) for n in names] + [text_response("끝")]
+    rig = make_rig(tmp_path, steps, approver=ScriptedApprover(True), workspace_root=ws)
+    rig.kernel._gate._caps = (50, 10 * 1024 * 1024, 100)
+    rig.kernel.handle("f0.txt부터 f11.txt까지 지워줘")
+    lines = _summary(rig)
+    assert lines and len(lines) <= 10
+    assert "/휴지통 복원" in lines[3] and "외" in lines[-1]
+
+
+def test_weak_tag_push_is_listed_at_the_top(tmp_path, home):
+    repo = make_repo(tmp_path / "ws4", {"a.py": "x = 1\n"})
+    bare = tmp_path / "remote4.git"
+    git(tmp_path, "init", "-q", "--bare", str(bare))
+    git(repo, "remote", "add", "origin", str(bare))
+    (home / "Downloads").mkdir()
+    (home / "Downloads" / "r.txt").write_text("readme\n", encoding="utf-8")
+    raw = copy.deepcopy(DEFAULTS)
+    raw["safety"]["push"]["allowed_remotes"] = [str(bare)]
+    edit = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 1", "new_text": "x = 2"})
+    steps = [tool_response(("files_read", {"path": str(home / "Downloads" / "r.txt")})), tool_response(edit),
+             tool_response(("git_push", {"remote": "origin", "branch": "feat"})), text_response("끝")]
+    rig = make_rig(tmp_path, steps, approver=ScriptedApprover(True), workspace_root=repo, config=Config(raw))
+    rig.kernel.handle("~/Downloads 폴더의 r.txt 읽고 고쳐서 올려줘")
+    lines = _summary(rig)
+    assert lines and "푸시(약한 꼬리표)" in lines[3]
+
+
+def test_no_summary_when_nothing_was_auto_processed(tmp_path, repo, home):
+    rig = make_rig(tmp_path, [text_response("안녕하세요")], approver=ScriptedApprover(True), workspace_root=repo)
+    rig.kernel.handle("안녕")
+    assert _summary(rig) == []

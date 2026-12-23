@@ -199,6 +199,7 @@ class SafetyGate:
         self._run_outside: set[str] = set()
         self._run_outside_bytes = 0
         self._run_deletes = 0
+        self.auto_deletes: set[str] = set()  # A2 6.5: 카드 없이 통과한 삭제의 행동 해시(자동 처리 요약용)
         self._learn_run: dict[tuple[str, str, str, str], str] = {}  # A2 6.4: 이번 실행에 카드로 허용한 종류 → 보일 이름
         self._learn_offered: set[tuple[str, str, str, str]] = set()  # 이 세션에 규칙 제안을 이미 보인 종류(한 번만)
         self._mode_hint_shown = False  # A2 6.6: '중위험까지 확인' 안내를 이 세션에서 보였는가(세션당 한 번)
@@ -259,6 +260,12 @@ class SafetyGate:
         self.canary_rung = False
         self._run_outside, self._run_outside_bytes, self._run_deletes = set(), 0, 0
         self._learn_run = {}
+        self.auto_pushes = []
+        self.auto_deletes = set()
+
+    def run_outside(self) -> tuple[int, int]:
+        """이번 실행의 작업 공간 밖 읽기(파일 수, 바이트). 자동 처리 요약(A2 6.5)용."""
+        return len(self._run_outside), self._run_outside_bytes
 
     def learning_suggestions(self) -> None:
         """A2 6.4: 같은 종류의 카드를 계속 허용했으면 실행이 끝날 때 모아 한 번 제안한다(실행당 최대 3개, 종류마다 한 번).
@@ -720,6 +727,7 @@ class SafetyGate:
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
             if name == "files_delete" and decided.proceed:  # 카드 없이(알림 후 진행 포함) 지나간 삭제
                 self._run_deletes += 1
+                self.auto_deletes.add(digest)
             return decided
         origin = decided if not isinstance(decided, Verdict) else None  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
         if name == "files_delete" and not delete_keep_card and not protected and not protected_write and not protected_read and self._allowed_scopes is None:  # noqa: E501
@@ -727,6 +735,7 @@ class SafetyGate:
             # 휴지통 이동이 실패하면 도구가 영구 삭제하지 않고 trash_fallback_ask로 카드(원격은 거부)를 묻는다.
             self._action_log.log_event("delete_trash", tool=name, action_hash=digest, detail="trash_or_own")
             self._run_deletes += 1
+            self.auto_deletes.add(digest)
             return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
         if not reasons and origin is None:
             return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=frozenset(tags))
