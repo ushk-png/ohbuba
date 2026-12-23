@@ -108,7 +108,7 @@ def _approval_level(level: str, kernel: Any, *, remote: bool) -> str:
         return exc.format().splitlines()[0]
     _apply_live(kernel.config.raw, "approvals.mode", mode)
     if hasattr(gw, "set_approval_mode"):  # 바꿨다는 알림은 게이트웨이가 한 번 보낸다. 여기서는 되풀이하지 않는다
-        gw.set_approval_mode(mode, save_default=True)
+        gw.set_approval_mode(mode, save_default=True, via="command")
         lines = [f"지금 적용 중: {MODE_LABELS[gw.approval_mode]}."]
     else:
         lines = [f"승인 방식을 '{MODE_LABELS[mode]}'(으)로 바꿨습니다. 기본값으로도 저장했습니다. 이 세션에는 다음에 시작할 때 적용됩니다."]

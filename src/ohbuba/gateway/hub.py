@@ -108,6 +108,7 @@ class Gateway:
         self._task_wait = TaskWait()
         self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
         self.approval_default = modes_mod.DEFAULT_MODE
+        self.mode_recorder: Any = None  # 2F-35: (종류, 내용)을 감사 기록에 남기는 함수. CLI·웹 실행이 감사 기록을 만든 뒤 넣는다
         self.scope_preset = ""  # 사용자가 고른 작업 범위(메모리에만, 다시 시작하면 해제)
         self.scope_test_command = ""
         self._choices: dict[str, dict[str, Any]] = {}  # 카드 번호 → 사용자가 카드에서 고른 규칙 버튼·제외 항목(2C-4)
@@ -338,13 +339,38 @@ class Gateway:
         return result
 
     # ---------------------------------------------------------------- 승인 수준 (U3)
-    def set_approval_mode(self, mode: str, *, save_default: bool = False) -> str:
+    def _record_mode(self, kind: str, detail: str) -> None:
+        """승인 모드의 바뀜·거절을 감사 기록에 한 줄 남긴다(2F-35). 못 남겨도 모드 바꾸기는 막지 않는다."""
+        recorder = self.mode_recorder
+        if recorder is None:
+            return
+        try:
+            recorder(kind, detail)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _record_change(self, before: str, after: str, via: str) -> None:
+        if before != after:  # 상태가 안 바뀐 재확인은 남기지 않는다
+            self._record_mode("mode_change", f"{before} -> {after} | 채널: {via or self.origin}")
+
+    def bind_mode_audit(self, audit: Any) -> None:
+        """감사 기록을 연결하고 시작 모드를 한 줄 남긴다(CLI·웹 실행이 감사 기록을 만든 직후에 한 번)."""
+        self.mode_recorder = lambda kind, detail: audit.write(kind, tool="mode", ok=kind != "mode_refused", detail=detail)
+        self.record_start_mode()
+
+    def record_start_mode(self) -> None:
+        """실행을 시작하며 정해진 승인 모드를 한 줄 남긴다(재시작으로 자동이 풀린 것이 기록에서 보이게)."""
+        self._record_mode("mode_change", f"(시작) -> {self.approval_mode} | 채널: start")
+
+    def set_approval_mode(self, mode: str, *, save_default: bool = False, via: str = "") -> str:
         """이 세션의 승인 모드를 바꾼다(메모리에만 둔다). 자동 모드는 켜는 쪽(경고 화면)에서만 부르고 기본값으로 저장하지 않는다."""
         if mode not in MODES:
             raise ValueError(mode)
         if mode == modes_mod.AUTO:  # 자동 모드는 enable_auto_mode(경고 확인)로만 켠다
             raise ValueError("자동 모드는 경고 화면을 거쳐 켭니다")
+        before = self.approval_mode
         self.approval_mode = mode
+        self._record_change(before, mode, via)
         if save_default:
             self.approval_default = mode
         self.notify(f"승인 방식을 '{MODE_LABELS[mode]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
@@ -354,22 +380,30 @@ class Gateway:
                     "카드 없이 알림만 하고 바로 실행됩니다. 설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다. "
                     "이 세션에서만 켜지고 다시 시작하면 꺼집니다.")
 
-    def enable_auto_mode(self, *, local: bool, confirmed: bool) -> str | None:
+    def enable_auto_mode(self, *, local: bool, confirmed: bool, via: str = "", record_refusal: bool = True) -> str | None:
         """자동 모드를 켠다. 이 컴퓨터(CLI·로컬 웹)에서 경고 화면을 확인한 뒤에만 켜진다. 거절 이유 문구를 돌려주고, 켜졌으면 None.
 
-        모델·Telegram·원격 웹·예약 실행은 이 길을 쓸 수 없다. 기본값으로 저장하지 않는다(세션에서만)."""
+        모델·Telegram·원격 웹·예약 실행은 이 길을 쓸 수 없다. 기본값으로 저장하지 않는다(세션에서만).
+        거절은 원인만 감사 기록에 남긴다(`record_refusal=False`: 경고 화면을 보여 주려고 일부러 부른 첫 단계)."""
         if not local:
+            if record_refusal:
+                self._record_mode("mode_refused", f"자동 모드 켜기 거절: 이 컴퓨터가 아님 | 채널: {via or self.origin}")
             return "자동 모드는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서만 켤 수 있습니다."
         if not confirmed:
+            if record_refusal:
+                self._record_mode("mode_refused", f"자동 모드 켜기 거절: 경고를 확인하지 않음 | 채널: {via or self.origin}")
             return "경고를 확인해야 켤 수 있습니다. " + self.AUTO_WARNING
+        before = self.approval_mode
         self.approval_mode = modes_mod.AUTO
+        self._record_change(before, modes_mod.AUTO, via)
         self.auto_since = self._clock.now() if hasattr(self._clock, "now") else 0.0
         self.notify("자동 모드를 켰습니다. 이 세션에서만 적용되고, 끄려면 '자동 모드' 표시를 누르거나 /승인 자동 끄기를 입력하세요.")
         return None
 
-    def disable_auto_mode(self) -> None:
+    def disable_auto_mode(self, *, via: str = "") -> None:
         if self.approval_mode == modes_mod.AUTO:
             self.approval_mode = self.approval_default if self.approval_default != modes_mod.AUTO else modes_mod.DEFAULT_MODE
+            self._record_change(modes_mod.AUTO, self.approval_mode, via)
             self.notify(f"자동 모드를 껐습니다. 승인 방식: {MODE_LABELS[self.approval_mode]}.")
 
     SCOPE_PRESETS = ("", "read", "edit", "edit_test")

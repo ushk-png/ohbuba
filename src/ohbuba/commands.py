@@ -83,13 +83,13 @@ def _auto_command(arg: str, kernel: Kernel, *, remote: bool) -> str:
         return "이 화면에서는 자동 모드를 쓸 수 없습니다."
     sub = arg.strip()
     if sub == "끄기":
-        gw.disable_auto_mode()
+        gw.disable_auto_mode(via="command")
         return "자동 모드를 껐습니다."
     if sub == "켜기":
-        refused = gw.enable_auto_mode(local=not remote, confirmed=False)
+        refused = gw.enable_auto_mode(local=not remote, confirmed=False, via="command", record_refusal=remote)  # 첫 단계(경고 보기)는 거절이 아님
         return refused or ""
     if sub == "확인":
-        refused = gw.enable_auto_mode(local=not remote, confirmed=getattr(kernel, "_auto_warned", False))
+        refused = gw.enable_auto_mode(local=not remote, confirmed=getattr(kernel, "_auto_warned", False), via="command")
         if refused is None:
             return "자동 모드를 켰습니다(이 세션에서만)."
         return refused

@@ -981,14 +981,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "승인 방식은 고위험만 확인, 중위험까지 확인 중 하나입니다"})
                 return
             if mode == "off_auto":  # 자동 모드 끄기(표시를 한 번 눌러 끈다)
-                gw.disable_auto_mode()
+                gw.disable_auto_mode(via="web")
                 self._json(HTTPStatus.OK, {"mode": gw.approval_mode, "saved": False})
                 return
             save = bool(data.get("save_default"))
             if save:
                 from ohbuba import config_store
                 config_store.update({"approvals.mode": mode}, path=server.config_path)
-            gw.set_approval_mode(mode, save_default=save)
+            gw.set_approval_mode(mode, save_default=save, via="web")
             self._json(HTTPStatus.OK, {"mode": mode, "saved": save})
 
         def _scope_preset(self, data: dict[str, Any]) -> None:
@@ -1009,7 +1009,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if gw is None:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "게이트웨이가 없습니다"})
                 return
-            refused = gw.enable_auto_mode(local=self._local(), confirmed=data.get("confirm") is True)
+            refused = gw.enable_auto_mode(local=self._local(), confirmed=data.get("confirm") is True, via="web")
             if refused is not None:
                 self._json(HTTPStatus.FORBIDDEN if not self._local() else HTTPStatus.BAD_REQUEST,
                            {"error": refused, "warning": gw.AUTO_WARNING})
@@ -1106,6 +1106,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 state["channels"] = dict(gw.status)
                 state["stop_available"] = gw.queue.running is not None
             state["pending_cards"] = adapter.pending_cards()
+            if gw is not None:  # 2F-35: 열려 있는 모든 창이 현재 승인 모드를 같이 보이게(읽기만, 쓰기 경로 아님)
+                state["approval_mode"] = gw.approval_mode
             state["agent"] = server.agent_state()
             state["lan"] = server.lan
             lim = adapter.attach_limits

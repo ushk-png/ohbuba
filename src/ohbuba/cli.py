@@ -197,6 +197,7 @@ def main(
         err.write(f"설정 경고: {warning}\n")
     ledger = Ledger(ohbuba_home() / "state.db", session.session_id, clock)
     audit = AuditLog(ohbuba_home() / "state.db", session.session_id, clock)
+    gateway.bind_mode_audit(audit)  # 2F-35: 승인 모드의 바뀜·거절과 시작 모드를 감사 기록에 남긴다
     try:
         kernel = Kernel(
             config=config,

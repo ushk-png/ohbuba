@@ -1117,16 +1117,26 @@
     if (on) $("approval-level").value = "auto";
     renderApproval();
   }
+  var modeTouchedAt = 0;  // 이 창에서 방금 모드를 바꿨으면 잠깐은 서버 값으로 덮지 않는다(2F-35)
+  function syncMode(m) {  // 3초 상태 조회의 현재 승인 모드로 입력창 표시를 맞춘다: 다른 창에서 켠 자동 모드도 이 창에 보인다
+    if (!m || Date.now() - modeTouchedAt < 4000) return;
+    var wasAuto = !$("auto-banner").hidden;
+    if (m === "auto") { if (!wasAuto) showAuto(true); return; }
+    if (wasAuto) showAuto(false);
+    if ($("approval-level").value !== m) { $("approval-level").value = m; levelNow = m; describeLevel(); }
+  }
   function describeLevel() {
     var v = $("approval-level").value;
     $("approval-desc").textContent = v === "auto" ? "자동 모드: 고위험 작업도 카드 없이 알림만 하고 실행합니다. 이 세션에서만 켜지고 다시 시작하면 꺼집니다." : (MODE_HINT[v] || "");
     renderApproval();
   }
   $("btn-auto-off").onclick = function () {
+    modeTouchedAt = Date.now();
     connectPost("/api/approvals/level", { mode: "off_auto" }).then(function () { loadSettings(); });
   };
   $("approval-level").onchange = function () {
     var v = $("approval-level").value;
+    modeTouchedAt = Date.now();
     if (v === "auto") {  // 경고 화면을 거친다. 취소하면 이전 선택으로 돌아간다. 서버도 로컬·확인 여부를 다시 검사한다
       if (!window.confirm(AUTO_WARNING)) { $("approval-level").value = levelNow; describeLevel(); return; }
       connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) settingsNote("실패: " + r.error); loadSettings(); });
@@ -1962,7 +1972,7 @@
   window.addEventListener("hashchange", openScheduleFromHash);
   setInterval(loadModel, 5000);
   refreshFiles();  // 화면을 다시 열어도 만든 파일이 보인다
-  setInterval(function () { api("/api/state").then(function (s) { if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
+  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
   loadSettings();
   loadModel();
   init();
