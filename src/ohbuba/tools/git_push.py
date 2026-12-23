@@ -56,6 +56,7 @@ class PushCheck:
 
     remote_allowed: bool
     protected_branch: bool
+    remote_key: str  # 비교용 원격 주소(호스트/경로): 한 실행·한 저장소 승인 묶음의 열쇠
     files: tuple[str, ...]
     commits: int
     added_bytes: int
@@ -169,6 +170,7 @@ class GitPush:
                     if item not in hits:
                         hits.append(item)
         return PushCheck(remote_allowed=remote_allowed, protected_branch=args["branch"] in limits.push_protected_branches,
+                         remote_key=normalize_remote_url(url) if url else f"remote:{args['remote']}",
                          files=tuple(files), commits=commits, added_bytes=added_bytes, too_big=too_big,
                          binary=tuple(binary), secret_hits=tuple(hits))
 

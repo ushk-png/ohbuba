@@ -102,7 +102,8 @@ def card_text(card) -> str:
 
 
 # --------------------------------------------------------------------------- 4.1.2 사전 검사
-def test_clean_push_to_allowed_remote_passes_precheck_but_is_still_carded_while_auto_pass_is_off(repo, remote, rigs):
+def test_clean_push_to_allowed_remote_passes_precheck_but_is_carded_when_auto_pass_is_off(repo, remote, rigs, monkeypatch):
+    monkeypatch.setattr(decision, "PUSH_AUTO_PASS_ENABLED", False)  # 단계 1의 상태(꺼짐)
     approver = ScriptedApprover(True)
     rig = rigs([tool_response(edit("x = 2")), tool_response(push()), text_response("끝")], approver=approver,
                workspace_root=repo, config=cfg(allowed=[str(remote)]))
@@ -208,7 +209,7 @@ def test_args_changed_after_approval_are_refused(repo, remote, rigs):
 
     approver = ScriptedApprover(True, on_ask=swap)
     rig = rigs([tool_response(edit("x = 2")), tool_response(push()), text_response("끝")], approver=approver,
-               workspace_root=repo, config=cfg(allowed=[str(remote)]))
+               workspace_root=repo, config=cfg(allowed=[]))  # 허용 목록이 비어 카드가 뜬다
     rig.kernel.handle("고치고 올려줘")
     assert len(approver.cards) == 1
     assert "other-branch" not in heads(repo)

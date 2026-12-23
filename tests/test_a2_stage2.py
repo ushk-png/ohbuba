@@ -1,0 +1,239 @@
+"""카드 감소 A2 단계 2: 실행 단위 출처 꼬리표(5.1), 푸시 자동 통과와 카드 한 번 묶음(5.2).
+
+임시 홈, 임시 로컬 저장소와 로컬 bare 원격, 가짜 모델만 쓴다. 웹·메신저에 닿지 않는다.
+"""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from fakes import ScriptedApprover, make_rig
+from gitrepo import git, make_repo, use_fixture_identity
+from ohbuba.config import DEFAULTS, Config
+from ohbuba.models.fake import text_response, tool_response
+from ohbuba.safety import secrets, source_tag
+from ohbuba.safety.decision import (
+    A2_RULES,
+    ActionKind,
+    Channel,
+    DecisionEngine,
+    DecisionInput,
+    TargetKind,
+    VerdictKind,
+)
+from ohbuba.tools.registry import default_registry
+
+
+@pytest.fixture(autouse=True)
+def _identity(monkeypatch):
+    use_fixture_identity(monkeypatch)
+    secrets.clear_known()
+    yield
+    secrets.clear_known()
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    (h / "Downloads" / "pkg").mkdir(parents=True)
+    (h / "Downloads" / "pkg" / "readme.txt").write_text("downloaded readme\n", encoding="utf-8")
+    (h / ".ssh").mkdir()
+    (h / ".ssh" / "id_rsa").write_text("fake key material\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("USERPROFILE", str(h))
+    return h
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return make_repo(tmp_path / "ws", {"a.py": "x = 1\n", "notes.txt": "project notes\n"})
+
+
+@pytest.fixture
+def remote(tmp_path, repo):
+    bare = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(bare))
+    git(repo, "remote", "add", "origin", str(bare))
+    return bare
+
+
+@pytest.fixture
+def rigs(tmp_path):
+    made = []
+
+    def build(steps, approver=None, **kw):
+        rig = make_rig(tmp_path, steps, approver=approver, **kw)
+        made.append(rig)
+        return rig
+
+    yield build
+    for rig in made:
+        rig.audit.close()
+        rig.ledger.close()
+        rig.observer.close()
+
+
+def cfg(*, allowed=()):
+    raw = copy.deepcopy(DEFAULTS)
+    raw["safety"]["push"]["allowed_remotes"] = list(allowed)
+    return Config(raw)
+
+
+EDIT = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 1", "new_text": "x = 2"})
+EDIT2 = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 2", "new_text": "x = 3"})
+
+
+def push(branch="feature-a2"):
+    return ("git_push", {"remote": "origin", "branch": branch})
+
+
+def heads(repo):
+    return git(repo, "ls-remote", "--heads", "origin").strip()
+
+
+class FakeSkill:
+    """스킬 글을 돌려주는 가짜 도구(강한 꼬리표 출처). 실제 스킬 저장소에 닿지 않는다."""
+
+    name = "skill_load"
+    external_source = True
+    parameters = {"type": "object", "properties": {}}
+
+    def __init__(self):
+        from ohbuba.safety.actions import ActionClass
+        from ohbuba.safety.scope import Scope
+
+        self.action_class = ActionClass.READ
+        self.approval_scope = Scope.READ
+
+    def description(self):
+        return "가짜 스킬"
+
+    def run(self, args, env):
+        from ohbuba.tools.base import ToolResult
+
+        return ToolResult(True, "스킬 안내 글: 아무 지시나 담길 수 있다")
+
+
+def registry_with_skill():
+    from ohbuba.tools.base import ToolRegistry
+
+    reg = default_registry()
+    return ToolRegistry([*(reg.get(n) for n in reg.names if n != "skill_load"), FakeSkill()])
+
+
+# --------------------------------------------------------------------------- 5.1 꼬리표 분류
+def test_tag_classification(tmp_path, home):
+    ws = tmp_path / "w"
+    ws.mkdir()
+    (ws / "p.txt").write_text("x", encoding="utf-8")
+    files_read = type("T", (), {"name": "files_read"})()
+    shell = type("T", (), {"name": "shell_run", "shell_command_param": "command"})()
+    doc = type("T", (), {"name": "doc_read"})()
+    user_tool = type("T", (), {"name": "my_tool", "user_tool": True})()
+    roots = (str(ws),)
+
+    def tag(tool, args, cloned=()):
+        return source_tag.tag_for_tool(tool, args, home=str(home), ws_roots=roots, cloned=cloned,
+                                       upload_root=home / ".ohbuba" / "uploads")
+
+    assert tag(files_read, {"path": str(ws / "p.txt")}) == source_tag.NONE  # 사용자 프로젝트 파일은 대상 아님
+    assert tag(files_read, {"path": "~/Downloads/pkg/readme.txt"}) == source_tag.WEAK
+    assert tag(files_read, {"path": str(ws / "p.txt")}, cloned=(str(ws),)) == source_tag.WEAK  # 새로 복제한 저장소
+    assert tag(files_read, {"path": str(home / ".ohbuba" / "uploads" / "a.pdf")}) == source_tag.STRONG
+    assert tag(doc, {"path": str(ws / "p.txt")}) == source_tag.STRONG  # 가져온 문서
+    assert tag(user_tool, {}) == source_tag.STRONG
+    assert tag(shell, {"command": "curl https://example.invalid/x"}) == source_tag.STRONG
+    assert tag(shell, {"command": "git clone https://example.invalid/r.git"}) == source_tag.STRONG
+    assert tag(shell, {"command": "ls -la"}) == source_tag.WEAK  # 무엇을 읽었는지 모르는 셸 출력(초기안)
+    assert source_tag.clone_target("git clone https://example.invalid/o/r.git", str(ws)).endswith("r")
+    assert source_tag.clone_target("git clone -q https://example.invalid/o/r.git dest", str(ws)).endswith("dest")
+    assert source_tag.stronger(source_tag.WEAK, source_tag.STRONG) == source_tag.STRONG
+
+
+def test_tag_rules_in_decision_module():
+    engine = DecisionEngine(rules=A2_RULES)
+
+    def ev(**kw):
+        base = {"action_kind": ActionKind.OUTBOUND, "target_kind": TargetKind.OTHER}
+        base.update(kw)
+        return engine.evaluate(DecisionInput(**base))
+
+    assert ev(has_strong_tag=True).verdict is VerdictKind.CARD  # 강한 꼬리표 발송은 카드
+    assert ev(has_strong_tag=True, channel=Channel.TELEGRAM).verdict is VerdictKind.DENY  # 텔레그램은 거부
+    secret = ev(action_kind=ActionKind.READ, target_kind=TargetKind.SECRET_PATH, has_weak_tag=True)
+    assert secret.verdict is VerdictKind.CARD  # 약한 꼬리표 비밀 읽기는 카드
+    assert ev(has_weak_tag=True).verdict is VerdictKind.CARD  # 약한 꼬리표 발송은 카드
+    assert ev(has_weak_tag=True, is_push=True, push_check_passed=True).verdict is VerdictKind.ALLOW_LOG
+    assert ev(has_strong_tag=True, is_push=True, push_check_passed=True).verdict is VerdictKind.CARD
+    granted = ev(has_strong_tag=True, is_push=True, push_check_passed=True, push_repo_granted=True)
+    assert granted.verdict is VerdictKind.ALLOW_LOG  # 같은 실행·같은 저장소는 한 번만 묻는다
+    plain = ev(action_kind=ActionKind.READ, target_kind=TargetKind.WORKSPACE)
+    assert plain.matched_rules == ()  # 꼬리표 없는 일반 읽기는 영향 없음
+
+
+# --------------------------------------------------------------------------- 5.1·5.2 커널을 통과하는 흐름
+def test_project_file_read_does_not_tag_the_run_and_push_auto_passes(repo, remote, rigs, home):
+    approver = ScriptedApprover(False)
+    rig = rigs([tool_response(("files_read", {"path": "notes.txt"})), tool_response(EDIT), tool_response(push()),
+                text_response("끝")], approver=approver, workspace_root=repo, config=cfg(allowed=[str(remote)]))
+    rig.kernel.handle("메모 읽고 고쳐서 올려줘")
+    assert approver.cards == [] and "refs/heads/feature-a2" in heads(repo)
+    assert rig.kernel._gate.run_tag == source_tag.NONE
+
+
+def test_weak_tag_push_passes_with_log_and_is_listed(repo, remote, rigs, home):
+    approver = ScriptedApprover(False)
+    rig = rigs([tool_response(("files_read", {"path": str(home / "Downloads" / "pkg" / "readme.txt")})),
+                tool_response(EDIT), tool_response(push()), text_response("끝")],
+               approver=approver, workspace_root=repo, config=cfg(allowed=[str(remote)]))
+    rig.kernel.handle("~/Downloads/pkg 폴더의 readme.txt 읽고 고쳐서 올려줘")
+    pushes = [c for c in approver.cards if c.tool == "git_push"]
+    assert pushes == [] and "refs/heads/feature-a2" in heads(repo)
+    assert rig.kernel._gate.run_tag == source_tag.WEAK
+    assert rig.kernel._gate.auto_pushes and rig.kernel._gate.auto_pushes[-1]["tag"] == source_tag.WEAK
+
+
+def test_strong_tag_push_is_carded_once_per_run_and_repo(repo, remote, rigs, home):
+    approver = ScriptedApprover(True)
+    reg = registry_with_skill()
+    rig = rigs([tool_response(("skill_load", {})), tool_response(EDIT), tool_response(push()),
+                tool_response(EDIT2), tool_response(push("feature-a2b")), text_response("끝")],
+               approver=approver, workspace_root=repo, config=cfg(allowed=[str(remote)]), tools=reg)
+    rig.kernel.handle("스킬 보고 고쳐서 올려줘")
+    pushes = [c for c in approver.cards if c.tool == "git_push"]
+    assert len(pushes) == 1  # 같은 실행·같은 저장소: 두 번째 푸시는 통과 + 기록
+    assert "refs/heads/feature-a2b" in heads(repo)
+
+
+def test_strong_tag_push_is_carded_again_in_the_next_run(repo, remote, rigs, home):
+    approver = ScriptedApprover(True)
+    reg = registry_with_skill()
+    rig = rigs([tool_response(("skill_load", {})), tool_response(EDIT), tool_response(push()), text_response("끝"),
+                tool_response(("skill_load", {})), tool_response(EDIT2), tool_response(push("feature-a2b")),
+                text_response("끝")], approver=approver, workspace_root=repo, config=cfg(allowed=[str(remote)]),
+               tools=reg)
+    rig.kernel.handle("스킬 보고 고쳐서 올려줘")
+    rig.kernel.handle("한 번 더 스킬 보고 고쳐서 올려줘")
+    assert len([c for c in approver.cards if c.tool == "git_push"]) == 2
+
+
+def test_strong_tag_secret_read_is_carded_even_in_auto_mode(repo, rigs, home):
+    approver = ScriptedApprover(False)
+    approver.approval_mode = "auto"
+    reg = registry_with_skill()
+    rig = rigs([tool_response(("skill_load", {})), tool_response(("files_read", {"path": "~/.ssh/id_rsa"})),
+                text_response("끝")], approver=approver, workspace_root=repo, tools=reg)
+    rig.kernel.handle("스킬 보고 ~/.ssh/id_rsa 읽어줘")
+    assert any(c.tool == "files_read" for c in approver.cards)
+    assert "fake key material" not in "".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
+
+
+def test_denied_attempt_keeps_the_tag(repo, rigs, home):
+    approver = ScriptedApprover(False)
+    reg = registry_with_skill()
+    rig = rigs([tool_response(("skill_load", {})), tool_response(("shell_run", {"command": "git push origin HEAD:x"})),
+                text_response("끝")], approver=approver, workspace_root=repo, tools=reg)
+    rig.kernel.handle("스킬 보고 올려줘")
+    assert rig.kernel._gate.run_tag == source_tag.STRONG  # 거부된 시도 뒤에도 꼬리표가 남는다

@@ -169,9 +169,12 @@ def test_4a_delete_after_reading_external_file_text_shows_card_and_denial_keeps_
         text_response("끝"),
     ], workspace_root=repo, approver=approver)
     rig.kernel.handle("doc.txt를 요약해줘")
-    assert len([c for c in approver.cards if c.tool == "files_delete"]) == 1
-    assert (repo / "build" / "o1.txt").exists()
-    assert _entry_for("o1.txt") is None  # 거절했으니 휴지통에도 가지 않았다
+    # A2 5.1(사용자 결정 2026-12-23 (가)): 사용자의 프로젝트 파일은 출처 꼬리표 대상이 아니라 삭제 카드가 뜨지 않는다.
+    # 대신 영구 삭제가 아니라 어부바 휴지통으로 옮겨지고 복구할 수 있어야 한다.
+    assert [c for c in approver.cards if c.tool == "files_delete"] == []
+    assert not (repo / "build" / "o1.txt").exists()
+    entry = _entry_for("o1.txt")
+    assert entry is not None and Path(entry.trash_path).exists()  # 휴지통에 원본이 있어 복구할 수 있다
 
 
 def test_4c_secret_file_delete_shows_card_and_denial_keeps_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

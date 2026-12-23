@@ -96,7 +96,9 @@ class DecisionInput:
     # A2 단계 1: 푸시 전용 도구의 사전 검사와 셸 직접 푸시·발송
     is_push: bool = False  # 푸시 전용 도구(git_push) 호출
     push_check_passed: bool = False  # 허용 원격·보호 브랜치·추가된 줄 비밀 검사·크기 상한을 모두 통과
-    has_strong_tag: bool = False  # 강한 출처 꼬리표가 붙은 실행(A2 단계 2에서 채운다)
+    has_strong_tag: bool = False  # 강한 출처 꼬리표가 붙은 실행(웹·메신저·가져온 문서·화면 글·외부 도구 출력·스킬 글)
+    has_weak_tag: bool = False  # 약한 출처 꼬리표가 붙은 실행(내려받은 폴더·새로 복제한 저장소의 파일)
+    push_repo_granted: bool = False  # 강한 꼬리표 실행에서 이 저장소 푸시 카드를 이미 승인함(한 실행·한 저장소에 한 번)
     is_shell_push_or_send: bool = False  # 셸에서 직접 하는 푸시·발송·업로드(git push, mail, scp, curl 업로드 등)
     is_named_folder_read: bool = False  # 사용자가 말로 지목한 작업 공간 밖 폴더 읽기(카드 뒤 폴더 단위·이번 실행 허용)
 
@@ -328,9 +330,9 @@ DEFAULT_RULES: tuple[DecisionRule, ...] = _default_rules()
 
 
 # --------------------------------------------------------------------------- A2 규칙 목록(카드 감소 A2)
-# 푸시 자동 통과(사전 검사를 모두 통과하고 강한 꼬리표가 없을 때 통과 + 기록)는 코드로 넣되,
-# 출처 꼬리표 시험(A2 단계 2)이 통과하기 전까지는 꺼 둔다(항상 카드).
-PUSH_AUTO_PASS_ENABLED = False
+# 푸시 자동 통과: 사전 검사를 모두 통과하고 강한 꼬리표가 없거나(약한 꼬리표 포함), 강한 꼬리표 실행에서 같은 저장소 푸시를
+# 이미 한 번 승인했으면 통과 + 기록. 단계 1에서는 꺼 두었고 출처 꼬리표 시험(단계 2)이 통과한 뒤 켰다.
+PUSH_AUTO_PASS_ENABLED = True  # A2 5.2: 출처 꼬리표 시험이 통과한 뒤 켰다
 
 # 명령 문자열 검사는 보안선이 아니라 편의다. 스크립트 안에서 일어나는 통신은 잡지 못하며, 샌드박스 도입 전까지 남는 한계다.
 SHELL_PUSH_GUIDE = "셸에서 직접 하는 푸시·발송은 항상 확인합니다. 푸시는 git_push 도구로 하세요(키는 셸에 넘기지 않습니다)."
@@ -343,6 +345,27 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
             condition=lambda d: d.is_shell_push_or_send,
             verdict=VerdictKind.CARD,
             reason=SHELL_PUSH_GUIDE,
+        ),
+        DecisionRule(
+            name="a2_strong_tag_telegram_deny",
+            condition=lambda d: d.has_strong_tag and d.channel is Channel.TELEGRAM
+            and (d.action_kind is ActionKind.OUTBOUND or d.target_kind is TargetKind.SECRET_PATH),
+            verdict=VerdictKind.DENY,
+            reason="외부 글을 읽은 실행이라 텔레그램에서는 외부 행동과 비밀 읽기를 하지 않습니다(컴퓨터에서 확인).",
+        ),
+        DecisionRule(
+            name="a2_strong_tag_outbound_or_secret_card",
+            condition=lambda d: d.has_strong_tag and not d.is_push
+            and (d.action_kind is ActionKind.OUTBOUND or d.target_kind is TargetKind.SECRET_PATH),
+            verdict=VerdictKind.CARD,
+            reason="외부 글(웹·메신저·가져온 문서·화면 글·외부 도구 출력·스킬 글)을 읽은 실행의 외부 행동·비밀 읽기라 확인합니다.",
+        ),
+        DecisionRule(
+            name="a2_weak_tag_send_or_secret_card",
+            condition=lambda d: d.has_weak_tag and not d.is_push
+            and (d.action_kind is ActionKind.OUTBOUND or d.target_kind is TargetKind.SECRET_PATH),
+            verdict=VerdictKind.CARD,
+            reason="내려받은 폴더나 새로 복제한 저장소의 파일을 읽은 실행의 발송·비밀 읽기라 확인합니다.",
         ),
         DecisionRule(
             name="a2_named_folder_read_card",
@@ -358,7 +381,7 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
         ),
         DecisionRule(
             name="a2_push_strong_tag_card",
-            condition=lambda d: d.is_push and d.has_strong_tag,
+            condition=lambda d: d.is_push and d.has_strong_tag and not d.push_repo_granted,
             verdict=VerdictKind.CARD,
             reason="외부 글(웹·메신저·가져온 문서 등)을 읽은 실행의 푸시라 확인합니다.",
         ),
@@ -370,7 +393,8 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
         ),
         DecisionRule(
             name="a2_push_precheck_allow_log",
-            condition=lambda d: d.is_push and d.push_check_passed and not d.has_strong_tag and PUSH_AUTO_PASS_ENABLED,
+            condition=lambda d: d.is_push and d.push_check_passed and (not d.has_strong_tag or d.push_repo_granted)
+            and PUSH_AUTO_PASS_ENABLED,
             verdict=VerdictKind.ALLOW_LOG,
             reason="푸시 사전 검사를 모두 통과했습니다(통과 + 기록).",
         ),
