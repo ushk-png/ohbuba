@@ -3,6 +3,7 @@
 (function (root) {
   "use strict";
   var NOW_MAX = 7;  // "지금 할 일" 줄 수 상한
+  var SIMILAR_MIN = 3;  // "비슷한 카드" 칩을 붙이는 최소 점수(제목 낱말 하나가 겹치면 3점)
   var COUNT_LABELS = [["done", "한 일"], ["todo", "할 일"], ["blocked", "막힘"], ["suggested", "완료로 보임"], ["next", "다음 한 걸음"]];
 
   function active(t) { return !t.trashed_at && t.status !== "done"; }
@@ -57,10 +58,12 @@
     return out.slice(0, max || NOW_MAX);
   }
   function doneLines(t) {  // 지금까지 한 일: 한 일 기록과 2단계 AI 메모(외부 표시 유지)를 시간순으로
-    var notes = (t.ai_notes || []).filter(function (n) { return n && n.text; }).map(function (n) {
-      return { at: n.at || 0, by: "ai", text: n.text, external_text: !!n.external_text, legacy: true };
+    var notes = [];
+    (t.ai_notes || []).forEach(function (n, i) {  // kind·index는 [채택] 버튼이 서버에 줄을 가리킬 때 쓴다
+      if (n && n.text) notes.push({ at: n.at || 0, by: "ai", text: n.text, external_text: !!n.external_text, legacy: true, kind: "ai_notes", index: i });
     });
-    return (t.log || []).concat(notes).slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+    var logs = (t.log || []).map(function (e, i) { return Object.assign({}, e, { kind: "log", index: i }); });
+    return logs.concat(notes).sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
   }
   function dayStart(sec) { var d = new Date(sec * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; }
   function dayKey(sec) {
@@ -101,17 +104,38 @@
     return xs.length ? sortByUpdated(xs)[0] : null;
   }
   function sortByUpdated(xs) { return xs.slice().sort(function (a, b) { return (b.updated_at || 0) - (a.updated_at || 0); }); }
+  function words(text) {  // 두 글자 이상 낱말(서버 _tokens_of와 같은 규칙)
+    var out = {};
+    (String(text || "").toLowerCase().match(/[0-9a-z가-힣_]+/g) || []).forEach(function (w) { if (w.length >= 2) out[w] = true; });
+    return out;
+  }
+  function overlap(a, b) { return Object.keys(a).filter(function (w) { return b[w]; }).length; }
+  function similarCard(tasks, card) {  // 붙여 넣기로 만든 카드와 비슷한 진행 중 카드(제목 낱말 3점, 그 밖 1점). 없으면 null
+    if (!card || card.source !== "external" || !active(card)) return null;
+    var mineTitle = words(card.title), mineAll = words([card.title, card.summary].concat(items(card).map(function (c) { return c.text; })).join(" "));
+    var best = null;
+    tasks.forEach(function (t) {
+      if (t.id === card.id || !active(t)) return;
+      var other = words([t.topic, t.summary].concat(items(t).map(function (c) { return c.text; })).join(" "));
+      var score = overlap(mineTitle, words(t.title)) * 3 + overlap(mineAll, other);
+      if (score >= SIMILAR_MIN && (!best || score > best.score || score === best.score && (t.updated_at || 0) > (best.updated_at || 0))) {
+        best = { id: t.id, title: t.title, score: score, updated_at: t.updated_at || 0 };
+      }
+    });
+    return best;
+  }
   function changeText(change, title) {
     if (change.kind === "create") return "작업카드를 만들었어요: " + title;
+    if (change.kind === "merge") return "카드를 합쳤어요: " + (change.from_title || "");
     var c = change.counts || {};
     var parts = COUNT_LABELS.filter(function (p) { return c[p[0]]; }).map(function (p) { return p[1] + " " + c[p[0]]; });
     return "카드 갱신: " + (parts.join(", ") || title);
   }
-  function newChanges(tasks, seenAt) {  // 아직 알리지 않은 AI 변경 묶음(되돌린 것은 빼고 시간순)
+  function newChanges(tasks, seenAt) {  // 아직 알리지 않은 AI 변경 묶음(되돌린 것·사용자의 합치기는 빼고 시간순)
     var out = [];
     tasks.forEach(function (t) {
       (t.changes || []).forEach(function (c) {
-        if ((c.at || 0) > seenAt && !c.undone_at) out.push({ taskId: t.id, title: t.title, change: c, text: changeText(c, t.title) });
+        if ((c.at || 0) > seenAt && !c.undone_at && c.by !== "user") out.push({ taskId: t.id, title: t.title, change: c, text: changeText(c, t.title) });
       });
     });
     return out.sort(function (a, b) { return (a.change.at || 0) - (b.change.at || 0); });
@@ -127,6 +151,7 @@
     isBlocked: isBlocked, statusKey: statusKey, sortCards: sortCards, filterCards: filterCards, nowList: nowList,
     doneLines: doneLines, dayKey: dayKey, todayBriefing: todayBriefing, relTime: relTime, splitLines: splitLines,
     linkedCard: linkedCard, changeText: changeText, newChanges: newChanges, latestChangeAt: latestChangeAt,
+    similarCard: similarCard, SIMILAR_MIN: SIMILAR_MIN,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   else root.WorkcardLogic = L;

@@ -37,6 +37,7 @@ MAX_NOTES = 4000
 MAX_ITEM = 200
 MAX_LINE = 300  # 현황·기다림·한 일 한 줄·링크 값
 MAX_LIST = 200  # 체크 항목·한 일·링크 목록 길이
+ADOPT_KINDS = ("checklist", "log", "blocked", "ai_notes")  # [채택]으로 외부 표시를 풀 수 있는 줄
 MAX_AI_NOTE = 600  # 2단계 AI 메모 한 줄 길이(초안 반영 때 쓴다)
 MAX_PASTE_CHARS = 16000  # 임시 입력 크기 상한(사용자가 확정 전 보수적 기본값)
 BRIEF_MAX_TOKENS = 300
@@ -540,6 +541,15 @@ def _undo(task: dict[str, Any], change_id: Any) -> str:
     if change.get("kind") == "create":
         task["trashed_at"] = _now()
         return "만든 카드를 휴지통으로 보냈습니다. 휴지통에서 되살릴 수 있습니다."
+    if change.get("kind") == "merge":  # 합치기 되돌리기: 옮겨 온 줄을 빼고, 합쳐진 카드는 apply()가 휴지통에서 되살린다
+        added = change.get("added") or {}
+        for key in ("checklist", "log", "blocked"):
+            gone = set(added.get(key, []))
+            task[key] = [e for e in task[key] if e.get("id") not in gone]
+        nxt = task.get("next_step")
+        if isinstance(nxt, int) and not 0 <= nxt < len(task["checklist"]):
+            task["next_step"] = None
+        return "합치기를 되돌렸습니다. 합친 카드를 다시 꺼냈습니다."
     kept: list[str] = []
     items = task["checklist"]
     nxt = task.get("next_step")
@@ -715,6 +725,24 @@ def apply(op: str, body: dict[str, Any]) -> dict[str, Any]:
                 "at": _now(), "by": "user", "text": _text(body.get("text"), MAX_LINE, "막힌 것", required=True)}))
         elif op == "blocked_delete":
             del task["blocked"][_index(task, "blocked", body.get("index"))]
+        elif op == "adopt":  # [채택]: 사용자가 외부 글 한 줄을 자기 것으로 받아들인다(체크만으로는 풀리지 않음)
+            kind = body.get("kind")
+            if kind not in ADOPT_KINDS:
+                raise WorkbenchError("알 수 없는 항목 종류입니다")
+            entry = task[kind][_index(task, kind, body.get("index"))]
+            entry["external" if kind == "checklist" else "external_text"] = False
+        elif op == "adopt_all":  # [외부 글 모두 채택]: 카드와 모든 줄의 외부 표시를 푼다
+            task["external_text"] = False
+            for kind in ADOPT_KINDS:
+                for entry in task[kind]:
+                    entry["external" if kind == "checklist" else "external_text"] = False
+        elif op == "merge":  # 비슷한 카드 [합치기]: 이 카드(id)의 줄을 다른 카드(into)에 더하고 이 카드는 휴지통으로
+            target = _find(data, body.get("into"))
+            notice = _merge(task, target)
+            task["updated_at"] = _now()
+            if data["current"] == task["id"]:
+                data["current"] = target["id"]
+            task = target
         elif op == "check_delete":
             idx = _index(task, "checklist", body.get("index"))
             del task["checklist"][idx]
@@ -753,6 +781,11 @@ def apply(op: str, body: dict[str, Any]) -> dict[str, Any]:
             task["trashed_at"] = None
         elif op == "undo":  # AI가 바꾼 묶음 되돌리기(사용자 버튼). 사용자가 고친 칸·체크한 항목은 그대로 두고 알린다
             notice = _undo(task, body.get("change_id"))
+            merged = next((c for c in task["changes"] if c.get("id") == body.get("change_id")), {})
+            if merged.get("kind") == "merge":
+                source = next((t for t in data["tasks"] if t.get("id") == merged.get("from")), None)
+                if source is not None:
+                    source["trashed_at"], source["updated_at"] = None, _now()
             if task.get("trashed_at") and data["current"] == task["id"]:
                 data["current"] = None
         elif op == "focus":  # 지금 작업: 한 번에 하나만
@@ -774,6 +807,38 @@ def apply(op: str, body: dict[str, Any]) -> dict[str, Any]:
     if notice:
         data["notice"] = notice  # 화면에 한 줄로 보일 알림(저장하지 않는다)
     return data
+
+
+def _merge(source: dict[str, Any], target: dict[str, Any]) -> str:
+    """사용자의 [합치기]. 덮어쓰지 않고 더한다: 할 일·한 일·막힌 것·관련 자료를 대상 카드 뒤에 붙인다.
+
+    줄은 새 번호로 복사하고 외부 표시는 그대로 둔다. 합쳐진 카드는 지우지 않고 휴지통으로 보내며,
+    대상 카드의 활동 기록에 묶음 하나(kind=merge)를 남겨 [되돌리기]로 되살린다. 제목·목표·내 메모는 대상 것을 둔다."""
+    if source["id"] == target["id"]:
+        raise WorkbenchError("같은 카드끼리는 합칠 수 없습니다")
+    for task in (source, target):
+        if task.get("trashed_at") or task.get("status") == "done":
+            raise WorkbenchError("휴지통이나 완료된 카드는 합칠 수 없습니다")
+    added: dict[str, list[str]] = {}
+    for key in ("checklist", "log", "blocked"):
+        copies = [{**e, "id": _new_id()} for e in source.get(key, [])]
+        if len(target[key]) + len(copies) > MAX_LIST:
+            raise WorkbenchError("합치면 항목이 너무 많습니다")
+        target[key].extend(copies)
+        added[key] = [e["id"] for e in copies]
+    for kind in LINK_KINDS:
+        have = [e["value"] for e in target["links"][kind]]
+        for entry in source["links"].get(kind, []):
+            if entry.get("value") not in have and len(target["links"][kind]) < MAX_LIST:
+                target["links"][kind].append(dict(entry))
+                have.append(entry.get("value"))
+    if source.get("external_text"):
+        target["external_text"] = True
+    counts = {"done": len(added["log"]), "todo": len(added["checklist"]), "blocked": len(added["blocked"])}
+    _record_change(target, {"kind": "merge", "by": "user", "from": source["id"], "from_title": source["title"],
+                            "counts": counts, "added": added})
+    source["trashed_at"] = _now()
+    return f"'{source['title']}' 카드를 합쳤습니다. 합친 카드는 휴지통에 있습니다."
 
 
 def _tokens(text: str) -> int:

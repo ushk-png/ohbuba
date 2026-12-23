@@ -466,6 +466,18 @@ def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> t
         elif op == "paste":
             message = workbench.wrap_pasted_summary(data.get("text", ""))
             state = workbench.load()
+        elif op == "continue":  # [이어서 작업]: 사용자가 누를 때만 새 대화를 열고 카드를 연결한다(카드는 꼬리에 자료로만 실린다)
+            task = next((t for t in workbench.load()["tasks"] if t.get("id") == data.get("id")), None)
+            if task is None or task.get("trashed_at") or task.get("status") == "done":
+                raise workbench.WorkbenchError("이어서 작업할 수 있는 카드가 아닙니다")
+            from ohbuba.history import new_one
+
+            started = new_one(kernel, gateway)
+            if not started.startswith("새 대화"):
+                return 409, {"error": started}
+            state = workbench.apply("chat", {"id": task["id"],
+                                             "conversation_id": str(getattr(kernel, "conversation_id", "") or "")})
+            state["notice"] = f"새 대화에 '{task['title']}' 카드를 자료로 붙였어요. 이어서 말해 보세요."
         else:
             body = dict(data)
             if op == "chat":

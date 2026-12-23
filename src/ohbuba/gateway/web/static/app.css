@@ -554,6 +554,10 @@ body.wc-expanded .stage{display:none}
 .wc-dchips{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
 .wc-dchips .wc-progress{min-width:7rem}
 .wc-switch{display:inline-flex;gap:.3rem;align-items:center;font-size:.85em}
+.wc-similar,.wc-extnote{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;border:1px dashed var(--line);border-radius:16px;padding:.5rem .8rem;font-size:.88em}
+.wc-similar span:first-child,.wc-extnote span:first-child{flex:1;min-width:10rem}
+.wc-extnote{border-color:var(--wc-waiting);color:var(--fg)}
+.wc-adopt{font-size:.78em;margin-right:.3rem}
 .wc-dbrief{border-radius:16px;background:var(--soft);padding:.7rem .9rem;font-size:.92em}
 .wc-sec h4{margin:0 0 .35rem;font-size:.82em;color:var(--muted)}
 .wc-next-btn{width:100%;text-align:left;font-size:1.3rem;font-weight:700;line-height:1.35;border-radius:16px;padding:.8rem 1rem;background:var(--accent);border-color:var(--accent);color:var(--accent-fg);margin-bottom:.4rem}  /* 한 화면의 강조색은 이 버튼 하나 */

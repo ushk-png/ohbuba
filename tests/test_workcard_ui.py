@@ -381,7 +381,7 @@ def test_panel_opens_from_the_strip_remembers_it_and_shows_the_lists():
     assert "어제 일" in out["brief"] and "회신 대기" in out["brief"]
     assert "이전 초안" in out["drafts"] and "옛 초안" in out["drafts"]
     assert out["bar"] and "보고서" in out["bar"]  # 이 대화에 연결된 카드 바
-    assert "collapsed" not in out["opened"] and json.loads(out["saved"]) == {"open": True, "expanded": False}
+    assert "collapsed" not in out["opened"] and json.loads(out["saved"]) == {"open": True, "expanded": False, "dismissed": []}
     assert "expanded" in out["expanded"] and "collapsed" in out["toggled"]
     assert out["palette"] >= 3 and out["paletteClosed"] is True
 
