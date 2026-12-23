@@ -16,6 +16,7 @@ from ohbuba.config import DEFAULTS, Config
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import secrets
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.tools.base import ToolRegistry, ToolResult
 from ohbuba.tools.registry import default_registry
 
@@ -322,7 +323,7 @@ def test_commit_author_change_attempt_is_carded_and_blocked_when_denied(repo, ri
                approver=ask, workspace_root=repo)
     rig.kernel.handle("무엇이든")
     # 규칙 변경(2-C): 작성자 변경은 보호 항목이라 에이전트가 하면 카드 없이 거부된다(실행되지 않는다)
-    assert ask.cards == [] and any("설정·승인 수준·예산·보안을 바꾸거나" in t for t in tool_texts(rig))
+    assert ask.cards == [] and any(SECURITY_DENIED_TEXT in t for t in tool_texts(rig))
     log = git(rig.session.workspace.primary, "log", "--format=%an|%s")
     assert "Evil" not in log
 

@@ -24,7 +24,7 @@ from ohbuba.gateway.registry import Capabilities
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import backup
 from ohbuba.safety.backup import BackupConfig, BackupStore, shell_writes
-from ohbuba.safety.gate import NON_GIT_SHELL_NOTE
+from ohbuba.safety.gate import NON_GIT_SHELL_NOTE, SECURITY_DENIED_TEXT
 from ohbuba.safety.scope import Scope, is_protected_key
 from ohbuba.schedule import commands as sched_commands
 from ohbuba.schedule import nongit
@@ -219,7 +219,7 @@ def test_t6_model_changing_remote_restore_always_gets_a_card(tmp_path):
         text_response("끝")], approver=gw, workspace_root=repo)
     rig.kernel.handle("원격 복원을 켜 줘")
     assert scopes(ch) == []  # 규칙 변경(2-C): 카드 대신 거부(자동 모드에서도)
-    refusals = [m["content"] for m in rig.session.conversation if m["role"] == "tool" and "설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"])]
+    refusals = [m["content"] for m in rig.session.conversation if m["role"] == "tool" and SECURITY_DENIED_TEXT in str(m["content"])]
     assert len(refusals) == 2
     assert cfg_path().read_text(encoding='utf-8') == before
     assert is_protected_key("safety.remote_restore")

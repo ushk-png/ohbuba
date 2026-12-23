@@ -28,6 +28,7 @@ from ohbuba.gateway.registry import Capabilities, SecurityDecl
 from ohbuba.models.fake import FakeModel, text_response, tool_response
 from ohbuba.observe import Observer
 from ohbuba.safety.actions import ActionClass
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.safety.scope import Scope
 from ohbuba.schedule.runner import ScheduleLoop, UnattendedRunner, build_schedule_loop, run_config
 from ohbuba.schedule.scheduler import Scheduler
@@ -199,7 +200,7 @@ def test_schedule_folder_write_shows_card_in_chat(tmp_path):
                    workspace_root=tmp_path / "ws")
     rig.kernel.handle("예약 범위를 넓혀 줘")
     assert ch.views == []  # 규칙 변경(2-C): 에이전트가 만든 보호 항목 변경은 모든 모드에서 카드 없이 거부된다
-    assert any("설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
+    assert any(SECURITY_DENIED_TEXT in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
 
 
 def test_schedule_folder_write_is_refused_in_unattended_run_even_with_wait(tmp_path):

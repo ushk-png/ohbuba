@@ -38,9 +38,16 @@ class ToolLimits:
     search_max_calls: int = 3  # session_search 호출 한도(요청당)
     search_max_tokens: int = 1500  # session_search가 한 번에 돌려주는 토큰 상한
     screen_capture_max: int = 20  # 한 번의 실행에서 찍을 수 있는 화면 수(safety.screen_capture_max)
+    # 푸시 사전 검사(A2, 보호 설정 safety.push.*): 허용 원격 목록이 비면 항상 카드
+    push_allowed_remotes: tuple[str, ...] = ()
+    push_protected_branches: tuple[str, ...] = ("main", "master", "trunk", "develop")
+    push_max_added_bytes: int = 1_048_576  # 이번 푸시의 추가된 줄 합계 상한(넘으면 검사 대신 카드)
 
     @classmethod
     def from_config(cls, config: Config) -> ToolLimits:
+        # 푸시 설정은 푸시 도구 모듈이 읽는다(순환 import를 피해 여기서 부른다)
+        from ohbuba.tools.git_push import push_limits
+
         ctx = config.raw["context"]
         return cls(
             output_max_chars=int(ctx["tool_output_max_chars"]),
@@ -52,6 +59,7 @@ class ToolLimits:
             search_max_calls=max(1, int(config.raw["memory"]["search_max_calls_per_request"])),
             search_max_tokens=max(100, int(config.raw["memory"]["search_max_tokens"])),
             screen_capture_max=max(1, int((config.raw.get("safety") or {}).get("screen_capture_max", 20))),
+            **push_limits(config.raw.get("safety") or {}),
         )
 
 

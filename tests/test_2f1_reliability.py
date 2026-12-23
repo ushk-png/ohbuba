@@ -350,11 +350,11 @@ def test_a7_web_token_and_session_cookies_are_masked_and_list_follows_cookie_cha
 def test_a8_shell_child_env_drops_restart_variables(tmp_path, monkeypatch):
     monkeypatch.setenv("OHBUBA_DEV", "1")
     monkeypatch.setenv("OHBUBA_SERVICE", "1")
-    monkeypatch.setenv("OHBUBA_LABEL", "keep-me")  # 다른 OHBUBA_ 변수의 전달 규칙은 그대로
+    monkeypatch.setenv("OHBUBA_LABEL", "keep-me")  # A2 4.1.4: 어부바 자신의 설정 변수(OHBUBA_*)도 넘기지 않는다
     monkeypatch.setenv("A8_PLAIN", "plain-value")
     code = "import os; print([os.environ.get(n) for n in ('OHBUBA_DEV', 'OHBUBA_SERVICE', 'OHBUBA_LABEL', 'A8_PLAIN')])"
     r = run_shell(tmp_path, command=f'{PY} -c "{code}"')
-    assert r.ok and "[None, None, 'keep-me', 'plain-value']" in r.text, r.text
+    assert r.ok and "[None, None, None, 'plain-value']" in r.text, r.text
 
 
 # ------------------------------------------------------------------ A9 웹 구조의 상한

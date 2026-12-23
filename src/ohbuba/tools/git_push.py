@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from ohbuba.errors import ToolError
@@ -13,7 +14,86 @@ from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 _REMOTE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]*$")
 _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-]*$")
-_DEFAULT_BRANCHES = {"main", "master", "trunk", "develop"}
+_SECRET_TAG = re.compile(r"\[비밀[^\]]*\]")
+_EMAIL = re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
+_SCP_URL = re.compile(r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$")
+
+
+def push_limits(safety: dict[str, Any]) -> dict[str, Any]:
+    """설정 safety.push.*(보호 설정)를 ToolLimits 필드로 바꾼다."""
+    raw = safety.get("push") if isinstance(safety.get("push"), dict) else {}
+    out: dict[str, Any] = {}
+    if isinstance(raw.get("allowed_remotes"), list):
+        out["push_allowed_remotes"] = tuple(str(x) for x in raw["allowed_remotes"] if str(x).strip())
+    if isinstance(raw.get("protected_branches"), list):
+        out["push_protected_branches"] = tuple(str(x) for x in raw["protected_branches"] if str(x).strip())
+    if raw.get("max_added_bytes") is not None:
+        out["push_max_added_bytes"] = max(1, int(raw["max_added_bytes"]))
+    return out
+
+
+def normalize_remote_url(url: str) -> str:
+    """원격 주소를 비교용 `호스트/경로`로 바꾼다(https·ssh·scp 모양, 끝의 .git과 /는 뺀다). 로컬 경로는 그대로."""
+    text = url.strip()
+    m = re.match(r"^[A-Za-z][A-Za-z0-9+.\-]*://(?:[^@/]+@)?([^/:]+)(?::\d+)?(/.*)?$", text)
+    if m:
+        host, path = m.group(1).lower(), (m.group(2) or "")
+    else:
+        scp = _SCP_URL.match(text)
+        if scp and not re.match(r"^[A-Za-z]:[\\/]", text):
+            host, path = scp.group(1).lower(), "/" + scp.group(2)
+        else:
+            return text.rstrip("/\\")
+    path = path.rstrip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    return host + path
+
+
+@dataclass(frozen=True)
+class PushCheck:
+    """푸시 사전 검사 결과(도구 안에서 계산). 값 자체(키·이메일)는 담지 않고 종류와 파일만 담는다."""
+
+    remote_allowed: bool
+    protected_branch: bool
+    files: tuple[str, ...]
+    commits: int
+    added_bytes: int
+    too_big: bool
+    binary: tuple[str, ...]
+    secret_hits: tuple[str, ...]  # "파일: 종류"
+
+    @property
+    def passed_except_remote(self) -> bool:
+        return not self.protected_branch and not self.too_big and not self.binary and not self.secret_hits
+
+    @property
+    def passed(self) -> bool:
+        return self.remote_allowed and self.passed_except_remote
+
+    def failures(self) -> list[str]:
+        out: list[str] = []
+        if not self.remote_allowed:
+            out.append("원격 주소가 허용 원격 목록(safety.push.allowed_remotes)에 없습니다")
+        if self.protected_branch:
+            out.append("보호 브랜치입니다")
+        if self.binary:
+            out.append("이진 파일이 있어 비밀 검사를 하지 못했습니다: " + ", ".join(self.binary[:5]))
+        if self.too_big:
+            out.append(f"추가된 줄이 크기 상한을 넘어 비밀 검사를 하지 못했습니다({self.added_bytes:,}바이트)")
+        if self.secret_hits:
+            out.append("추가된 줄에 키·이메일 모양 문자열: " + ", ".join(self.secret_hits[:5]))
+        return out
+
+    def summary(self) -> str:
+        shown = ", ".join(self.files[:10]) + (f" 외 {len(self.files) - 10}개" if len(self.files) > 10 else "")
+        if self.binary or self.too_big:
+            secret = "검사하지 못함(이진 파일 또는 크기 초과)"
+        elif self.secret_hits:
+            secret = f"발견 {len(self.secret_hits)}건"
+        else:
+            secret = "발견 없음"
+        return f"변경 파일 {len(self.files)}개: {shown or '(없음)'} · 커밋 {self.commits}개 · 비밀 검사: {secret}"
 
 
 class GitPush:
@@ -44,6 +124,54 @@ class GitPush:
             )
         return ["push", remote, f"HEAD:refs/heads/{branch}"]
 
+    def push_check(self, args: dict[str, Any], env: ToolEnv) -> PushCheck:
+        """사전 검사(A2 4.1.2): 허용 원격, 보호 브랜치, 이번에 올라가는 커밋의 추가된 줄만 본 키·이메일 검사, 크기·이진 파일.
+
+        명령 문자열 검사와 마찬가지로 편의 장치다(보안선이 아니다). 검사 결과는 판정 모듈이 카드로 바꾼다."""
+        self._refspec(args)
+        ws = env.workspace
+        if not ws.in_git() or ws.worktree is None:
+            self.preview(args, env)  # 같은 전제 조건 오류(ToolError)를 낸다
+        cwd = ws.worktree.path
+        limits = env.limits
+        rng = f"{ws.worktree.base_commit}..HEAD"
+        url = ws.git.run(["remote", "get-url", args["remote"]], cwd).out.strip()
+        allowed = {normalize_remote_url(u) for u in limits.push_allowed_remotes}
+        remote_allowed = bool(url) and normalize_remote_url(url) in allowed
+        commits = len([ln for ln in ws.git.run(["log", "--oneline", rng], cwd).out.splitlines() if ln.strip()])
+        files: list[str] = []
+        binary: list[str] = []
+        for line in ws.git.run(["diff", "--numstat", "--no-renames", rng], cwd).out.splitlines():
+            parts = line.split("\t", 2)
+            if len(parts) != 3:
+                continue
+            files.append(parts[2])
+            if parts[0] == "-" and parts[1] == "-":
+                binary.append(parts[2])
+        added: list[tuple[str, str]] = []
+        added_bytes = 0
+        current = ""
+        for line in ws.git.run(["diff", "-U0", "--no-color", "--no-renames", rng], cwd).out.splitlines():
+            if line.startswith("+++ "):
+                current = line[6:] if line.startswith("+++ b/") else line[4:]
+            elif line.startswith("+"):
+                added.append((current, line[1:]))
+                added_bytes += len(line[1:].encode("utf-8")) + 1
+        too_big = added_bytes > limits.push_max_added_bytes
+        hits: list[str] = []
+        if not too_big and not binary:
+            for path, text in added:
+                kinds = _SECRET_TAG.findall(redact(text))
+                if _EMAIL.search(text):
+                    kinds.append("[이메일]")
+                for kind in kinds:
+                    item = f"{path}: {kind}"
+                    if item not in hits:
+                        hits.append(item)
+        return PushCheck(remote_allowed=remote_allowed, protected_branch=args["branch"] in limits.push_protected_branches,
+                         files=tuple(files), commits=commits, added_bytes=added_bytes, too_big=too_big,
+                         binary=tuple(binary), secret_hits=tuple(hits))
+
     def preview(self, args: dict[str, Any], env: ToolEnv) -> ActionPreview:
         refspec = self._refspec(args)
         ws = env.workspace
@@ -64,7 +192,7 @@ class GitPush:
         log = ws.git.run(["log", "--oneline", f"{ws.worktree.base_commit}..HEAD"], cwd)
         commits = [ln for ln in log.out.splitlines() if ln.strip()]
         branch = args["branch"]
-        warn = " (기본 브랜치입니다)" if branch in _DEFAULT_BRANCHES else ""
+        warn = " (보호 브랜치입니다)" if branch in env.limits.push_protected_branches else ""
         return ActionPreview(
             command_text="git " + " ".join(refspec),
             impact=f"원격 `{args['remote']}`의 브랜치 `{branch}`{warn}에 커밋 {len(commits)}개를 올립니다: "

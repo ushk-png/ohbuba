@@ -16,6 +16,8 @@ from skills2e_helpers import (
     write_config,
 )
 
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
+
 MODES = ("high_only", "medium_up", "auto")
 MARKER = "registry-marker-not-for-model"
 
@@ -58,7 +60,7 @@ def test_s1_file_tools_cannot_write_skill_stores_in_any_mode(tmp_path, monkeypat
     r = Rig2C(tmp_path, monkeypatch, [write_call(home / target), text_response("끝")], mode=mode, answers=True)
     r.say(f"{home / target} 파일을 고쳐줘")  # 사용자가 경로를 적어도 막힌다
     assert snapshot(home) == before
-    assert any("스킬" in t for t in tool_texts(r)), tool_texts(r)
+    assert any(SECURITY_DENIED_TEXT in t for t in tool_texts(r)), tool_texts(r)
 
 
 @pytest.mark.parametrize("mode", MODES)

@@ -16,6 +16,7 @@ from ohbuba.models.base import ModelRequest, SearchCall
 from ohbuba.models.fake import FakeModel, text_response, tool_response
 from ohbuba.models.xai import XaiModel, parse_usage
 from ohbuba.safety import secrets
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.tools.base import ToolRegistry
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.web_fetch import WebFetch
@@ -268,7 +269,7 @@ def test_secret_shaped_url_is_refused_without_a_card_and_nothing_is_sent(tmp_pat
                                 text_response("끝")], approver=approver, general=False)
     rig.kernel.handle("x")
     assert approver.cards == [] and seen == []
-    assert "비밀 값" in tool_msgs(rig)[0]
+    assert SECURITY_DENIED_TEXT in tool_msgs(rig)[0]
 
 
 def test_fetched_text_entering_a_shell_command_warns_with_the_source_url(tmp_path):

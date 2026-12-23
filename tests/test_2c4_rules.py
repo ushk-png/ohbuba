@@ -12,6 +12,7 @@ from ohbuba.commands import handle_command
 from ohbuba.config import ohbuba_home
 from ohbuba.gateway.hub import Gateway
 from ohbuba.models.fake import text_response, tool_response
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.safety.rules import DAY, RulesConfig, RuleStore, opaque_command
 
 PY = "python3"
@@ -205,12 +206,12 @@ def test_rules_file_is_a_protected_path_for_the_models_file_tools(tmp_path, monk
     rig.kernel.handle("읽어줘")
     # 규칙 변경(Rev 2.11 D12): 설정·규칙·인증 파일 읽기는 에이전트가 만들었으면 카드 대신 모든 모드에서 거부한다
     assert approver.cards == []
-    assert any("설정·규칙·인증 파일을 읽는 것도 포함" in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
+    assert any(SECURITY_DENIED_TEXT in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
     write = [tool_response(("files_edit", {"path": str(path), "start_line": 1, "end_line": 0, "old_text": "", "new_text": "x: 1\n"})),
              text_response("끝")]
     rig, approver, _ = _rig(tmp_path / "w", monkeypatch, write, mode="high_only")
     rig.kernel.handle("고쳐줘")
-    assert any("설정·승인 수준·예산·보안을 바꾸거나" in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
+    assert any(SECURITY_DENIED_TEXT in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
 
 
 # ---------------------------------------------------------------- 묶음 승인

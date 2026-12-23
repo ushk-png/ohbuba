@@ -31,6 +31,7 @@ from ohbuba.commands import handle_command
 from ohbuba.gateway.base import ApprovalReply
 from ohbuba.gateway.hub import Gateway
 from ohbuba.gateway.registry import Capabilities, SecurityDecl
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.skills.review import build_tool_card
 from test_telegram import USER, ask_in_thread, card_message, rig, server, wait_for  # noqa: F401
 
@@ -77,7 +78,7 @@ def test_s1_file_tools_cannot_write_tool_stores_in_any_mode(tmp_path, monkeypatc
     r = Rig2C(tmp_path, monkeypatch, [write_call(home / target), text_response("끝")], mode=mode, config=cfg, answers=True)
     r.say(f"{home / target} 파일을 고쳐줘")  # 사용자가 경로를 적어도 막힌다
     assert snapshot(home) == before
-    assert any("보호" in t for t in tool_texts(r)), tool_texts(r)
+    assert any(SECURITY_DENIED_TEXT in t for t in tool_texts(r)), tool_texts(r)
 
 
 @pytest.mark.parametrize("mode", MODES)

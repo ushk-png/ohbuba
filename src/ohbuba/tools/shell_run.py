@@ -27,7 +27,7 @@ from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.truncate import truncate_shell_output
 
-SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSPHRASE")
 # 이름을 `_`로 나눈 조각이 이것과 똑같으면 비밀로 본다(점검 A S10). 조각 비교라 git 작성자 정보 변수, PWD·OLDPWD, PATH는 남는다
 SECRET_PARTS = frozenset({"CREDENTIAL", "CREDENTIALS", "AUTH", "PAT", "PASSWD"})
 # 비밀 표식에 걸려도 넘기는 이름: ssh-agent·gpg-agent 연결(빼면 ssh-agent로 하는 git push가 깨진다. 뺄지는 사용자 결정)
@@ -51,10 +51,22 @@ def has_url_password(value: str) -> bool:
     return "://" in value and _URL_PASSWORD.search(value) is not None
 
 
+OWN_PREFIX = "OHBUBA_"  # 어부바 자신의 설정 변수(A2 4.1.4: 실행하는 명령에 넘기지 않는다)
+
+
+def clean_env(base: Mapping[str, str]) -> dict[str, str]:
+    """어부바가 실행하는 명령에 넘길 깨끗한 환경(A2 4.1.4).
+
+    빼는 것: 이름에 키·토큰·비밀번호·비밀을 뜻하는 낱말이 든 변수, 값에 비밀번호가 든 주소, 어부바 자신의 설정 변수(OHBUBA_*).
+    PATH, HOME 같은 변수는 넘긴다."""
+    return {k: v for k, v in base.items()
+            if not is_secret_name(k) and not has_url_password(v) and not k.upper().startswith(OWN_PREFIX)
+            and k not in (ENV_DEV, ENV_SERVICE)}
+
+
 def child_env(base: Mapping[str, str], tmp_dir: Path) -> dict[str, str]:
-    """비밀 환경변수와 재시작용 환경변수를 뺀 자식 프로세스 환경. TMPDIR/TEMP/TMP는 작업 공간 안 임시 폴더."""
-    env = {k: v for k, v in base.items()
-           if not is_secret_name(k) and not has_url_password(v) and k not in (ENV_DEV, ENV_SERVICE)}
+    """비밀 환경변수와 어부바 설정·재시작용 환경변수를 뺀 자식 프로세스 환경. TMPDIR/TEMP/TMP는 작업 공간 안 임시 폴더."""
+    env = clean_env(base)
     for name in ("TMPDIR", "TEMP", "TMP"):
         env[name] = str(tmp_dir)
     env["PYTHONUTF8"] = "1"
