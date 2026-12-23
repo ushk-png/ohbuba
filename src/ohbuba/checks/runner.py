@@ -13,8 +13,12 @@ TIMED_OUT_NOTE = "초 안에 끝나지 않았습니다."  # 시간 초과 문구
 
 
 def _child_env() -> dict[str, str]:
-    """자식 파이썬의 표준 출력을 UTF-8로 맞춘다. 출력은 UTF-8로 풀기 때문이다(한국어 Windows 기본은 cp949)."""
-    return {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
+    """자식 파이썬의 표준 출력을 UTF-8로 맞춘다. 출력은 UTF-8로 풀기 때문이다(한국어 Windows 기본은 cp949).
+
+    A2 4.1.4: 검사 명령도 어부바가 실행하므로 비밀·어부바 설정 변수를 뺀 깨끗한 환경을 쓴다."""
+    from ohbuba.tools.shell_run import clean_env
+
+    return {**clean_env(os.environ), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
 
 
 def run_module(module: str, args: list[str], cwd: Path, timeout_sec: int) -> tuple[bool, str]:

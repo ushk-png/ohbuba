@@ -6,11 +6,14 @@
 from __future__ import annotations
 
 import copy
+import json
+import sys
 
 import pytest
 
 from fakes import ScriptedApprover, make_rig
 from gitrepo import git, make_repo, use_fixture_identity
+from ohbuba.checks import runner
 from ohbuba.config import DEFAULTS, Config
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import decision, secrets
@@ -23,7 +26,10 @@ from ohbuba.safety.decision import (
     TargetKind,
     VerdictKind,
 )
+from ohbuba.tools.base import ToolEnv, ToolLimits, ToolRegistry
 from ohbuba.tools.git_push import normalize_remote_url
+from ohbuba.tools.shell_run import ShellRun, clean_env
+from ohbuba.tools.workspace import Workspace
 
 FAKE_KEY = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"  # 키 모양(실제 키 아님)
 
@@ -258,3 +264,27 @@ def test_a2_rules_live_in_the_decision_module():
     assert strong.verdict is VerdictKind.CARD  # 가장 엄격한 판정이 이긴다
     plain = engine.evaluate(DecisionInput(action_kind=ActionKind.READ, target_kind=TargetKind.WORKSPACE))
     assert plain.matched_rules == ()  # A2 규칙이 걸리지 않으면 게이트의 기존 판정 그대로
+
+
+# --------------------------------------------------------------------------- 4.1.4 깨끗한 환경
+def test_clean_env_drops_secret_and_own_settings_but_keeps_path_and_home():
+    base = {"PATH": "/bin", "HOME": "/h", "LANG": "C", "GITHUB_TOKEN": "t", "DEPLOY_PASSPHRASE": "p",
+            "OHBUBA_HOME": "/h/.ohbuba", "OHBUBA_TELEGRAM_API_BASE": "x", "DATABASE_URL": "postgres://u:pw@db/x",
+            "SSH_AUTH_SOCK": "/s"}
+    out = clean_env(base)
+    assert {"PATH", "HOME", "LANG", "SSH_AUTH_SOCK"} <= set(out)  # 맞는 예시: 정상 변수는 남는다
+    leaked = {"GITHUB_TOKEN", "DEPLOY_PASSPHRASE", "OHBUBA_HOME", "OHBUBA_TELEGRAM_API_BASE", "DATABASE_URL"} & set(out)
+    assert leaked == set()  # 틀린 예시: 비밀 변수가 넘어가면 적발
+
+
+def test_shell_and_check_commands_do_not_receive_secret_variables(tmp_path, monkeypatch):
+    monkeypatch.setenv("A2_FAKE_TOKEN", "fake-value-123456")
+    monkeypatch.setenv("OHBUBA_PERSIST_SESSIONS", "1")
+    ws = tmp_path / "w"
+    ws.mkdir()
+    printer = f'"{sys.executable}" -c "import os; print(sorted(os.environ))"'
+    result = ToolRegistry([ShellRun()]).execute("shell_run", json.dumps({"command": printer}),
+                                                ToolEnv(Workspace([ws]), ToolLimits()))
+    assert "PATH" in result.text and "A2_FAKE_TOKEN" not in result.text and "OHBUBA_PERSIST_SESSIONS" not in result.text
+    check_env = runner._child_env()
+    assert "PATH" in check_env and "A2_FAKE_TOKEN" not in check_env and "OHBUBA_PERSIST_SESSIONS" not in check_env
