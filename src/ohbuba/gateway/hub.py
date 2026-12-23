@@ -347,7 +347,10 @@ class Gateway:
         try:
             recorder(kind, detail)
         except Exception:  # noqa: BLE001
-            pass
+            try:  # 기록 실패는 한 줄로 알리되(모드 변경은 이미 끝났고 막지 않는다) 알림이 실패해도 조용히 넘어간다
+                self.notify("승인 모드가 바뀐 기록을 감사 기록에 남기지 못했습니다. 모드 변경은 그대로 적용됐습니다.")
+            except Exception:  # noqa: BLE001
+                pass
 
     def _record_change(self, before: str, after: str, via: str) -> None:
         if before != after:  # 상태가 안 바뀐 재확인은 남기지 않는다
