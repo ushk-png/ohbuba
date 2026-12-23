@@ -47,6 +47,7 @@
     </section>
     <div id="stage" class="stage">
     <section id="home" class="home" aria-label="홈" hidden></section>
+    <button type="button" id="wc-bar" class="wc-bar" hidden aria-label="연결된 작업카드 열기"></button>
     <div id="chat" role="log" aria-live="polite"></div>
     <footer>
       <div id="slash" hidden></div>
@@ -228,36 +229,53 @@
       <input type="checkbox" id="set-enter" hidden>
       </div>
     </aside>
-    <aside id="workbench" class="workbench" aria-label="작업대">
-      <button type="button" id="wb-toggle" class="wb-toggle" aria-expanded="true" aria-controls="wb-body" title="작업대 접기·펴기">작업대</button>
-      <div id="wb-resize" class="wb-resize" title="끌어서 너비 바꾸기" aria-hidden="true"></div>
-      <div id="wb-body" class="wb-body">
-        <div class="wb-head">
-          <div id="wb-filter" class="wb-filter" role="group" aria-label="출처 필터">
-            <button type="button" data-f="all" class="on">전체</button><button type="button" data-f="ohbuba">어부바</button><button type="button" data-f="external">외부</button>
+    <aside id="workbench" class="workbench collapsed" aria-label="작업창">
+      <button type="button" id="wc-strip" class="wc-strip" aria-controls="wc-body" aria-expanded="false" aria-label="작업창 펼치기" title="작업창 펼치기 (Ctrl/⌘+\)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 2.5 2.5L16 9"/></svg><span id="wc-count" class="wc-count" aria-label="지금 할 일 개수">0</span></button>
+      <div id="wc-body" class="wc-body">
+        <div class="wc-top">
+          <h2>작업창</h2>
+          <div class="wc-top-actions">
+            <button type="button" id="wc-new-btn" class="icon-btn" aria-label="새 카드" title="새 카드"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button type="button" id="wc-paste-btn" class="icon-btn" aria-label="붙여 넣기" title="다른 에이전트 요약 붙여 넣기"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5h6v3H9z"/><path d="M15 6h2.5v14h-11V6H9"/></svg></button>
+            <button type="button" id="wc-cmd-btn" class="icon-btn" aria-label="빠른 이동" title="빠른 이동 (Ctrl/⌘+K)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></button>
+            <button type="button" id="wc-expand" class="icon-btn" aria-pressed="false" aria-label="확대" title="작업창 확대"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>
+            <button type="button" id="wc-collapse" class="icon-btn" aria-controls="wc-body" aria-label="작업창 접기" title="작업창 접기 (Ctrl/⌘+\)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/></svg></button>
           </div>
-          <label class="small"><input type="checkbox" id="wb-bytopic"> 주제별</label>
-          <label class="small"><input type="checkbox" id="wb-trash"> 휴지통</label>
-          <button type="button" id="wb-new-btn" class="primary small">새 작업</button>
-          <button type="button" id="wb-paste-btn" class="small">요약 붙여넣기</button>
         </div>
-        <form id="wb-new" class="wb-new" hidden>
-          <input id="wb-new-title" maxlength="120" placeholder="제목" aria-label="제목" required>
-          <input id="wb-new-topic" maxlength="120" placeholder="주제" aria-label="주제">
-          <select id="wb-new-source" aria-label="출처"><option value="ohbuba">어부바</option><option value="external">외부</option></select>
+        <form id="wc-new" class="wc-form" hidden>
+          <input id="wc-new-title" maxlength="120" placeholder="새 카드 제목" aria-label="새 카드 제목" required>
           <button type="submit" class="primary">만들기</button>
         </form>
-        <form id="wb-paste" class="wb-paste" hidden>
-          <textarea id="wb-paste-text" maxlength="16000" rows="4" placeholder="다른 에이전트의 요약을 붙여 넣으세요(외부 글로 표시됨)" aria-label="요약 붙여넣기"></textarea>
-          <div class="row"><span class="hint">외부 글 자료로 전달(임시 상한 16,000자)</span><button type="submit" class="primary small">요약 정리</button></div>
+        <form id="wc-paste" class="wc-form" hidden>
+          <textarea id="wc-paste-text" maxlength="16000" rows="4" placeholder="다른 에이전트의 요약을 붙여 넣으세요(외부 글로 표시됨)" aria-label="요약 붙여 넣기"></textarea>
+          <div class="row"><span class="hint">외부 글 자료로만 읽습니다(16,000자까지)</span><button type="submit" class="primary">카드로 정리</button></div>
         </form>
-        <p id="wb-note" class="hint" role="status"></p>
-        <section id="wb-drafts" class="wb-drafts" hidden aria-label="초안 카드"></section>
-        <div id="wb-list" class="wb-list"></div>
-        <section id="wb-detail" class="wb-detail" hidden aria-label="작업 상세"></section>
+        <p id="wc-note" class="hint" role="status"></p>
+        <div id="wc-skeleton" class="wc-skeleton" aria-hidden="true"><div></div><div></div><div></div></div>
+        <section id="wc-brief" class="wc-brief" aria-label="오늘 브리핑" hidden></section>
+        <section id="wc-now" class="wc-now" aria-label="지금 할 일" hidden></section>
+        <div class="wc-list-head">
+          <div id="wc-filter" class="wc-chips" role="group" aria-label="상태 필터">
+            <button type="button" data-f="" aria-pressed="true">전체</button><button type="button" data-f="doing" aria-pressed="false">진행 중</button><button type="button" data-f="waiting" aria-pressed="false">기다림</button><button type="button" data-f="todo" aria-pressed="false">할 일</button><button type="button" data-f="done" aria-pressed="false">완료</button>
+          </div>
+          <div class="row">
+            <input type="search" id="wc-q" placeholder="카드 검색" aria-label="카드 검색" autocomplete="off">
+            <label class="small"><input type="checkbox" id="wc-bytopic"> 주제별</label>
+            <label class="small"><input type="checkbox" id="wc-trash"> 휴지통</label>
+          </div>
+        </div>
+        <div id="wc-grid" class="wc-grid" role="list" aria-label="작업카드 목록"></div>
+        <p id="wc-empty" class="wc-empty" hidden>대화에서 '작업카드 만들어줘'라고 해 보세요.</p>
+        <section id="wc-drafts" class="wc-drafts" aria-label="이전 초안" hidden></section>
       </div>
+      <section id="wc-detail" class="wc-detail" role="dialog" aria-label="작업카드 상세" hidden></section>
     </aside>
   </main>
+  <div id="wc-cmd" class="wc-cmd" role="dialog" aria-modal="true" aria-label="빠른 이동" hidden>
+    <div class="wc-cmd-box"><input id="wc-cmd-q" type="search" placeholder="카드 찾기, 새 카드, 붙여 넣기" aria-label="빠른 이동" aria-controls="wc-cmd-list" autocomplete="off">
+      <ul id="wc-cmd-list" class="wc-cmd-list" role="listbox" aria-label="빠른 이동 결과"></ul></div>
+  </div>
+  <div id="wc-toast" class="wc-toast" role="status" aria-live="polite" hidden></div>
   <section id="guide" class="guide" role="dialog" aria-modal="true" aria-label="처음 실행 안내" hidden><div id="guide-box" class="guide-box"></div></section>
 </div>
 <script src="/ui.js"></script>
@@ -266,6 +284,7 @@
 <script src="/guide.js"></script>
 <script src="/history.js"></script>
 <script src="/app.js"></script>
+<script src="/workcard_logic.js"></script>
 <script src="/workbench.js"></script>
 </body>
 </html>

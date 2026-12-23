@@ -1,408 +1,630 @@
-// 작업대(Rev 2.39 / Rev 2.49): 오른쪽 접이식 패널, 요약 붙여넣기, 초안 카드(확인·수정·취소), AI 메모, 상세 창.
-// 사용자·외부 글은 textContent로만 그린다(이스케이프).
+// 작업창(작업카드 단계 2, Rev 2.57): 오른쪽 접이식 패널, 오늘 브리핑, 지금 할 일, 카드 목록·상세, 인라인 자동 저장,
+// 대화창 카드 바와 알림 칩, Ctrl/⌘+K 명령 입력창, 폰 시트. 계산은 workcard_logic.js(WorkcardLogic)가 한다.
+// 사용자 글과 외부 글은 textContent로만 그린다(HTML 해석 없음). 접힘·확대 상태는 이 브라우저의 화면 설정에만 둔다.
 (function () {
   "use strict";
   var root = document.getElementById("workbench");
-  if (!root) return;
+  var L = window.WorkcardLogic;
+  if (!root || !L) return;
   var $ = function (id) { return document.getElementById(id); };
-  var csrf = "";
-  var state = { tasks: [], drafts: [], current: null, ui: { collapsed: false, width: 360 }, busy: false, recent: [] };
-  var filter = "all", openId = null, timer = null, editingDrafts = {};
-  var STATUS = { doing: "진행 중", waiting: "기다림", todo: "할 일", done: "완료" };
-  var SOURCE = { ohbuba: "어부바", external: "외부" };
-  var FIELD_LABEL = { title: "제목", topic: "주제", summary: "현황", waiting_for: "기다림", notes: "메모" };
+  var PREF_KEY = "ohbuba.workcard";  // 화면 설정(작업 데이터와 분리)
+  var STATUS = { doing: "진행 중", waiting: "기다림", todo: "할 일", done: "완료", blocked: "막힘" };
+  var STATUS_ICON = { doing: "▶", waiting: "⏸", todo: "○", done: "✓", blocked: "!" };  // 색만으로 구분하지 않게 글자도 쓴다
+  var csrf = "", state = { tasks: [], drafts: [], conversation_id: "" }, loaded = false;
+  var prefs = loadPrefs(), filter = "", openId = null, seenAt = null, timer = null, toastTimer = null;
+  var narrow = window.matchMedia("(max-width:700px)");
 
+  // ------------------------------------------------------------ 작은 도구
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
     if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
   }
+  function btn(cls, text, label, onClick) {
+    var b = el("button", cls, text); b.type = "button";
+    if (label) b.setAttribute("aria-label", label);
+    if (onClick) b.addEventListener("click", onClick);
+    return b;
+  }
+  function pill(kind) {  // AI 표시: 작은 반짝임과 "AI" 알약, 외부 글: "외부" 알약
+    if (kind === "ai") { var p = el("span", "wc-pill ai"); p.appendChild(el("span", "spark", "✦")).setAttribute("aria-hidden", "true"); p.appendChild(document.createTextNode("AI")); return p; }
+    return el("span", "wc-pill ext", "외부");
+  }
+  function nowSec() { return Date.now() / 1000; }
+  function find(id) { return state.tasks.filter(function (t) { return t.id === id; })[0] || null; }
+  function loadPrefs() {
+    try { return Object.assign({ open: false, expanded: false }, JSON.parse(localStorage.getItem(PREF_KEY) || "{}")); }
+    catch (e) { return { open: false, expanded: false }; }
+  }
+  function savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* 저장이 막혀도 동작한다 */ } }
+  function typing() {
+    var a = document.activeElement;
+    return !!a && root.contains(a) && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable);
+  }
+  function toast(text, action) {  // 되돌리기 알림 한 줄
+    var box = $("wc-toast"); box.textContent = "";
+    box.appendChild(el("span", null, text));
+    if (action) box.appendChild(btn("link", action.label, null, function () { box.hidden = true; action.run(); }));
+    box.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { box.hidden = true; }, 6000);
+  }
+
+  // ------------------------------------------------------------ 서버(쿠키·Origin·CSRF를 거친다)
   function ensureCsrf() {
     if (csrf) return Promise.resolve();
     return fetch("/api/connections", { credentials: "same-origin" }).then(function (r) { return r.json(); })
       .then(function (x) { if (x.csrf) csrf = x.csrf; });
   }
-  function typing() {
-    var a = document.activeElement;
-    return !!a && root.contains(a) && (a.tagName === "INPUT" || a.tagName === "TEXTAREA");
-  }
   function read(poll) {
     return ensureCsrf().then(function () {
       return fetch("/api/workbench", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } });
     }).then(function (r) { return r.json(); }).then(function (r) {
-      if (poll && (typing() || (!r.error && r.busy === state.busy
-          && JSON.stringify(r.recent) === JSON.stringify(state.recent)
-          && JSON.stringify(r.drafts || []) === JSON.stringify(state.drafts || [])))) return r;
-      return take(r);
+      if (r.error) { $("wc-note").textContent = r.error; return r; }
+      if (poll && (typing() || JSON.stringify(r.tasks) === JSON.stringify(state.tasks)
+          && JSON.stringify(r.drafts || []) === JSON.stringify(state.drafts || []) && r.conversation_id === state.conversation_id)) return r;
+      take(r, false);
+      return r;
     });
   }
-  function post(op, extra) {
-    var body = extra || {};
-    body.op = op;
+  function post(op, extra, quiet) {  // quiet: 쓰는 중인 칸(메모 자동 저장)을 다시 그리지 않는다
+    var body = Object.assign({}, extra || {}, { op: op });
     return ensureCsrf().then(function () {
       body.csrf = csrf;
       return fetch("/api/workbench", { method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    }).then(function (r) { return r.json(); }).then(take);
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (r.error) throw new Error(r.error);
+      take(r, !quiet);
+      if (r.notice) toast(r.notice);
+      return r;
+    });
   }
-  function postPaste(text) {
-    return ensureCsrf().then(function () {
-      return fetch("/api/workbench/paste", { method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text, csrf: csrf }) });
-    }).then(function (r) { return r.json(); });
+  // 누르면 바로 화면에 반영하고 저장은 뒤에서 한다. 실패하면 되돌리고 알린다
+  function optimistic(mutate, op, body) {
+    var snapshot = JSON.stringify(state.tasks);
+    mutate();
+    render(true);
+    return post(op, body).catch(function (e) {
+      state.tasks = JSON.parse(snapshot);
+      render(true);
+      toast("저장하지 못해 되돌렸어요: " + e.message);
+    });
   }
-  function take(r) {
-    if (r.error) { $("wb-note").textContent = r.error; return r; }
-    $("wb-note").textContent = "";
+  function send(op, body, quiet) { return post(op, body, quiet).catch(function (e) { toast(e.message); }); }
+  function take(r, mine) {  // mine: 내가 방금 바꾼 결과라 입력 중이어도 상세를 다시 그린다
+    if (r.error) { $("wc-note").textContent = r.error; return; }
+    $("wc-note").textContent = "";
     state = r;
     if (!Array.isArray(state.drafts)) state.drafts = [];
-    render();
-    return r;
-  }
-  function when(ts) {
-    if (!ts) return "";
-    var d = new Date(ts * 1000);
-    return (d.getMonth() + 1) + "/" + d.getDate() + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-  }
-  function progress(t) {
-    var done = t.checklist.filter(function (c) { return c.checked; }).length;
-    return t.checklist.length ? done + "/" + t.checklist.length : "";
-  }
-  function safeUrl(v) { return /^https?:\/\//i.test(v) ? v : null; }
-  function titleOf(id) {
-    var t = state.tasks.filter(function (x) { return x.id === id; })[0];
-    return t ? t.title : "(삭제된 작업)";
+    loaded = true;
+    if (seenAt === null) seenAt = L.latestChangeAt(state.tasks);  // 처음 열 때 이미 있던 변경은 알리지 않는다
+    announce();
+    render(mine);
   }
 
-  // ------------------------------------------------------------ 패널(접기·너비, 서버에 기억)
-  function applyUi() {
-    root.classList.toggle("collapsed", !!state.ui.collapsed);
-    $("wb-toggle").setAttribute("aria-expanded", state.ui.collapsed ? "false" : "true");
-    if (!state.ui.collapsed) root.style.width = state.ui.width + "px";
+  // ------------------------------------------------------------ 패널: 접기·펴기·확대(왼쪽 사이드바와 같은 방식), 폰은 시트
+  function applyPanel() {
+    var open = !!prefs.open;
+    root.classList.toggle("collapsed", !open);
+    root.classList.toggle("expanded", open && !!prefs.expanded && !narrow.matches);
+    root.classList.toggle("sheet", open && narrow.matches);
+    document.body.classList.toggle("wc-expanded", open && !!prefs.expanded && !narrow.matches);
+    $("wc-strip").setAttribute("aria-expanded", String(open));
+    $("wc-expand").setAttribute("aria-pressed", String(!!prefs.expanded));
+    $("wc-expand").setAttribute("aria-label", prefs.expanded ? "확대 풀기" : "확대");
   }
-  $("wb-toggle").addEventListener("click", function () {
-    post("ui", { collapsed: !state.ui.collapsed, width: state.ui.width });
-  });
-  $("wb-resize").addEventListener("mousedown", function (e) {
-    e.preventDefault();
-    var startX = e.clientX, startW = root.getBoundingClientRect().width;
-    function move(ev) { root.style.width = Math.max(240, Math.min(900, Math.round(startW + startX - ev.clientX))) + "px"; }
-    function up() {
-      document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up);
-      post("ui", { collapsed: false, width: Math.max(240, Math.min(900, Math.round(root.getBoundingClientRect().width))) });
-    }
-    document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
-  });
+  function setOpen(open) { prefs.open = open; savePrefs(); applyPanel(); if (open) $("wc-collapse").focus(); else $("wc-strip").focus(); }
+  $("wc-strip").addEventListener("click", function () { setOpen(true); });
+  $("wc-collapse").addEventListener("click", function () { setOpen(false); });
+  $("wc-expand").addEventListener("click", function () { prefs.expanded = !prefs.expanded; savePrefs(); applyPanel(); });
+  narrow.addEventListener("change", applyPanel);
 
-  // ------------------------------------------------------------ 필터·새 작업·요약 붙여넣기
-  $("wb-filter").addEventListener("click", function (e) {
-    var f = e.target.getAttribute && e.target.getAttribute("data-f");
-    if (!f) return;
-    filter = f;
-    Array.prototype.forEach.call($("wb-filter").children, function (b) { b.classList.toggle("on", b.getAttribute("data-f") === f); });
-    render();
-  });
-  $("wb-bytopic").addEventListener("change", render);
-  $("wb-trash").addEventListener("change", render);
-  $("wb-new-btn").addEventListener("click", function () { $("wb-new").hidden = !$("wb-new").hidden; });
-  $("wb-new").addEventListener("submit", function (e) {
+  // ------------------------------------------------------------ 새 카드·붙여 넣기
+  $("wc-new-btn").addEventListener("click", function () { $("wc-new").hidden = !$("wc-new").hidden; if (!$("wc-new").hidden) $("wc-new-title").focus(); });
+  $("wc-new").addEventListener("submit", function (e) {
     e.preventDefault();
-    post("create", { title: $("wb-new-title").value, topic: $("wb-new-topic").value, source: $("wb-new-source").value })
-      .then(function (r) { if (!r.error) { $("wb-new").reset(); $("wb-new").hidden = true; } });
+    post("create", { title: $("wc-new-title").value }).then(function (r) {
+      $("wc-new").reset(); $("wc-new").hidden = true;
+      openDetail(r.tasks[r.tasks.length - 1].id);
+    }).catch(function (err) { toast(err.message); });
   });
-  if ($("wb-paste-btn")) {
-    $("wb-paste-btn").addEventListener("click", function () { $("wb-paste").hidden = !$("wb-paste").hidden; });
-  }
-  if ($("wb-paste")) {
-    $("wb-paste").addEventListener("submit", function (e) {
-      e.preventDefault();
-      var text = $("wb-paste-text").value;
-      postPaste(text).then(function (r) {
-        if (r.error) { $("wb-note").textContent = r.error; return; }
-        $("wb-paste").reset();
-        $("wb-paste").hidden = true;
-        state = r;
-        if (!Array.isArray(state.drafts)) state.drafts = [];
-        $("wb-note").textContent = "요약을 외부 글로 전달했습니다. 초안 카드가 올라오면 확인해 주세요.";
-        render();
-      });
+  $("wc-paste-btn").addEventListener("click", function () { $("wc-paste").hidden = !$("wc-paste").hidden; if (!$("wc-paste").hidden) $("wc-paste-text").focus(); });
+  $("wc-paste").addEventListener("submit", function (e) {
+    e.preventDefault();
+    ensureCsrf().then(function () {
+      return fetch("/api/workbench/paste", { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: $("wc-paste-text").value, csrf: csrf }) });
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (r.error) { toast(r.error); return; }
+      $("wc-paste").reset(); $("wc-paste").hidden = true;
+      take(r, true);
+      toast("요약을 외부 글로 전달했어요. 정리되면 카드에 나타나요.");
     });
-  }
+  });
 
-  // ------------------------------------------------------------ 초안 카드(확인·수정·취소)
-  function renderDrafts() {
-    var box = $("wb-drafts");
-    if (!box) return;
-    var drafts = state.drafts || [];
-    box.hidden = !drafts.length;
+  // ------------------------------------------------------------ 목록: 오늘 브리핑, 지금 할 일, 카드 격자
+  function renderBrief() {
+    var box = $("wc-brief"), b = L.todayBriefing(state.tasks, nowSec());
     box.textContent = "";
-    drafts.forEach(function (d) {
-      var wrap = el("div", "wb-draft");
-      var head = el("div", "row");
-      head.appendChild(el("span", "wb-badge", d.kind === "update" ? "기존 작업 반영" : "새 작업 초안"));
-      if (d.external_text) head.appendChild(el("span", "wb-badge wb-ext", "[외부 글]"));
-      wrap.appendChild(head);
-      if (d.kind === "update" && d.target_title) wrap.appendChild(el("div", "hint", "대상: " + d.target_title));
-      var f = d.fields || {};
-      var editing = !!editingDrafts[d.id];
-      var inputs = {};
-      if (editing) {
-        ["title", "topic", "summary", "waiting_for"].forEach(function (k) {
-          if (d.kind === "create" || k in f) {
-            var lbl = el("label", "small", FIELD_LABEL[k]);
-            var inp = el("input"); inp.type = "text"; inp.maxLength = (k === "title" || k === "topic") ? 120 : 300;
-            inp.value = f[k] || "";
-            inputs[k] = inp;
-            wrap.appendChild(lbl); wrap.appendChild(inp);
-          }
-        });
-      } else {
-        if (f.title) wrap.appendChild(el("strong", null, f.title));
-        if (f.topic) wrap.appendChild(el("div", "small", "주제: " + f.topic));
-        if (f.summary) wrap.appendChild(el("div", "small", "현황: " + f.summary));
-        if (f.waiting_for) wrap.appendChild(el("div", "small", "기다림: " + f.waiting_for));
-      }
-      if (d.reason) wrap.appendChild(el("div", "hint", d.reason));
-      if (d.blocked_fields && d.blocked_fields.length) {
-        var names = d.blocked_fields.map(function (k) { return FIELD_LABEL[k] || k; }).join(", ");
-        wrap.appendChild(el("div", "hint", "사용자 수정 칸(" + names + ")은 덮어쓰지 않습니다."));
-      }
-      var btns = el("div", "row");
-      var ok = el("button", "primary small", editing ? "수정 후 확인" : "확인"); ok.type = "button";
-      ok.addEventListener("click", function () {
-        var payload = { draft_id: d.id };
-        if (editing) {
-          var ov = {};
-          Object.keys(inputs).forEach(function (k) { ov[k] = inputs[k].value; });
-          payload.fields = ov;
-        }
-        delete editingDrafts[d.id];
-        post("draft_confirm", payload);
+    box.hidden = !(b.yesterday.length || b.today.length || b.blocked.length);
+    box.appendChild(el("h3", null, "오늘 브리핑"));
+    [["어제 한 일", b.yesterday.slice(-3)], ["오늘 이어갈 일", b.today], ["막힌 것", b.blocked.slice(0, 3)]].forEach(function (part) {
+      if (!part[1].length) return;
+      var row = el("div", "wc-brief-row");
+      row.appendChild(el("strong", null, part[0]));
+      var ul = el("ul");
+      part[1].forEach(function (x) {
+        var li = el("li");
+        if (x.external) li.appendChild(pill("ext"));
+        li.appendChild(document.createTextNode(x.text + " · " + x.title));
+        ul.appendChild(li);
       });
-      var ed = el("button", "small", editing ? "편집 닫기" : "수정"); ed.type = "button";
-      ed.addEventListener("click", function () { editingDrafts[d.id] = !editingDrafts[d.id]; renderDrafts(); });
-      var cx = el("button", "small", "취소"); cx.type = "button";
-      cx.addEventListener("click", function () { delete editingDrafts[d.id]; post("draft_cancel", { draft_id: d.id }); });
-      btns.appendChild(ok); btns.appendChild(ed); btns.appendChild(cx);
-      wrap.appendChild(btns);
-      box.appendChild(wrap);
+      row.appendChild(ul); box.appendChild(row);
     });
   }
-
-  // ------------------------------------------------------------ 작업 카드 목록
+  function checkItem(id, index) {  // 한 번 누름: 열림·완료로 보임 → 완료, 완료 → 열림
+    var t = find(id);
+    if (!t || !t.checklist[index]) return;
+    return optimistic(function () {
+      var c = t.checklist[index], done = c.state === "done";
+      c.state = done ? "open" : "done"; c.checked = !done; c.checked_at = done ? null : nowSec();
+    }, "check_toggle", { id: id, index: index });
+  }
+  function swipe(node, onSwipe) {  // 폰: 오른쪽으로 밀면 체크
+    var x0 = null;
+    node.addEventListener("touchstart", function (e) { x0 = e.touches[0].clientX; }, { passive: true });
+    node.addEventListener("touchend", function (e) {
+      if (x0 !== null && e.changedTouches[0].clientX - x0 > 70) onSwipe();
+      x0 = null;
+    });
+  }
+  function longPress(node, onHold) {  // 폰: 길게 누르면 메뉴
+    var t = null;
+    node.addEventListener("touchstart", function () { t = setTimeout(onHold, 550); }, { passive: true });
+    ["touchend", "touchmove", "touchcancel"].forEach(function (ev) { node.addEventListener(ev, function () { clearTimeout(t); }, { passive: true }); });
+    node.addEventListener("contextmenu", function (e) { e.preventDefault(); onHold(); });
+  }
+  function renderNow() {
+    var box = $("wc-now"), rows = L.nowList(state.tasks);
+    box.textContent = "";
+    box.hidden = !rows.length;
+    $("wc-count").textContent = String(rows.length);
+    box.appendChild(el("h3", null, "지금 할 일"));
+    rows.forEach(function (r) {
+      var row = el("div", "wc-now-row");
+      row.appendChild(btn("wc-check", "", "체크: " + r.text, function () { checkItem(r.id, r.index); }));
+      var text = btn("wc-now-text", null, null, function () { openDetail(r.id); });
+      if (r.external) text.appendChild(pill("ext"));
+      text.appendChild(el("span", "t", r.text));
+      text.appendChild(el("span", "c", r.title));
+      row.appendChild(text);
+      swipe(row, function () { checkItem(r.id, r.index); });
+      box.appendChild(row);
+    });
+  }
+  function statusChip(t) {
+    var k = L.statusKey(t), chip = el("span", "wc-status st-" + k);
+    chip.appendChild(el("span", "ic", STATUS_ICON[k])).setAttribute("aria-hidden", "true");
+    chip.appendChild(document.createTextNode(STATUS[k]));
+    return chip;
+  }
+  function progressBar(t) {
+    var p = L.progress(t), wrap = el("div", "wc-progress");
+    var bar = el("div", "bar"); bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", String(p.total)); bar.setAttribute("aria-valuenow", String(p.done));
+    bar.setAttribute("aria-label", "진행 " + (p.text || "할 일 없음"));
+    var fill = el("span"); fill.style.width = (p.total ? Math.round(100 * p.done / p.total) : 0) + "%";
+    bar.appendChild(fill); wrap.appendChild(bar);
+    wrap.appendChild(el("span", "n", p.text || "0/0"));
+    return wrap;
+  }
+  function cardMenu(t, anchor) {
+    var menu = el("div", "wc-menu"); menu.setAttribute("role", "menu");
+    function item(label, fn) { var b = btn(null, label, null, function () { menu.remove(); fn(); }); b.setAttribute("role", "menuitem"); menu.appendChild(b); }
+    item("열기", function () { openDetail(t.id); });
+    if (t.trashed_at) item("되살리기", function () { send("restore", { id: t.id }); });
+    else item("휴지통으로", function () { trashCard(t); });
+    item("닫기", function () {});
+    anchor.appendChild(menu);
+    menu.querySelector("button").focus();
+  }
   function card(t) {
-    var b = el("button", "wb-card" + (t.id === state.current ? " current" : ""));
-    b.type = "button";
-    b.appendChild(el("div", "t", t.title));
-    if (t.summary) b.appendChild(el("div", "s", t.summary));
-    if (t.status === "waiting" && t.waiting_for) b.appendChild(el("div", "s", "기다림: " + t.waiting_for));
-    var m = el("div", "m");
-    m.appendChild(el("span", "wb-badge", SOURCE[t.source] || t.source));
-    if (t.external_text) m.appendChild(el("span", "wb-badge wb-ext", "외부 글"));
-    if (t.completion_suggested && t.status !== "done") m.appendChild(el("span", "wb-badge wb-suggest", "완료로 보임"));
-    var aiCount = (t.ai_notes || []).length;
-    if (aiCount) m.appendChild(el("span", "wb-badge wb-ai", "AI 메모 " + aiCount));
-    var bits = [t.topic, progress(t), when(t.updated_at)].filter(Boolean);
-    m.appendChild(document.createTextNode(bits.join(" · ")));
-    b.appendChild(m);
-    b.addEventListener("click", function () { openId = t.id; render(); });
-    return b;
+    var cell = el("div", "wc-cell"); cell.setAttribute("role", "listitem");
+    var b = btn("wc-card st-" + L.statusKey(t), null, null, function () { openDetail(t.id); });
+    var head = el("div", "h");
+    head.appendChild(el("span", "t", t.title));
+    head.appendChild(statusChip(t));
+    b.appendChild(head);
+    b.appendChild(progressBar(t));
+    var i = L.nextIndex(t);
+    if (i !== null) b.appendChild(el("div", "next", "다음: " + t.checklist[i].text));
+    var meta = el("div", "m");
+    if (L.isBlocked(t)) meta.appendChild(el("span", "wc-pill blocked", "막힘 " + t.blocked.length));
+    if (t.external_text) meta.appendChild(pill("ext"));
+    meta.appendChild(el("span", null, L.relTime(t.updated_at, nowSec())));
+    b.appendChild(meta);
+    longPress(b, function () { cardMenu(t, cell); });
+    cell.appendChild(b);
+    return cell;
   }
-  function group(title, tasks, collapsed) {
-    var g = el("div", "wb-group");
-    if (collapsed) {
-      var d = el("details");
-      d.appendChild(el("summary", null, title + " (" + tasks.length + ")"));
-      tasks.forEach(function (t) { d.appendChild(card(t)); });
-      g.appendChild(d);
-    } else {
-      g.appendChild(el("h3", null, title + " (" + tasks.length + ")"));
-      tasks.forEach(function (t) { g.appendChild(card(t)); });
-    }
-    return g;
-  }
-  function byStatus(list, box) {
-    ["doing", "waiting", "todo"].forEach(function (s) {
-      var xs = list.filter(function (t) { return t.status === s; });
-      if (xs.length) box.appendChild(group(STATUS[s], xs, false));
-    });
-    var months = {};
-    list.filter(function (t) { return t.status === "done"; }).forEach(function (t) {
-      var d = new Date((t.done_at || t.updated_at) * 1000), k = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
-      (months[k] = months[k] || []).push(t);
-    });
-    Object.keys(months).sort().reverse().forEach(function (k) { box.appendChild(group("완료 " + k, months[k], true)); });
-  }
-  function render() {
-    applyUi();
-    renderDrafts();
-    var box = $("wb-list");
-    box.textContent = "";
-    var trash = $("wb-trash").checked;
-    var list = state.tasks.filter(function (t) { return !!t.trashed_at === trash && (filter === "all" || t.source === filter); });
-    if (!list.length) box.appendChild(el("p", "hint", trash ? "휴지통이 비었습니다." : "작업이 없습니다."));
-    else if (trash) box.appendChild(group("휴지통", list, false));
-    else if ($("wb-bytopic").checked) {
+  function renderGrid() {
+    var grid = $("wc-grid"), trash = $("wc-trash").checked;
+    var list = L.filterCards(state.tasks, { status: filter, query: $("wc-q").value.trim(), trash: trash });
+    grid.textContent = "";
+    if ($("wc-bytopic").checked && !trash) {
       var topics = {};
-      list.forEach(function (t) { (topics[t.topic || "(주제 없음)"] = topics[t.topic || "(주제 없음)"] || []).push(t); });
-      Object.keys(topics).sort().forEach(function (k) { box.appendChild(group(k, topics[k], false)); });
-    } else byStatus(list, box);
-    renderDetail();
+      list.forEach(function (t) { var k = t.topic || "(주제 없음)"; (topics[k] = topics[k] || []).push(t); });
+      Object.keys(topics).sort().forEach(function (k) {
+        grid.appendChild(el("h3", "wc-topic", k + " (" + topics[k].length + ")"));
+        topics[k].forEach(function (t) { grid.appendChild(card(t)); });
+      });
+    } else list.forEach(function (t) { grid.appendChild(card(t)); });
+    var none = !state.tasks.some(function (t) { return !t.trashed_at; });
+    $("wc-empty").hidden = !(loaded && none && !trash);
+    if (loaded && !list.length && !none) grid.appendChild(el("p", "hint", trash ? "휴지통이 비었습니다." : "맞는 카드가 없습니다."));
+  }
+  function renderDrafts() {  // 2단계에서 남은 초안: 지우지 않고 보여 주며, 옮기기·버리기는 사용자가 한다
+    var box = $("wc-drafts"), drafts = state.drafts || [];
+    box.textContent = ""; box.hidden = !drafts.length;
+    if (!drafts.length) return;
+    box.appendChild(el("h3", null, "이전 초안 (" + drafts.length + ")"));
+    drafts.forEach(function (d) {
+      var row = el("div", "wc-draft"), f = d.fields || {};
+      if (d.external_text) row.appendChild(pill("ext"));
+      row.appendChild(el("span", "t", f.title || d.target_title || "(제목 없음)"));
+      row.appendChild(btn(null, "카드로 옮기기", "카드로 옮기기: " + (f.title || ""), function () { send("draft_confirm", { draft_id: d.id }); }));
+      row.appendChild(btn(null, "버리기", "버리기: " + (f.title || ""), function () { send("draft_cancel", { draft_id: d.id }); }));
+      box.appendChild(row);
+    });
+  }
+  $("wc-filter").addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("button");
+    if (!b) return;
+    filter = b.getAttribute("data-f") || "";
+    Array.prototype.forEach.call($("wc-filter").children, function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+    renderGrid();
+  });
+  ["wc-bytopic", "wc-trash"].forEach(function (id) { $(id).addEventListener("change", renderGrid); });
+  $("wc-q").addEventListener("input", renderGrid);
+
+  // ------------------------------------------------------------ 대화창: 카드 바와 생성·갱신 알림 칩
+  function renderBar() {
+    var bar = $("wc-bar"), t = L.linkedCard(state.tasks, state.conversation_id);
+    bar.hidden = !t;
+    bar.textContent = "";
+    if (!t) return;
+    bar.appendChild(el("span", "t", t.title));
+    var i = L.nextIndex(t);
+    if (i !== null) bar.appendChild(el("span", "next", "다음: " + t.checklist[i].text));
+    bar.appendChild(el("span", "n", L.progress(t).text));
+    bar.onclick = function () { openDetail(t.id); };
+  }
+  function announce() {  // AI가 카드를 만들거나 갱신하면 대화창에 한 줄 알림(보기·되돌리기)
+    var chat = $("chat");
+    var fresh = L.newChanges(state.tasks, seenAt);
+    fresh.forEach(function (x) {
+      seenAt = Math.max(seenAt, x.change.at || 0);
+      if (!chat) return;
+      var n = el("div", "notice wc-notice");
+      n.appendChild(pill("ai"));
+      n.appendChild(el("span", null, x.text));
+      n.appendChild(btn("link", x.change.kind === "create" ? "열기" : "보기", null, function () { openDetail(x.taskId); }));
+      var undo = btn("link", "되돌리기", null, function () {
+        undo.disabled = true;
+        send("undo", { id: x.taskId, change_id: x.change.id });
+      });
+      n.appendChild(undo);
+      chat.appendChild(n);
+    });
   }
 
-  // ------------------------------------------------------------ 상세 창
-  function section(title, edited) {
-    var s = el("div");
-    s.appendChild(el("h4", null, edited ? title + " (사용자 수정)" : title));
-    return s;
+  // ------------------------------------------------------------ 카드 상세(옆에서 밀려 나오는 패널, 폰은 아래 시트)
+  function openDetail(id) {
+    openId = id;
+    if (!prefs.open) { prefs.open = true; savePrefs(); applyPanel(); }
+    renderDetail();
+    var d = $("wc-detail"), first = d.querySelector("button");
+    if (first) first.focus();
   }
-  function lineInput(placeholder, max, onAdd) {
-    var row = el("div", "row"), input = el("input"), add = el("button", null, "추가");
-    input.type = "text"; input.maxLength = max; input.placeholder = placeholder; add.type = "button";
-    var pasted = false;
-    input.addEventListener("paste", function () { pasted = true; });
-    function go() { if (input.value.trim()) onAdd(input.value, pasted); }
-    add.addEventListener("click", go);
-    input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); go(); } });
-    row.appendChild(input); row.appendChild(add);
+  function closeDetail() { openId = null; renderDetail(); }
+  function trashCard(t) {
+    send("trash", { id: t.id }).then(function () {
+      toast("휴지통으로 보냈어요.", { label: "되돌리기", run: function () { send("restore", { id: t.id }); } });
+    });
+    if (openId === t.id) closeDetail();
+  }
+  // 글을 누르면 바로 편집하고, 엔터나 다른 곳을 누르면 저장한다(저장 버튼 없음)
+  function inlineText(value, opts) {
+    var span = el(opts.tag || "span", "wc-edit " + (opts.cls || ""), value || opts.placeholder || "");
+    if (!value) span.classList.add("empty");
+    span.tabIndex = 0;
+    span.setAttribute("role", "button");
+    span.setAttribute("aria-label", opts.label + " 고치기: " + (value || "비어 있음"));
+    function start() {
+      var input = el(opts.multi ? "textarea" : "input");
+      if (!opts.multi) input.type = "text";
+      input.maxLength = opts.max; input.value = value || ""; input.setAttribute("aria-label", opts.label);
+      if (opts.multi) input.rows = 4;
+      var done = false, saveTimer = null;
+      function save() {
+        if (done) return; done = true; clearTimeout(saveTimer);
+        if (input.value !== (value || "")) opts.save(input.value);
+        else renderDetail();
+      }
+      input.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !opts.multi) { e.preventDefault(); save(); }
+        if (e.key === "Escape") { done = true; renderDetail(); }
+      });
+      input.addEventListener("blur", save);
+      if (opts.multi) input.addEventListener("input", function () {  // 메모는 쓰는 동안 잠깐 멈추면 저장
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(function () { if (input.value !== (value || "")) { value = input.value; opts.save(input.value, true); } }, 1200);
+      });
+      span.replaceWith(input); input.focus();
+    }
+    span.addEventListener("click", start);
+    span.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); start(); } });
+    return span;
+  }
+  function addLine(placeholder, max, onAdd) {  // 엔터로 이어 추가, 줄바꿈이 있는 글을 붙여 넣으면 여러 항목
+    var input = el("input", "wc-add"); input.type = "text"; input.maxLength = max; input.placeholder = placeholder;
+    input.setAttribute("aria-label", placeholder);
+    input.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || !input.value.trim()) return;
+      e.preventDefault();
+      var v = input.value; input.value = "";
+      onAdd([v.trim()]).then(function () { var again = $("wc-detail").querySelector("[data-add='" + placeholder + "']"); if (again) again.focus(); });
+    });
+    input.addEventListener("paste", function (e) {
+      var text = (e.clipboardData || window.clipboardData).getData("text");
+      var lines = L.splitLines(text);
+      if (lines.length > 1) { e.preventDefault(); onAdd(lines); }
+    });
+    input.setAttribute("data-add", placeholder);
+    return input;
+  }
+  function addAll(op, id, lines) {  // 여러 줄은 순서대로 하나씩 더한다
+    return lines.reduce(function (p, text) { return p.then(function () { return post(op, { id: id, text: text }); }); }, Promise.resolve())
+      .catch(function (e) { toast(e.message); });
+  }
+  function section(title, cls) { var s = el("section", "wc-sec " + (cls || "")); s.appendChild(el("h4", null, title)); return s; }
+  function itemRow(t, c, i) {
+    var row = el("li", "wc-item " + c.state);
+    var check = btn("wc-check" + (c.state === "suggested_done" ? " dashed" : c.state === "done" ? " on" : ""), c.state === "done" ? "✓" : "",
+      (c.state === "done" ? "체크 풀기: " : "체크: ") + c.text, function () { checkItem(t.id, i); });
+    check.setAttribute("aria-pressed", String(c.state === "done"));
+    row.appendChild(check);
+    var body = el("div", "b");
+    var line = el("div", "line");
+    if (c.by === "ai") line.appendChild(pill("ai"));
+    if (c.external) line.appendChild(pill("ext"));
+    line.appendChild(inlineText(c.text, { label: "할 일", max: 200, save: function (v) { send("check_edit", { id: t.id, index: i, text: v }); } }));
+    body.appendChild(line);
+    if (c.state === "suggested_done") body.appendChild(el("div", "why", "완료로 보임" + (c.reason ? ": " + c.reason : "") + " · 누르면 확정"));
+    if (c.state === "done" && c.checked_at) body.appendChild(el("div", "why", "체크 " + L.relTime(c.checked_at, nowSec())));
+    row.appendChild(body);
+    row.appendChild(btn("wc-x", "×", "할 일 지우기: " + c.text, function () { send("check_delete", { id: t.id, index: i }); }));
+    swipe(row, function () { checkItem(t.id, i); });
     return row;
   }
   function renderDetail() {
-    var box = $("wb-detail");
-    var t = state.tasks.filter(function (x) { return x.id === openId; })[0];
+    var box = $("wc-detail"), t = openId ? find(openId) : null;
+    root.classList.toggle("detail-open", !!t);
     box.hidden = !t;
     box.textContent = "";
     if (!t) return;
-    var id = t.id, edited = t.user_edited || [];
-    function isEdited(k) { return edited.indexOf(k) !== -1; }
-    // 1. 머리
-    var head = el("div", "row");
-    head.appendChild(el("strong", null, t.title));
-    var close = el("button", null, "닫기"); close.type = "button";
-    close.addEventListener("click", function () { openId = null; render(); });
-    head.appendChild(close);
+    var edited = t.user_edited || [];
+    function mine(k) { return edited.indexOf(k) !== -1 ? " (내가 고침)" : ""; }
+    // 머리: 닫기, 제목, 상태 칩, 진행률, 출처 칩, 자동 기록 스위치
+    var grip = el("div", "wc-grip"); grip.setAttribute("aria-hidden", "true"); box.appendChild(grip);
+    sheetDrag(grip);
+    var head = el("div", "wc-dhead");
+    head.appendChild(btn("icon-btn wc-back", "←", "상세 닫기", closeDetail));
+    head.appendChild(inlineText(t.title, { tag: "h3", label: "제목" + mine("title"), max: 120, cls: "title",
+      save: function (v) { send("update", { id: t.id, title: v }); } }));
     box.appendChild(head);
-    box.appendChild(el("div", "hint", [t.topic, SOURCE[t.source]].filter(Boolean).join(" · ")));
-    if (t.completion_suggested && t.status !== "done") {
-      var sg = el("div", "wb-suggest-box");
-      sg.appendChild(el("span", "wb-badge wb-suggest", "완료로 보임"));
-      sg.appendChild(document.createTextNode(t.completion_suggested_reason || "AI가 완료로 보인다고 표시했습니다. 완료는 [완료 처리] 버튼으로만 합니다."));
-      box.appendChild(sg);
-    }
-    var ctl = el("div", "row"), sel = el("select");
-    sel.setAttribute("aria-label", "상태");
-    ["todo", "doing", "waiting"].forEach(function (s) { var o = el("option", null, STATUS[s]); o.value = s; sel.appendChild(o); });
-    if (t.status === "done") { var o = el("option", null, STATUS.done); o.value = "done"; o.disabled = true; sel.appendChild(o); }
+    var chips = el("div", "row wc-dchips");
+    chips.appendChild(statusChip(t));
+    var sel = el("select"); sel.setAttribute("aria-label", "상태");
+    ["doing", "waiting", "todo"].forEach(function (s) { var o = el("option", null, STATUS[s]); o.value = s; sel.appendChild(o); });
+    if (t.status === "done") { var od = el("option", null, STATUS.done); od.value = "done"; od.disabled = true; sel.appendChild(od); }
     sel.value = t.status;
-    sel.addEventListener("change", function () { post("update", { id: id, status: sel.value }); });
-    ctl.appendChild(sel);
-    var focus = el("button", null, t.id === state.current ? "지금 작업 중" : "지금 이 작업으로"); focus.type = "button";
-    focus.disabled = t.id === state.current || !!t.trashed_at || t.status === "done";
-    focus.addEventListener("click", function () { post("focus", { id: id }); });
-    ctl.appendChild(focus);
-    box.appendChild(ctl);
-    if (t.status === "waiting") {
-      var wf = section("기다리는 것", isEdited("waiting_for")), wi = el("input"); wi.type = "text"; wi.maxLength = 300; wi.value = t.waiting_for;
-      wi.addEventListener("change", function () { post("update", { id: id, waiting_for: wi.value }); });
-      wf.appendChild(wi); box.appendChild(wf);
+    sel.addEventListener("change", function () { send("update", { id: t.id, status: sel.value }); });
+    chips.appendChild(sel);
+    chips.appendChild(el("span", "wc-pill src", t.source === "external" ? "붙여 넣기" : "대화"));
+    chips.appendChild(progressBar(t));
+    var sw = el("label", "wc-switch"), cb = el("input"); cb.type = "checkbox"; cb.setAttribute("role", "switch");
+    cb.checked = t.auto_record !== false;
+    cb.addEventListener("change", function () {
+      optimistic(function () { t.auto_record = cb.checked; }, "update", { id: t.id, auto_record: cb.checked });
+    });
+    sw.appendChild(cb); sw.appendChild(document.createTextNode(" 자동 기록"));
+    chips.appendChild(sw);
+    box.appendChild(chips);
+    // 브리핑(코드가 필드에서 조립)
+    var done = L.doneLines(t), ni = L.nextIndex(t), brief = el("div", "wc-dbrief");
+    if (done.length) brief.appendChild(el("div", null, "한 일: " + done[done.length - 1].text));
+    if (ni !== null) brief.appendChild(el("div", null, "다음: " + t.checklist[ni].text));
+    if (L.isBlocked(t)) brief.appendChild(el("div", null, "막힘: " + t.blocked[t.blocked.length - 1].text));
+    if (brief.childNodes.length) box.appendChild(brief);
+    var goal = section("목표" + mine("summary"));
+    goal.appendChild(inlineText(t.summary, { label: "목표", max: 300, placeholder: "한 줄 목표를 적어 보세요",
+      save: function (v) { send("update", { id: t.id, summary: v }); } }));
+    box.appendChild(goal);
+    // 다음 한 걸음: 맨 위에 크게 하나(이 화면의 강조색은 이 버튼 하나)
+    var next = section("다음 한 걸음" + mine("next_step"), "wc-next");
+    if (ni !== null) {
+      next.appendChild(btn("wc-next-btn", t.checklist[ni].text, "다음 한 걸음 체크: " + t.checklist[ni].text, function () { checkItem(t.id, ni); }));
+      var pick = el("select"); pick.setAttribute("aria-label", "다음 한 걸음 바꾸기");
+      t.checklist.forEach(function (c, i) { if (c.state !== "done") { var o = el("option", null, c.text); o.value = String(i); pick.appendChild(o); } });
+      pick.value = String(ni);
+      pick.addEventListener("change", function () { send("update", { id: t.id, next_step: Number(pick.value) }); });
+      next.appendChild(pick);
+    } else next.appendChild(el("p", "hint", t.checklist.length ? "할 일을 모두 끝냈어요." : "할 일을 넣으면 여기에 다음 한 걸음이 보여요."));
+    box.appendChild(next);
+    // 모두 체크되면 완료 제안(완료는 사용자만)
+    if (t.status !== "done" && L.allChecked(t)) {
+      var fin = el("div", "wc-finish");
+      fin.appendChild(el("span", null, "모두 끝났어요. 완료할까요?"));
+      fin.appendChild(btn("primary", "완료", "카드 완료", function () { send("complete", { id: t.id }); }));
+      box.appendChild(fin);
     }
-    // 2. 현황
-    var sum = section("현황", isEdited("summary")), si = el("input"); si.type = "text"; si.maxLength = 300; si.value = t.summary;
-    si.addEventListener("change", function () { post("update", { id: id, summary: si.value }); });
-    sum.appendChild(si); box.appendChild(sum);
-    // 3. 할 일
-    var todo = section("할 일 " + progress(t)), ul = el("ul");
-    t.checklist.forEach(function (c, i) {
-      var li = el("li"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!c.checked;
-      cb.addEventListener("change", function () { post("check_toggle", { id: id, index: i }); });
-      var del = el("button", null, "×"); del.type = "button"; del.setAttribute("aria-label", "항목 삭제");
-      del.addEventListener("click", function () { post("check_delete", { id: id, index: i }); });
-      li.appendChild(cb); li.appendChild(el("span", null, c.text)); li.appendChild(del); ul.appendChild(li);
-    });
-    todo.appendChild(ul);
-    todo.appendChild(lineInput("할 일 추가", 200, function (v) { post("check_add", { id: id, text: v }); }));
+    // 할 일
+    var todo = section("할 일 " + L.progress(t).text), open = el("ul", "wc-items"), closed = el("ul", "wc-items");
+    var suggested = t.checklist.some(function (c) { return c.state === "suggested_done"; });
+    t.checklist.forEach(function (c, i) { (c.state === "done" ? closed : open).appendChild(itemRow(t, c, i)); });
+    todo.appendChild(open);
+    if (suggested) todo.appendChild(btn("small", "AI 제안 모두 확정", null, function () {
+      optimistic(function () { t.checklist.forEach(function (c) { if (c.state === "suggested_done") { c.state = "done"; c.checked = true; } }); },
+        "check_confirm_all", { id: t.id });
+    }));
+    todo.appendChild(addLine("할 일 추가", 200, function (lines) { return addAll("check_add", t.id, lines); }));
+    if (closed.childNodes.length) {
+      var det = el("details", "wc-closed"); det.appendChild(el("summary", null, "끝난 항목 " + closed.childNodes.length));
+      det.appendChild(closed); todo.appendChild(det);
+    }
     box.appendChild(todo);
-    // 4. 한 일
-    var log = section("한 일"), lu = el("ul");
-    if (t.source === "external") log.appendChild(el("div", "hint", "기록 없음(수동)"));
-    t.log.forEach(function (e) { lu.appendChild(el("li", null, when(e.at) + " " + e.text)); });
-    log.appendChild(lu);
-    log.appendChild(lineInput("한 일 한 줄", 300, function (v, pasted) { post("log_add", { id: id, text: v, external_text: pasted }); }));
-    box.appendChild(log);
-    // 4-1. AI 메모(구분 표시)
-    var aiList = t.ai_notes || [];
-    var aiSec = section("AI 메모 (" + aiList.length + ")");
-    if (!aiList.length) aiSec.appendChild(el("div", "hint", "아직 AI 메모가 없습니다."));
-    aiList.forEach(function (n) {
-      var item = el("div", "wb-ai-note"), meta = el("div", "row small");
-      meta.appendChild(el("span", "wb-badge wb-ai", "AI"));
-      if (n.external_text) meta.appendChild(el("span", "wb-badge wb-ext", "[외부 글]"));
-      if (n.completion_suggested) meta.appendChild(el("span", "wb-badge wb-suggest", "완료로 보임"));
-      meta.appendChild(el("span", "hint", when(n.at)));
-      item.appendChild(meta);
-      item.appendChild(el("div", "small", n.text));
-      aiSec.appendChild(item);
+    // 지금까지 한 일(날짜별)
+    var log = section("지금까지 한 일"), lastDay = "";
+    done.slice().reverse().forEach(function (e) {
+      var day = e.at ? L.dayKey(e.at) : "";
+      if (day !== lastDay) { log.appendChild(el("div", "wc-day", day)); lastDay = day; }
+      var row = el("div", "wc-log");
+      if (e.by === "ai") row.appendChild(pill("ai"));
+      if (e.external_text) row.appendChild(pill("ext"));
+      row.appendChild(el("span", null, e.text));
+      log.appendChild(row);
     });
-    box.appendChild(aiSec);
-    // 5. 연결(링크는 사용자가 누를 때만 열린다)
-    var links = section("연결"), names = { conversations: "대화", outputs: "산출물", tasks: "관련 작업", urls: "외부 링크" };
+    log.appendChild(addLine("한 일 한 줄", 300, function (lines) { return addAll("log_add", t.id, lines); }));
+    box.appendChild(log);
+    // 막힌 것·기다림
+    var blk = section("막힌 것·기다림");
+    if (t.status === "waiting") blk.appendChild(inlineText(t.waiting_for, { label: "기다리는 것" + mine("waiting_for"), max: 300,
+      placeholder: "무엇을 기다리나요?", save: function (v) { send("update", { id: t.id, waiting_for: v }); } }));
+    (t.blocked || []).forEach(function (b, i) {
+      var row = el("div", "wc-log");
+      if (b.by === "ai") row.appendChild(pill("ai"));
+      if (b.external_text) row.appendChild(pill("ext"));
+      row.appendChild(el("span", null, b.text));
+      row.appendChild(btn("wc-x", "×", "막힌 것 지우기: " + b.text, function () { send("blocked_delete", { id: t.id, index: i }); }));
+      blk.appendChild(row);
+    });
+    blk.appendChild(addLine("막힌 것 한 줄", 300, function (lines) { return addAll("blocked_add", t.id, lines); }));
+    box.appendChild(blk);
+    // 관련 자료(링크는 사용자가 누를 때만 열린다)
+    var links = section("관련 자료"), names = { conversations: "대화", outputs: "산출물", tasks: "관련 카드", urls: "링크" };
     Object.keys(names).forEach(function (k) {
-      (t.links[k] || []).forEach(function (e) {
-        var row = el("div", "row small");
-        row.appendChild(el("span", "wb-badge", names[k]));
-        var url = k === "urls" ? safeUrl(e.value) : null;
-        if (url) { var a = el("a", null, e.value); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a); }
-        else row.appendChild(el("span", null, k === "tasks" ? titleOf(e.value) : e.value));
+      ((t.links || {})[k] || []).forEach(function (e) {
+        var row = el("div", "wc-log");
+        row.appendChild(el("span", "wc-pill", names[k]));
+        if (k === "urls" && /^https?:\/\//i.test(e.value)) {
+          var a = el("a", null, e.value); a.href = e.value; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a);
+        } else row.appendChild(el("span", null, k === "tasks" ? (find(e.value) || { title: "(없는 카드)" }).title : e.value));
         links.appendChild(row);
       });
     });
-    var lk = el("select"); lk.setAttribute("aria-label", "연결 종류");
+    var lk = el("select"); lk.setAttribute("aria-label", "자료 종류");
     ["urls", "outputs", "tasks"].forEach(function (k) { var o = el("option", null, names[k]); o.value = k; lk.appendChild(o); });
-    var lrow = lineInput("http(s) 링크, ~/… 경로, 작업 id", 300, function (v) { post("link_add", { id: id, kind: lk.value, value: v }); });
-    lrow.insertBefore(lk, lrow.firstChild);
+    var lrow = el("div", "row"); lrow.appendChild(lk);
+    lrow.appendChild(addLine("http(s) 링크, ~/… 경로, 카드 번호", 300, function (lines) {
+      return lines.reduce(function (p, v) { return p.then(function () { return post("link_add", { id: t.id, kind: lk.value, value: v }); }); }, Promise.resolve())
+        .catch(function (e) { toast(e.message); });
+    }));
     links.appendChild(lrow);
     box.appendChild(links);
-    // 6. 메모
-    var notes = section("메모", isEdited("notes")), ta = el("textarea"); ta.maxLength = 4000; ta.rows = 4; ta.value = t.notes;
-    ta.addEventListener("change", function () { post("update", { id: id, notes: ta.value }); });
-    notes.appendChild(ta); box.appendChild(notes);
-    // 7. 바닥
-    var foot = el("div", "row");
-    if (t.trashed_at) {
-      var rs = el("button", null, "복원"); rs.type = "button";
-      rs.addEventListener("click", function () { post("restore", { id: id }); });
-      foot.appendChild(rs);
-    } else {
-      var tr = el("button", null, "삭제(휴지통으로)"); tr.type = "button";
-      tr.addEventListener("click", function () { post("trash", { id: id }); });
-      foot.appendChild(tr);
-      if (t.status !== "done") {
-        var dn = el("button", "primary", "완료 처리"); dn.type = "button";
-        dn.addEventListener("click", function () { post("complete", { id: id }); });
-        foot.appendChild(dn);
-      }
+    // 내 메모(사용자 전용)
+    var notes = section("내 메모" + mine("notes"));
+    notes.appendChild(inlineText(t.notes, { label: "내 메모", max: 4000, multi: true, placeholder: "나만 보는 메모",
+      save: function (v, typingNow) { send("update", { id: t.id, notes: v }, typingNow); } }));
+    box.appendChild(notes);
+    // 활동 기록: AI가 바꾼 묶음과 되돌리기
+    var act = section("활동 기록");
+    var changes = (t.changes || []).slice().reverse();
+    if (!changes.length) act.appendChild(el("p", "hint", "AI가 바꾼 것이 아직 없어요."));
+    changes.forEach(function (c) {
+      var row = el("div", "wc-log");
+      row.appendChild(pill("ai"));
+      row.appendChild(el("span", null, L.changeText(c, t.title) + " · " + L.relTime(c.at, nowSec())));
+      if (c.undone_at) row.appendChild(el("span", "hint", "되돌림"));
+      else row.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
+      act.appendChild(row);
+    });
+    box.appendChild(act);
+    // 바닥: 휴지통·되살리기
+    var foot = el("div", "row wc-dfoot");
+    if (t.trashed_at) foot.appendChild(btn(null, "휴지통에서 되살리기", null, function () { send("restore", { id: t.id }); }));
+    else {
+      if (t.status === "done") foot.appendChild(btn(null, "보관함에서 되살리기", null, function () { send("update", { id: t.id, status: "doing" }); }));
+      foot.appendChild(btn(null, "휴지통으로", null, function () { trashCard(t); }));
     }
     box.appendChild(foot);
-    // 8. 창 안 대화(이 작업으로 말하기)
-    var chat = el("div", "wb-chat");
-    if (t.id === state.current && state.recent.length) {
-      state.recent.forEach(function (r) { chat.appendChild(el("div", "line", (r.role === "user" ? "나: " : "어부바: ") + r.text)); });
-    }
-    if (!t.trashed_at && t.status !== "done") {
-      chat.appendChild(lineInput("이 작업으로 말하기", 500, function (v) {
-        if (state.busy) { $("wb-note").textContent = "지금 다른 말이 돌아가는 중입니다."; return; }
-        post("chat", { id: id }).then(function (r) {
-          if (r.error) return;
-          var input = $("msg");
-          if (input && $("send")) { input.value = v; $("send").click(); }
-        });
-      }));
-    }
-    box.appendChild(chat);
+  }
+  function sheetDrag(grip) {  // 폰 시트: 아래로 끌어 닫기
+    var y0 = null;
+    grip.addEventListener("touchstart", function (e) { y0 = e.touches[0].clientY; }, { passive: true });
+    grip.addEventListener("touchend", function (e) {
+      if (y0 !== null && e.changedTouches[0].clientY - y0 > 80) closeDetail();
+      y0 = null;
+    });
   }
 
-  read(false).catch(function () {});
+  // ------------------------------------------------------------ 빠른 이동(Ctrl/⌘+K): 카드 찾기, 열기, 새 카드, 붙여 넣기
+  var cmdSel = 0, cmdItems = [];
+  function openCmd() { $("wc-cmd").hidden = false; $("wc-cmd-q").value = ""; renderCmd(); $("wc-cmd-q").focus(); }
+  function closeCmd() { $("wc-cmd").hidden = true; }
+  function renderCmd() {
+    var q = $("wc-cmd-q").value.trim(), list = $("wc-cmd-list");
+    cmdItems = [{ label: "새 카드", run: function () { setOpen(true); $("wc-new").hidden = false; $("wc-new-title").focus(); } },
+      { label: "붙여 넣기", run: function () { setOpen(true); $("wc-paste").hidden = false; $("wc-paste-text").focus(); } }]
+      .filter(function (x) { return !q || x.label.indexOf(q) !== -1; })
+      .concat(L.filterCards(state.tasks, { query: q }).slice(0, 8).map(function (t) {
+        return { label: t.title, hint: STATUS[L.statusKey(t)], run: function () { openDetail(t.id); } };
+      }));
+    cmdSel = Math.min(cmdSel, Math.max(0, cmdItems.length - 1));
+    list.textContent = "";
+    cmdItems.forEach(function (x, i) {
+      var li = el("li", i === cmdSel ? "on" : null); li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === cmdSel));
+      li.id = "wc-cmd-" + i;
+      li.appendChild(el("span", null, x.label));
+      if (x.hint) li.appendChild(el("span", "hint", x.hint));
+      li.addEventListener("click", function () { closeCmd(); x.run(); });
+      list.appendChild(li);
+    });
+    $("wc-cmd-q").setAttribute("aria-activedescendant", cmdItems.length ? "wc-cmd-" + cmdSel : "");
+  }
+  $("wc-cmd-q").addEventListener("input", function () { cmdSel = 0; renderCmd(); });
+  $("wc-cmd-q").addEventListener("keydown", function (e) {
+    if (e.key === "ArrowDown") { e.preventDefault(); cmdSel = Math.min(cmdItems.length - 1, cmdSel + 1); renderCmd(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); cmdSel = Math.max(0, cmdSel - 1); renderCmd(); }
+    else if (e.key === "Enter" && cmdItems[cmdSel]) { e.preventDefault(); var x = cmdItems[cmdSel]; closeCmd(); x.run(); }
+  });
+  $("wc-cmd").addEventListener("click", function (e) { if (e.target === $("wc-cmd")) closeCmd(); });
+  $("wc-cmd-btn").addEventListener("click", openCmd);
+  document.addEventListener("keydown", function (e) {
+    var mod = e.ctrlKey || e.metaKey;
+    if (mod && (e.key === "k" || e.key === "K")) { e.preventDefault(); openCmd(); return; }
+    if (mod && e.key === "\\") { e.preventDefault(); setOpen(!prefs.open); return; }
+    if (e.key !== "Escape") return;
+    if (!$("wc-cmd").hidden) { closeCmd(); return; }
+    if (openId && root.contains(document.activeElement)) { closeDetail(); return; }
+    if (prefs.open && narrow.matches) setOpen(false);
+  });
+
+  // ------------------------------------------------------------ 그리기
+  function render(force) {
+    $("wc-skeleton").hidden = loaded;
+    applyPanel();
+    renderBrief();
+    renderNow();
+    renderGrid();
+    renderDrafts();
+    renderBar();
+    if (force || !typing()) renderDetail();
+  }
+
+  applyPanel();
+  read(false).catch(function () { $("wc-note").textContent = "작업창을 불러오지 못했습니다."; });
   timer = setInterval(function () { if (!document.hidden) read(true).catch(function () {}); }, 4000);
   window.addEventListener("beforeunload", function () { if (timer) clearInterval(timer); });
 })();

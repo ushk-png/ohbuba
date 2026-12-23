@@ -550,6 +550,9 @@ def _undo(task: dict[str, Any], change_id: Any) -> str:
         if item["id"] in remove_items and item["state"] == "done":
             kept.append(f"체크한 할 일 '{item['text']}'")
             remove_items.discard(item["id"])
+        elif item["id"] in remove_items and item["by"] == "user":
+            kept.append(f"고친 할 일 '{item['text']}'")
+            remove_items.discard(item["id"])
     task["checklist"] = items = [c for c in items if c["id"] not in remove_items]
     for key in ("log", "blocked"):
         gone = set(added.get(key, []))
@@ -694,6 +697,24 @@ def apply(op: str, body: dict[str, Any]) -> dict[str, Any]:
             else:
                 item["state"], item["checked_at"] = "done", _now()
             _normalize_item(item)
+        elif op == "check_edit":  # 사용자가 항목 글을 직접 고치면 외부 글 표시가 풀린다(체크만으로는 풀리지 않음)
+            item = task["checklist"][_index(task, "checklist", body.get("index"))]
+            item["text"] = _text(body.get("text"), MAX_ITEM, "할 일", required=True)
+            item["external"] = False
+            item["by"] = "user"  # 사용자가 고친 글은 사용자 것: AI 표시를 떼고, AI 묶음을 되돌려도 남긴다
+        elif op == "check_confirm_all":  # [AI 제안 모두 확정]: 완료로 보임 항목을 모두 체크한다
+            now = _now()
+            for item in task["checklist"]:
+                if item["state"] == "suggested_done":
+                    item["state"], item["checked_at"] = "done", now
+                    _normalize_item(item)
+        elif op == "blocked_add":
+            if len(task["blocked"]) >= MAX_LIST:
+                raise WorkbenchError("막힌 것이 너무 많습니다")
+            task["blocked"].append(_normalize_entry({
+                "at": _now(), "by": "user", "text": _text(body.get("text"), MAX_LINE, "막힌 것", required=True)}))
+        elif op == "blocked_delete":
+            del task["blocked"][_index(task, "blocked", body.get("index"))]
         elif op == "check_delete":
             idx = _index(task, "checklist", body.get("index"))
             del task["checklist"][idx]
