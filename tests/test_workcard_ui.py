@@ -208,7 +208,7 @@ def test_new_screen_ops_need_cookie_origin_and_csrf(rig):
 def test_logic_script_is_served_and_loaded_before_the_panel_script(rig):
     resp, raw = rig.req("GET", "/workcard_logic.js")
     assert resp.status == 200 and resp.getheader("Content-Type", "").startswith("text/javascript")
-    assert raw.decode("utf-8") == _text("workcard_logic.js")
+    assert raw == (STATIC / "workcard_logic.js").read_bytes()  # 바이트로 비교(Windows 체크아웃은 줄 끝이 CRLF)
     html = _text("index.html")
     assert html.index('src="/workcard_logic.js"') < html.index('src="/workbench.js"')
 
