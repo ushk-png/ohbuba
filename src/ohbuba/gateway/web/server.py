@@ -51,7 +51,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
-          "/workbench.js": ("workbench.js", "text/javascript; charset=utf-8")}
+          "/workbench.js": ("workbench.js", "text/javascript; charset=utf-8"),
+          "/workcard_logic.js": ("workcard_logic.js", "text/javascript; charset=utf-8")}
 KNOWN_PATHS = frozenset(STATIC) | {"/events"}  # 거부 기록에 경로를 그대로 남기는 곳(그 밖은 "기타 경로")
 FORWARD_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")  # 있으면 이 컴퓨터가 아니라 다른 기기로 본다(점검 A S4)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "

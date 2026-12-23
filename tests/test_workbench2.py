@@ -314,5 +314,8 @@ def test_stage2_tasks_json_roundtrips_and_ui_hooks_safe(home):
     html = (static / "index.html").read_text(encoding="utf-8")
     assert "innerHTML" not in js
     assert "/api/workbench/paste" in js
-    assert "wb-drafts" in html and "wb-paste" in html
-    assert "완료로 보임" in js and "AI 메모" in js
+    # 작업카드 단계 2(2F-34): 화면 id가 wc-*로 바뀌었다. 초안은 "이전 초안"으로 읽기 전용 표시,
+    # AI 메모는 "지금까지 한 일"에 외부 표시를 지켜 보여 주고, 완료 제안 표시는 숨긴다(0단계 결정 2).
+    assert "wc-drafts" in html and "wc-paste" in html and "이전 초안" in html
+    assert "ai_notes" in (static / "workcard_logic.js").read_text(encoding="utf-8")
+    assert "지금까지 한 일" in js and "completion_suggested" not in js  # 카드 단위 완료 제안은 화면에 안 쓴다
