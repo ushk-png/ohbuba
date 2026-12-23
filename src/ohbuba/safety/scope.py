@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import threading
+from collections.abc import Callable
 from enum import StrEnum
 from typing import Any
 
@@ -295,7 +296,8 @@ def _cli_sub(words: list[str]) -> tuple[bool, str | None]:
     return True, None
 
 
-def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, web_port: int | None = None) -> list[str]:
+def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, web_port: int | None = None,
+                    skip: Callable[[str], bool] | None = None) -> list[str]:
     """셸 명령이 보호 대상(설정 폴더 쓰기·인증 파일, 웹 서버 API, ohbuba 명령, 키체인)을 건드리면 이유 목록."""
     from ohbuba.safety.shellrisk import _ASSIGN_WORD, _base, _first_cmd, _resolved, _split
 
@@ -316,7 +318,8 @@ def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, we
             if seg.redirects or i >= len(seg.words) or _base(seg.words[i]) not in _READ_CMDS:
                 read_only = False
             for w in seg.words[i + 1:]:
-                if under_ohbuba_home(w, ohbuba_home=ohbuba_home, home=home) and is_auth_file(w):
+                if under_ohbuba_home(w, ohbuba_home=ohbuba_home, home=home) and is_auth_file(w) \
+                        and not (skip is not None and skip(w)):  # A2 5.5: 미끼 파일은 카나리 규칙이 따로 판정
                     auth = True
         if auth:
             reasons.append("OhBuba의 토큰·인증·세션 파일을 다룹니다.")

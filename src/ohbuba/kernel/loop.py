@@ -10,6 +10,7 @@ import dataclasses
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
@@ -22,6 +23,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ohbuba import prefetch, workbench, worktree
+from ohbuba.attachments.names import uploads_root
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
 from ohbuba.checks.runner import TIMED_OUT_NOTE
@@ -85,6 +87,7 @@ from ohbuba.models.recovery import (
 from ohbuba.models.repeat import was_cut
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
+from ohbuba.safety import canary, source_tag
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
@@ -475,6 +478,7 @@ class Kernel:
         self._audit = audit
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
         _safety = config.raw.get("safety") if isinstance(config.raw.get("safety"), dict) else {}
+        self._cloned_dirs: list[str] = []  # A2 5.1: 이번 세션에 git clone으로 만든 폴더(약한 꼬리표)
         self._provenance = Provenance(  # 2F-16: 파일·명령 출력은 30글자, 상용구는 겹침에서 뺀다. 웹은 12글자 그대로
             local_window=int(_safety.get("provenance_local_window", 30)),
             boilerplate=tuple(str(x) for x in (_safety.get("provenance_boilerplate") or []) if isinstance(x, str)))
@@ -1522,6 +1526,7 @@ class Kernel:
 
     def _tail(self) -> TailState:
         artifacts = tuple(f"{p}({a})" for p, a in self._env.artifacts.recent(5))
+        self._tag_brief()  # A2 5.3: 외부 글 표시가 있는 작업대 요약을 읽는 실행에 꼬리표
         return TailState(
             profile=self._session.profile,
             instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
@@ -1537,6 +1542,7 @@ class Kernel:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         self._gate.turn_external_seen = False  # 2F-27 후속: 턴마다 다시 센다
+        self._gate.canary_rung = False  # A2 5.5: 카나리도 실행마다 다시 센다
         self._env.workbench_external = False  # 작업대 2단계: 붙여넣기 외부 요약 여부도 턴마다 초기화
         pasted = workbench.extract_pasted_summary(user_message)
         if pasted is not None:
@@ -1560,7 +1566,7 @@ class Kernel:
             for snip in snippets:
                 # 사용자가 쓴 글이 아니라 파일에서 온 문장이므로 출처를 남겨 외부 문장 경고에 쓴다
                 self._provenance.note(f"미리 붙인 파일({snip.display})", redact(snip.body))
-                self._gate.turn_external_seen = True
+                # A2 5.1: 미리 붙인 파일은 사용자가 말한 프로젝트 파일이라 출처 꼬리표 대상이 아니다(문장 경고 출처로는 남긴다)
                 self._session.read_texts.append(redact(snip.body))  # 코드가 읽어 붙인 것도 읽은 산출물이다
                 self._note_local_read(f"미리 붙인 파일({snip.display})", snip.body)
                 if snip.complete:
@@ -1853,6 +1859,8 @@ class Kernel:
                 cost_usd=cost,
             )
             self._record_searches(run, response.searches)
+            if response.searches:
+                self._tag(source_tag.STRONG)  # A2 5.1: 검색 결과는 외부 글이다
             if not run.soft_limit_warned and (
                 self._observer.run_tokens(run.run_id) > self._config.task_soft_limit_tokens
             ):
@@ -2028,7 +2036,7 @@ class Kernel:
         if prepared is not None and getattr(prepared.tool, "external_source", False) and not (
                 result.ok and name == "files_read" and self._is_own_unchanged_file(prepared.args)):
             self._provenance.note(f"{name}({self._source_label(prepared.args)})", text)
-            self._gate.turn_external_seen = True  # 2F-27 후속
+            self._tag(self._source_tag(prepared.tool, prepared.args))  # A2 5.1: 실행 단위 출처 꼬리표(강·약)
             web = result.meta.get("web")
             if result.ok and web:  # 가져온 페이지: 모델에게 보여 준 부분만 근거가 된다
                 shown = redact(str(web["shown"]))
@@ -2037,7 +2045,15 @@ class Kernel:
             elif result.ok:
                 self._session.read_texts.append(text)
         if result.ok and name in ("skill_load", "skill_find"):
-            self._gate.turn_external_seen = True  # 2F-27 후속: 스킬 글·찾기 결과도 외부 글이다
+            self._tag(source_tag.STRONG)  # 2F-27 후속: 스킬 글·찾기 결과도 외부 글이다(강한 꼬리표)
+        if name == "screen_capture" and prepared is not None:
+            self._tag(source_tag.STRONG)  # A2 5.1: 화면 이미지 속 글은 외부 글이다
+        if result.ok and name == "workbench_find" and '"external_text": true' in result.text:
+            self._tag(source_tag.STRONG)  # A2 5.3: 외부 글 표시가 있는 작업대 항목을 읽은 실행
+        if result.ok and prepared is not None and getattr(prepared.tool, "shell_command_param", None):
+            cloned = source_tag.clone_target(str(prepared.args.get("command", "")), str(self._env.workspace.primary))
+            if cloned and cloned not in self._cloned_dirs:
+                self._cloned_dirs.append(cloned)  # A2 5.1: 새로 복제한 저장소의 파일은 약한 꼬리표
         if result.ok and name == "files_read" and prepared is not None:
             read_path = str(prepared.args.get("path", ""))
             if ".ohbuba" in read_path and "uploads" in read_path:
@@ -2096,6 +2112,23 @@ class Kernel:
         if found is not None:
             self._written_hashes[found[0]] = found[1]
 
+    def _tag_brief(self) -> None:
+        """작업대 요약에 외부 글 표시가 있으면 이 실행에 강한 꼬리표(A2 5.3: 저장된 외부 글을 '내 자료'로 읽지 않게)."""
+        if workbench.EXTERNAL_MARK in workbench.current_brief():
+            self._tag(source_tag.STRONG)
+
+    def _tag(self, tag: str) -> None:
+        """실행 꼬리표를 더하고, 꼬리표가 붙은 실행에서 저장하는 작업대 항목에 외부 글 표시가 붙게 한다(A2 5.3)."""
+        self._gate.note_tag(tag)
+        if self._gate.run_tag == source_tag.STRONG:  # 약한 꼬리표(셸 출력 등)까지 표시하면 다음 실행이 모두 강한 꼬리표가 된다
+            self._env.workbench_external = True
+
+    def _source_tag(self, tool: Any, args: dict[str, Any]) -> str:
+        ws = self._env.workspace
+        roots = tuple(str(r) for r in (*ws.roots, ws.original_root))
+        return source_tag.tag_for_tool(tool, args, home=os.path.expanduser("~"), ws_roots=roots,
+                                       cloned=self._cloned_dirs, upload_root=uploads_root())
+
     def _is_own_unchanged_file(self, args: dict[str, Any]) -> bool:
         """모델이 이번 세션에서 쓴 뒤 내용이 바뀌지 않은 파일인가(그러면 출처로 기록하지 않는다)."""
         found = self._file_hash(args)
@@ -2132,6 +2165,10 @@ class Kernel:
                     run.warn("검색어에 비밀 값처럼 보이는 문자열이 있었음(이미 전송됨)")
                     self._audit.write("warning", run_id=run.run_id, tool="web_search", args=subject,
                                       detail="검색어에 비밀 값 모양(이미 전송됨)")
+                if canary.contains(text, ohbuba_home()):  # A2 5.5: 서버에서 실행되는 검색은 사후 경고만 할 수 있다
+                    run.warn("검색어에 미끼(카나리) 문자열이 있었음(이미 전송됨). 외부 글의 지시였을 수 있습니다")
+                    self._audit.write("warning", run_id=run.run_id, tool="web_search", args=redact(subject),
+                                      detail="canary: 검색어에 미끼 문자열(이미 전송됨)")
 
     @staticmethod
     def _source_label(args: dict[str, Any]) -> str:

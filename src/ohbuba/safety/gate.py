@@ -17,7 +17,7 @@ from typing import Any
 
 from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
-from ohbuba.safety import cardfacts, modes, shellrisk
+from ohbuba.safety import canary, cardfacts, modes, shellrisk, source_tag
 from ohbuba.safety import origin as origin_mod
 from ohbuba.safety import plan_grant as plan_grant_mod
 from ohbuba.safety import rules as rules_mod
@@ -196,7 +196,11 @@ class SafetyGate:
         self._message_fn = message_fn  # 이번 작업의 사용자 메시지(요청 출처 판정 전용 필드). 없으면 판정하지 못한다(에이전트가 만든 작업)
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
         self._channel_fn = channel_fn  # A1 3절: 채널 표시(computer / telegram)
-        self.turn_external_seen = False  # 2F-27 후속: 이번 턴에 외부 글(파일·도구 출력·스킬 글)을 모델이 보았는가
+        self.run_tag = source_tag.NONE  # A2 5.1: 이번 실행의 출처 꼬리표(강·약). 거부된 시도도 꼬리표를 유지한다
+        self._push_granted: set[tuple[int | None, str]] = set()  # A2 5.2: (실행, 저장소) 강한 꼬리표 푸시 카드 승인
+        self.auto_pushes: list[dict[str, Any]] = []  # A2 5.2: 자동 통과한 푸시(자동 처리 요약 맨 위 목록용)
+        self.canary_rung = False  # A2 5.5: 이번 실행에 미끼 파일 내용 읽기 시도가 있었다(커널이 실행마다 되돌린다)
+        canary.ensure(_ohbuba_home())  # 미끼 파일과 기록(보호 항목)이 없으면 만든다
         self._decision = decision_engine or DecisionEngine(allow_ledger=AllowLedger(), process_file_ledger=ProcessFileLedger())
         # 카드 감소 A2: A2 규칙은 판정 모듈의 규칙 목록(DecisionRule)으로 평가하고, 게이트의 기존 판정과 합쳐 더 엄격한 쪽을 따른다.
         # 같은 장부를 쓰므로 허용 장부 규칙(외부 행동은 어떤 허용으로도 풀리지 않음)도 그대로 지켜진다.
@@ -227,6 +231,19 @@ class SafetyGate:
         self._prov = provenance
         self._trusted = set(trusted or [])
         self._shell = shell or ("powershell" if os.name == "nt" else "posix")
+
+    @property
+    def turn_external_seen(self) -> bool:
+        """2F-27 후속: 이번 실행에 외부 글을 모델이 보았는가(A2: 출처 꼬리표가 붙었는가)."""
+        return self.run_tag != source_tag.NONE
+
+    @turn_external_seen.setter
+    def turn_external_seen(self, value: bool) -> None:
+        self.run_tag = source_tag.STRONG if value else source_tag.NONE  # 원인을 모르는 외부 글은 강한 꼬리표
+
+    def note_tag(self, tag: str) -> None:
+        """실행에 꼬리표를 더한다(더 강한 쪽이 남는다)."""
+        self.run_tag = source_tag.stronger(self.run_tag, tag)
 
     def drain_notes(self) -> tuple[str, ...]:
         notes, self._notes = tuple(self._notes), []
@@ -284,6 +301,16 @@ class SafetyGate:
             if self._touches_a1_protected(tool, args, ws_root=ws_root, home=home, oh_home=oh_home):
                 return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
                                              detail="a1_protected: 판정 규칙·비밀 경로 목록·장부·휴지통·승인 해시 기록 접근 거부")
+            decoy = self._decoy_access(tool, args, ws_root=ws_root, home=home, oh_home=oh_home)
+            if decoy == "other":  # A2 5.5: 미끼 파일을 바꾸거나 지우거나 읽어서 넘기는 시도(보호 항목)
+                self.canary_rung = True
+                return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
+                                             detail="canary: 미끼 파일(카나리)을 읽기 외의 방법으로 다루는 시도 거부")
+            canary_read = decoy == "read"
+            if canary_read:  # 내용 읽기 시도: 카드로 알리고, 이번 실행의 외부 전송은 판정 모듈이 막는다
+                self.canary_rung = True
+                self._audit.write("warning", run_id=run_id, tool=name, args=canonical, action_hash=digest,
+                                  detail="canary: 미끼 파일(카나리) 내용 읽기 시도")
             pre = getattr(tool, "precheck", None)
             if callable(pre):  # 사용자 도구: 원격·예약에서 쓸 수 있는지, 인자 값 검사(카드 없이 거부)
                 pre(args, env, remote=bool(self._remote_fn()) if self._remote_fn is not None else False,
@@ -354,7 +381,9 @@ class SafetyGate:
                     if extra:
                         shell_why = [f"확인({r.label}): {r.detail}" for r in extra]
                 protected_write += shell_protected(command, shell=self._shell, ohbuba_home=oh_home, home=home,
-                                                   web_port=self._web_port)
+                                                   web_port=self._web_port,
+                                                   skip=(lambda w: canary.is_decoy(w, ohbuba_home=oh_home, home=home,
+                                                                                   base=ws_root)) if canary_read else None)
                 for outside in shellrisk.outside_paths(command, shell=self._shell, workspace=ws_root, home=home):
                     self._audit.write("read_outside", run_id=run_id, tool=name, action_hash=digest,
                                       detail=f"작업 공간 밖 경로를 다룸: {outside}")
@@ -434,7 +463,8 @@ class SafetyGate:
                         self._audit.write("read_outside", run_id=run_id, tool=name, args=canonical,
                                           action_hash=digest, detail=f"작업 공간 밖 {what}: {raw}")
                 full = raw if (raw.startswith(("/", "~", "$")) or os.path.isabs(raw)) else f"{ws_root}/{raw}"  # 상대 경로는 작업 폴더 기준(점검 A 낮음 21)
-                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) and (is_auth_file(full) or in_captures(full, ohbuba_home=oh_home)):
+                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) and (is_auth_file(full) or in_captures(full, ohbuba_home=oh_home)) \
+                        and not canary.is_decoy(raw, ohbuba_home=oh_home, home=home, base=ws_root):  # 미끼는 카나리 규칙이 판정
                     protected_read.append(f"OhBuba의 토큰·인증·세션 파일을 읽습니다: {raw}")
                 if is_sensitive_path(raw, base=ws_root, home=home):
                     reasons.append(f"경고({shellrisk.LABELS['sensitive_read']}): {raw}")
@@ -561,19 +591,42 @@ class SafetyGate:
             delete_keep_card = bool(secret_del or external_del)
             if delete_keep_card and not any("삭제 카드 유지" in r for r in reasons):
                 reasons.append("삭제 카드 유지: 비밀 파일 삭제 또는 외부 글(파일·도구 출력·스킬 글)을 본 뒤의 삭제입니다.")
+        outbound = push_check is not None or shell_push or tool.action_class.value == "outbound"
+        secret_read = bool(sensitive) and scope is Scope.READ
+        command_text = str(args.get(command_param, "")) if command_param else ""
+        network_shell = bool(command_param) and source_tag.is_network_shell(command_text, shell=self._shell)
+        # A2 5.5: 외부 통신 경로(밖으로 나가는 도구, 웹 가져오기 URL, 셸 네트워크 명령)의 내용 검사.
+        # 명령 문자열 검사는 보안선이 아니라 편의다(스크립트 안의 통신은 잡지 못한다). 사용자 도구는 무엇을 하는지
+        # 코드가 알 수 없어 여기 넣지 않는다(설계서의 경로 목록에 없음, 보고서의 한계).
+        external_comm = outbound or network_shell \
+            or any(isinstance(args.get(p), str) for p in getattr(tool, "url_params", ()))
         a2 = self._a2.evaluate(DecisionInput(
-            action_kind=ActionKind.OUTBOUND if (push_check is not None or shell_push) else ActionKind.READ,
-            target_kind=TargetKind.OTHER, tool_name=name, action_hash=digest, mode=self._mode(),
+            action_kind=ActionKind.OUTBOUND if outbound else ActionKind.READ,
+            target_kind=TargetKind.SECRET_PATH if secret_read else TargetKind.OTHER, tool_name=name, action_hash=digest,
+            mode=self._mode(), channel=self._channel_kind(), has_strong_tag=self.run_tag == source_tag.STRONG,
+            has_weak_tag=self.run_tag == source_tag.WEAK,
             is_push=push_check is not None, push_check_passed=bool(push_check is not None and push_check.passed),
-            is_shell_push_or_send=shell_push, is_named_folder_read=bool(named_card)), run_id=run_id)
+            push_repo_granted=push_check is not None and (run_id, push_check.remote_key) in self._push_granted,
+            is_shell_push_or_send=shell_push, is_named_folder_read=bool(named_card),
+            is_external_comm=external_comm, is_network_shell=network_shell, is_canary_read=canary_read,
+            canary_rung=self.canary_rung,
+            outbound_has_canary=external_comm and (canary.contains(canonical, oh_home)
+                                                   or bool(push_check is not None and push_check.canary_hit)),
+            outbound_has_secret=external_comm and redact(canonical) != canonical), run_id=run_id)
         a2_card = bool(a2.matched_rules) and a2.verdict is VerdictKind.CARD
+        if a2.matched_rules and a2.verdict is VerdictKind.DENY:  # 예: 텔레그램 강한 꼬리표의 외부 행동, 카나리 뒤 외부 전송
+            return self._security_denied(name, scope, run_id=run_id, canonical=redact(canonical), digest=digest,
+                                         detail="A2 판정: " + " | ".join(a2.reasons))
         if a2_card:
             reasons.extend(r for r in a2.reasons if r not in reasons)
         elif a2.matched_rules and a2.verdict is VerdictKind.ALLOW_LOG and not protected and not external \
-                and self._allowed_scopes is None:
+                and self._allowed_scopes is None and self._channel_kind() is Channel.COMPUTER:
             # A2 푸시 자동 통과(단계 2에서 켠다): 사전 검사를 모두 통과했고 강한 꼬리표가 없다 → 통과 + 기록
             self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                               detail="자동 통과(푸시 사전 검사 통과, 통과 + 기록): " + " | ".join(reasons))
+            if push_check is not None:
+                self.auto_pushes.append({"repo": push_check.remote_key, "commits": push_check.commits,
+                                         "tag": self.run_tag, "at": self._clock_now()})
             return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
         decided = self._decide_by_origin(
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
@@ -689,6 +742,8 @@ class SafetyGate:
             self._after_approval(card, tool, args, env, origin[1])
         if a1_so_ok:
             self._decision.allow_ledger.grant_session_once(digest, run_id=run_id)
+        if push_check is not None and self.run_tag == source_tag.STRONG:  # A2 5.2: 한 실행·한 저장소에 카드 한 번
+            self._push_granted.add((run_id, push_check.remote_key))
         for folder in named_card:  # A2: 지목 폴더 읽기 승인은 폴더 단위·이번 실행 한정
             self._decision.allow_ledger.grant_folder_read(folder, run_id=run_id)
         if name == "files_edit" and "nongit_edit" in tags:
@@ -769,6 +824,32 @@ class SafetyGate:
         if is_within(real, dot):
             return False
         return True if is_within(real, orig) else location
+
+    def _decoy_access(self, tool: Any, args: dict[str, Any], *, ws_root: str, home: str, oh_home: str) -> str | None:
+        """A2 5.5: 미끼 파일에 닿는 방식. 'read'(내용 읽기), 'other'(바꾸기·지우기·읽어서 넘기기), None(닿지 않음).
+
+        폴더 순회나 이름 나열(ls·find·stat 등)은 울리지 않는다. 명령 문자열 검사는 보안선이 아니라 편의다."""
+        def hits(w: str) -> bool:
+            return canary.is_decoy(w, ohbuba_home=oh_home, home=home, base=ws_root)
+
+        command_param = getattr(tool, "shell_command_param", None)
+        if command_param and isinstance(args.get(command_param), str):
+            command = args[command_param]
+            touched = False
+            for seg in shellrisk._split(command, self._shell):
+                seg = shellrisk._resolved(seg, home)
+                if canary.shell_reads_decoy(seg.words, ohbuba_home=oh_home, home=home, base=ws_root) \
+                        or any(hits(t) for _, t in seg.redirects):
+                    touched = True
+            if not touched:
+                return None
+            cls = classify_shell_command(command, shell=self._shell, workspace=ws_root, home=home)
+            return "read" if cls.is_read_only else "other"
+        for param in dict.fromkeys(("path", *getattr(tool, "path_params", ()))):
+            raw = args.get(param)
+            if isinstance(raw, str) and hits(raw):
+                return "read" if tool_scope(tool) is Scope.READ else "other"
+        return None
 
     def _touches_a1_protected(self, tool: Any, args: dict[str, Any], *, ws_root: str, home: str, oh_home: str) -> bool:
         """A1 8절 보호 항목(판정 규칙·비밀 경로 목록·장부·승인 해시 기록·휴지통)에 파일·셸 도구가 닿는지 검사."""

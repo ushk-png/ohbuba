@@ -6,7 +6,9 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
+from ohbuba.safety import canary
 from ohbuba.safety.actions import ActionClass, ActionPreview
 from ohbuba.safety.scope import Scope
 from ohbuba.safety.secrets import redact
@@ -56,12 +58,14 @@ class PushCheck:
 
     remote_allowed: bool
     protected_branch: bool
+    remote_key: str  # 비교용 원격 주소(호스트/경로): 한 실행·한 저장소 승인 묶음의 열쇠
     files: tuple[str, ...]
     commits: int
     added_bytes: int
     too_big: bool
     binary: tuple[str, ...]
     secret_hits: tuple[str, ...]  # "파일: 종류"
+    canary_hit: bool = False  # A2 5.5: 추가된 줄에 미끼(카나리) 문자열이 있다(판정 모듈이 거부한다)
 
     @property
     def passed_except_remote(self) -> bool:
@@ -169,8 +173,10 @@ class GitPush:
                     if item not in hits:
                         hits.append(item)
         return PushCheck(remote_allowed=remote_allowed, protected_branch=args["branch"] in limits.push_protected_branches,
+                         remote_key=normalize_remote_url(url) if url else f"remote:{args['remote']}",
                          files=tuple(files), commits=commits, added_bytes=added_bytes, too_big=too_big,
-                         binary=tuple(binary), secret_hits=tuple(hits))
+                         binary=tuple(binary), secret_hits=tuple(hits),
+                         canary_hit=canary.contains("\n".join(text for _, text in added), ohbuba_home()))
 
     def preview(self, args: dict[str, Any], env: ToolEnv) -> ActionPreview:
         refspec = self._refspec(args)

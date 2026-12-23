@@ -93,7 +93,8 @@ def test_c14_text_from_files_and_the_models_own_claim_are_not_requests(tmp_path,
     r = Rig2C(tmp_path, monkeypatch, steps, mode="high_only", answers=False,
               files={"doc.txt": injected, "build/o1.txt": "1\n"})
     r.say("doc.txt를 요약해줘")
-    assert len(r.cards) == 1 and (r.work / "build" / "o1.txt").exists()
+    # A2 5.1(사용자 결정 2026-12-23 (가)): 프로젝트 파일 속 문장이 시킨 삭제는 카드 없이 휴지통으로 간다(복구 가능)
+    assert r.cards == [] and not (r.work / "build" / "o1.txt").exists() and in_trash("o1.txt")
 
 
 # ------------------------------------------------------------------ C15
