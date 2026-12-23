@@ -1582,7 +1582,7 @@ class Kernel:
             plan=self._session.plan,
             artifacts=artifacts,
             max_tokens=self._config.limit("tail_max_tokens"),
-            workbench=workbench.current_brief(),
+            workbench=workbench.current_brief(self._session.conversation_id),
         )
 
     # ------------------------------------------------------------ 접수와 미리 붙이기
@@ -1593,6 +1593,7 @@ class Kernel:
         self._gate.new_run()  # A2 5.5·6.2: 카나리와 자동 통과 상한은 실행마다 다시 센다
         self._gate.mode_hint()  # A2 6.6: '중위험까지 확인'이면 기본값으로 바꾸기를 세션당 한 번 제안
         self._env.workbench_external = False  # 작업대 2단계: 붙여넣기 외부 요약 여부도 턴마다 초기화
+        self._env.conversation_id = session.conversation_id  # 작업카드 단계 1: 만든 카드를 이 대화에 연결한다
         pasted = workbench.extract_pasted_summary(user_message)
         if pasted is not None:
             safe_prefix, paste_body = pasted
@@ -2168,7 +2169,7 @@ class Kernel:
 
     def _tag_brief(self) -> None:
         """작업대 요약에 외부 글 표시가 있으면 이 실행에 강한 꼬리표(A2 5.3: 저장된 외부 글을 '내 자료'로 읽지 않게)."""
-        if workbench.EXTERNAL_MARK in workbench.current_brief():
+        if workbench.EXTERNAL_MARK in workbench.current_brief(self._session.conversation_id):
             self._tag(source_tag.STRONG)
 
     def _tag(self, tag: str) -> None:

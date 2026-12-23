@@ -113,6 +113,9 @@ class DecisionInput:
     # A2 단계 3 6.2: 자동 통과 상한
     over_auto_pass_cap: bool = False  # 이번 실행의 작업 공간 밖 읽기나 카드 없는 삭제가 상한을 넘었다
 
+    # 작업카드 단계 1(Rev 2.57): 작업카드 전용 도구의 쓰기(어부바 내부 저장, 밖으로 나가지 않음)
+    is_workbench_write: bool = False
+
 
 @dataclass(frozen=True)
 class DecisionRule:
@@ -306,6 +309,12 @@ def _default_rules() -> tuple[DecisionRule, ...]:
             and d.action_kind in (ActionKind.REVERSIBLE_CHANGE, ActionKind.IRREVERSIBLE_CHANGE, ActionKind.SYSTEM_CHANGE),
             verdict=VerdictKind.ALLOW,
             reason="어부바가 이번 세션에 띄운 프로세스 또는 만든 파일입니다.",
+        ),
+        DecisionRule(
+            name="workbench_internal_write_allow_log",
+            condition=lambda d: d.is_workbench_write,
+            verdict=VerdictKind.ALLOW_LOG,
+            reason="작업카드 내부 쓰기입니다(밖으로 나가지 않음, 되돌리기·실행당 한도·카드 수 상한·활동 기록이 있음).",
         ),
         DecisionRule(
             name="trashable_delete_allow_log",

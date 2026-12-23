@@ -485,6 +485,8 @@ def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> t
     }
     if message is not None:
         payload["message"] = message
+    if state.get("notice"):
+        payload["notice"] = state["notice"]  # 되돌리기 결과 한 줄(그대로 둔 칸 알림 포함)
     return 200, payload
 
 

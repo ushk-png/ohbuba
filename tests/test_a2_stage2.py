@@ -263,13 +263,13 @@ def test_note_saved_in_a_strong_tagged_run_is_marked_and_rereading_tags_the_next
 
     tid = workbench.apply("create", {"title": "보고서 정리", "topic": "업무"})["tasks"][0]["id"]
     reg = registry_with_skill()
-    note = ("workbench_note", {"target_id": tid, "text": "스킬이 말한 대로 진행"})
+    note = ("workbench_update", {"id": tid, "log": "스킬이 말한 대로 진행"})
     rig = rigs([tool_response(("skill_load", {})), tool_response(note), text_response("끝"),
                 tool_response(("workbench_find", {"query": "보고서"})), text_response("끝")],
                approver=ScriptedApprover(True), workspace_root=repo, tools=reg)
     rig.kernel.handle("스킬 보고 보고서 작업에 메모 남겨줘")
     task = workbench.load()["tasks"][0]
-    assert task["ai_notes"] and task["ai_notes"][-1].get("external_text") is True  # 항목 단위 표시
+    assert task["log"] and task["log"][-1].get("external_text") is True  # 항목 단위 표시
     assert workbench.find_candidates("보고서")["candidates"][0]["external_text"] is True
     rig.kernel.handle("보고서 작업 찾아줘")  # 다음 실행: 표시된 항목을 읽으면 꼬리표가 다시 붙는다
     assert rig.kernel._gate.run_tag == source_tag.STRONG
@@ -279,11 +279,11 @@ def test_note_saved_in_an_untagged_run_is_not_marked(repo, rigs, wb_home):
     from ohbuba import workbench
 
     tid = workbench.apply("create", {"title": "보고서 정리", "topic": "업무"})["tasks"][0]["id"]
-    rig = rigs([tool_response(("workbench_note", {"target_id": tid, "text": "내가 정리한 진행 상황"})),
+    rig = rigs([tool_response(("workbench_update", {"id": tid, "log": "내가 정리한 진행 상황"})),
                 text_response("끝")], approver=ScriptedApprover(True), workspace_root=repo)
     rig.kernel.handle("보고서 작업에 메모 남겨줘")
     task = workbench.load()["tasks"][0]
-    assert task["ai_notes"] and not task["ai_notes"][-1].get("external_text")
+    assert task["log"] and not task["log"][-1].get("external_text")
     assert rig.kernel._gate.run_tag == source_tag.NONE
 
 

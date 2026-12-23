@@ -45,7 +45,8 @@ def test_create_status_check_trash_restore_are_written_to_the_file(home):
     workbench.apply("check_delete", {"id": tid, "index": 1})
     task = _stored()["tasks"][0]
     assert task["status"] == "waiting" and task["waiting_for"] == "검토 답장" and task["summary"] == "초안 끝"
-    assert task["checklist"] == [{"text": "표 고치기", "checked": True}]
+    assert [(c["text"], c["checked"], c["state"]) for c in task["checklist"]] == [("표 고치기", True, "done")]
+    assert task["checklist"][0]["checked_at"]  # 작업카드 단계 1: 체크는 누른 시각을 남긴다
     workbench.apply("trash", {"id": tid})
     assert _stored()["tasks"][0]["trashed_at"] is not None  # 지우지 않고 휴지통 표시만
     workbench.apply("restore", {"id": tid})
@@ -85,14 +86,14 @@ def test_done_only_through_the_user_complete_button(home):
 
 
 def test_no_model_tool_can_write_the_workbench():
-    """2단계(Rev 2.49): 작업대 관련 도구는 전용 3개뿐이며 완료·수정·삭제 도구는 없다."""
+    """작업카드 단계 1(Rev 2.57): 작업대 관련 도구는 전용 3개뿐이며 완료·삭제·제목·메모 수정 도구는 없다."""
     import pathlib
 
     from ohbuba.tools import registry
 
     reg = registry.default_registry()
     wb_names = {n for n in reg.names if "workbench" in n}
-    assert wb_names == {"workbench_find", "workbench_propose", "workbench_note"}
+    assert wb_names == {"workbench_find", "workbench_create", "workbench_update"}
     for path in pathlib.Path(registry.__file__).parent.rglob("*.py"):
         if path.name not in ("registry.py", "workbench_tools.py", "base.py"):
             assert "workbench" not in path.read_text(encoding="utf-8"), path.name
@@ -227,7 +228,7 @@ def test_kernel_tail_carries_the_current_brief(home):
 
     from ohbuba.kernel import loop
 
-    assert "workbench=workbench.current_brief()" in inspect.getsource(loop.Kernel._tail)
+    assert "workbench=workbench.current_brief(self._session.conversation_id)" in inspect.getsource(loop.Kernel._tail)
 
 
 # ---------------------------------------------------------------- 7. 접힘·너비

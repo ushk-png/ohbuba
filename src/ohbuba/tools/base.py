@@ -101,6 +101,7 @@ class ToolEnv:
     user_tools: Any = None  # 사용자 도구 실행 상태(tools.user_tool.ToolContext). 도구 초안·목록 명령이 쓴다
     apps: Any = None  # 외부 앱 실행 상태(apps.runtime.AppContext). 외부 앱 초안 도구가 쓴다
     workbench_external: bool = False  # 작업대 붙여넣기 요약(외부 글)을 본 턴인가(커널이 강제로 표시)
+    conversation_id: str = ""  # 지금 대화 번호(작업카드를 대화에 연결할 때 쓴다. 커널이 턴마다 채운다)
 
 
 class Tool(Protocol):
@@ -156,8 +157,9 @@ def _type_ok(spec: dict[str, Any], value: Any) -> bool:
         return isinstance(value, (int, float)) and not isinstance(value, bool)
     if kind == "object":  # 말 명령 도구의 args(레지스트리 스키마로 따로 검사한다)
         return isinstance(value, dict)
-    if kind == "array":  # 1단계 도구는 문자열 배열만 쓴다
-        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    if kind == "array":  # 항목 형식이 없으면 문자열 배열(1단계 도구). 작업카드 suggest는 정수 배열
+        item = {"type": (spec.get("items") or {}).get("type", "string")}
+        return isinstance(value, list) and all(_type_ok(item, v) for v in value)
     raise ValueError(f"지원하지 않는 스키마 형식: {kind}")
 
 
