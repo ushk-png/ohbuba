@@ -18,6 +18,7 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.os }} / py${{ matrix.python }}${{ matrix.utf8 == '0' && ' / locale' || '' }}
+    timeout-minutes: 40  # 맥 미니에서 시험 단계가 약 1시간 50분 멈춘 적이 있어 작업마다 시간 제한을 둔다
     runs-on: ${{ matrix.os == 'macos-self-hosted' && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.os }}
     strategy:
       fail-fast: false
