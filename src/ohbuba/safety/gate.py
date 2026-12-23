@@ -190,7 +190,12 @@ class SafetyGate:
         decision_engine: DecisionEngine | None = None,
         action_log: ActionLog | None = None,
         telegram_limits_fn: Callable[[], Any] | None = None,
+        auto_pass_caps: tuple[int, int, int] = (50, 10 * 1024 * 1024, 10),
     ) -> None:
+        self._caps = auto_pass_caps  # A2 6.2: (밖 읽기 파일 수, 밖 읽기 바이트, 카드 없는 삭제 수) 한 실행 상한
+        self._run_outside: set[str] = set()
+        self._run_outside_bytes = 0
+        self._run_deletes = 0
         self._telegram_limits_fn = telegram_limits_fn  # A2 6.1: 텔레그램 읽기 허용 폴더(설정 파일에서 그때그때 읽는다)
         self._batch = batch  # (묶음 승인 사용, 한 묶음의 최대 항목 수)
         self._policy = policy or RequestPolicy()
@@ -242,6 +247,22 @@ class SafetyGate:
     @turn_external_seen.setter
     def turn_external_seen(self, value: bool) -> None:
         self.run_tag = source_tag.STRONG if value else source_tag.NONE  # 원인을 모르는 외부 글은 강한 꼬리표
+
+    def new_run(self) -> None:
+        """실행마다 다시 세는 것(카나리, 자동 통과 상한)을 되돌린다."""
+        self.canary_rung = False
+        self._run_outside, self._run_outside_bytes, self._run_deletes = set(), 0, 0
+
+    def _count_outside(self, raw: str, home: str) -> None:
+        real = os.path.realpath(resolve_home(raw, home=home))
+        if real in self._run_outside:
+            return
+        self._run_outside.add(real)
+        try:
+            if os.path.isfile(real):
+                self._run_outside_bytes += os.path.getsize(real)
+        except OSError:
+            pass
 
     def note_tag(self, tag: str) -> None:
         """실행에 꼬리표를 더한다(더 강한 쪽이 남는다)."""
@@ -440,6 +461,8 @@ class SafetyGate:
                 if not isinstance(raw, str):
                     continue
                 location = self._inside_workspace(raw, env, home=home)
+                if location is not True and not _is_upload(raw) and scope is Scope.READ:
+                    self._count_outside(raw, home)  # A2 6.2: 한 실행의 밖 읽기 파일 수·크기
                 if location is not True and not _is_upload(raw) and scope is Scope.READ \
                         and self._channel_kind() is Channel.TELEGRAM:
                     # A2 6.1(사용자 결정 2026-12-23: 작업 공간 밖 읽기만 제한): 텔레그램은 읽기 허용 폴더 안만 읽는다
@@ -597,6 +620,13 @@ class SafetyGate:
             reasons.append(f"예약 실행의 승인 범위 밖입니다({label(scope.value)}). 예약을 만들 때 허용한 분류만 확인 없이 합니다.")
 
         delete_keep_card = False
+        files_cap, bytes_cap, deletes_cap = self._caps
+        over_reads = bool(outside_read) and (len(self._run_outside) > files_cap or self._run_outside_bytes > bytes_cap)
+        over_deletes = name == "files_delete" and self._run_deletes >= deletes_cap
+        if over_reads or over_deletes:  # A2 6.2: 상한을 넘으면 카드로 바꾼다
+            reasons.append(f"자동 통과 상한: 이번 실행의 작업 공간 밖 읽기 {len(self._run_outside)}개 파일"
+                           f"({self._run_outside_bytes / 1048576:.1f}MB), 카드 없는 삭제 {self._run_deletes}건")
+            delete_keep_card = delete_keep_card or over_deletes
         if name == "files_delete":
             raw_del = args.get("path")
             secret_del = isinstance(raw_del, str) and is_sensitive_path(raw_del, base=ws_root, home=home)
@@ -605,7 +635,7 @@ class SafetyGate:
                                              workspace=ws_root, high_risk=True,
                                              exclude_code_blocks=self._policy.exclude_code_blocks).user
             external_del = external or (self.turn_external_seen and not named_by_user)
-            delete_keep_card = bool(secret_del or external_del)
+            delete_keep_card = bool(secret_del or external_del or over_deletes)
             if delete_keep_card and not any("삭제 카드 유지" in r for r in reasons):
                 reasons.append("삭제 카드 유지: 비밀 파일 삭제 또는 외부 글(파일·도구 출력·스킬 글)을 본 뒤의 삭제입니다.")
         outbound = push_check is not None or shell_push or tool.action_class.value == "outbound"
@@ -629,7 +659,8 @@ class SafetyGate:
             canary_rung=self.canary_rung,
             outbound_has_canary=external_comm and (canary.contains(canonical, oh_home)
                                                    or bool(push_check is not None and push_check.canary_hit)),
-            outbound_has_secret=external_comm and redact(canonical) != canonical), run_id=run_id)
+            outbound_has_secret=external_comm and redact(canonical) != canonical,
+            over_auto_pass_cap=over_reads or over_deletes), run_id=run_id)
         a2_card = bool(a2.matched_rules) and a2.verdict is VerdictKind.CARD
         if a2.matched_rules and a2.verdict is VerdictKind.DENY:  # 예: 텔레그램 강한 꼬리표의 외부 행동, 카나리 뒤 외부 전송
             return self._security_denied(name, scope, run_id=run_id, canonical=redact(canonical), digest=digest,
@@ -652,12 +683,15 @@ class SafetyGate:
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
             shell_why=shell_why, external=external, a2_card=a2_card)
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
+            if name == "files_delete" and decided.proceed:  # 카드 없이(알림 후 진행 포함) 지나간 삭제
+                self._run_deletes += 1
             return decided
         origin = decided if not isinstance(decided, Verdict) else None  # 카드로 물어야 하면 (요청 출처, 위험 단계, 게이트가 이미 정했나) — 아래 카드 흐름이 이어 간다
         if name == "files_delete" and not delete_keep_card and not protected and not protected_write and not protected_read and self._allowed_scopes is None:  # noqa: E501
             # 2F-27(A1 4절): 파일 삭제는 어부바 휴지통으로 옮기거나(남의 파일) 어부바가 만든 파일이라 카드 없이 진행한다.
             # 휴지통 이동이 실패하면 도구가 영구 삭제하지 않고 trash_fallback_ask로 카드(원격은 거부)를 묻는다.
             self._action_log.log_event("delete_trash", tool=name, action_hash=digest, detail="trash_or_own")
+            self._run_deletes += 1
             return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
         if not reasons and origin is None:
             return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=frozenset(tags))

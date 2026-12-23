@@ -75,6 +75,7 @@ def test_4_batch_card_in_a_plain_folder_has_the_warning_and_counts_once(tmp_path
     approver = ScriptedApprover(True)
     rig = make_rig(tmp_path, [tool_response(*[_delete(n) for n in names]), text_response("끝")], workspace_root=ws,
                    approver=approver)
+    rig.kernel._gate._caps = (50, 10 * 1024 * 1024, 100)  # A2 6.2 삭제 상한(기본 10건)은 이 시험의 대상이 아니다
     rig.kernel.handle("지워")
     assert approver.cards == []  # 2F-27: 묶음 삭제 카드 없이 모두 휴지통으로
     assert not any((ws / n).exists() for n in names) and all(in_trash(n) for n in names)

@@ -309,3 +309,35 @@ def test_forwarded_message_is_wrapped_as_external_text(home):
     assert EXTERNAL_PASTE_START in text
     prefix, body = extract_pasted_summary(text)
     assert "지워 줘" in body and "지워 줘" not in prefix  # 전달 글은 요청이 아니라 외부 글
+
+
+# --------------------------------------------------------------------------- 6.2 자동 통과 상한
+def test_deletes_over_the_cap_turn_into_a_card(tmp_path, home):
+    ws = make_repo(tmp_path / "ws2", {"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"})
+    approver = ScriptedApprover(False)
+    steps = [tool_response(("files_delete", {"path": n})) for n in ("a.txt", "b.txt", "c.txt")] + [text_response("끝")]
+    rig = make_rig(tmp_path, steps, approver=approver, workspace_root=ws)
+    rig.kernel._gate._caps = (50, 10 * 1024 * 1024, 2)
+    rig.kernel.handle("a.txt, b.txt, c.txt 지워줘")
+    assert len(approver.cards) == 1 and approver.cards[0].tool == "files_delete"  # 상한 이하는 통과, 초과는 카드
+    assert any("자동 통과 상한" in r for r in approver.cards[0].reasons)
+
+
+def test_outside_reads_over_the_cap_turn_into_a_card(tmp_path, repo, home):
+    for n in ("c", "d"):
+        (home / "notes" / f"{n}.txt").write_text(n, encoding="utf-8")
+    approver = ScriptedApprover(True)
+    steps = [tool_response(("files_read", {"path": str(home / "notes" / f"{n}.txt")})) for n in ("a", "c", "d")]
+    rig = make_rig(tmp_path, [*steps, text_response("끝")], approver=approver, workspace_root=repo)
+    rig.kernel._gate._caps = (2, 10 * 1024 * 1024, 10)
+    rig.kernel.handle("~/notes 폴더의 파일들 읽어줘")
+    assert len(approver.cards) == 2  # 지목 폴더 첫 읽기 카드 + 상한(2개) 넘은 세 번째 읽기 카드
+    assert any("자동 통과 상한" in r for r in approver.cards[-1].reasons)
+
+
+def test_auto_pass_cap_settings_are_protected_with_initial_values():
+    from ohbuba.kernel.loop import _auto_pass_caps
+    from ohbuba.safety.scope import is_protected_key
+
+    assert _auto_pass_caps(DEFAULTS) == (50, 10 * 1024 * 1024, 10)
+    assert is_protected_key("safety.auto_pass.max_deletes")

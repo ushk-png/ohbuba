@@ -49,7 +49,8 @@ def test_c17_auto_runs_agent_high_risk_with_notices_logs_it_and_pauses_after_ten
 
 
 def test_c17_pause_zero_never_pauses(tmp_path, monkeypatch):
-    cfg = write_config({})  # 기본값(0)이 멈추지 않는다
+    # 기본값(0)이 멈추지 않는다. A2 6.2 삭제 자동 통과 상한(기본 10건)은 이 시험의 대상이 아니라 넓혀 둔다
+    cfg = write_config({"safety": {"auto_pass": {"max_deletes": 100}}})
     r = Rig2C(tmp_path, monkeypatch, many_deletes(12), mode="auto", answers=False, files=files(12), config=cfg)
     r.say("정리해줘")
     assert r.cards == [] and len(r.notes) == 12

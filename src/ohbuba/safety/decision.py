@@ -110,6 +110,9 @@ class DecisionInput:
     outbound_has_canary: bool = False  # 외부로 나가는 내용에 미끼 문자열이 있다
     outbound_has_secret: bool = False  # 외부로 나가는 내용에 키·토큰·비밀번호 모양 문자열이 있다
 
+    # A2 단계 3 6.2: 자동 통과 상한
+    over_auto_pass_cap: bool = False  # 이번 실행의 작업 공간 밖 읽기나 카드 없는 삭제가 상한을 넘었다
+
 
 @dataclass(frozen=True)
 class DecisionRule:
@@ -435,6 +438,12 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
             condition=lambda d: d.outbound_has_secret,
             verdict=VerdictKind.DENY,
             reason="외부로 나가는 내용에 키·토큰·비밀번호 모양 문자열이 있습니다.",
+        ),
+        DecisionRule(
+            name="a2_auto_pass_cap_card",
+            condition=lambda d: d.over_auto_pass_cap,
+            verdict=VerdictKind.CARD,
+            reason="이번 실행의 작업 공간 밖 읽기나 카드 없는 삭제가 자동 통과 상한을 넘어 확인합니다.",
         ),
         DecisionRule(
             name="a2_shell_network_card",
