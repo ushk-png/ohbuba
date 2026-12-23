@@ -71,11 +71,6 @@ _UNSUPPORTED_REASONS: dict[str, tuple[str, str]] = {
 }
 
 _SUPPORTED_EXTS = frozenset({".pdf", ".docx", ".xlsx", ".txt", ".hwp", ".hwpx"})
-_SCANNED_MIN_CHARS = 10
-_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-_SS_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-_REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-_PKG_REL_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 
 
 @dataclass(frozen=True)

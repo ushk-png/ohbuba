@@ -58,7 +58,31 @@ def _fake_worker(tmp_path: Path, body: str, monkeypatch: pytest.MonkeyPatch) -> 
     return script
 
 
+def _alive_windows(pid: int) -> bool:
+    """Windows에서는 os.kill(pid, 0)이 프로세스를 끝내 버리므로, 핸들을 열어 종료 코드만 본다."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: 있지만 볼 권한이 없음
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return _alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -80,6 +104,21 @@ def _wait_dead(pid: int, limit: float = 10.0) -> float:
     while _alive(pid) and time.monotonic() - start < limit:
         time.sleep(0.02)
     return time.monotonic() - start
+
+
+def test_alive_helper_tells_live_from_dead_without_killing() -> None:
+    # 생존 확인 도우미가 살아 있는 프로세스를 끝내지 않고(Windows에서 os.kill(pid, 0)은 프로세스를 끝낸다),
+    # 끝난 프로세스는 끝났다고 보는지 확인한다.
+    assert _alive(os.getpid())
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert _alive(proc.pid)
+        time.sleep(0.2)
+        assert proc.poll() is None
+    finally:
+        proc.kill()
+        proc.wait(timeout=10)
+    assert not _alive(proc.pid)
 
 
 # --------------------------------------------------------------------------- 기준 1: 본체에는 파서 라이브러리가 올라오지 않는다
