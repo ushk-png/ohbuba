@@ -93,14 +93,37 @@ def test_refused_enable_writes_the_reason_only_and_the_warning_step_writes_nothi
     assert not any(r["ok"] for r in audit.rows("mode_refused"))
 
 
-def test_recording_failure_never_blocks_the_mode_change(tmp_path):
+def test_recording_failure_never_blocks_the_mode_change_and_tells_the_user_once_per_failure(tmp_path):
+    from ohbuba.gateway.registry import Capabilities
+    from test_gateway import HIGH, FakeChannel
     gw = Gateway()
+    ch = FakeChannel()
+    gw.connect("web", ch, security=HIGH, capabilities=Capabilities(), remote=False)
+    gw._origin = "web"
 
     def boom(kind, detail):
         raise OSError("디스크 가득")
     gw.mode_recorder = boom
     assert gw.enable_auto_mode(local=True, confirmed=True, via="web") is None
-    assert gw.approval_mode == "auto"
+    assert gw.approval_mode == "auto"  # 기록 실패가 모드 변경을 막지 않는다
+    notes = [e.payload.get("text", "") for e in ch.sent]
+    assert sum("감사 기록에 남기지 못했습니다" in t for t in notes) == 1  # 한 줄 알림이 사용자에게 간다
+    assert any("모드 변경은 그대로 적용됐습니다" in t for t in notes)
+    gw.disable_auto_mode(via="web")  # 끄기도 기록은 실패하지만 모드는 바뀐다
+    assert gw.approval_mode == "high_only"
+
+
+def test_failure_notice_itself_failing_is_swallowed(tmp_path):
+    gw = Gateway()
+    gw.mode_recorder = lambda kind, detail: (_ for _ in ()).throw(OSError("가득"))
+    sent = []
+
+    def notify(text, *a, **k):
+        if "남기지 못했습니다" in text:
+            raise RuntimeError("채널 끊김")  # 실패 알림만 실패한다
+        sent.append(text)
+    gw.notify = notify
+    assert gw.enable_auto_mode(local=True, confirmed=True, via="web") is None and gw.approval_mode == "auto"
 
 
 # ---------------------------------------------------------------- 웹·명령 경로가 실제로 같은 기록을 남긴다
@@ -204,3 +227,59 @@ def test_server_medium_up_updates_the_select_and_this_window_edit_is_not_overwri
     assert "modeTouchedAt" in source and "4000" in source  # 이 창에서 방금 바꾼 값은 4초 동안 덮지 않는다
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "syncMode(s.approval_mode)" in js  # 이미 있는 3초 상태 조회에 붙였고 새 호출은 없다
+
+
+def _run_window_poll(server_modes: list[str]) -> list[dict]:
+    """다른 창에서 모드를 바꾼 서버 값을 3초 조회가 받을 때마다 이 창의 배너·끄기 버튼·선택·입력창 칩을 본다."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("미실시: node가 없어 화면 스크립트를 돌릴 수 없음")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    render = js[js.index("  function renderApproval()"):js.index("  var MODE_HINT")]
+    auto = js[js.index("  var levelNow"):js.index("  function describeLevel()")]
+    code = """
+const els = {};
+function mk(id) { return { id: id, hidden: true, value: "high_only", textContent: "", title: "", classes: new Set(),
+  classList: { toggle: function (c, on) { on ? this.owner.classes.add(c) : this.owner.classes.delete(c); }, owner: null } }; }
+function $(id) { if (!els[id]) { els[id] = mk(id); els[id].classList.owner = els[id]; } return els[id]; }
+function el(tag, cls, text) { return { tag: tag, className: cls || "", textContent: text || "", children: [], setAttribute() {}, appendChild(c) { this.children.push(c); return c; } }; }
+function openPop() {}
+const select = $("approval-level"); select.value = "high_only";
+select.options = [{ value: "high_only", textContent: "고위험만 확인 · 되돌릴 수 없는 일만 묻기" },
+  { value: "medium_up", textContent: "중위험까지 확인 · 파일 수정·명령도 묻기" },
+  { value: "auto", textContent: "자동 모드 · 고위험도 묻지 않고 실행(이 세션만)" }];
+const list = $("approval-options"); list.appendChild = function () {}; Object.defineProperty(list, "textContent", { set() {}, get() { return ""; } });
+var MODE_HINT = {};
+function describeLevel() { renderApproval(); }
+let now = 1000000; Date.now = function () { return now; };
+__RENDER__
+__AUTO__
+describeLevel();  // 창을 열 때 loadSettings가 하는 처음 그리기
+const out = [];
+let t = 0;
+for (const mode of __MODES__) { t += 3000; now += 3000; syncMode(mode);   // 3초 조회 한 번
+  out.push({ t: t, banner: !$("auto-banner").hidden, offBtn: !$("btn-auto-off").hidden, level: select.value,
+             chipLabel: $("approval-chip-label").textContent, chipAuto: $("approval-chip").classes.has("auto-on") }); }
+process.stdout.write(JSON.stringify(out));
+"""
+    code = (code.replace("__RENDER__", render).replace("__AUTO__", auto).replace("__MODES__", json.dumps(server_modes)))
+    done = subprocess.run([node, "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_auto_mode_turned_on_in_another_window_shows_in_banner_and_input_chip_within_one_poll():
+    out = _run_window_poll(["high_only", "auto", "auto", "high_only"])
+    assert out[0]["banner"] is False and out[0]["chipLabel"] == "고위험만 확인" and not out[0]["chipAuto"]
+    on = out[1]  # 서버가 자동으로 바뀐 뒤 첫 3초 조회
+    assert on["t"] == 6000 and on["banner"] and on["offBtn"] and on["level"] == "auto"
+    assert on["chipLabel"] == "자동 모드" and on["chipAuto"]  # 입력창 칩에도 눈에 띄게 표시
+    assert out[2]["banner"] and out[2]["chipAuto"]  # 계속 켜져 있는 동안 유지
+    off = out[3]  # 다른 창에서 끄면 다음 조회에서 사라진다
+    assert not off["banner"] and not off["offBtn"] and off["chipLabel"] == "고위험만 확인" and not off["chipAuto"]
+
+
+def test_state_poll_interval_is_three_seconds_and_feeds_the_mode_sync():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    line = next(ln for ln in js.splitlines() if 'api("/api/state")' in ln and "setInterval" in ln)
+    assert "syncMode(s.approval_mode)" in line and line.rstrip().endswith("}, 3000);")
