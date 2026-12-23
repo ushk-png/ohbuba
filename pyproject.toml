@@ -40,6 +40,8 @@ dev = [
     "python-docx>=1.1",
     "openpyxl>=3.1",
     "pytest>=8",
+    # CI에서 시험을 여러 프로세스로 나눠 돌린다(pytest -n auto)
+    "pytest-xdist>=3",
     "ruff>=0.6",
 ]
 

@@ -1,8 +1,19 @@
 name: ci
 
+# PR에서는 ubuntu 한 작업만 돌려 빨리 끝낸다. 세 OS 전체는 main 병합 뒤, 하루 한 번, 수동 실행 때 돈다.
+# (macOS 실행 컴퓨터가 모자라 PR마다 기다리다 취소되는 일이 잦았다.)
 on:
   push:
+    branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 18 * * *"  # 매일 03:00 KST
+  workflow_dispatch:
+
+# 같은 PR에 새 커밋이 오면 앞의 검사를 멈춘다. main 실행은 병합마다 결과가 남도록 멈추지 않는다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -11,14 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.11", "3.13"]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11"]' || '["3.11", "3.13"]') }}
         utf8: ["1"]
-        include:
-          # 실제 Windows 사용자는 UTF-8 모드가 아니다(한국어 Windows는 cp949). encoding 없는 글자 처리를 잡으려고 한 작업은 끈다.
-          - os: windows-latest
-            python: "3.13"
-            utf8: "0"
+        # 실제 Windows 사용자는 UTF-8 모드가 아니다(한국어 Windows는 cp949). encoding 없는 글자 처리를 잡으려고 한 작업은 끈다.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[{"os":"windows-latest","python":"3.13","utf8":"0"}]') }}
     env:
       PYTHONUTF8: ${{ matrix.utf8 }}
     steps:
@@ -26,7 +34,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
       - run: ruff check .
-      - run: pytest -q
+      - run: pytest -q -n auto
