@@ -77,6 +77,8 @@ def _ohbuba_home() -> str:
 
     return str(ohbuba_home())
 
+MODE_HINT_TEXT = ("지금 승인 모드가 '중위험까지 확인'이라 되돌릴 수 있는 작업에도 카드가 뜹니다. 카드를 줄이려면 기본값 "
+                  "'고위험만 확인'으로 바꿀 수 있습니다: 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.")
 NON_GIT_EDIT_WARNING = ("이 폴더는 git 저장소가 아니라 자동 되돌리기가 없습니다. 수정 전 원본을 백업해 두지만, "
                         "백업은 세션 단위이며 ~/.ohbuba/ 아래에 보관됩니다. 계속할까요?")
 NON_GIT_OVERWRITE_WARNING = "이 폴더는 git 저장소가 아니라서 덮어쓰면 되돌릴 수 없습니다(원본은 백업해 둡니다)."
@@ -196,6 +198,7 @@ class SafetyGate:
         self._run_outside: set[str] = set()
         self._run_outside_bytes = 0
         self._run_deletes = 0
+        self._mode_hint_shown = False  # A2 6.6: '중위험까지 확인' 안내를 이 세션에서 보였는가(세션당 한 번)
         self._telegram_limits_fn = telegram_limits_fn  # A2 6.1: 텔레그램 읽기 허용 폴더(설정 파일에서 그때그때 읽는다)
         self._batch = batch  # (묶음 승인 사용, 한 묶음의 최대 항목 수)
         self._policy = policy or RequestPolicy()
@@ -267,6 +270,15 @@ class SafetyGate:
     def note_tag(self, tag: str) -> None:
         """실행에 꼬리표를 더한다(더 강한 쪽이 남는다)."""
         self.run_tag = source_tag.stronger(self.run_tag, tag)
+
+    def mode_hint(self) -> None:
+        """A2 6.6: 승인 모드가 '중위험까지 확인'이면 기본값(고위험만 확인)으로 바꾸기를 한 번 제안한다.
+
+        제안만 한다. 설정은 사용자가 바꾸며 코드는 바꾸지 않는다."""
+        if self._mode_hint_shown or self._allowed_scopes is not None or self._mode() != modes.MEDIUM_UP:
+            return
+        self._mode_hint_shown = True
+        self._notes.append(MODE_HINT_TEXT)
 
     def drain_notes(self) -> tuple[str, ...]:
         notes, self._notes = tuple(self._notes), []

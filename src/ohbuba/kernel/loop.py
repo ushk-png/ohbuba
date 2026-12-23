@@ -1557,6 +1557,7 @@ class Kernel:
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
         self._gate.turn_external_seen = False  # 2F-27 후속: 턴마다 다시 센다
         self._gate.new_run()  # A2 5.5·6.2: 카나리와 자동 통과 상한은 실행마다 다시 센다
+        self._gate.mode_hint()  # A2 6.6: '중위험까지 확인'이면 기본값으로 바꾸기를 세션당 한 번 제안
         self._env.workbench_external = False  # 작업대 2단계: 붙여넣기 외부 요약 여부도 턴마다 초기화
         pasted = workbench.extract_pasted_summary(user_message)
         if pasted is not None:

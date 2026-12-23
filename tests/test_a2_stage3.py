@@ -351,3 +351,30 @@ def test_each_piece_is_capped_at_the_send_amount_and_follows_the_setting(home):
     store.persist({telegram_limits.SEND_KEY: 4000})
     assert tg.message_limit() == 4000  # /분량으로 바꾼 값이 다시 시작 없이 바로 적용
     assert TelegramAdapter(StubApi(), allowed_user_ids=[USER]).message_limit() == 3500  # 기본값
+
+
+# --------------------------------------------------------------------------- 6.6 모드 확인
+def _shown(rig):
+    r = rig.sink.responses[-1]
+    return f"{r.text}\n{r.status}"
+
+
+def test_medium_up_mode_gets_one_suggestion_and_the_mode_is_not_changed(tmp_path, repo, home):
+    from ohbuba.safety.gate import MODE_HINT_TEXT
+
+    approver = ScriptedApprover(True)
+    approver.approval_mode = "medium_up"
+    rig = make_rig(tmp_path, [text_response("하나"), text_response("둘")], approver=approver, workspace_root=repo)
+    rig.kernel.handle("안녕")
+    assert "고위험만 확인" in _shown(rig) and MODE_HINT_TEXT[:20] in _shown(rig)
+    rig.kernel.handle("또 안녕")
+    assert MODE_HINT_TEXT[:20] not in _shown(rig)  # 세션당 한 번
+    assert approver.approval_mode == "medium_up"  # 코드가 바꾸지 않는다
+
+
+def test_default_mode_gets_no_suggestion(tmp_path, repo, home):
+    from ohbuba.safety.gate import MODE_HINT_TEXT
+
+    rig = make_rig(tmp_path, [text_response("하나")], approver=ScriptedApprover(True), workspace_root=repo)
+    rig.kernel.handle("안녕")
+    assert MODE_HINT_TEXT[:20] not in _shown(rig)
