@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from ohbuba.gateway.cards import ApprovalPolicy
+
 KINDS = ("time", "cost", "steps")
 KIND_NAMES = {"time": "시간", "cost": "비용", "steps": "단계 수"}
 VERDICTS = ("extend", "stop", "ask_user")
@@ -326,7 +328,8 @@ RULE_PROGRESS_WINDOW_SEC = 5 * 60.0  # 최근 5분
 RULE_CONSECUTIVE_TOOL_LIMIT = 5  # 같은 도구 연속 5회 이상이면 중단
 RULE_EDIT_WINDOW = 10  # 최근 편집 10회
 RULE_EDIT_FAIL_RATIO_LIMIT = 0.50  # 실패율 50% 미만
-RULE_PENDING_WAIT_MAX_SEC = 10 * 60.0  # 10분 넘게 응답 없는 승인 대기 없음
+# 승인 대기 기준은 따로 숫자를 두지 않고 카드 만료 값을 쓴다. 카드가 살아 있는 동안은 걸리지 않는다(2F-30)
+RULE_PENDING_WAIT_DEFAULT_SEC = ApprovalPolicy.card_ttl_min * 60.0
 
 
 @dataclass(frozen=True)
@@ -344,12 +347,16 @@ RESEARCH_TOOLS = frozenset({"web_fetch", "files_read", "files_search"})
 
 
 def max_consecutive_tool(history: list[Step]) -> tuple[str, int]:
-    """기록에서 같은 도구가 연속으로 호출된 최대 횟수를 구한다. 조사 도구는 같은 인자의 연속 호출만 센다."""
+    """기록에서 같은 호출이 진전 없이 연속된 최대 횟수를 구한다.
+
+    조사 도구는 같은 인자의 연속 호출만 센다(2F-19). 다른 도구는 같은 인자·같은 결과가 연속일 때만 센다.
+    인자나 결과가 바뀌면 다시 1부터 센다(2F-30)."""
     best_name, best_n = "", 0
     cur_name, cur_n = "", 0
     prev: Step | None = None
     for st in history:
-        same = st.name == cur_name and (st.name not in RESEARCH_TOOLS or (prev is not None and st.args_key == prev.args_key))
+        same = (prev is not None and st.name == prev.name and st.args_key == prev.args_key
+                and (st.name in RESEARCH_TOOLS or st.result_digest == prev.result_digest))
         if same:
             cur_n += 1
         else:
@@ -374,6 +381,7 @@ def evaluate_time_extension_rules(
     granted_sec: float,
     wall_elapsed_sec: float,
     hard_max_sec: float,
+    pending_wait_max_sec: float = RULE_PENDING_WAIT_DEFAULT_SEC,
 ) -> RuleExtensionResult:
     """2F-13 §2-1: 시간 한도 도달 시 모델 호출 없이 5개 조건과 상위 한도를 판정한다."""
     failed: list[str] = []
@@ -416,10 +424,10 @@ def evaluate_time_extension_rules(
     if not cond4:
         failed.append(f"조건④ 최근 편집 실패율 높음({edit_failed}/{edit_total}건, {edit_fail_ratio * 100:.0f}% >= 50%)")
 
-    # ⑤ 10분 넘게 응답 없는 승인 대기 없음
-    cond5 = pending_approval_wait_sec <= RULE_PENDING_WAIT_MAX_SEC
+    # ⑤ 카드 만료(pending_wait_max_sec)를 넘긴 응답 없는 승인 대기 없음
+    cond5 = pending_approval_wait_sec <= pending_wait_max_sec
     if not cond5:
-        failed.append(f"조건⑤ 장기 승인 대기({pending_approval_wait_sec / 60:.1f}분 > 10분)")
+        failed.append(f"조건⑤ 장기 승인 대기({pending_approval_wait_sec / 60:.1f}분 > 카드 만료 {pending_wait_max_sec / 60:g}분)")
 
     # 상위 시간 한도(limits.hard_max_minutes) 검사
     soft_room = max(0.0, hard_max_sec - (base_sec + granted_sec))

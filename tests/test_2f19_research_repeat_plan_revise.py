@@ -18,7 +18,13 @@ def test_research_tools_with_same_args_still_count():
 
 
 def test_other_tools_still_count_by_name():
-    assert lr.max_consecutive_tool(_steps("shell_run", [f"c{i}" for i in range(5)]))[1] == 5
+    # 2F-30(사용자 승인): 조사 도구가 아닌 도구도 인자·결과가 바뀌면 반복으로 세지 않는다
+    assert lr.max_consecutive_tool(_steps("shell_run", [f"c{i}" for i in range(5)]))[1] == 1
+
+
+def test_other_tools_with_same_args_and_result_still_count():
+    same = [lr.Step("shell_run", "c", True, ts=1.0, result_digest="d") for _ in range(5)]
+    assert lr.max_consecutive_tool(same) == ("shell_run", 5)
 
 
 def test_plan_cap_allows_revision_after_enough_work(tmp_path):

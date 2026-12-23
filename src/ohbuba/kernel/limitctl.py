@@ -240,6 +240,11 @@ class LimitControl:
         val = getattr(approver, "pending_wait_sec", 0.0)
         return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else 0.0
 
+    def _card_ttl_sec(self) -> float:
+        """승인 카드 만료(초). 카드를 만드는 게이트웨이의 정책을 먼저 보고, 없으면 설정 approvals.card_ttl_min을 쓴다."""
+        policy = getattr(self.k._approver, "policy", None) or self.k._config.approval_policy()
+        return float(policy.card_ttl_min) * 60.0
+
     def _on_time_limit_by_rule(self, run: _RunState, hit: Hit) -> Any:
         """2F-13 §2-1: 재검토 모델 호출 없이 코드 규칙으로 시간 한도 연장을 판단한다."""
         k, grace = self.k, self.grace
@@ -259,6 +264,7 @@ class LimitControl:
             granted_sec=run.granted.time_sec,
             wall_elapsed_sec=wall_elapsed,
             hard_max_sec=grace.hard_max_sec,
+            pending_wait_max_sec=self._card_ttl_sec(),
         )
         log: dict[str, Any] = {
             "ts": k._clock.time(), "run_id": run.run_id, "session": k._session.session_id,

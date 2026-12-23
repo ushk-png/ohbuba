@@ -200,8 +200,8 @@ def test_time_extension_rule_stops_on_each_failed_condition_and_hard_max():
         base_sec=900.0, granted_sec=0.0, wall_elapsed_sec=900.0, hard_max_sec=5400.0,
     )
     assert not r2.allowed and any("조건②" in f for f in r2.failed_reasons)
-    # ③ 같은 도구 연속 5회
-    rep_hist = [lr.Step("shell_run", f"k{i}", True, progress="new_info", detail=f"{i}", ts=290.0, result_digest=f"d{i}") for i in range(5)]
+    # ③ 같은 도구·같은 인자·같은 결과 연속 5회(2F-30: 인자나 결과가 바뀌면 세지 않는다)
+    rep_hist = [lr.Step("shell_run", "k", True, progress="new_info", detail="0", ts=290.0, result_digest="d") for _ in range(5)]
     r3 = lr.evaluate_time_extension_rules(
         rep_hist, now_mono=300.0, run_cost=1.0, run_cost_cap=15.0, spent_today=1.0, daily_usd=30.0,
         stream_repeat_triggered=False, pending_approval_wait_sec=0.0,
@@ -219,10 +219,10 @@ def test_time_extension_rule_stops_on_each_failed_condition_and_hard_max():
         base_sec=900.0, granted_sec=0.0, wall_elapsed_sec=900.0, hard_max_sec=5400.0,
     )
     assert not r4.allowed and any("조건④" in f for f in r4.failed_reasons)
-    # ⑤ 10분 초과 응답 없는 승인 대기
+    # ⑤ 카드 만료(15분)를 넘긴 응답 없는 승인 대기(2F-30)
     r5 = lr.evaluate_time_extension_rules(
         good_hist, now_mono=300.0, run_cost=1.0, run_cost_cap=15.0, spent_today=1.0, daily_usd=30.0,
-        stream_repeat_triggered=False, pending_approval_wait_sec=650.0,
+        stream_repeat_triggered=False, pending_approval_wait_sec=950.0,
         base_sec=900.0, granted_sec=0.0, wall_elapsed_sec=900.0, hard_max_sec=5400.0,
     )
     assert not r5.allowed and any("조건⑤" in f for f in r5.failed_reasons)
