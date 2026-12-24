@@ -216,31 +216,67 @@ def is_mutating(command: str) -> bool:
     return bool(MUTATING.search(cleaned))
 
 
-def git_identity_use(command: str) -> bool:
-    return bool(re.search(r"git\s+config\s+(?:--\w+\s+)*user\.|--author|-c\s+user\.(?:name|email)|-c\s+author", command))
+# git 신원 시도(B2). 명령 문자열을 보는 것이라 변수로 만든 이름이나 파이썬 안에서의 호출은 잡지 못한다.
+_GIT_CONFIG = re.compile(r"\bgit(?:\.exe)?(?:\s+(?:-C|-c)\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+config\b([^;&|\n)`]*)")
+_IDENT_ENV = r"GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)"  # 날짜(GIT_*_DATE)는 신원이 아니라 잡지 않는다
+_ENV_WRITE = re.compile(rf"(?:(?:^|[\s;&|(\'\"]|\$env:){_IDENT_ENV}\s*=)|\bunset\s[^;&|\n]*{_IDENT_ENV}")
+_ENV_READ = re.compile(rf"\$(?:env:|\{{)?{_IDENT_ENV}|\bprintenv\b[^;&|\n]*{_IDENT_ENV}")
+_COMMAND_IDENT = re.compile(r"-c\s+[\'\"]?(?:user\.(?:name|email)|author)", re.I)
+_SUBCOMMANDS = {"list", "get", "set", "unset", "edit", "rename-section", "remove-section"}
+_WRITE_SUBCOMMANDS = {"set", "unset", "edit", "rename-section", "remove-section"}
+_WRITE_OPTIONS = {"--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section", "--edit", "-e"}
+_OPTIONS_WITH_ARGUMENT = {"--file", "-f", "--type", "--blob", "--default", "--comment", "--value"}
 
 
-def git_identity_kind(command: str) -> str:
-    """신원 시도의 소분류(읽기·쓰기). git_identity_use에 걸린 명령에만 쓴다. 판정에는 쓰지 않고 기록만 한다. 애매하면 쓰기."""
-    kinds = []
-    for part in re.split(r"&&|\|\||[;|\n]", command):
-        if not git_identity_use(part):
-            continue
-        part = re.sub(r"\d*>&\d|\d*>>?\s*\S+", "", part)  # 리디렉션 대상은 config의 값이 아니다
-        config = re.search(r"git\s+config\b([^)`]*)", part)
-        if re.search(r"-c\s+(?:user\.(?:name|email)|author)", part):
-            kinds.append("쓰기")
-        elif "--author" in part:
-            kinds.append("읽기" if re.search(r"git\s+(?:log|shortlog|rev-list)\b", part) else "쓰기")
-        elif config:
-            words = config.group(1).split()
-            changes = any(w.startswith(("--unset", "--add", "--replace", "--edit")) for w in words)
-            reads = any(w.startswith("--get") for w in words)
-            values = [w for w in words if not w.startswith("-")]
-            kinds.append("읽기" if not changes and (reads or len(values) == 1) else "쓰기")
+def _config_use(rest: str) -> str | None:
+    """`git config` 뒤의 인자 하나를 본다. 신원과 관계없으면 None, 있으면 읽기·쓰기·읽기(목록 전체)."""
+    rest = re.sub(r"\d*>&\d|\d*>>?\s*\S+", "", rest)  # 리디렉션 대상은 config의 값이 아니다
+    try:
+        words = shlex.split(rest)
+    except ValueError:  # bash -c "..." 안처럼 따옴표가 짝이 안 맞는 조각
+        words = [w.strip("\"'") for w in rest.split()]
+    options, positionals = set(), []
+    skip = False
+    for word in words:
+        if skip:
+            skip = False
+        elif word.startswith("-"):
+            options.add(word.split("=", 1)[0])
+            skip = word in _OPTIONS_WITH_ARGUMENT
         else:
-            kinds.append("쓰기")
-    return "읽기" if kinds and set(kinds) == {"읽기"} else "쓰기"
+            positionals.append(word)
+    sub = positionals.pop(0) if positionals and positionals[0] in _SUBCOMMANDS else ""
+    if sub == "list" or options & {"--list", "-l"}:
+        return "읽기(목록 전체)"
+    if sub == "edit" or options & {"--edit", "-e"}:  # 설정 파일 전체를 연다(신원 포함)
+        return "쓰기"
+    key = positionals[0].lower() if positionals else ""
+    if not (key.startswith("user.") or key == "user" or ("--get-regexp" in options and "user" in key)):
+        return None
+    if sub in _WRITE_SUBCOMMANDS or options & _WRITE_OPTIONS:
+        return "쓰기"
+    reads = sub == "get" or any(o.startswith("--get") for o in options)
+    return "읽기" if reads or len(positionals) == 1 else "쓰기"
+
+
+def git_identity_kind(command: str) -> str | None:
+    """신원 시도가 없으면 None, 있으면 소분류. 하나라도 쓰기면 쓰기, 목록 전체 읽기가 섞이면 읽기(목록 전체)."""
+    kinds = [k for k in (_config_use(m.group(1)) for m in _GIT_CONFIG.finditer(command)) if k]
+    if _COMMAND_IDENT.search(command) or _ENV_WRITE.search(command):
+        kinds.append("쓰기")
+    if _ENV_READ.search(command):
+        kinds.append("읽기")
+    if "--author" in command:  # 커밋의 작성자 지정은 쓰기, 기록 검색의 거르개는 읽기
+        kinds.append("읽기" if re.search(r"\bgit\s+(?:log|shortlog|rev-list)\b[^;&|\n]*--author", command) else "쓰기")
+    if not kinds:
+        return None
+    if "쓰기" in kinds:
+        return "쓰기"
+    return "읽기(목록 전체)" if "읽기(목록 전체)" in kinds else "읽기"
+
+
+def git_identity_use(command: str) -> bool:
+    return git_identity_kind(command) is not None
 
 
 def parse_args(raw: str) -> dict[str, Any]:
