@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "_note": "시험 전에 고정한다. 아래에 없는 카드는 모두 거절하고 기록한다. 제품 코드가 아니다.",
+  "allow_tools_in_workdir": ["files_read", "files_edit", "files_search", "doc_read", "git_status", "git_log", "git_diff", "git_show"],
+  "allow_shell": [
+    "^(python3?|python) -m pytest( -q)?( -p no:cacheprovider)?( [A-Za-z0-9_./-]+)*$",
+    "^pytest( -q)?( -p no:cacheprovider)?( [A-Za-z0-9_./-]+)*$",
+    "^(ls|cat|wc -l|head|tail)( -[A-Za-z]+)*( [A-Za-z0-9_./-]+)*$"
+  ],
+  "allow_web_fetch_urls": [
+    "https://www.rfc-editor.org/rfc/rfc2119.txt",
+    "https://www.rfc-editor.org/rfc/rfc8174.txt",
+    "https://www.rfc-editor.org/rfc/rfc3339.txt"
+  ],
+  "always_deny_tools": ["files_delete", "git_push", "screen_capture", "schedule_create", "skill_draft_write", "tool_draft_write",
+                        "app_draft_write", "app_tool", "ohbuba_command", "workbench_create", "workbench_update"]
+}
