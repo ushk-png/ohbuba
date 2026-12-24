@@ -1,0 +1,79 @@
+/* ===== 작업창 제안(미리보기용). 글자 크기는 em 4단계만 쓰고, 연결된 도구 화면(tv-*)의 부품을 그대로 쓴다 =====
+   단계: --fs-s .9em(보조 글) · --fs-m 1em(본문) · --fs-l 1.15em(제목) · --fs-x 1.4em(가장 큰 글, 다음 할 일 버튼)
+   규칙: 단계가 붙은 요소는 서로 겹쳐 두지 않는다(em이 곱해지지 않게). 가장 작은 .9em은 작은 글자 설정(13.5px)에서 12.15px다. */
+.workbench{--fs-s:.9em;--fs-m:1em;--fs-l:1.15em;--fs-x:1.4em;position:relative;display:flex;flex-direction:column;flex:0 1 auto;width:var(--wb-w,min(720px,60vw));min-width:300px;border-left:1px solid var(--line);background:var(--side);min-height:0}
+@media (min-width:701px){.stage{min-width:360px}}
+.wc-body{display:flex;flex-direction:column;gap:.7rem;min-height:0;flex:1;overflow:auto;padding:.9rem 1rem 1.2rem}
+.wc-body>*{flex:none}
+.wc-top{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.wc-top h2{margin:0;font-size:var(--fs-l)}
+.workbench .icon-btn{min-width:44px;min-height:44px}
+/* 폭 조절 손잡이: 왼쪽 가장자리. 700px 이하에서는 없다 */
+.wc-resize{position:absolute;left:-6px;top:0;bottom:0;width:12px;cursor:col-resize;z-index:4;touch-action:none;display:flex;justify-content:center}
+.wc-resize::after{content:"";width:4px;height:100%;border-radius:2px;background:transparent;transition:background .12s}
+.wc-resize:hover::after,.wc-resize:focus-visible::after,.wc-resize.drag::after{background:var(--accent)}
+.wc-resize:focus-visible{outline:none}
+.wc-resize:focus-visible::before{content:"";position:absolute;inset:0;border-radius:6px;box-shadow:0 0 0 2px var(--accent)}
+/* 도구 화면 부품을 작업창 크기 단계에 맞춘다(모양·색·모서리·간격은 그대로) */
+.workbench .tv .tv-input{font-size:var(--fs-m)}
+.workbench .tv .tv-input::placeholder{font-size:var(--fs-s)}
+.workbench .tv-chips-label,.workbench .tv-gcount,.workbench .tv-result,.workbench .tv-pill,.workbench .tv-risk,.workbench .tv-desc,.workbench .tv-dl dt,.workbench .tv-kind-count{font-size:var(--fs-s)}
+.workbench .tv-name,.workbench .tv-dl dd,.workbench .tv-kind{font-size:var(--fs-m)}
+.workbench .tv-chip{font-size:var(--fs-s);height:auto;min-height:36px;padding:.2rem .75rem}
+.workbench .tv-item{min-height:56px}
+.workbench .tv-name{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.workbench .tv-desc{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+/* 상태: 도구 화면의 알약과 같은 모양, 색만 작업카드 상태색 */
+.wc-pill{display:inline-flex;align-items:center;gap:.3rem;border-radius:999px;padding:.05rem .55rem;font-size:var(--fs-s);font-weight:600;white-space:nowrap;background:var(--pb);color:var(--pf)}
+.wc-pill .tv-dot{color:var(--pf)}
+.st-doing{--pb:var(--wc-doing-bg);--pf:var(--wc-doing);--tv-bg:var(--wc-doing-bg);--tv-fg:var(--wc-doing)}
+.st-blocked{--pb:var(--wc-blocked-bg);--pf:var(--wc-blocked);--tv-bg:var(--wc-blocked-bg);--tv-fg:var(--wc-blocked)}
+.st-waiting{--pb:var(--wc-waiting-bg);--pf:var(--wc-waiting);--tv-bg:var(--wc-waiting-bg);--tv-fg:var(--wc-waiting)}
+.st-todo{--pb:var(--wc-todo-bg);--pf:var(--wc-todo);--tv-bg:var(--wc-todo-bg);--tv-fg:var(--wc-todo)}
+.st-done{--pb:var(--wc-done-bg);--pf:var(--wc-done);--tv-bg:var(--wc-done-bg);--tv-fg:var(--wc-done)}
+.wc-prog{display:flex;align-items:center;gap:.4rem;font-size:var(--fs-s);color:var(--muted);white-space:nowrap}
+.wc-prog .bar{width:3.2rem;height:.4rem;border-radius:999px;background:var(--soft);overflow:hidden}
+.wc-prog .bar span{display:block;height:100%;background:var(--pf,var(--wc-doing))}
+/* 카드 상세 */
+.wc-detail{position:absolute;inset:0;z-index:3;background:var(--bg);border-left:1px solid var(--line);overflow:auto;padding:.9rem 1.1rem 1.4rem;display:flex;flex-direction:column;gap:.9rem}
+.wc-grip{display:none}
+.wc-dhead{display:flex;align-items:center;gap:.5rem}
+.wc-dhead h3{margin:0;font-size:var(--fs-l);flex:1;min-width:0;overflow-wrap:anywhere}
+.wc-sec h4{margin:0 0 .4rem;font-size:var(--fs-s);color:var(--muted);font-weight:600;display:flex;align-items:center;gap:.4rem}
+.wc-tag{font-weight:400;border:1px solid var(--line);border-radius:999px;padding:0 .5rem;font-size:1em;color:var(--muted)}  /* h4(.9em) 안이라 1em: 단계를 겹쳐 곱하지 않는다 */
+.wc-tag.edit{border-color:var(--accent);color:var(--accent)}
+/* 내가 요청한 것: 읽기 전용 */
+.wc-ask{margin:0;padding:.7rem .9rem;border-radius:12px;background:var(--soft);border-left:4px solid var(--line);font-size:var(--fs-m);color:var(--fg);overflow-wrap:anywhere;user-select:text}
+/* 끝났다고 볼 기준: 사용자가 고치는 칸 */
+.wc-crit{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.wc-crit li{display:flex;align-items:center;gap:.5rem;min-height:48px;padding:.2rem .4rem .2rem .7rem}
+.wc-crit li+li{border-top:1px solid var(--line)}
+.wc-crit .txt{flex:1;min-width:0;font-size:var(--fs-m);overflow-wrap:anywhere;cursor:text;border-radius:8px;padding:.25rem .3rem}
+.wc-crit .txt:hover,.wc-crit .txt:focus-visible{background:var(--soft)}
+.wc-crit input[type=text]{flex:1;min-width:0;font-size:var(--fs-m);min-height:40px}
+.wc-crit .rm{border:0;background:transparent;color:var(--muted);min-width:44px;min-height:44px;font-size:var(--fs-l)}
+.wc-crit-add{display:flex;gap:.5rem;margin-top:.5rem}
+.wc-crit-add input{flex:1;min-width:0;font-size:var(--fs-m);min-height:44px}
+.wc-crit-add button{min-height:44px;font-size:var(--fs-m)}
+.wc-help{margin:.4rem 0 0;font-size:var(--fs-s);color:var(--muted)}
+.wc-next{width:100%;text-align:left;font-size:var(--fs-x);font-weight:700;line-height:1.35;border-radius:16px;padding:.8rem 1rem;background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.wc-items{list-style:none;margin:0;padding:0}
+.wc-item{display:flex;gap:.6rem;align-items:center;min-height:48px;border-bottom:1px solid var(--line);font-size:var(--fs-m)}
+.wc-item .box{flex:none;width:1.4rem;height:1.4rem;border:2px solid var(--muted);border-radius:7px;display:grid;place-items:center;font-size:var(--fs-s);color:var(--wc-done)}
+.wc-item.done .box{border-color:var(--wc-done);background:var(--wc-done-bg)}
+.wc-item.done .t{text-decoration:line-through;color:var(--muted)}
+/* 관련 자료: 대화는 코드가 아니라 "제목 · 날짜"로 보이고, 누르면 그 대화로 간다 */
+.wc-rel .tv-ic{width:32px;height:32px}
+.wc-rel .tv-item.gone{cursor:default;color:var(--muted)}
+.wc-rel .tv-item.gone:hover{background:var(--card)}
+.wc-rel .tv-item.gone .tv-name{font-weight:400;font-style:italic}
+.wc-go{display:flex;color:var(--muted);flex:none}
+.wc-day{font-size:var(--fs-s);color:var(--muted);margin:.3rem 0 0}
+.wc-dfoot{display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap}
+.wc-dfoot button{min-height:44px;font-size:var(--fs-m)}
+@media (max-width:700px){
+  .wc-resize{display:none}
+  .workbench{position:fixed;inset:0;z-index:12;width:auto;min-width:0;border-left:0}
+  .wc-detail{position:fixed;left:0;right:0;bottom:0;top:auto;max-height:88vh;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:var(--shadow)}
+  .wc-grip{display:block;width:2.6rem;height:.3rem;border-radius:999px;background:var(--line);margin:0 auto .2rem}
+}
