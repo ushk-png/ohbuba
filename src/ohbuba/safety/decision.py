@@ -59,7 +59,7 @@ _SEVERITY: dict[VerdictKind, int] = {
 }
 
 # 카드 선택지 문구(4절)
-BTN_FOLDER_READ_SESSION = "이 폴더 읽기를 이번 세션 허용"
+BTN_FOLDER_READ_SESSION = "이 폴더 읽기를 이번 대화 허용"
 BTN_SECRET_FILE_RUN = "이 실행에서 이 파일 읽기 허용"
 
 

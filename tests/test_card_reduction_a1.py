@@ -413,7 +413,7 @@ def test_8_priority_strictest_wins_and_merges_reasons(tmp_path: Path, monkeypatc
     alog.log_read(str(ws / "a.py"))
     alog.log_read(str(ws / "b.py"))
     assert alog.read_counts().get(str(ws.resolve())) == 2
-    assert BTN_FOLDER_READ_SESSION == "이 폴더 읽기를 이번 세션 허용"
+    assert BTN_FOLDER_READ_SESSION == "이 폴더 읽기를 이번 대화 허용"
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS 전용 키체인 경로 확인은 맥에서만 실행")

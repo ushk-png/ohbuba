@@ -3,8 +3,8 @@
 - 429 재시도: 대화 둘이 한 `RecoveringModel`을 같이 쓸 때 서로의 재시도를 흐트러뜨리지 않는가
 - 토큰 갱신: 두 스레드가 동시에 불러도 갱신이 한 번에 하나씩, 새 갱신 토큰으로만 일어나는가
 - 안내 횟수 값(`_approved_kinds` 등)이 허용 판정에 쓰이지 않는가(코드 근거와 판정 비교)
-- 아직 대화별이 아닌 값: 풀리지 않은 것은 `xfail(strict)`로 못 박는다(진행 단계는 PR 8a-2). 고쳐지면 시험이 실패해
-  표시를 지우게 된다. 풀린 것(요청 출처, 승인 대기 상한, 기억 한도)은 통과 시험이다(PR 8a-1).
+- 대화별이 아닌 값은 `xfail(strict)`로 못 박고 고쳐지면 표시를 지운다. 지금은 모두 풀렸다: 요청 출처·승인 대기 상한·기억 한도(PR 8a-1),
+  진행 단계(PR 8a-2). 그래서 이 파일에 `xfail`은 남아 있지 않다.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 import httpx
-import pytest
 
 from fakes import make_rig
 from ohbuba import auth
@@ -295,7 +294,6 @@ def test_hub_limit_survives_another_conversations_task_start():
     assert _two_threads(a_side, b_side)["a"] == ("승인 대기 상한", 90.0)  # b의 새 작업이 a의 상한 표시와 대기 시간을 지우지 않는다
 
 
-@pytest.mark.xfail(strict=True, reason="PR 8a-2: 진행 단계(progress_steps)는 아직 허브에 하나뿐이라 새 작업이 지운다")
 def test_hub_progress_steps_survive_another_conversations_task_start():
     gw = _hub_with_two_conversations()
     sa, sb = gw._state_for("a"), gw._state_for("b")

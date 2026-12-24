@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,10 +59,18 @@ class LedgerEntry:
 class Ledger:
     def __init__(self, db_path: Path, session_id: str, clock: Clock | None = None) -> None:
         self._clock = clock or SystemClock()
-        self.session_id = session_id
+        self._session_id = session_id
+        # 지금 대화의 번호(conversation_id)를 돌려주는 함수(커널이 넣는다). 있으면 지시·결정이 대화마다 따로 보인다(2F-54 PR 8a-2).
+        # 저장 형식은 그대로다: 같은 session_id 열에 그 대화의 번호를 쓴다(AuditLog의 session_id_fn과 같은 방식).
+        self.session_id_fn: Callable[[], str | None] | None = None
         db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # 처음 만드는 상태 폴더는 소유자만(점검 B S14)
         self._db = SharedDb(db_path)
         self._db.executescript(SCHEMA)
+
+    @property
+    def session_id(self) -> str:
+        current = self.session_id_fn() if self.session_id_fn is not None else None
+        return current or self._session_id
 
     def close(self) -> None:
         self._db.close()

@@ -487,6 +487,23 @@ class Kernel:
     turn_origin = _ctx_property("turn_origin", "활성 대화의 요청 출처(채널, 사용자)")
     _pending_captures = _ctx_property("pending_captures", "활성 대화가 이번 묶음에서 찍은 화면")
     _runless_call_id = _ctx_property("runless_call_id", "활성 대화의 실행 밖 모델 호출 기록 번호")
+    last_run_id = _ctx_property("last_run_id", "활성 대화의 last_run_id")
+    last_run_status = _ctx_property("last_run_status", "활성 대화의 last_run_status")
+    last_stop = _ctx_property("last_stop", "활성 대화의 last_stop")
+    _last_run_warnings = _ctx_property("last_run_warnings", "활성 대화의 last_run_warnings")
+    _passed_checks = _ctx_property("passed_checks", "활성 대화의 passed_checks")
+    _model_note = _ctx_property("model_note", "활성 대화의 model_note")
+    _last_patch_hash = _ctx_property("last_patch_hash", "활성 대화의 last_patch_hash")
+    _exec_sec = _ctx_property("exec_sec", "활성 대화의 exec_sec")
+    _batch_wait = _ctx_property("batch_wait", "활성 대화의 batch_wait")
+    _deferred = _ctx_property("deferred", "활성 대화의 deferred")
+    _plan_token_mark = _ctx_property("plan_token_mark", "활성 대화의 plan_token_mark")
+    _cloned_dirs = _ctx_property("cloned_dirs", "활성 대화의 cloned_dirs")
+    _memory_block = _ctx_property("memory_block", "활성 대화의 memory_block")
+    _skill_notes = _ctx_property("skill_notes", "활성 대화의 skill_notes")
+    _tools = _ctx_property("tools", "활성 대화의 tools")
+    _tool_defs = _ctx_property("tool_defs", "활성 대화의 tool_defs")
+    _hidden_tools = _ctx_property("hidden_tools", "활성 대화의 hidden_tools")
 
     @property
     def _run_lock(self) -> threading.RLock:
@@ -559,6 +576,7 @@ class Kernel:
         self._hidden_tools: frozenset[str] = frozenset()
         self._observer = observer
         self._ledger = ledger
+        self._ledger.session_id_fn = lambda: (self._active_context().ledger_key or self._session.conversation_id) if self._session is not None else None  # 지시·결정은 대화마다(2F-54 PR 8a-2)
         self._audit = audit
         self._audit.session_id_fn = lambda: self._session.session_id if self._session is not None else None  # 감사 기록에는 지금 대화의 session_id(2F-54 PR 2)
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
@@ -618,7 +636,7 @@ class Kernel:
                                BackupConfig.from_raw(config.raw)),
         )
         self.history_settings = HistorySettings.from_raw(config.raw)
-        self._history_index: list[str] = []  # /기록 목록의 번호 → 대화 id(목록을 보여 준 직후에만 유효)
+        self._history_index: dict[str, list[str]] = {}  # 채널 → /기록 목록의 번호별 대화 id(그 채널에 목록을 보여 준 직후에만 유효, 2F-54 PR 8a-2)
         self.conversation_origin: str | None = None  # 새 대화를 시작한 채널(웹 화면 안내용, /정리 처리 중에만 값이 있다)
         self.conversation_listeners: list[Callable[[str, str], None]] = []  # (대화 id, 이유): 웹 화면이 비운다
         self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)
@@ -1134,6 +1152,7 @@ class Kernel:
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다
             session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
             session.conversation_id = cid
+            self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
             self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
@@ -1153,7 +1172,7 @@ class Kernel:
                     pass
 
     def new_conversation(self) -> str:
-        """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 장부와 계획, 최근 산출물 참조는 그대로다. 실행 중이면 ConversationBusy."""
+        """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 계획, 최근 산출물 참조는 그대로이고 지시·결정(장부)은 대화별이라 비어 있다. /정리(`tidy`)만 장부를 이어받는다(2F-54 PR 8a-2). 실행 중이면 ConversationBusy."""
         cid = new_session_id()
         self._switch_conversation(cid, "new", keep_plan=True)
         return cid
@@ -2788,10 +2807,12 @@ class Kernel:
 
     def tidy(self) -> str:
         """장부, 계획, 최근 산출물 참조만 남기고 대화 원문을 비운다."""
+        key = self._ledger.session_id
         try:
             self.new_conversation()
         except ConversationBusy:
             return "작업이 실행 중이라 대화를 비울 수 없습니다. 먼저 중지하세요."
+        self._active_context().ledger_key = key  # /정리만 앞 대화의 지시·결정을 이어받는다(저장 형식은 그대로)
         return "대화를 비웠습니다. 새 대화로 시작합니다. 장부, 계획, 최근 산출물 참조는 그대로입니다."
 
     def review(self) -> str | None:

@@ -108,7 +108,7 @@ class MemoryManager:
             raise ToolError("기억 저장이 꺼져 있음", "설정 memory.save_mode가 off이거나 memory.enabled가 꺼져 있습니다.",
                             "저장하지 말고 사용자에게 알리세요.")
         if self.blocked:
-            raise ToolError("이 세션에서는 저장하지 않기로 함", "사용자가 저장하지 말라고 했습니다.",
+            raise ToolError("이 대화에서는 저장하지 않기로 함", "사용자가 저장하지 말라고 했습니다.",
                             "다시 저장하려 하지 마세요.")
 
     def _check_text(self, text: str) -> None:

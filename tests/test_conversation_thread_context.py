@@ -226,3 +226,146 @@ def test_update_rechecks_that_the_entry_is_still_active_before_writing(tmp_path)
     with pytest.raises(ToolError):
         manager.update(entry.id, "새 내용", evidence="", observed=False, user_texts=[])
     assert manager.store.active() == []  # 지워진 항목이 되살아나거나 새 항목이 생기지 않는다
+
+
+# ---------------------------------------------------------------- 나머지 공유 값(2F-54 PR 8a-2, 순수 이동)
+_PER_CONVERSATION = {
+    "last_run_id": 7, "last_run_status": "done", "last_stop": {"kind": "x"}, "_last_run_warnings": ("경고",),
+    "_passed_checks": ["검사"], "_model_note": "참고", "_last_patch_hash": "h", "_exec_sec": 1.5, "_batch_wait": 2.5,
+    "_deferred": ["/명령"], "_plan_token_mark": 9, "_cloned_dirs": ["d"], "_memory_block": "기억", "_skill_notes": ["스킬"],
+    "_tools": object(), "_tool_defs": [{"a": 1}], "_hidden_tools": frozenset({"t"}),
+}
+
+
+def test_values_left_after_a_run_belong_to_their_own_conversation(tmp_path):
+    k = _kernel(tmp_path)
+    a, b = k._active_context(), _other("S2")
+    for name, value in _PER_CONVERSATION.items():
+        setattr(k, name, value)  # 활성 대화(A)에 쓴다
+    with k.use_context(b):
+        for name, value in _PER_CONVERSATION.items():
+            assert getattr(k, name) != value, name  # B에는 A의 값이 없다
+        k._deferred.append("/B의 명령")
+        k.last_stop = {"kind": "b"}
+    assert k._deferred == ["/명령"] and k.last_stop == {"kind": "x"}
+    assert b.deferred == ["/B의 명령"] and b.last_stop == {"kind": "b"} and a.last_run_id == 7
+
+
+def test_history_numbers_are_kept_per_channel(tmp_path):
+    from ohbuba import history
+
+    k = _kernel(tmp_path)
+    k._history_index["web"] = ["id-web-1", "id-web-2"]
+    k._history_index["cli"] = ["id-cli-1"]
+    assert history.resolve(k, "1", "web") == "id-web-1" and history.resolve(k, "2", "web") == "id-web-2"
+    assert history.resolve(k, "1", "cli") == "id-cli-1" and history.resolve(k, "1") == "id-cli-1"  # 채널을 안 주면 cli
+    assert history.resolve(k, "2", "cli") is None  # 웹에서 본 목록 번호가 CLI에서 맞아떨어지지 않는다
+
+
+def test_hub_and_kernel_are_bound_together_by_one_helper(tmp_path):
+    from ohbuba.kernel.context import bind_conversation
+
+    rig = make_rig(tmp_path, [text_response("x")])
+    from ohbuba.gateway.hub import Gateway
+
+    k, gw = rig.kernel, Gateway()
+    gw.conversation_fn = lambda: k._session.conversation_id  # 허브의 활성 대화는 커널의 활성 대화(A)
+    gw.register_conversation(k._session.conversation_id)
+    other_id = "other-conv"
+    gw.register_conversation(other_id)
+    other = ConversationContext(session=SimpleNamespace(session_id="S2", conversation_id=other_id))
+    gw.limit_reached = "A의 상한"  # 활성 대화(A)
+    with bind_conversation(gw, k, other):
+        assert k._active_context() is other and gw.limit_reached is None  # 둘 다 B로 묶였다
+        gw.limit_reached = "B의 상한"
+        assert _in_thread(lambda: (k._active_context() is not other, gw.limit_reached == "A의 상한"))  == (True, True)
+    assert k._active_context() is not other and gw.limit_reached == "A의 상한"  # 풀린 뒤 A로 돌아온다
+    assert gw._state_for(other_id).limit_reached == "B의 상한"
+
+
+def test_token_lock_waits_longer_than_one_refresh_request():
+    from ohbuba import auth
+
+    assert auth.LOCK_WAIT_S >= auth.HTTP_TIMEOUT_S + 5  # 앞 갱신이 요청 하나를 끝까지 기다려도 뒤가 잠금 시간 초과로 실패하지 않는다
+
+
+# ---------------------------------------------------------------- 분리 커밋 1: 장부(지시·결정)를 대화별로(2F-54 PR 8a-2)
+def test_ledger_entries_are_kept_per_conversation_without_changing_the_storage_format(tmp_path):
+    rig = make_rig(tmp_path, [text_response("x")])
+    k, ledger = rig.kernel, rig.ledger
+    first = k._session.conversation_id
+    ledger.add_user_instruction("A에서 한 지시")
+    with k.use_context(_other("S2")):  # 다른 대화(B)의 스레드
+        assert ledger.entries(kind="instruction") == []  # A의 지시가 B에 보이지 않는다
+        ledger.record_decision("B의 결정")
+        assert [e.text for e in ledger.entries(kind="decision")] == ["B의 결정"]
+        assert ledger.entries(kind="decision")[0].session_id == "S2"  # 같은 열에 대화별 번호를 쓴다(형식 불변)
+    assert [e.text for e in ledger.entries(kind="instruction")] == ["A에서 한 지시"]
+    assert ledger.entries(kind="decision") == [] and ledger.session_id == first
+
+
+def test_a_new_conversation_starts_without_the_previous_conversations_instructions(tmp_path):
+    rig = make_rig(tmp_path, [text_response("x")])
+    k = rig.kernel
+    rig.ledger.add_user_instruction("이전 대화의 지시")
+    k.new_conversation()
+    assert rig.ledger.entries(kind="instruction") == []
+
+
+# ---------------------------------------------------------------- 분리 커밋 2: 작업 범위(scope_preset)를 대화별로(2F-54 PR 8a-2)
+def _hub_following(k):
+    from ohbuba.gateway.hub import Gateway
+
+    gw = Gateway()
+    gw.conversation_fn = lambda: k._session.conversation_id  # cli가 하는 연결 그대로
+    return gw
+
+
+def test_a_new_conversation_starts_without_the_chosen_work_scope(tmp_path):
+    k = _kernel(tmp_path)
+    gw = _hub_following(k)
+    assert gw.set_scope_preset("edit_test", "pytest -q") is None
+    assert (gw.scope_preset, gw.scope_test_command) == ("edit_test", "pytest -q")
+    k.new_conversation()  # /정리와 [새 대화]
+    assert (gw.scope_preset, gw.scope_test_command) == ("", "")  # 새 대화는 범위를 다시 고른다(안전한 쪽으로 비움)
+
+
+def test_work_scope_of_two_conversations_do_not_mix(tmp_path):
+    from ohbuba.gateway.hub import Gateway
+
+    k = _kernel(tmp_path)
+    gw = Gateway()
+    gw.conversation_fn = lambda: k._session.conversation_id
+    gw.register_conversation("other-conv")
+    gw.set_scope_preset("edit")  # 활성 대화(A)
+    with gw.use_state("other-conv"):  # 다른 대화(B)의 스레드: 게이트가 `scope_preset`을 읽는 자리
+        assert gw.scope_preset == ""
+        gw.set_scope_preset("read")
+        assert gw.scope_preset == "read"
+    assert gw.scope_preset == "edit"  # A는 그대로
+    with gw.use_state("other-conv"):
+        assert (gw.scope_preset, gw.scope_test_command) == ("read", "")
+
+
+def test_the_default_approval_mode_stays_one_per_process(tmp_path):
+    k = _kernel(tmp_path)
+    gw = _hub_following(k)
+    gw.approval_mode = "ask"
+    k.new_conversation()
+    assert gw.approval_mode == "ask"  # 승인 모드(기본값)는 프로세스 하나(요청한 대로 옮기지 않았다)
+
+
+def test_only_tidy_carries_the_ledger_to_the_new_conversation(tmp_path):
+    rig = make_rig(tmp_path, [text_response("x")])
+    k, ledger = rig.kernel, rig.ledger
+    ledger.add_user_instruction("말은 짧게")
+    assert k.tidy().startswith("대화를 비웠습니다")
+    assert [e.text for e in ledger.entries(kind="instruction")] == ["말은 짧게"]  # /정리: 이어받는다
+    ledger.add_user_instruction("두 번째 지시")
+    k.tidy()  # 이어받은 것을 또 이어받는다
+    assert len(ledger.entries(kind="instruction")) == 2
+    k.new_conversation()  # [새 대화]는 비운다
+    assert ledger.entries(kind="instruction") == []
+    ledger.add_user_instruction("새 대화의 지시")
+    k.tidy()
+    assert [e.text for e in ledger.entries(kind="instruction")] == ["새 대화의 지시"]  # 앞 줄기의 것은 돌아오지 않는다

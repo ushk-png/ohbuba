@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,5 +32,32 @@ class ConversationContext:
     turn_origin: tuple[str | None, str | None] = ("cli", None)  # (채널, 사용자): 이번 요청이 원격에서 왔는가를 가른다
     pending_captures: list[dict[str, Any]] = field(default_factory=list)  # 이번 도구 묶음에서 찍은 화면(이 대화의 다음 메시지에만 붙는다)
     runless_call_id: int | None = None  # 실행 밖 모델 호출(/검토)이 연 기록 번호
+    # 실행이 끝난 뒤에도 남는 값과 도구 묶음(2F-54 PR 8a-2): 대화마다 따로 가져야 서로 덮지 않는다
+    last_run_id: int | None = None
+    last_run_status: str | None = None
+    last_stop: dict[str, Any] | None = None  # 방금 끝난 실행의 멈춤 기록(제안 카드가 읽고 비운다)
+    last_run_warnings: tuple[str, ...] = ()
+    passed_checks: list[str] = field(default_factory=list)
+    model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(승인 카드에 참고로만 붙는다)
+    last_patch_hash: str | None = None
+    exec_sec: float = 0.0  # 직전 도구 호출의 실행 시간(승인 대기 제외)
+    batch_wait: float = 0.0  # 묶음 승인 카드를 기다린 시간
+    deferred: list[str] = field(default_factory=list)  # 이 턴이 끝난 뒤 실행할 말 명령
+    plan_token_mark: int = 0
+    cloned_dirs: list[str] = field(default_factory=list)
+    memory_block: str = ""  # 이 대화의 시스템 지시에 붙인 기억 묶음
+    skill_notes: list[str] = field(default_factory=list)
+    tools: Any = None  # 이 대화의 도구 묶음(내장 + 이 대화의 사용자 도구)
+    tool_defs: list[dict[str, Any]] = field(default_factory=list)
+    hidden_tools: frozenset[str] = frozenset()
+    ledger_key: str | None = None  # 장부(지시·결정)를 읽고 쓰는 번호. 없으면 대화 번호. /정리만 앞 대화의 번호를 이어받는다
     # 이 대화의 실행 시작·끝과 이 대화를 바꾸는 순간이 겹치지 않게 하는 잠금(2F-54 PR 3). 다른 대화의 실행은 막지 않는다
     run_lock: Any = field(default_factory=threading.RLock)
+
+
+@contextlib.contextmanager
+def bind_conversation(gateway: Any, kernel: Any, ctx: ConversationContext) -> Iterator[None]:
+    """이 스레드가 한 동안 허브(작업 상태)와 커널(대화 컨텍스트)을 같은 대화에 함께 묶는다(2F-54 PR 8a-2).
+    한쪽만 묶고 다른 쪽을 빠뜨리면 허브는 A의 승인 상한을, 커널은 B의 실행을 보는 식으로 어긋난다. 쓰는 곳은 PR 8b."""
+    with gateway.use_state(ctx.session.conversation_id), kernel.use_context(ctx):
+        yield
