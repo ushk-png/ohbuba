@@ -61,10 +61,14 @@ def _write_private(path: Path, data: bytes) -> None:
         os.chmod(path, 0o600)  # 이미 있던 644 파일도 고친다
 
 
-def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = False) -> Path:
-    """항목(점으로 이은 경로) 값을 바꾸고 검증한 뒤 저장한다. 모르는 키와 다른 값은 그대로 둔다."""
+def update(changes: dict[str, Any], *, path: Path | None = None, remote: bool = False,
+           unlisted: frozenset[str] = frozenset()) -> Path:
+    """항목(점으로 이은 경로) 값을 바꾸고 검증한 뒤 저장한다. 모르는 키와 다른 값은 그대로 둔다.
+
+    unlisted: 스키마에는 없지만 기본값(DEFAULTS)에 있는 키 중 호출한 쪽이 직접 허용한 것(예: 기본 시간 한도)."""
     for key in changes:
-        check_change(key, remote=remote)
+        if key not in unlisted:
+            check_change(key, remote=remote)
     with WRITE_LOCK:
         return _update(changes, config_file(path))
 

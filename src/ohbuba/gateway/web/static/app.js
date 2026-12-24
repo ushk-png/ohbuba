@@ -117,6 +117,7 @@
         node.appendChild(undo);
       }
     }
+    else if (item.type === "stopcard") { node = renderStopCard(item); }
     else if (item.type === "card") { node = renderCard(item); }
     else return;
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
@@ -434,9 +435,36 @@
     }, unlock);
   }
 
+  // 멈춤 제안 카드(2F-50 PR-2): 숫자와 글은 서버(코드)가 계산해 보낸 것만 그린다. 단추는 카드 번호와 동작 이름만 보낸다
+  function renderStopCard(item) { var node = el("div", "stopcard"); fillStopCard(node, item); return node; }
+  function fillStopCard(node, item) {
+    node.textContent = "";
+    node.setAttribute("role", "group"); node.setAttribute("aria-label", "멈춤 제안");
+    node.appendChild(el("div", "stopcard-title", item.title || ""));
+    var note = el("div", "hint");
+    var pending = item.state === "pending";
+    if (item.result) note.textContent = item.result;
+    else if (item.can_raise) note.textContent = item.before + " → " + item.after + (item.capped ? " (이 값이 상한이에요)" : "");
+    else note.textContent = item.note || "";
+    if (item.can_raise || item.result || item.note) node.appendChild(note);
+    var row = el("div", "stopcard-actions");
+    function press(op, extra) {
+      Array.prototype.forEach.call(row.querySelectorAll("button"), function (b) { b.disabled = true; });
+      connectPost("/api/stopcard", Object.assign({ id: item.card_id, op: op }, extra || {})).then(function (r) {
+        if (!r.ok) { note.textContent = r.message || r.error || "처리하지 못했어요."; node.appendChild(note); }
+        Array.prototype.forEach.call(row.querySelectorAll("button"), function (b) { b.disabled = false; });
+      }, function () { Array.prototype.forEach.call(row.querySelectorAll("button"), function (b) { b.disabled = false; }); });
+    }
+    function button(text, op, cls, extra) { var b = el("button", cls || "small", text); b.type = "button"; b.onclick = function () { press(op, extra); }; row.appendChild(b); }
+    if (pending && item.can_raise) { button("늘려서 계속", "apply", "primary", { resume: true }); button("그대로 두기", "dismiss"); }
+    else if (pending) button("확인", "dismiss");
+    else if (item.state === "applied") button("원래대로", "undo");
+    if (row.children.length) node.appendChild(row);
+  }
   function applyUpdate(u) {
     var entry = items[u.seq]; if (!entry) return;
     Object.assign(entry.item, u);
+    if (entry.item.type === "stopcard") { fillStopCard(entry.node, entry.item); return; }
     if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); }
   }
 

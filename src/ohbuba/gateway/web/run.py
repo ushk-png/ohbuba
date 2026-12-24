@@ -565,6 +565,11 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
     adapter.apps_fn = lambda local: apps_api(kernel, local)
     adapter.connected_fn = lambda local: connected_api(kernel, local)
+    from ohbuba.kernel.stopcard import StopCards
+
+    stop_cards = StopCards(kernel, audit=lambda kind, **kw: kernel._audit.write(kind, **kw))
+    stop_cards.emit, stop_cards.update = adapter.show_stop_card, adapter.update_stop_card
+    adapter.stopcard_fn = stop_cards.act
 
     def on_conversation(cid: str, reason: str) -> None:
         """대화가 바뀌면(/정리, [새 대화], 이어가기) 화면의 대화를 비우고 한 줄로 알린다."""
@@ -679,6 +684,10 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             kernel.turn_origin = (task.channel, getattr(task, "user_id", None))  # 말 명령이 원격 규칙을 따르려고 읽는다
             try:
                 kernel.handle(text, images)
+                try:  # 한도 때문에 멈췄으면 제안 카드를 한 번 보인다(코드가 남긴 멈춤 기록으로만, 실패해도 작업은 계속)
+                    stop_cards.offer(kernel.take_stop())
+                except Exception:  # noqa: BLE001
+                    pass
             except KeyboardInterrupt:  # 재시작·종료로 작업이 끊김: 표시를 남겨 다음 시작 때 알린다
                 cut.update(channel=task.channel, running=True, waiting=gateway.queue.waiting(),
                            cards=len(adapter.pending_cards()))

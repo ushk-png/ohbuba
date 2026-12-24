@@ -574,7 +574,7 @@ def _static(name: str) -> bytes:
 CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(E4·E1)
 # 설정·승인 값을 바꾸는 POST(2F-8 R2). 모두 이 컴퓨터에서만 되는 경로라 원격은 각 처리기가 CSRF와 상관없이 거부한다
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
-                             "/api/approvals/level"})
+                             "/api/approvals/level", "/api/stopcard"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -1318,6 +1318,17 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     status, body = fn(str(data.get("op", "")), data)
                     self._json(status, body)
+            elif path == "/api/stopcard":  # 멈춤 제안 카드 단추(2F-50 PR-2): 쿠키·Origin(문지기) + 이 컴퓨터 + CSRF. 값은 받지 않고 카드 번호와 동작만 받는다
+                fn = adapter.stopcard_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서만 바꿀 수 있습니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    body = fn(str(data.get("id", "")), str(data.get("op", "")))
+                    if body.get("ok") and data.get("op") == "apply" and data.get("resume") is True:
+                        body["result"] = adapter.post_message("이어서 계속해 줘", local=True, session_id=server.session_id)
+                    self._json(HTTPStatus.OK if body.get("ok") else HTTPStatus.CONFLICT, body)
             elif path == "/api/workbench/paste":  # 작업대 요약 붙여넣기(Rev 2.49): 쿠키·Origin + 이 컴퓨터 + CSRF
                 fn = adapter.workbench_fn
                 if fn is None or not local:
