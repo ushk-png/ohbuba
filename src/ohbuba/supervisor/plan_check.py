@@ -234,8 +234,14 @@ def meaningful(quote: str) -> bool:
     return len(_normalized(_MARKS.sub("", quote))[0]) >= MIN_QUOTE_CHARS
 
 
+def visible(finding: Finding) -> bool:
+    """사용자와 주 모델에게 알릴 후보: 금지·범위 또는 산출물이고, 요구사항 목록에 **없는** 누락(번호 없음)이다.
+    번호가 붙은 지적은 목록에 이미 있는 조항을 짚은 것이라 알리지 않는다(기록은 남김). 실측: 완전한 목록의 오탐 대부분이 이쪽이었다."""
+    return finding.kind in SHOWN_KINDS and finding.number is None
+
+
 def pick_shown(found: Sequence[Finding]) -> list[Finding]:
-    return sorted((f for f in found if f.kind in SHOWN_KINDS and meaningful(f.quote)),
+    return sorted((f for f in found if visible(f) and meaningful(f.quote)),
                   key=lambda f: SHOWN_KINDS.index(f.kind))[:MAX_SHOWN]
 
 
@@ -245,13 +251,11 @@ def _clip(quote: str) -> str:
 
 
 def user_line(finding: Finding) -> str:
-    tail = f"(요구사항 {finding.number} 확인)" if finding.number is not None else ""
-    return f'계획이 원문의 "{_clip(finding.quote)}"를 놓친 것 같습니다{tail}.'
+    return f'계획이 원문의 "{_clip(finding.quote)}"를 놓친 것 같습니다.'
 
 
 def model_note(found: Sequence[Finding]) -> str:
-    lines = [f'원문의 "{_clip(f.quote)}"가 요구사항에 없는 것 같음' + (f"(요구사항 {f.number} 관련)" if f.number is not None else "")
-             for f in found]
+    lines = [f'원문의 "{_clip(f.quote)}"가 요구사항에 없는 것 같음' for f in found]
     return f"{NOTE_HEAD}: " + "; ".join(lines) + ". 확인하고 필요하면 요구사항에 추가하고 사용자에게 알릴 것"
 
 
@@ -415,7 +419,7 @@ class PlanCheck:
         self._event(job.run_id, "plan_check_done",
                     f"n={len(found) + dropped},dropped={dropped},shown={len(shown)},in={usage.input_tokens},"
                     f"out={usage.output_tokens},sec={seconds:.1f},usd={usd},"
-                    f"hidden={sum(1 for f in found if f.kind in SHOWN_KINDS and not meaningful(f.quote))}")
+                    f"hidden={sum(1 for f in found if visible(f) and not meaningful(f.quote))}")
         if not shown:
             return
         with job.lock:
