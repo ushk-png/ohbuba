@@ -281,12 +281,32 @@ def test_t6_background_reindex_is_chunked_does_not_block_and_finishes(tmp_path):
         return done
 
     log.index_pending = spy  # type: ignore[method-assign]
+    mid_chunk, finish_chunk, found = threading.Event(), threading.Event(), threading.Event()
+    execute = log.db.execute
+
+    def hold_in_lock(sql, params=()):  # 첫 조각을 넣는 도중(색인 스레드가 DB 잠금을 쥔 채) 붙잡는다
+        if (threading.current_thread().name == "ohbuba-reindex" and sql.startswith("INSERT INTO messages_fts(rowid")
+                and not mid_chunk.is_set()):
+            mid_chunk.set()
+            finish_chunk.wait(10)
+        return execute(sql, params)
+
+    log.db.execute = hold_in_lock  # type: ignore[method-assign]
     assert log.start_reindex(chunk=200)
-    assert first_chunk_done.wait(10)
-    assert not log.start_reindex(chunk=200)  # 이미 돌고 있으면 또 시작하지 않는다
+    assert mid_chunk.wait(10)
+
+    def search():
+        log.find("대량")
+        found.set()
+
+    threading.Thread(target=search, daemon=True).start()
+    assert not found.wait(0.2)  # 조각을 넣는 동안에는 잠금 때문에 기다린다
     t0 = time.time()
+    finish_chunk.set()
+    assert found.wait(2)  # 색인이 다 끝나기 전, 조각이 끝나면 바로 응답한다(색인 스레드는 조각 사이에 붙잡혀 있다)
+    assert first_chunk_done.wait(10)
     assert log.reindex_progress()["running"]
-    log.find("대량")  # 색인이 도는 동안에도 앱은 응답한다
+    assert not log.start_reindex(chunk=200)  # 이미 돌고 있으면 또 시작하지 않는다
     assert time.time() - t0 < 2
     release.set()
     assert log.wait_reindex(30)
