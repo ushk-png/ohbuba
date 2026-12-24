@@ -110,6 +110,8 @@ from ohbuba.skills.runtime import PICKED_LEAD as PICKED_SKILL_LEAD
 from ohbuba.skills.runtime import SkillContext
 from ohbuba.skills.store import SkillSettings, SkillStore
 from ohbuba.skills.toolstore import ToolStore
+from ohbuba.supervisor.plan_check import NOTE_HEAD as SUPERVISOR_NOTE_HEAD
+from ohbuba.supervisor.plan_check import PlanCheck
 from ohbuba.tools.app_tool import build_app_tools
 from ohbuba.tools.base import (
     Prepared,
@@ -205,7 +207,7 @@ NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 �
 PROMISE_MAX_CHARS = 200
 CHECK_RETRY_HEAD = "[완료 검사 실패]"
 # 사용자 역할로 들어가지만 코드가 붙인 글(꼬리 상태, 재촉, 완료 검사 재시도). 문맥을 줄일 때 턴의 시작으로 보지 않는다.
-CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD, NOTICE_HEAD)
+CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD, NOTICE_HEAD, SUPERVISOR_NOTE_HEAD)
 # 끝맺음: "-겠습니다"(만들겠습니다, 진행하겠습니다, 드리겠습니다), "-ㄹ게요"(할게요, 만들게요, 드릴게요), "진행합니다", "시작합니다".
 # "-겠습니다" 가운데 일을 약속하지 않는 말(알겠습니다 등)은 뺀다.
 PROMISE_ENDINGS = ("겠습니다", "진행합니다", "시작합니다")
@@ -389,6 +391,8 @@ class _Actions:
         if requirements is not None:
             self._k._session.requirements = tuple(requirements)
             self._k._session.plan_status = "open"
+        if self._k._run:
+            self._k._plan_check.on_plan(self._k._run)  # 2F-39: 설정이 꺼져 있으면 아무것도 하지 않는다
 
     def propose_plan_grant(self, proposal: Any) -> str:
         return contract_hooks.propose_plan_grant(self._k, proposal)
@@ -621,6 +625,7 @@ class Kernel:
         self._last_run_warnings: tuple[str, ...] = ()
         self._passed_checks: list[str] = []
         self._limits = LimitControl(self)
+        self._plan_check = PlanCheck(self)
         self.turn_origin: tuple[str | None, str | None] = ("cli", None)  # (채널, 사용자). 말 명령이 원격 규칙을 따르려고 읽는다
         self._deferred: list[str] = []  # 이 턴이 끝난 뒤 실행할 말 명령(슬래시 한 줄)
         command_tool = tools.get("ohbuba_command")
@@ -1365,6 +1370,7 @@ class Kernel:
         try:
             if resume is None:
                 self._env.counters.clear()  # 요청마다 도구별 호출 횟수를 새로 센다
+                self._plan_check.start_run()  # 지난 실행 뒤에 온 계획 검토 지적을 요청 앞에 둔다
                 self._accept(user_message, run, images)
                 self._log_message(run, "user", self._session.user_texts[-1])
                 message = self._session.user_texts[-1]
@@ -1374,6 +1380,7 @@ class Kernel:
                 contract_hooks.seed_requirements(self, run, message)
             ending = self._loop(run)
         except KeyboardInterrupt:
+            self._plan_check.finish(run)
             self._observer.end_run(run.run_id, "interrupted")
             self._run = None
             raise
@@ -1399,6 +1406,7 @@ class Kernel:
         patch, patch_error = self._collect_patch()
         result_files = run_result_files(self._session)
         unverified = unverified_notes(self._session, result_files, tk_version=local_tk_version()) if result_files else ()
+        self._plan_check.finish(run)  # 와 있는 지적은 답보다 먼저 알린다(기다리지 않는다)
         self._observer.end_run(run.run_id, ending.run_status)
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
@@ -1537,6 +1545,7 @@ class Kernel:
             cap_unenforced=unenforced,
             uncounted=self._uncounted_today(),
             failed_attempts=self._observer.failed_attempts_since(self._today_start()),
+            supervisor_usd=self._observer.supervisor_usd_since(self._today_start()),
         )
         if run is None:
             return StatusInfo(
@@ -1834,6 +1843,7 @@ class Kernel:
     def _loop(self, run: _RunState) -> _Ending:
         session = self._session
         while True:
+            self._plan_check.poll(run)
             assembled = assemble(
                 system_prompt=session.system_prompt,
                 tools=self._tool_defs,

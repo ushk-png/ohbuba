@@ -453,7 +453,8 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
         return key == "context.working_set_max_tokens" and _context_value(value)[0] is not None and apply_context(kernel, value)
 
     return {"context.": context, "approvals.mode": default_mode, "memory.save_mode": save_mode, "ui.": browser,
-            "limits.": limits, "commands.": commands, "history.": history}
+            "limits.": limits, "commands.": commands, "history.": history,
+            "supervisor.": limits}  # 계획 검토는 호출할 때 설정을 읽는다
 
 
 def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:

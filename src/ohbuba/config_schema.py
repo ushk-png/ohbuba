@@ -55,6 +55,11 @@ SETTINGS: tuple[Setting, ...] = (
     _s("attachments.extract_max_chars", int, 100_000, "추출 글자 수 상한", min=1000, max=10_000_000),
     _s("attachments.allowed", list, ["png", "jpg", "jpeg", "webp", "gif", "txt", "md", "pdf", "docx", "xlsx"],
        "허용 확장자"),
+    _s("supervisor.plan_check.enabled", bool, False,
+       "계획 검토(경고용): 계획을 세운 직후 원문 요청에서 빠진 금지·범위·산출물을 다른 맥락의 모델이 한 번 확인해 알립니다. 작업은 멈추지 않고, 켜면 모델 호출 비용이 늘어납니다"),
+    _s("supervisor.plan_check.min_requirements", int, 4, "계획 검토를 부르는 요구사항 수 문턱(이 수 이상이거나 요청이 길면 부름)", min=1, max=100),
+    _s("supervisor.plan_check.min_request_chars", int, 300, "계획 검토를 부르는 원문 요청 글자 수 문턱", min=0, max=100000),
+    _s("supervisor.plan_check.max_request_chars", int, 4000, "계획 검토에 보내는 원문 요청의 앞부분 글자 수 상한", min=500, max=6000),
     _s("approvals.mode", str, "",
        "승인 모드: high_only(고위험만 확인) | medium_up(중위험까지 확인). 비어 있으면 옛 approvals.default_level을 옮겨 읽고, 그것도 없으면 "
        "high_only. 자동 모드는 저장하지 않는다(세션에서 켤 때마다 경고)",
