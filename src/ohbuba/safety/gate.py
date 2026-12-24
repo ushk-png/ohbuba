@@ -259,7 +259,9 @@ class SafetyGate:
         self._shell_note_shown = False  # X1: 해석하지 못한 셸 명령 경고를 이 세션에서 보였는가
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
-        self._secrets = SecretValues()  # 비밀 경로에서 읽은 값 자체(길이와 상관없이 주소에 실리면 카드, 2F-55 PR 1)
+        self._secrets = SecretValues()
+        audit.maskers.append(self._secrets.mask)  # 같은 호출의 기록 줄(카드 표시·승인·실행)에서도 주소 안 비밀 값을 가린다
+        # 비밀 경로에서 읽은 값 자체(길이와 상관없이 주소에 실리면 카드, 2F-55 PR 1)
         self._approver = approver
         self._audit = audit
         self._prov = provenance
@@ -629,7 +631,7 @@ class SafetyGate:
                         f"{name}의 주소(도착: {hit.host or '알 수 없음'})에 들어 있습니다.")
                     tags.add("url_leak")
                     external = secret_leak = True  # 점검 A S2와 같은 길: 자동 모드를 포함한 모든 모드에서 카드(요청 출처·허용 규칙과 상관없이)
-                    self._audit.write("warning", run_id=run_id, tool=name, args=self._secrets.mask(redact(canonical)), action_hash=digest,
+                    self._audit.write("warning", run_id=run_id, tool=name, args=redact(canonical), action_hash=digest,
                                       detail=f"url_leak: 비밀 경로 값 {hit.length}자: {hit.source}")
                 for text in decoded_values(raw):  # 점검 A S3: 인코딩해 실은 값도 풀어서 같은 검사를 한다
                     hits = self._leak.check(text, user_texts, any_text=True) if self._leak is not None else []

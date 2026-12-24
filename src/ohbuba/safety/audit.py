@@ -88,6 +88,7 @@ class AuditLog:
     def __init__(self, db_path: Path, session_id: str, clock: Clock | None = None) -> None:
         self._clock = clock or SystemClock()
         self._session_id = session_id
+        self.maskers: list[Callable[[str], str]] = []  # 기록에 쓰기 전 글에서 비밀 값을 가리는 함수들(게이트가 넣는다, 2F-55 PR 1). 해시는 가리기 전 원본으로 만든다
         self.session_id_fn: Callable[[], str | None] | None = None  # 지금 대화의 session_id(커널이 넣는다, 2F-54 PR 2)
         self._own_ids = {session_id}  # 이 프로세스가 기록에 쓴 session_id들(대화마다 다를 수 있다)
         db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # 처음 만드는 상태 폴더는 소유자만(점검 B S14)
@@ -116,6 +117,7 @@ class AuditLog:
               action_hash: str = "", ok: bool | None = None, detail: str = "") -> int:
         if args and not action_hash:
             action_hash = _sha(args)  # 원본 전체 인자의 해시(나중에 같은 호출인지 대조)
+        args, detail = self._mask(args), self._mask(detail)
         with self._db:
             cur = self._db.execute(
                 "INSERT INTO audit (ts, session_id, run_id, kind, tool, args, action_hash, ok, detail)"
@@ -124,6 +126,11 @@ class AuditLog:
                  None if ok is None else int(ok), redact(detail)),
             )
         return int(cur.lastrowid or 0)
+
+    def _mask(self, text: str) -> str:
+        for fn in self.maskers:
+            text = fn(text)
+        return text
 
     def rows(self, kind: str | None = None) -> list[sqlite3.Row]:
         if kind:
@@ -136,7 +143,7 @@ class AuditLog:
             cur = self._db.execute(
                 "INSERT INTO intents (ts, session_id, run_id, tool, args, action_hash, status)"
                 " VALUES (?,?,?,?,?,?, 'pending')",
-                (self._clock.time(), self.session_id, run_id, tool, redact(args), action_hash),
+                (self._clock.time(), self.session_id, run_id, tool, redact(self._mask(args)), action_hash),
             )
         return int(cur.lastrowid or 0)
 
