@@ -476,6 +476,8 @@ body.theme-dark{--card-high:#c4d4ff}
 #btn-stop-now::before{width:.6rem;height:.6rem}
 .send{width:1.75rem;height:1.75rem}
 .send svg{width:14px;height:14px}
+/* 2F-45: 보내기는 파랑 배경(어두운 화면에서도 같은 파랑)에 흰 삼각형. 정지 버튼과 같은 크기·같은 동그라미라 서로 바뀔 때 흔들리지 않는다 */
+button.send,button.send:hover:not(:disabled){background:#2457d6;border-color:#2457d6;color:#fff}
 /* 작업대(Rev 2.39): 오른쪽 접이식 패널 */
 /* ---- 작업창(작업카드 단계 2, Rev 2.57 4.7) ---- */
 /* 작업카드 상태색: 앱 테마 변수에 없는 색만 여기 한 곳에 둔다. -fg는 글자·점·막대, -bg는 연한 면(밝은·어두운 값 쌍) */

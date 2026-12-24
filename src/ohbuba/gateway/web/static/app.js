@@ -1019,6 +1019,7 @@
     box.hidden = false;
     var running = ["done", "stopped", "paused_end"].indexOf(kind) < 0;
     $("btn-stop-now").hidden = !running;
+    $("btn-send").hidden = running;  // 2F-45: 작업 중에는 보내기 자리에 정지 버튼(Enter로 보내는 동작은 그대로)
     if (kind === "done" || kind === "stopped") {  // 끝난 작업의 "…하는 중" 줄을 지난 일로 바꿔 남은 줄이 진행 중처럼 보이지 않게 한다
       Array.prototype.forEach.call(chat.querySelectorAll(".steps-list .work"), function (w) { w.textContent = w.textContent.replace(/ 중(:|$)/, " 함$1"); });
     }

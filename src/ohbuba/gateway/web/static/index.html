@@ -55,7 +55,7 @@
       <div id="progress-line" hidden><span id="progress-toggle" class="progress-toggle" role="status"></span></div>
       <div id="auto-banner" class="auto-banner" hidden>
         <span>자동 모드입니다. 고위험 작업도 묻지 않고 실행합니다(이 세션만).</span>
-        <button type="button" id="btn-auto-off" class="auto-indicator" hidden title="누르면 자동 모드를 끕니다">⚠ 자동 모드 켜짐 — 끄기</button>
+        <button type="button" id="btn-auto-off" class="auto-indicator" hidden title="누르면 자동 모드를 끕니다">⚠ 자동 모드 켜짐 → 끄기</button>
       </div>
       <button type="button" id="scope-badge" class="small" hidden title="누르면 작업 범위를 바로 해제합니다(확인 없음)"></button>
       <div class="composer">
@@ -81,7 +81,6 @@
             </div>
           </div>
           <span class="spacer"></span>
-          <button type="button" id="btn-stop-now" class="chip-btn" aria-label="멈추기" title="멈추기" hidden>멈추기</button>
           <div class="pop-wrap">
             <button type="button" id="model-chip" class="chip-btn quiet" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-bar"><span id="model-chip-label">모델</span><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg></button>
             <div id="model-bar" class="model-bar popover end" role="dialog" aria-label="모델" hidden>
@@ -93,7 +92,8 @@
               <span id="model-scope" class="hint model-scope"></span>
             </div>
           </div>
-          <button type="button" id="btn-send" class="primary send" aria-label="보내기" title="보내기"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6M6 12l6-6 6 6"/></svg></button>
+          <button type="button" id="btn-send" class="primary send" aria-label="보내기" title="보내기"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="currentColor" stroke="none"><path d="M7 4.500v15L20 12z"/></svg></button>
+          <button type="button" id="btn-stop-now" class="chip-btn" aria-label="멈추기" title="멈추기" hidden>멈추기</button>
         </div>
       </div>
     </footer>
