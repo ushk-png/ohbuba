@@ -6,7 +6,7 @@ URL·경로·이메일·명령어가 든 요청도 **가려서 검토를 건너�
 ## 통과 기준
 | # | 기준 | 결과 |
 |---|---|---|
-| 1 | 5.1 시험 11개 통과 | 통과 (`tests/test_plan_check_mask.py` 26건 등) |
+| 1 | 5.1 시험 11개 통과 | 통과 (`tests/test_plan_check_mask.py` 35건 등) |
 | 2 | URL·경로·이메일이 든 요청에서 호출이 일어남 | 통과 (이전 코드는 3종 모두 `InputBlocked`로 건너뜀을 확인) |
 | 3 | 가린 입력에 URL 경로·쿼리, 계정 이름, 이메일이 남지 않음 | 통과 (시험 + 실모델 입력 4건) |
 | 4 | 실모델: 오탐 0, 심은 누락 4개 중 3개 이상 | **미달**: 누락 4/4 지적(충족), 오탐 0 아님(완전한 목록 2건 모두 각 6건) |
@@ -29,8 +29,8 @@ URL·경로·이메일·명령어가 든 요청도 **가려서 검토를 건너�
 - 기록: `plan_check_started`가 `reqs=N,url=n,path=n,email=n,code=n`처럼 **숫자만** 남깁니다.
 
 ## 시험 결과 (가짜 모델, 로컬 macOS, 작업 트리의 src)
-- 새 시험: `tests/test_plan_check_mask.py`(26건: URL 6, 경로 5, 상대 경로 5, 이메일, 코드, 멱등 3, 남은 것 4+4, 가림 오류, 비밀, 외부 글 원문 검사, 호출 발생, 기록 숫자만, 인용 기준 가려진 글, 표시만 남은 인용, 쿼리 속 지시문 미전달)와 `tests/test_plan_check_mask_eval.py`(7건, 실모델 판정·정답).
-- 기존 `tests/test_plan_check.py`(2F-39) 32건 중 **기대값이 바뀐 것**은 아래 둘뿐이며, 이유는 "URL·이메일·경로·비밀 형태는 이제 건너뛰지 않고 가려서 호출한다"(지시서 4.1)입니다. 약해진 것이 아니라 새 동작은 새 시험에서 단언합니다.
+- 새 시험: `tests/test_plan_check_mask.py`(35건: URL, 경로, 상대 경로, 이메일, 코드, 멱등, 가릴 수 없는 것이 남는 경우, 가림 오류, 비밀, 외부 글 원문 검사, 호출 발생, 쿼리 속 지시문 미전달, 기록 숫자만, 인용 기준 가려진 글, 표시만 남은 인용)와 `tests/test_plan_check_mask_eval.py`(7건, 실모델 판정·정답).
+- 기존 `tests/test_plan_check.py`(2F-39) 26건 중 **기대값이 바뀐 것**은 아래 둘뿐이며, 이유는 "URL·이메일·경로·비밀 형태는 이제 건너뛰지 않고 가려서 호출한다"(지시서 4.1)입니다. 약해진 것이 아니라 새 동작은 새 시험에서 단언합니다.
   - `test_forbidden_content_fails_before_the_call`: 이전 8개 사례(command 2, url, email, path 3, secret) → 이제 command 2개만. 나머지 6개는 `test_plan_check_mask.py`의 가림 시험과 "가림이 못 지우면 건너뜀" 시험(가림 함수를 끄고 같은 입력 4종)으로 옮김.
   - `test_blocked_input_makes_no_call`: 이전 `… https://example.invalid/spec 참고` → `plan_check_failed`/`input_url`, 이제 `… git push --force 를 실행해 주세요` → `input_command`(가릴 수 없는 경우로 여전히 건너뜀).
 - 이전 코드(`origin/main`)에서 같은 URL·경로·이메일 입력이 모두 `InputBlocked`로 막히던 것을 직접 실행해 확인했습니다.
