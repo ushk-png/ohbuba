@@ -1,0 +1,349 @@
+"""계획 검토(2F-39, 경고용): 계획을 세운 직후 원문 요청과 요구사항·계획을 다른 맥락의 모델에게 비교시킨다.
+
+- 주 작업은 기다리지 않는다. 호출은 별도 스레드에서 돌고, 제한 시간은 모델 호출의 제한 시간을 쓴다.
+- 감독관이 쓴 자유 문장은 어디에도 전달하지 않는다. 원문에 실제로 있는 인용만 코드의 고정 틀에 끼운다.
+- 막지 않는다. 요구사항, 계획, 승인, 설정을 바꾸지 않는다.
+- 기록에는 번호와 숫자, 분류 이름만 남긴다(원문·인용·경로는 남기지 않는다).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import threading
+import unicodedata
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ohbuba.context import estimate_messages_tokens
+from ohbuba.kernel.work_contract import is_short_followup
+from ohbuba.models.base import ModelRequest, Usage
+from ohbuba.models.recovery import BILLED_KINDS
+from ohbuba.pricing import call_cost_usd
+from ohbuba.safety.origin import user_text
+from ohbuba.safety.secrets import redact
+
+PURPOSE = "supervisor"  # 호출 기록의 용도. 비용은 실행·하루 합계에 들어가고 작업 토큰 한도에서는 뺀다
+TIMEOUT_SEC = 180.0
+MAX_SHOWN = 3
+MIN_QUOTE_CHARS = 4  # 이보다 짧은 인용은 어디에나 맞아 검증이 되지 않는다
+MAX_QUOTE_SHOWN = 80
+SHOWN_KINDS = ("금지·범위", "산출물")  # 앞의 것이 먼저 보인다. "문구"는 기록만 한다
+NOTE_HEAD = "참고(사용자 요청 아님)"
+
+_PROMPT = Path(__file__).parents[1] / "prompts" / "plan_check.md"
+_NUMBER = re.compile(r"^\s*\d+\.\s+")
+# 입력에 있으면 호출하지 않는 것. 완전한 검출이 아니라 형태 검사다
+_BLOCKED = (
+    ("url", re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://|\bwww\.")),
+    ("email", re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}")),
+    ("path", re.compile(r"(?<![\w.~:/\\-])/(?:[\w.-]+/)+[\w.-]*|(?<!\w)/(?:Users|home)/|(?<![A-Za-z])[A-Za-z]:\\|\\\\\w")),
+    ("command", re.compile(
+        r"(?m)^\s*\$\s|\b(?:sudo|rm|curl|wget|chmod|chown|npm|pip3?|git|python3?|bash|sh|powershell)\s+(?:[\w.-]+\s+)?-{1,2}[A-Za-z]"
+        r"|\|\s*(?:sh|bash|xargs)\b")),
+    ("secret", re.compile(r"\[비밀\]|\[가림\]")),
+)
+
+
+class InputBlocked(ValueError):
+    """입력에 넣으면 안 되는 것이 있다. 값은 담지 않고 종류만 담는다."""
+
+
+@dataclass(frozen=True)
+class Finding:
+    number: int | None  # 요구사항 번호(목록에 없는 누락이면 None)
+    quote: str  # 원문에서 잘라 낸 글자 그대로
+    kind: str
+
+
+def check_part(text: str, external: Callable[[str], bool] | None = None) -> str:
+    if redact(text) != text:
+        raise InputBlocked("secret")
+    for reason, pattern in _BLOCKED:
+        if pattern.search(text):
+            raise InputBlocked(reason)
+    if external is not None and external(text):
+        raise InputBlocked("external")
+    return text
+
+
+def build_input(request: str, requirements: Sequence[tuple[int, str]], steps: Sequence[str],
+                *, external: Callable[[str], bool] | None = None) -> str:
+    """감독관 입력. 원문 요청, 요구사항 번호·글, 계획 항목만 넣는다. 외부 글 검사는 모델이 쓴 항목에만 한다."""
+    check_part(request)
+    for _, text in requirements:
+        check_part(text, external)
+    for step in steps:
+        check_part(step, external)
+    return "\n".join(["## 사용자 원문 요청", request, "", "## 요구사항 목록",
+                      *[f"{n}. {t}" for n, t in requirements], "", "## 계획 항목",
+                      *[f"{i}. {s}" for i, s in enumerate(steps, 1)]])
+
+
+def _normalized(text: str) -> tuple[str, list[int]]:
+    """공백·문장부호·기호를 뺀 글자와, 각 글자의 원래 위치."""
+    chars, places = [], []
+    for index, char in enumerate(text):
+        for folded in char.casefold():
+            if unicodedata.category(folded)[0] not in "ZPSC":
+                chars.append(folded)
+                places.append(index)
+    return "".join(chars), places
+
+
+def find_quote(quote: str, original: str) -> str | None:
+    """인용이 원문에 있으면 원문에서 잘라 낸 글자를, 없으면 None."""
+    needle, _ = _normalized(_NUMBER.sub("", quote))
+    if len(needle) < MIN_QUOTE_CHARS:
+        return None
+    haystack, places = _normalized(original)
+    start = haystack.find(needle)
+    if start < 0:
+        return None
+    return original[places[start]:places[start + len(needle) - 1] + 1]
+
+
+def parse_findings(answer: str, original: str, numbers: Sequence[int]) -> tuple[list[Finding], int] | None:
+    """(검증을 통과한 지적, 버린 수). 답이 JSON이 아니거나 findings 목록이 없으면 None."""
+    start, end = answer.find("{"), answer.rfind("}")
+    try:
+        data = json.loads(answer[start:end + 1]) if 0 <= start < end else None
+    except ValueError:
+        return None
+    rows = data.get("findings") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return None
+    kept: list[Finding] = []
+    dropped = 0
+    seen: set[str] = set()
+    for row in rows:
+        quote = find_quote(str(row.get("quote") or ""), original) if isinstance(row, dict) else None
+        if quote is None:
+            dropped += 1
+            continue
+        if quote in seen:
+            continue
+        seen.add(quote)
+        raw = row.get("number")
+        number = int(raw) if str(raw).isdecimal() and int(raw) in numbers else None
+        kind = row.get("kind") if row.get("kind") in (*SHOWN_KINDS, "문구") else "기타"
+        kept.append(Finding(number, quote, kind))
+    return kept, dropped
+
+
+def pick_shown(found: Sequence[Finding]) -> list[Finding]:
+    return sorted((f for f in found if f.kind in SHOWN_KINDS), key=lambda f: SHOWN_KINDS.index(f.kind))[:MAX_SHOWN]
+
+
+def _clip(quote: str) -> str:
+    text = " ".join(quote.split()).replace('"', "'")
+    return text if len(text) <= MAX_QUOTE_SHOWN else text[:MAX_QUOTE_SHOWN] + "…"
+
+
+def user_line(finding: Finding) -> str:
+    tail = f"(요구사항 {finding.number} 확인)" if finding.number is not None else ""
+    return f'계획이 원문의 "{_clip(finding.quote)}"를 놓친 것 같습니다{tail}.'
+
+
+def model_note(found: Sequence[Finding]) -> str:
+    lines = [f'원문의 "{_clip(f.quote)}"가 요구사항에 없는 것 같음' + (f"(요구사항 {f.number} 관련)" if f.number is not None else "")
+             for f in found]
+    return f"{NOTE_HEAD}: " + "; ".join(lines) + ". 확인하고 필요하면 요구사항에 추가하고 사용자에게 알릴 것"
+
+
+@dataclass
+class _Job:
+    run_id: int
+    session_id: str
+    conversation_id: str
+    channel: str | None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    found: list[Finding] | None = None  # None이면 아직 끝나지 않았거나 알릴 것이 없다
+    run_over: bool = False
+    told_user: bool = False
+    told_model: bool = False
+    thread: threading.Thread | None = None
+
+
+class PlanCheck:
+    """커널 하나에 하나. 실행당 한 번 부르고, 결과를 사용자와 주 모델에게 한 번씩 전한다."""
+
+    def __init__(self, kernel: Any) -> None:
+        self._k = kernel
+        self._jobs: dict[int, _Job] = {}
+        self._skipped: set[int] = set()
+        self._checked: set[str] = set()  # 이 세션에서 이미 비교한 내용(같은 경고를 되풀이하지 않는다)
+        self._late: tuple[str, str] | None = None  # (대화 id, 다음 실행 때 모델에게 줄 글)
+
+    # ------------------------------------------------------------ 커널이 부르는 곳(모두 작업 스레드)
+    def on_plan(self, run: Any) -> None:
+        """plan_set 직후. 어떤 오류도 계획 저장을 막지 않는다."""
+        try:
+            self._start(run)
+        except Exception as exc:  # noqa: BLE001 - 조언 기능의 오류가 작업을 멈추면 안 된다
+            self._event(run.run_id, "plan_check_failed", type(exc).__name__)
+
+    def poll(self, run: Any) -> None:
+        """다음 모델 호출 전. 결과가 와 있으면 알린다(오지 않았으면 기다리지 않는다)."""
+        job = self._jobs.get(run.run_id)
+        if job is None:
+            return
+        with job.lock:
+            if job.found is None or job.told_model:
+                return
+            job.told_model = True
+            self._tell_user(job)
+            self._k._session.conversation.append({"role": "user", "content": model_note(job.found)})
+
+    def finish(self, run: Any) -> None:
+        """실행이 끝날 때. 아직이면 끝나는 대로 스레드가 사용자에게만 알리고, 모델에게는 다음 실행 때 준다."""
+        job = self._jobs.pop(run.run_id, None)
+        self._skipped.discard(run.run_id)
+        if job is None:
+            return
+        with job.lock:
+            job.run_over = True
+            if job.found is not None and not job.told_model:
+                self._tell_user(job)
+                self._late = (job.conversation_id, model_note(job.found))
+
+    def start_run(self) -> None:
+        """새 요청을 대화에 넣기 전. 늦게 온 지적을 같은 대화에만 한 번 넣는다."""
+        late, self._late = self._late, None
+        if late is not None and late[0] == self._k._session.conversation_id:
+            self._k._session.conversation.append({"role": "user", "content": late[1]})
+
+    # ------------------------------------------------------------ 시작
+    def _settings(self) -> dict[str, Any]:
+        raw = self._k._config.raw.get("supervisor")
+        block = raw.get("plan_check") if isinstance(raw, dict) else None
+        return block if isinstance(block, dict) else {}
+
+    def _skip(self, run_id: int, reason: str) -> None:
+        if run_id not in self._skipped:
+            self._skipped.add(run_id)
+            self._event(run_id, "plan_check_skipped", reason)
+
+    def _start(self, run: Any) -> None:
+        cfg = self._settings()
+        if cfg.get("enabled") is not True or run.run_id in self._jobs:
+            return
+        kernel, session = self._k, self._k._session
+        if kernel._unattended is not None or session.kind == "scheduled":
+            return self._skip(run.run_id, "scheduled")
+        requirements = [(r.id, r.text) for r in session.requirements]
+        if not requirements:
+            return self._skip(run.run_id, "no_requirements")
+        request = user_text(session.turn_message).strip()
+        if is_short_followup(request):
+            return self._skip(run.run_id, "short_followup")
+        if (len(requirements) < int(cfg.get("min_requirements", 4))
+                and len(request) < int(cfg.get("min_request_chars", 300))):
+            return self._skip(run.run_id, "below_threshold")
+        spent = kernel._spent_today()
+        if spent is not None and spent >= kernel._config.daily_usd:
+            return self._skip(run.run_id, "budget")
+        request = request[:int(cfg.get("max_request_chars", 4000))]
+        steps = list(session.plan.steps) if session.plan is not None else []
+        trusted = [request, *session.user_texts]
+        try:
+            body = build_input(request, requirements, steps,
+                               external=lambda text: bool(kernel._provenance.check(text, trusted)))
+        except InputBlocked as exc:
+            self._jobs[run.run_id] = self._job(run)  # 이번 실행에서는 다시 시도하지 않는다
+            return self._event(run.run_id, "plan_check_failed", f"input_{exc}")
+        key = hashlib.sha256(f"{session.conversation_id}\n{body}".encode()).hexdigest()
+        if key in self._checked:
+            return self._skip(run.run_id, "unchanged")
+        self._checked.add(key)
+        model = ModelRequest(
+            messages=[{"role": "system", "content": _PROMPT.read_text(encoding="utf-8")}, {"role": "user", "content": body}],
+            tools=[], conv_id=str(uuid.uuid4()), model=kernel._model_name, purpose=PURPOSE,
+            timeout_sec=min(TIMEOUT_SEC, max(1.0, kernel._call_timeout(run))))
+        job = self._jobs[run.run_id] = self._job(run)
+        self._event(run.run_id, "plan_check_started", f"reqs={len(requirements)}")
+        job.thread = threading.Thread(target=self._work, args=(job, model, request, [n for n, _ in requirements]),
+                                      name="ohbuba-plan-check", daemon=True)
+        job.thread.start()
+
+    def _job(self, run: Any) -> _Job:
+        session = self._k._session
+        return _Job(run.run_id, session.session_id, session.conversation_id, self._k.turn_origin[0])
+
+    # ------------------------------------------------------------ 호출(별도 스레드: 대화와 실행 상태를 바꾸지 않는다)
+    def _work(self, job: _Job, request: ModelRequest, original: str, numbers: list[int]) -> None:
+        try:
+            self._call(job, request, original, numbers)
+        except Exception as exc:  # noqa: BLE001 - 조용히 끝낸다(사용자에게 오류를 알리지 않는다)
+            self._event(job.run_id, "plan_check_failed", type(exc).__name__)
+
+    def _call(self, job: _Job, request: ModelRequest, original: str, numbers: list[int]) -> None:
+        kernel = self._k
+        model = getattr(kernel._model, "_inner", kernel._model)  # 다시 시도·일시 정지가 없는 원래 모델
+        started, mono = kernel._clock.time(), kernel._clock.monotonic()
+        table = kernel._config.price_table()
+        try:
+            response = model.complete(request)
+        except Exception as exc:
+            kind = str(getattr(exc, "kind", "") or type(exc).__name__)
+            billed = kind in BILLED_KINDS  # 서버가 처리했을 수 있다: 주 호출과 같이 입력 토큰을 추정해 예산에 넣는다
+            tokens = estimate_messages_tokens(request.messages) if billed else None
+            self._record(job, request, started, kernel._clock.monotonic() - mono,
+                         Usage(input_tokens=tokens, output_tokens=0 if billed else None),
+                         call_cost_usd(tokens, 0, 0, table) if billed and table is not None else None, kind)
+            self._event(job.run_id, "plan_check_failed", kind)
+            return
+        seconds = kernel._clock.monotonic() - mono
+        usage = response.usage
+        cost = None if table is None else call_cost_usd(usage.input_tokens, usage.cached_tokens, usage.output_tokens, table)
+        self._record(job, request, started, seconds, usage, cost, "ok")
+        parsed = parse_findings(response.text or "", original, numbers)
+        if parsed is None:
+            self._event(job.run_id, "plan_check_failed", "bad_answer")
+            return
+        found, dropped = parsed
+        shown = pick_shown(found)
+        if dropped:
+            self._event(job.run_id, "plan_check_dropped", f"n={dropped}")
+        usd = "?" if cost is None else f"{cost:.4f}"
+        self._event(job.run_id, "plan_check_done",
+                    f"n={len(found) + dropped},dropped={dropped},shown={len(shown)},in={usage.input_tokens},"
+                    f"out={usage.output_tokens},sec={seconds:.1f},usd={usd}")
+        if not shown:
+            return
+        with job.lock:
+            job.found = shown
+            if job.run_over:  # 답이 이미 나갔다: 사용자에게 바로 알리고 모델에게는 다음 실행 때
+                if kernel._session.conversation_id == job.conversation_id:
+                    self._tell_user(job)
+                    self._late = (job.conversation_id, model_note(shown))
+
+    def _record(self, job: _Job, request: ModelRequest, started: float, seconds: float, usage: Usage,
+                cost: float | None, status: str) -> None:
+        self._k._observer.record_call(
+            run_id=job.run_id, session_id=job.session_id, conv_id=request.conv_id, purpose=PURPOSE,
+            model=request.model, started_at=started, latency_sec=seconds, usage=usage, tool_calls=0, slow=False,
+            cost_usd=cost, status=status)
+
+    # ------------------------------------------------------------ 알림과 기록
+    def _tell_user(self, job: _Job) -> None:
+        """job.lock을 잡고 부른다. 기존 알림 통로(notify)를 쓴다."""
+        notify = getattr(self._k._approver, "notify", None)
+        if job.told_user or not job.found or not callable(notify):
+            return
+        job.told_user = True
+        try:
+            for finding in job.found:
+                notify(user_line(finding), job.channel)
+        except Exception as exc:  # noqa: BLE001 - 화면 안내 오류가 작업을 멈추지 않는다
+            logging.getLogger(__name__).warning("계획 검토 알림 실패: %s", type(exc).__name__)
+            return
+        numbers = ",".join(str(f.number) for f in job.found if f.number is not None)
+        self._event(job.run_id, "plan_check_notice", f"n={len(job.found)},reqs={numbers}")
+
+    def _event(self, run_id: int, kind: str, detail: str) -> None:
+        self._k._observer.note_event(run_id, kind, detail)

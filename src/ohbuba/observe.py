@@ -238,7 +238,7 @@ class Observer:
     def run_tokens(self, run_id: int) -> int:
         row = self._db.execute(
             "SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0) AS n"
-            " FROM calls WHERE run_id = ?", (run_id,)).fetchone()
+            " FROM calls WHERE run_id = ? AND purpose != 'supervisor'", (run_id,)).fetchone()  # 감독관은 작업 토큰 한도에 넣지 않는다
         return int(row["n"])
 
     def extra_cost_ratio(self, run_id: int) -> float | None:
@@ -249,6 +249,13 @@ class Observer:
             " COALESCE(SUM(CASE WHEN purpose = 'chat' THEN COALESCE(input_tokens,0)+COALESCE(output_tokens,0) END),0) AS base"
             " FROM calls WHERE run_id = ?", (run_id,)).fetchone()
         return None if row["base"] == 0 else row["extra"] / row["base"]
+
+    def supervisor_usd_since(self, since_ts: float) -> float:
+        """spend_usd_since 가운데 감독관(계획 검토) 몫."""
+        row = self._db.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE started_at >= ? AND purpose = 'supervisor'",
+            (since_ts,)).fetchone()
+        return float(row["s"])
 
     def spend_usd_since(self, since_ts: float) -> float:
         """since_ts 이후 호출마다 저장한 환산 비용의 합. 가격이 없는 호출은 더하지 않는다."""
