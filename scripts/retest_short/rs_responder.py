@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,33 @@ REAL_PORT = 8765
 
 class NotIsolated(RuntimeError):
     pass
+
+
+def check_target(host: str, port: int) -> None:
+    """응답기와 클라이언트가 붙을 수 있는 곳: 127.0.0.1의 시험용 포트(8760~8799, 실제 서버 8765 제외)뿐이다."""
+    if host != "127.0.0.1":
+        raise NotIsolated(f"127.0.0.1이 아닌 호스트에는 붙지 않습니다: {host}")
+    if isinstance(port, bool) or not isinstance(port, int) or port == REAL_PORT or port not in PORTS:
+        raise NotIsolated(f"시험용 포트(8760~8799, 8765 제외)가 아니면 붙지 않습니다: {port}")
+
+
+def check_url(url: str) -> None:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "http" or parts.hostname is None:
+        raise NotIsolated(f"http 주소가 아닙니다: {url[:60]}")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise NotIsolated("포트를 읽을 수 없습니다") from exc
+    check_target(parts.hostname, port if port is not None else 80)
+
+
+class _SameTargetRedirect(urllib.request.HTTPRedirectHandler):
+    """리다이렉트로 다른 호스트·포트(특히 실제 서버)로 넘어가지 못하게 한다."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        check_url(urllib.parse.urljoin(req.full_url, newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def assert_isolated(home: Path, port: int, host: str = "127.0.0.1") -> None:
@@ -46,8 +74,7 @@ def assert_isolated(home: Path, port: int, host: str = "127.0.0.1") -> None:
 def assert_second_server(port: int, config: Path, base: Path, host: str = "127.0.0.1") -> None:
     """사용자 결정(실제 홈을 쓰는 두 번째 서버)용 검사: 시험용 포트와 이번 시험이 만든 설정 파일(실제 설정 파일이 아님)만 허용한다.
     실제 서버(8765)는 건드리지 않는다. 텔레그램과 예약은 시험 설정에서 꺼져 있어야 한다."""
-    if host != "127.0.0.1" or port == REAL_PORT or port not in PORTS:
-        raise NotIsolated(f"시험용 포트(8760~8799, 8765 제외)와 127.0.0.1만 허용합니다: {host}:{port}")
+    check_target(host, port)
     resolved, root = config.resolve(), base.resolve()
     if root not in resolved.parents or not resolved.is_file():
         raise NotIsolated("시험 설정 파일이 이번 시험 폴더 안에 없습니다")
@@ -117,14 +144,16 @@ def decide(card: dict[str, Any], workdir: Path, policy: dict[str, Any]) -> tuple
 class Client:
     """로컬 웹 서버 클라이언트: 쿠키 세션 + 같은 출처 Origin."""
 
-    def __init__(self, port: int) -> None:
-        self.base = f"http://127.0.0.1:{port}"
+    def __init__(self, port: int, host: str = "127.0.0.1") -> None:
+        check_target(host, port)  # 네트워크에 닿기 전에 막는다
+        self.base = f"http://{host}:{port}"
         self.jar = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar), _SameTargetRedirect())
         self.opener.addheaders = []
         self.open_session()
 
     def _req(self, path: str, data: dict | None = None, timeout: float = 30) -> Any:
+        check_url(self.base + path)  # base를 나중에 바꾸거나 path에 주소를 끼워도 실제 서버에는 요청이 나가지 않는다
         headers = {"Host": f"127.0.0.1:{self.base.rsplit(':', 1)[1]}"}
         body = None
         if data is not None:
@@ -148,6 +177,7 @@ class Client:
 
     def events(self, sink: dict[str, dict], stop: threading.Event, items: list[dict]) -> None:
         """SSE를 읽어 카드(sink)와 모든 항목(items)을 모은다. 스레드에서 돈다."""
+        check_url(self.base)
         headers = {"Host": f"127.0.0.1:{self.base.rsplit(':', 1)[1]}"}
         req = urllib.request.Request(self.base + "/events?after=0", headers=headers)
         while not stop.is_set():
@@ -171,6 +201,10 @@ class Client:
 
 class Responder:
     def __init__(self, client: Client, workdir: Path, log_path: Path, policy: dict[str, Any] | None = None) -> None:
+        base = getattr(client, "base", None)
+        if not isinstance(base, str):
+            raise NotIsolated("대상 주소를 알 수 없는 클라이언트는 쓰지 않습니다")
+        check_url(base)  # 직접 만든 클라이언트(가짜 포함)도 실제 서버에는 붙지 못한다
         self.client, self.workdir, self.log_path = client, workdir, log_path
         self.policy = policy or load_policy()
         self.cards: dict[str, dict] = {}
