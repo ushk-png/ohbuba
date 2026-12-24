@@ -22,8 +22,8 @@ SIZES = {"small": 13.5, "normal": 15.0, "large": 18.0}
 def split_css() -> tuple[str, str]:
     """(작업창 앞뒤를 이어 붙인 현재 CSS, 현재 작업창 규칙). 상태색 변수(--wc-*) 줄은 앞부분에 남긴다."""
     lines = APP_CSS.read_text(encoding="utf-8").split("\n")
-    a = next(i for i, l in enumerate(lines) if l.startswith(".workbench{position:relative"))
-    b = next(i for i, l in enumerate(lines) if l.startswith("/* A2 6.5"))
+    a = next(i for i, line in enumerate(lines) if line.startswith(".workbench{position:relative"))
+    b = next(i for i, line in enumerate(lines) if line.startswith("/* A2 6.5"))
     return "\n".join(lines[:a] + lines[b:]), "\n".join(lines[a:b])
 
 
