@@ -484,6 +484,11 @@ class Kernel:
     _reasoning = _ctx_property("reasoning", "활성 대화의 추론 강도")
     _pending_model = _ctx_property("pending_model", "활성 대화에서 실행 중에 고른 다음 모델")
 
+    @property
+    def _run_lock(self) -> threading.RLock:
+        """활성 대화의 실행 잠금(대화마다 따로, 2F-54 PR 3). 대화 목록을 바꾸는 구역은 `_list_lock`이 따로 막는다."""
+        return self._active_context().run_lock
+
     def _active_context(self) -> ConversationContext:
         ctx = self.__dict__.get("_ctx")
         if ctx is None:  # Kernel.__new__로 만든 시험용 껍데기도 같은 길을 쓴다
@@ -599,7 +604,7 @@ class Kernel:
         self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)
         self._reasoning = ""
         self._pending_model: tuple[str, str] | None = None  # 실행 중에 고른 값: 다음 작업부터 적용
-        self._run_lock = threading.RLock()  # 작업을 시작하는 순간과 대화를 바꾸는 순간이 겹치지 않게 한다
+        self._list_lock = threading.RLock()  # 대화 목록·활성 대화를 바꾸는 소수 구역만 전역으로 막는다(대화 전환, 새 대화)
         self._retention_migrate: int | None = None
         self._history_notes: list[str] = []
         self._standing_warnings: tuple[str, ...] = ()  # 기능이 꺼진 채 도는 사실(기록 색인 등). /상태와 설정 패널에 계속 보인다
@@ -1070,7 +1075,7 @@ class Kernel:
                              history_block: str = "", keep_plan: bool = False) -> None:
         """대화를 바꾼다. 작업이 실행 중이면 ConversationBusy. 멈춰 둔 작업은 이전 대화의 것이라 버린다.
         작업 계획은 지난 대화로 옮겨 갈 때 버리고, /정리·새 대화에서는 설계대로 남긴다(keep_plan)."""
-        with self._run_lock:
+        with self._list_lock, self._run_lock:  # 항상 목록 잠금 → 대화 잠금 순서
             if self._run is not None:
                 raise ConversationBusy()
             session = self._session

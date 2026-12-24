@@ -185,6 +185,7 @@
 | 179 | 예약 실행의 기억 사용 기본값 | `schedule.default_memory` | 예약 실행의 기억 사용 기본값: read(읽기만) / off | read / {read,off} | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘) |
 | 180 | 알림 기본값 | `schedule.default_notify` | 알림 기본값: always / on_issue / digest | always / {always,on_issue,digest} | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘) |
 | 181 | 하루 요약 보내는 시각 | `schedule.digest_time` | notify: digest 예약의 하루 요약을 보내는 시각(HH:MM, default_timezone 기준) | 21:00 /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘) |
+| 182 | 동시에 일하는 대화 수 | `limits.max_concurrent_conversations` | 동시에 실행할 수 있는 대화 수(2F-54) | 1 / [1,2] | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | - | 상관없음/작음 | 말로 조정(한도류)+고급 |
 
 표 밖(스키마에 없고 `DEFAULTS`에만 있는 키)은 보고서 6절 "발견한 것"에 있습니다.
 보임 15개, 그 밖 166개(집계는 위 규칙에 따름).

@@ -192,6 +192,10 @@ class Config:
         )
 
     @property
+    def max_concurrent_conversations(self) -> int:
+        return int(self.raw["limits"]["max_concurrent_conversations"])
+
+    @property
     def queue_max_waiting(self) -> int:
         return int(self.raw["queue"]["max_waiting"])
 

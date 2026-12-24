@@ -184,6 +184,7 @@ def main(
     session = new_session(workspace, profile)
     session.bind_model(config.provider, config.model_name)
     gateway = Gateway(clock=clock, policy=config.approval_policy(), max_waiting=config.queue_max_waiting,
+                      max_concurrent=config.max_concurrent_conversations,
                       session_id=session.session_id)
     gateway.log = err  # 작업 처리 중 내부 오류를 가려서 남기는 곳(2F-1 A2)
     from ohbuba.safety.modes import resolve_mode

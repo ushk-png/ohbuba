@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ohbuba.gateway.cards import TaskWait
+from ohbuba.gateway.queue import TaskQueue
 
 
 @dataclass
@@ -24,3 +25,4 @@ class TaskState:
     last_channel: str = ""
     stop_requested: bool = False  # 사용자가 중지를 눌렀다
     stop_task: Any = None  # 중지를 누른 때 실행 중이던 작업(begin_task가 중지를 지울지 정한다)
+    queue: TaskQueue = field(default_factory=TaskQueue)  # 이 대화의 작업 대기열(2F-54 PR 3)
