@@ -287,3 +287,26 @@ def test_token_lock_waits_longer_than_one_refresh_request():
     from ohbuba import auth
 
     assert auth.LOCK_WAIT_S >= auth.HTTP_TIMEOUT_S + 5  # 앞 갱신이 요청 하나를 끝까지 기다려도 뒤가 잠금 시간 초과로 실패하지 않는다
+
+
+# ---------------------------------------------------------------- 분리 커밋 1: 장부(지시·결정)를 대화별로(2F-54 PR 8a-2)
+def test_ledger_entries_are_kept_per_conversation_without_changing_the_storage_format(tmp_path):
+    rig = make_rig(tmp_path, [text_response("x")])
+    k, ledger = rig.kernel, rig.ledger
+    first = k._session.conversation_id
+    ledger.add_user_instruction("A에서 한 지시")
+    with k.use_context(_other("S2")):  # 다른 대화(B)의 스레드
+        assert ledger.entries(kind="instruction") == []  # A의 지시가 B에 보이지 않는다
+        ledger.record_decision("B의 결정")
+        assert [e.text for e in ledger.entries(kind="decision")] == ["B의 결정"]
+        assert ledger.entries(kind="decision")[0].session_id == "S2"  # 같은 열에 대화별 번호를 쓴다(형식 불변)
+    assert [e.text for e in ledger.entries(kind="instruction")] == ["A에서 한 지시"]
+    assert ledger.entries(kind="decision") == [] and ledger.session_id == first
+
+
+def test_a_new_conversation_starts_without_the_previous_conversations_instructions(tmp_path):
+    rig = make_rig(tmp_path, [text_response("x")])
+    k = rig.kernel
+    rig.ledger.add_user_instruction("이전 대화의 지시")
+    k.new_conversation()
+    assert rig.ledger.entries(kind="instruction") == []

@@ -157,7 +157,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("설정 바꾸기", "/설정 <이름> <값>", "승인 수준·자세히·한도 유예 수준·말 명령 설정 바꾸기", R2, "/설정 {name} {value}",
             params=(_p("name", "설정 이름", required=True, type="enum", choices=SETTING_NAMES),
                     _p("value", "새 값", required=True)), remote_ok=False),
-    Command("대화 정리", "/정리", "대화 원문을 비우기(장부·계획은 유지)", R2, "/정리", defer=True),
+    Command("대화 정리", "/정리", "대화 원문을 비우기(계획·산출물은 유지, 지시·결정은 새 대화에서 비움)", R2, "/정리", defer=True),
     Command("검토", "/검토", "지금까지 결과를 한 번 검토(모델 호출 1회)", R1, "/검토", defer=True),
     Command("개선", "/개선 <요청>", "어부바 자신(코드·프롬프트·설정)을 고치는 요청", R2, special="improve",
             params=(_p("request", "사용자가 말한 개선 요청 문장 그대로", required=True),), remote_ok=False,

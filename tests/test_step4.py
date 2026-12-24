@@ -197,7 +197,7 @@ def test_general_citation_uses_read_text(tmp_path):
     assert rig.sink.responses[0].outcome == "error"
 
 
-def test_tidy_keeps_ledger_plan_and_artifacts(tmp_path):
+def test_tidy_keeps_plan_and_artifacts_but_instructions_stay_with_their_conversation(tmp_path):
     rig = make_rig(tmp_path, [text_response("첫 답")])
     rig.ledger.add_user_instruction("말은 짧게")
     rig.kernel._session.plan = __import__("ohbuba.context", fromlist=["Plan"]).Plan("목표", ("남음",), 0)
@@ -206,7 +206,7 @@ def test_tidy_keeps_ledger_plan_and_artifacts(tmp_path):
     assert rig.kernel.tidy().startswith("대화를 비웠습니다")
     assert rig.session.conversation == []
     tail = rig.kernel._tail()
-    assert tail.instructions == ("말은 짧게",)
+    assert tail.instructions == ()  # 2F-54 PR 8a-2: 지시·결정은 그 대화의 것이라 새 대화(/정리)에서는 비어 있다
     assert tail.plan is not None and tail.plan.goal == "목표"
     assert tail.artifacts == ("a.py(수정)",)
 
