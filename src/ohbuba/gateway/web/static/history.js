@@ -198,6 +198,8 @@
         d.appendChild(el("time", "", new Date(m.ts * 1000).toLocaleString("ko-KR") + " · " + (m.role === "user" ? "사용자" : "답변")));
         d.appendChild(document.createTextNode(m.text)); body.appendChild(d);
       });
+      var wc = $("cv-workcards");
+      if (wc && window.OhbubaWorkcards) window.OhbubaWorkcards.fill(wc, r.workcards, r.workcards_gone);
       var go = $("cv-continue");
       go.disabled = !!r.busy || !!r.conversation.deleted_ts || r.current;
       go.title = r.busy ? "작업이 실행 중입니다. 먼저 중지하세요." : (r.conversation.deleted_ts ? "먼저 복구하세요." : (r.current ? "이미 이 대화입니다." : ""));

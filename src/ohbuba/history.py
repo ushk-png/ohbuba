@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import json
+import re
+import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -309,6 +312,49 @@ def handle(rest: str, kernel: Any, *, channel: str | None, user: str | None, gat
 
 
 # ---------------------------------------------------------------- 웹 API
+WORKCARD_TOOLS = ("workbench_create", "workbench_update")
+
+
+def workcard_ids(log: SessionLog, cid: str) -> list[str]:
+    """이 대화에서 AI가 만들거나 갱신한 작업카드 id(읽기만). 카드 저장소는 열지 않고 기록 색인(state.db)만 본다.
+
+    실행(run)은 그 실행 시간 안에 이 대화의 메시지가 같은 세션에 기록됐으면 이 대화의 것으로 본다(calls.conv_id는 대화 기록의 대화
+    id와 다른 값이라 쓰지 않는다). 그 실행의 성공한 작업카드 도구 결과(audit)에 카드 id가 있다. 저장 형식은 바꾸지 않는다.
+    열린 대화 하나의 메시지에서 출발하므로 다른 대화의 카드를 훑지 않는다."""
+    marks = ",".join("?" for _ in WORKCARD_TOOLS)
+    try:
+        rows = log.db.execute(
+            f"SELECT a.detail FROM audit a JOIN runs r ON r.id = a.run_id WHERE a.kind = 'result' AND a.ok = 1 "
+            f"AND a.tool IN ({marks}) AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ? "
+            "AND m.session_id = r.session_id AND m.ts BETWEEN r.started_at - 2 AND COALESCE(r.ended_at, r.started_at + 86400) + 2) "
+            "ORDER BY a.id", (*WORKCARD_TOOLS, cid)).fetchall()
+    except sqlite3.Error:  # 호출·감사 표가 아직 없으면(새 설치) 카드도 없다
+        return []
+    found: list[str] = []
+    for (detail,) in rows:
+        try:
+            got = json.loads(detail).get("id")
+        except (ValueError, AttributeError):  # 기록이 잘렸으면 맨 앞의 id만 읽는다
+            m = re.match(r'\{"id": "([0-9a-f]{12})"', detail or "")
+            got = m.group(1) if m else None
+        if isinstance(got, str) and got and got not in found:
+            found.append(got)
+    return found
+
+
+def workcards_of(log: SessionLog, cid: str) -> dict[str, Any]:
+    """대화 기록 화면용: 이 대화에 연결된 작업카드 id와 지금은 없는(휴지통·삭제) 카드 수. 아무것도 쓰지 않는다."""
+    from ohbuba import workbench
+
+    ids = workcard_ids(log, cid)
+    tasks = workbench.load()["tasks"]
+    for t in tasks:  # 만들 때 붙은 연결(카드의 대화 연결)도 함께 본다
+        if cid in [e.get("value") for e in (t.get("links") or {}).get("conversations", [])] and t["id"] not in ids:
+            ids.append(t["id"])
+    alive = {t["id"] for t in tasks if not t.get("trashed_at")}
+    return {"workcards": [i for i in ids if i in alive], "workcards_gone": sum(1 for i in ids if i not in alive)}
+
+
 def api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], *, local: bool) -> tuple[int, dict[str, Any]]:
     """웹 화면의 대화 기록 목록·검색·열기와 변경. 접근 허용(이 컴퓨터, 또는 history.allow_lan)은 서버가 먼저 거른다."""
     log: SessionLog | None = kernel._session_log
@@ -351,8 +397,9 @@ def api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], *, local: bool
         conv = log.conversation(cid)
         if conv is None:
             return 404, {"error": "대화를 찾지 못했습니다"}
+        cards = workcards_of(log, cid) if local else {}  # 작업카드 제목은 이 컴퓨터에서만 보인다(작업대와 같은 규칙)
         return 200, {"conversation": conv, "messages": log.messages_of(cid), "current": cid == kernel.conversation_id,
-                     "busy": is_busy(kernel, gateway)}
+                     "busy": is_busy(kernel, gateway), **cards}
     if op == "stats":
         return 200, {**log.stats(), "reindex": log.reindex_progress(), "settings": kernel.history_settings.__dict__}
     if not local:

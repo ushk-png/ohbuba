@@ -584,6 +584,9 @@ body.wc-expanded .stage{display:none}
 .wc-bar .t{font-weight:600}
 .wc-bar .next{flex:1;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wc-bar .n{color:var(--wc-doing);font-weight:600}
+.cv-workcards{display:flex;flex-direction:column;gap:.5rem;margin-top:1rem}
+.cv-workcards .wc-bar{width:100%;max-width:none;margin:0;color:inherit;cursor:pointer}
+.cv-wc-title,.cv-wc-gone{font-size:.8em;color:var(--muted)}
 .wc-notice{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;justify-content:center}
 .wc-notice .link{min-height:44px}
 /* 빠른 이동(Ctrl/⌘+K)과 알림 */

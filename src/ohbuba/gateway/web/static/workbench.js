@@ -678,6 +678,33 @@
     if (force || !typing()) renderDetail();
   }
 
+  // 대화 기록 보기: 그 대화에서 만들거나 갱신한 카드를 대화창의 카드 바와 같은 모양으로 보인다(읽기 전용, 지금 상태).
+  // 눌러서 상세를 여는 것도 대화창의 카드 바와 같다. 아무것도 쓰지 않는다.
+  window.OhbubaWorkcards = {
+    fill: function (box, ids, gone) {
+      box.textContent = "";
+      box.hidden = true;
+      if (!ids || (!ids.length && !gone)) return Promise.resolve();
+      return read(false).then(function () {
+        var cards = ids.map(find).filter(function (t) { return t && !t.trashed_at; });
+        if (!cards.length && !gone) return;
+        box.hidden = false;
+        box.appendChild(el("div", "cv-wc-title", "이 대화의 작업카드 · 현재 상태"));
+        cards.forEach(function (t) {
+          var b = el("button", "wc-bar");
+          b.type = "button";
+          b.appendChild(el("span", "t", t.title));
+          var i = L.nextIndex(t);
+          if (i !== null) b.appendChild(el("span", "next", "다음: " + t.checklist[i].text));
+          b.appendChild(el("span", "n", L.progress(t).text));
+          b.onclick = function () { openDetail(t.id); };
+          box.appendChild(b);
+        });
+        if (gone) box.appendChild(el("div", "cv-wc-gone", "삭제된 카드 " + gone + "개"));
+      }).catch(function () { box.hidden = true; });
+    },
+  };
+
   applyPanel();
   read(false).catch(function () { $("wc-note").textContent = "작업창을 불러오지 못했습니다."; });
   timer = setInterval(function () { if (!document.hidden) read(true).catch(function () {}); }, 4000);
