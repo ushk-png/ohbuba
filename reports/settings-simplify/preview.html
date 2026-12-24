@@ -701,6 +701,15 @@ body.wc-expanded .stage{display:none}
 .set-search .tv-input:focus,.set-search .tv-input:focus-visible{outline:none;box-shadow:0 0 0 4px rgba(29,158,117,.22)}
 .set-search{position:relative}
 
+/* 대화 목록의 "실행 중" 표시와 채널 이름표(2F-51 PR-3). 움직임 없음, 글자 이름표를 함께 보인다 */
+.sb-sub .sb-state{display:inline-block;margin-right:.4rem;padding:0 .45rem;border-radius:999px;font-size:.78em;font-weight:600;vertical-align:baseline}
+.sb-state.running{background:var(--soft);color:var(--accent)}
+.sb-state.approval{background:var(--soft);color:var(--warn)}
+.sb-state.error{background:var(--soft);color:var(--fg)}  /* 이 구간은 빨강을 쓰지 않는다(카드 다듬기 규칙): 글자 이름표가 뜻을 전한다 */
+.sb-chans{display:inline-flex;flex-wrap:wrap;gap:.3rem;margin-left:.4rem;vertical-align:middle}
+.sb-chan{display:inline-flex;align-items:center;gap:.2rem;font-size:.95em}
+.sb-chan svg{width:12px;height:12px;flex:none}
+
 .pv{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:1rem;max-width:44rem;background:var(--bg);color:var(--fg)}
 .pv.narrow{max-width:22rem}body{display:block;height:auto;overflow:auto}
 </style></head><body class="theme-light">

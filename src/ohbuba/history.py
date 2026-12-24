@@ -29,6 +29,9 @@ SWITCH_NOTE = "대화를 바꾸면 이 컴퓨터의 현재 대화가 바뀌어 T
 CACHE_NOTE = ("이어서 대화합니다. 지난 내용은 인용으로만 전달되고 도구 호출과 결과는 이어지지 않으며, 프롬프트 캐시가 "
               "새로 쓰여 다음 호출이 평소보다 비쌀 수 있습니다.")
 PAUSED_NOTE = " 멈춰 둔 작업은 이전 대화의 것이라 이어갈 수 없게 됐습니다."
+# 웹 화면([새 대화], [이어가기])이 막혔을 때 보이는 안내(2F-51 PR-3). 새 동작(자동 중지 단추 등)은 없다
+NEW_BUSY_WEB = "작업 중이라 새 대화를 시작할 수 없어요. 중지한 뒤 다시 눌러 주세요."
+SWITCH_BUSY_WEB = "작업 중이라 대화를 바꿀 수 없어요. 중지한 뒤 다시 눌러 주세요."
 BUSY_TEXT = "작업이 실행 중이거나 승인을 기다리는 중입니다. 먼저 [중지]를 누르거나 /중지로 멈춘 뒤 다시 하세요."
 READ_OPS = frozenset({"list", "trash", "search", "open", "stats"})  # 바꾸지 않는 op. 웹 GET은 이것만 받는다(2F-9)
 
@@ -424,9 +427,13 @@ def api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], *, local: bool
         return 200, {"deleted": sum(log.delete_forever(c) for c in gone)}
     if op == "continue":
         text = continue_one(kernel, gateway, cid)
-        return (200, {"message": text}) if text.startswith("이어서") else (409 if text == BUSY_TEXT else 404, {"error": text})
+        if text == BUSY_TEXT:
+            return 409, {"error": SWITCH_BUSY_WEB, "busy": True}
+        return (200, {"message": text}) if text.startswith("이어서") else (404, {"error": text})
     if op == "new":
         text = new_one(kernel, gateway)
+        if text == BUSY_TEXT:
+            return 409, {"error": NEW_BUSY_WEB, "busy": True}
         return (200, {"message": text}) if text.startswith("새 대화") else (409, {"error": text})
     if op == "reindex":
         return (200, {"started": True}) if log.start_reindex() else (409, {"error": "이미 다시 만드는 중입니다"})

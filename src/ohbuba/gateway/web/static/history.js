@@ -4,7 +4,14 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var CHAN = { web: "웹", cli: "CLI", telegram: "Telegram", schedule: "예약" };
-  var ICON = { cli: "⌨", telegram: "✈", schedule: "⏰" };
+  // 채널 표시 그림(고정된 그림 경로, 사용자 글이 아님). 글자 이름도 함께 보여 색이나 그림만으로 구분하지 않는다
+  var CHAN_ICON = {
+    web: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+    telegram: "M21 4 3 11l6 2 2 6 3-4 5 3z",
+    schedule: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
+    cli: "M4 6h16v12H4zM8 10l3 2-3 2M13 15h3"
+  };
+  var STATE_TEXT = { running: "실행 중", approval: "승인 대기", error: "오류로 끝남" };
   var state = { chatNext: 0, chatMore: false, schedNext: 0, schedMore: false, schedOpen: null, query: "", searchNext: 0,
                 searchMore: false, loading: false, current: "", timer: null, poll: null, viewId: "" };
 
@@ -44,13 +51,36 @@
       return j;
     });
   }
-  function note(text) { var n = $("sb-note"); if (n) n.textContent = text || ""; }
+  function note(text) { var n = $("sb-note"); if (n) { n.textContent = text || ""; n.setAttribute("role", "status"); } }
   function when(ts) {
     var d = new Date(ts * 1000), now = new Date();
     return d.toDateString() === now.toDateString() ? d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })
       : d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
   }
-  function chans(item) { return (item.channels || []).filter(function (c) { return c !== "web"; }).map(function (c) { return ICON[c] || "·"; }).join(" "); }
+  function svgIcon(d, size) {
+    var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none"); svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8"); svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
+    if (size) { svg.setAttribute("width", String(size)); svg.setAttribute("height", String(size)); }
+    path.setAttribute("d", d); svg.appendChild(path); return svg;
+  }
+  // 채널 이름표: 기록에 이미 있는 값(messages.channel, kind)을 읽기만 한다. 예약 실행은 kind가 scheduled다
+  function channelList(item) {
+    var list = (item.channels || []).slice();
+    if (item.kind === "scheduled" && list.indexOf("schedule") < 0) list.push("schedule");
+    return list;
+  }
+  function chanChips(item) {
+    var box = el("span", "sb-chans");
+    channelList(item).forEach(function (c) {
+      var chip = el("span", "sb-chan");
+      chip.appendChild(svgIcon(CHAN_ICON[c] || CHAN_ICON.web, 12));
+      chip.appendChild(document.createTextNode(CHAN[c] || c));
+      box.appendChild(chip);
+    });
+    return box;
+  }
 
   // ------------------------------------------------------------ 목록
   var GROUP_ORDER = ["고정", "오늘", "어제", "지난 7일", "이전"];
@@ -70,9 +100,13 @@
     var b = el("button", "sb-row" + (item.current ? " current" : ""));
     b.type = "button"; b.dataset.id = item.id;
     var title = el("span", "sb-title"); title.appendChild(el("span", "sb-dot " + (item.status || ""))); title.appendChild(document.createTextNode((item.pinned ? "📌 " : "") + (item.shown_title || item.title)));
-    if (item.status) title.title = { running: "실행 중", approval: "승인 대기", error: "오류로 끝남" }[item.status] || "";
+    if (item.status && STATE_TEXT[item.status]) title.title = STATE_TEXT[item.status];
     b.appendChild(title);
-    b.appendChild(el("span", "sb-sub", when(item.last_ts) + ((item.channels || []).length ? (chans(item) ? " · " + chans(item) : "") : " · 기록 채널 없음")));
+    var sub = el("span", "sb-sub");
+    if (item.status && STATE_TEXT[item.status]) sub.appendChild(el("span", "sb-state " + item.status, STATE_TEXT[item.status]));  // 점(색)만으로 알리지 않고 글자 이름표를 함께 보인다(제목이 길어 잘려도 보이도록 아랫줄)
+    sub.appendChild(document.createTextNode(when(item.last_ts)));
+    if (channelList(item).length) sub.appendChild(chanChips(item)); else sub.appendChild(document.createTextNode(" · 기록 채널 없음"));
+    b.appendChild(sub);
     b.onclick = function () { selectRow(item.id); };
     wrap.appendChild(b);
     var menu = el("button", "sb-menu-btn", "⋯");  // 터치 화면에서만 보인다(CSS). 이름·고정·삭제 줄을 펼치고 접는다
@@ -85,12 +119,7 @@
       pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7",
       del: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"
     };
-    function icon(d) {
-      var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
-      svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none"); svg.setAttribute("stroke", "currentColor");
-      svg.setAttribute("stroke-width", "1.8"); svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
-      svg.setAttribute("aria-hidden", "true"); path.setAttribute("d", d); svg.appendChild(path); return svg;
-    }
+    function icon(d) { return svgIcon(d); }
     [["이름 바꾸기", "rename", function () { rename(item); }], [item.pinned ? "고정 해제" : "고정", "pin", function () { pin(item); }], ["삭제", "del", function () { del(item); }]].forEach(function (a) {
       var x = el("button", a[1] === "del" ? "sb-del" : ""); x.type = "button"; x.title = a[0]; x.setAttribute("aria-label", a[0]);
       x.appendChild(icon(ICONS[a[1]]));
