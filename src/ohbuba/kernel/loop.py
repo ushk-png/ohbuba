@@ -57,7 +57,7 @@ from ohbuba.errors import (
 from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
-from ohbuba.kernel import contract_hooks, limitreview
+from ohbuba.kernel import contract_hooks, limitreview, stopreason
 from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
 from ohbuba.kernel.exit import (
     AUTO_SUMMARY_TITLE,
@@ -308,6 +308,7 @@ class _RunState:
     started: float
     auto_deleted: list[str] = field(default_factory=list)  # A2 6.5: 카드 없이 휴지통으로 옮긴 것(복원 명령 포함 한 줄)
     auto_installs: list[str] = field(default_factory=list)  # 2F-45: 자동 모드에서 카드 없이 설치한 패키지(이름·버전)
+    stop_noted: bool = False  # 2F-50: 멈춤 이유를 이번 실행에서 이미 기록했다(실행당 1건)
     wait_base: float = 0.0  # 시작할 때까지 쌓인 승인 대기 시간(실행 시간 상한에서 뺀다)
     calls: int = 0
     last_input_tokens: int | None = None
@@ -756,6 +757,7 @@ class Kernel:
         self._paused = _Paused(elapsed=self._elapsed(run), kind=exc.kind, receipt=run.receipt)
         _progress(self._approver, "paused", "일시 정지됨(" + str(exc.what)[:60] + "), /재개|" + str(exc.kind))
         self._observer.record_event(run.run_id, "paused", f"{exc.kind}: {exc.what}")
+        self._note_stop(run, "paused", "provider.on_quota_exhausted" if exc.kind == "quota" else None, cause=str(exc.kind))
         self._save_snapshot()
         return _Ending("paused", "paused", text=pause_text(exc))
 
@@ -1388,6 +1390,7 @@ class Kernel:
             self._run = None
             raise
         except Exception as exc:  # 버그도 출구를 거쳐 알린다
+            self._note_stop(run, "internal_error", cause=type(exc).__name__)
             ending = _Ending(
                 "error",
                 "internal_error",
@@ -1683,11 +1686,14 @@ class Kernel:
     def _progress(self, kind: str, text: str) -> None:
         _progress(self._approver, kind, text)
 
-    def _limit_ending(self, run: _RunState, kind: str, reason: str | None, *, resumable: bool) -> _Ending:
+    def _limit_ending(self, run: _RunState, kind: str, reason: str | None, *, resumable: bool,
+                      cause: str | None = None) -> _Ending:
         """한도에서 멈추는 끝. reason이 없으면 기존 문구, 있으면 재검토가 정한 이유를 쓴다."""
         if reason is None:
+            self._note_limit_stop(run, kind, cause)  # 지켜보는 실행의 비용 상한도 여기서는 time_limit으로 끝나므로 이유를 먼저 정확히 남긴다
             return self._time_limit(run) if kind == "time" else self._unattended_limit(run) or self._time_limit(run)
         self._observer.record_event(run.run_id, f"{kind}_limit", reason)
+        self._note_limit_stop(run, kind, cause)
         tail = ""
         if resumable:
             self._paused = _Paused(elapsed=self._elapsed(run), kind="limit", limit_kind=kind,
@@ -1704,12 +1710,55 @@ class Kernel:
         status, what = names[kind]
         return self._stop(run, status, what, f"{reason}.{tail}", "상한은 사용자가 예약의 limits나 설정에서 직접 바꿉니다.")
 
+    def _approval_limit_info(self) -> dict[str, Any]:
+        """승인 대기 상한 기록용 값(게이트웨이가 알려 준 키·사용량·한도). 모르면 비운다."""
+        info = getattr(self._approver, "limit_info", None)
+        if isinstance(info, tuple) and len(info) == 4:
+            return {"key": info[0], "used": info[1], "limit": info[2], "unit": info[3]}
+        return {}
+
+    def _note_limit_stop(self, run: _RunState, kind: str, cause: str | None) -> None:
+        if cause == "loop":  # 같은 일 반복·진전 없음: 어느 한도에서 판정했는지는 cause 옆 key에 남긴다
+            self._note_stop(run, "loop_stop", None, self._limits.used(run, kind), self._limits.limit(run, kind),
+                            {"time": "min", "cost": "usd", "steps": "steps"}.get(kind), kind)
+        elif kind == "time":
+            self._note_time_stop(run, cause)
+        elif kind == "cost":
+            key = "limits.interactive_cost_usd" if self._unattended is None else "schedule_item.limits.max_cost_usd"
+            self._note_stop(run, "cost_limit", key, self._limits.used(run, "cost"), self._limits.limit(run, "cost"),
+                            "usd", cause)
+        else:
+            self._note_stop(run, "step_limit", "schedule_item.limits.max_steps", self._limits.used(run, "steps"),
+                            self._limits.limit(run, "steps"), "steps", cause)
+
     def _time_limit(self, run: _RunState) -> _Ending:
         self._observer.record_event(run.run_id, "time_limit", f"elapsed={self._elapsed(run):.1f}s")
+        self._note_time_stop(run)
         return _Ending("time_limit", "time_limit")
 
-    def _stop(self, run: _RunState, status: str, what: str, why: str, nxt: str) -> _Ending:
+    def _note_time_stop(self, run: _RunState, cause: str | None = None) -> None:
+        """시간 한도 멈춤 기록. 연장 한도(상위 한도)에 닿았으면 그 키를, 아니면 기본 시간 한도 키를 적는다."""
+        limit = self._limits.limit(run, "time")
+        hard = self._limits.grace.hard_max_sec
+        key = "limits.hard_max_minutes" if hard > 0 and limit is not None and limit >= hard else "run_time_limit_min"
+        self._note_stop(run, "time_limit", key, self._elapsed(run) / 60, None if limit is None else limit / 60, "min", cause)
+
+    def _note_stop(self, run: _RunState, reason: str, key: str | None = None, used: Any = None, limit: Any = None,
+                   unit: str | None = None, cause: str | None = None) -> None:
+        """2F-50: 멈춤 이유를 같은 모양으로 한 번만 남긴다. 기록이 실패해도 멈춤 처리는 그대로 이어진다."""
+        try:
+            if getattr(run, "stop_noted", False):
+                return
+            run.stop_noted = True
+            self._observer.record_event(run.run_id, stopreason.EVENT_KIND,
+                                        stopreason.detail(reason, key, used, limit, unit, cause))
+        except Exception as exc:  # noqa: BLE001 - 기록 때문에 멈춤 처리가 망가지면 안 된다
+            self._observer._log(f"멈춤 이유 기록 실패({reason}): {type(exc).__name__}")
+
+    def _stop(self, run: _RunState, status: str, what: str, why: str, nxt: str, *, key: str | None = None,
+              used: Any = None, limit: Any = None, unit: str | None = None) -> _Ending:
         self._observer.record_event(run.run_id, status, why)
+        self._note_stop(run, status, key, used, limit, unit)
         return _Ending("error", status, error=OhbubaError(what, why, nxt))
 
     def _guards(self, run: _RunState, messages: list[dict[str, Any]]) -> _Ending | None:
@@ -1741,6 +1790,7 @@ class Kernel:
                 run, "approval_limit", "승인 대기 상한에 닿음", approval_limit,
                 "요청을 더 작게 나누거나, 컴퓨터에서 바로 승인하며 다시 요청하세요. "
                 "같은 폴더의 같은 종류 요청은 한 번에 묶어 요청하면 카드 한 장으로 셉니다.",
+                **self._approval_limit_info(),
             )
         if definitions_hash(self._visible_defs()) != session.tools_hash:
             return self._stop(
@@ -1758,6 +1808,7 @@ class Kernel:
                 run, "budget_limit", "하루 상한에 닿음",
                 f"오늘 환산 비용 ${spent:.2f}이 상한 ${config.daily_usd:.2f} 이상입니다(공개 가격표 환산값).",
                 "내일 다시 하거나 설정의 budget.daily_usd를 조정하세요.",
+                key="budget.daily_usd", used=spent, limit=config.daily_usd, unit="usd",
             )
         # 맥락 크기는 제공자가 보고한 직전 호출의 입력 토큰으로 잰다. 보고값이 없을 때(첫 호출)만 추정한다.
         size = session.last_input_tokens
@@ -1771,6 +1822,7 @@ class Kernel:
                 run, "context_limit", "맥락이 작업 세트 상한을 넘음",
                 f"{size:,}토큰이 상한 {cap:,}토큰을 넘었습니다.",
                 "/정리로 대화 원문을 비우거나 새 세션을 시작하세요. 작업을 멈추고 알립니다.",
+                key="context.working_set_max_tokens", used=size, limit=cap, unit="tokens",
             )
         if size >= cap * config.context_warn_at:
             run.warn(f"맥락 {size / cap:.0%}({size:,}/{cap:,}토큰): 새 세션이나 /정리를 권함")
@@ -1790,6 +1842,7 @@ class Kernel:
                     run, "cost_limit", "비용 상한에 닿아 멈춤",
                     f"이번 예약 실행의 환산 비용 ${spent:.4f}이(가) {why} ${cap:.2f} 이상입니다(실패한 호출 포함, 공개 가격표 환산값).",
                     "상한은 사용자가 예약의 limits나 설정 schedule.*에서 직접 바꿉니다.",
+                    key="schedule_item.limits.max_cost_usd", used=spent, limit=cap, unit="usd",
                 )
         steps = self._limits.limit(run, "steps")
         if steps is not None and run.tool_uses >= steps:
@@ -1797,6 +1850,7 @@ class Kernel:
                 run, "step_limit", "단계 수 상한에 닿아 멈춤",
                 f"이번 예약 실행이 도구를 {run.tool_uses}번 불러 단계 수 상한 {int(steps)}에 닿았습니다.",
                 "상한은 사용자가 예약의 limits.max_steps에서 직접 바꿉니다.",
+                key="schedule_item.limits.max_steps", used=run.tool_uses, limit=steps, unit="steps",
             )
         return None
 
@@ -1886,6 +1940,7 @@ class Kernel:
             except ModelError as exc:
                 if self._over_limit(run):
                     continue  # 시간 한도에서 끊긴 호출이다: 처음으로 돌아가 한도 재검토(연장 여부 판단)를 거친다. 거기서 멈추면 이유와 함께 끝난다
+                self._note_stop(run, "model_error", cause=str(getattr(exc, "kind", "") or type(exc).__name__))
                 return _Ending("error", "model_error", error=exc)
             latency = self._clock.monotonic() - mono_start
             if was_cut(response.text or ""):
@@ -2481,17 +2536,23 @@ class Kernel:
         run.check_failures.append(failure)
         if TIMED_OUT_NOTE in failure:  # 시간 초과는 코드 문제가 아닐 수 있어 모델에게 다시 시키지 않는다(점검 B C5)
             return self._check_stop(run, failure, "검사를 끝내지 못했습니다(시간 초과). 코드 문제가 아닐 수 있어 다시 시도하지 않았습니다. "
-                                                  "설정의 limits.check_timeout_sec를 늘리거나 돌릴 테스트를 지정하세요.")
+                                                  "설정의 limits.check_timeout_sec를 늘리거나 돌릴 테스트를 지정하세요.",
+                                   key="limits.check_timeout_sec", limit=self._config.limit("check_timeout_sec"), unit="count")
         if any(_similar(failure, old) for old in run.check_failures[:-1]):
-            return self._check_stop(run, failure, "같거나 비슷한 실패가 되풀이되어 재시도를 멈췄습니다.")
+            return self._check_stop(run, failure, "같거나 비슷한 실패가 되풀이되어 재시도를 멈췄습니다.",
+                                   used=len(run.check_failures))
         if len(run.check_failures) - 1 >= self._config.limit("check_retries"):
-            return self._check_stop(run, failure, "완료 검사 재시도가 상한에 닿았습니다.")
+            return self._check_stop(run, failure, "완료 검사 재시도가 상한에 닿았습니다.",
+                                   key="limits.check_retries", used=len(run.check_failures) - 1,
+                                   limit=self._config.limit("check_retries"), unit="count")
         now = self._observer.run_tokens(run.run_id)
         if run.check_retry_base is None:
             run.check_retry_base = now  # 검사가 통과해 지워질 때까지 같은 기준점을 쓴다(실행당 재시도 총량)
         retry_tokens = now - run.check_retry_base
         if retry_tokens > self._config.limit("check_retry_max_tokens"):
-            return self._check_stop(run, failure, "재시도 토큰 상한에 닿았습니다.")
+            return self._check_stop(run, failure, "재시도 토큰 상한에 닿았습니다.",
+                                   key="limits.check_retry_max_tokens", used=retry_tokens,
+                                   limit=self._config.limit("check_retry_max_tokens"), unit="tokens")
         summary = "\n".join(
             f"{index}. {item.splitlines()[0][:160]}" for index, item in enumerate(run.check_failures, 1)
         )
@@ -2503,12 +2564,13 @@ class Kernel:
         self._observer.record_event(run.run_id, "check_retry", f"{failure.splitlines()[0][:160]} | 재시도토큰={retry_tokens}")
         return None
 
-    def _check_stop(self, run: _RunState, failure: str, why: str) -> _Ending:
+    def _check_stop(self, run: _RunState, failure: str, why: str, **record: Any) -> _Ending:
         detail = failure.splitlines()[0][:300]
         ending = self._stop(
             run, "check_failed", "검사 실패",
             f"{why} {detail}",
             "같은 방식으로 다시 시도하지 말고 사용자에게 알리세요.",
+            **record,
         )
         answer = redact(self._session.pending_answer or "")
         # 검증되지 않은 답과 사유를 감사 기록에 남긴다(전체 원문, 비밀은 가림). 사용자에게는 출구가 코드로 표시를 붙인다.

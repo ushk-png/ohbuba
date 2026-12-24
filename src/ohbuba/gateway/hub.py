@@ -119,6 +119,7 @@ class Gateway:
         self.progress_started: float | None = None
         self.waited_sec = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다)
         self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
+        self.limit_info: tuple[str, float, float, str] | None = None  # 같은 일의 기록용 값: 설정 키, 사용량, 한도, 단위
         self.stop_requested = False  # 사용자가 중지를 눌렀다(커널이 다음 호출 전에 작업을 멈춘다)
         self._stop_task: QueuedTask | None = None  # 중지를 누른 때 실행 중이던 작업(begin_task가 중지를 지울지 정한다)
         self.log: Any = None  # 운영 로그 출력(없으면 남기지 않음). CLI·웹 실행이 오류 출력을 넣는다
@@ -247,6 +248,7 @@ class Gateway:
         self._last_work = ""
         self.progress_event("start", START_LINE)
         self.limit_reached = None
+        self.limit_info = None
         with self._cond:
             # 지난 작업(또는 쉬는 동안)의 중지는 지운다. 앞 작업이 끝나 이 작업이 실행 중으로 올라온 뒤에 들어온 중지는
             # 이 작업을 겨냥한 것이므로 남긴다(그 사이에 온 중지가 사라져 작업이 그대로 도는 일을 막는다).
@@ -528,9 +530,11 @@ class Gateway:
         wait = self._task_wait
         wait.count += max(1, len(getattr(card, "items", None) or []))  # 묶음 카드는 항목 수만큼 센다(2-C)
         if wait.count > self.policy.max_approvals_per_task:
+            self.limit_info = ("approvals.max_approvals_per_task", wait.count, self.policy.max_approvals_per_task, "count")
             self.limit_reached = f"승인 요청이 한 작업에 {self.policy.max_approvals_per_task}건을 넘었습니다. 카드를 묶어 요청하거나 설정 approvals.max_approvals_per_task로 상한을 올릴 수 있습니다."
             return False
         if wait.seconds >= self._max_wait_sec:
+            self.limit_info = ("approvals.max_total_wait_min", wait.seconds / 60, self._max_wait_sec / 60, "min")
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
             return False
         state = self.present(card, wait)
@@ -541,6 +545,7 @@ class Gateway:
             self.notify(f"승인 대기 합계가 {wait.seconds / 60:.0f}분입니다(승인 요청 {wait.count}건). "
                         f"{self._max_wait_sec / 60:g}분이 되면 작업이 멈춥니다. 대기 중인 카드를 승인하거나 거절해 주세요.")
         if wait.seconds >= self._max_wait_sec:
+            self.limit_info = ("approvals.max_total_wait_min", wait.seconds / 60, self._max_wait_sec / 60, "min")
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
         return state == "approved"
 

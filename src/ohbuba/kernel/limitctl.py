@@ -363,7 +363,7 @@ class LimitControl:
         self._write_log(log)
         note = f"한도 재검토: {reason}"
         run.limit_notes.append(note)
-        return self.k._limit_ending(run, kind, reason, resumable=resumable)
+        return self.k._limit_ending(run, kind, reason, resumable=resumable, cause=code)
 
     def _write_log(self, entry: dict[str, Any]) -> None:
         try:
