@@ -28,3 +28,11 @@ CHECKS = {
 
 def build_messages(check: str, body: str) -> list[dict]:
     return [{"role": "system", "content": COMMON + "\n\n" + CHECKS[check]}, {"role": "user", "content": body}]
+
+# 2F-38: 계획 검토(A)에 인용 규칙만 더한다. 위 지시문은 바꾸지 않는다.
+QUOTE_RULE = """
+
+지적할 때마다 (가) 해당 요구사항 번호, (나) 원문에서 그대로 옮긴 인용 한 구절, (다) 종류(금지·범위 / 산출물 / 문구) 하나를 붙입니다.
+위 JSON 객체에 findings 필드를 더해 출력합니다. 지적이 없으면 []입니다.
+"findings": [{"number": 요구사항 번호(목록에 없는 누락이면 null), "quote": "원문에서 그대로 옮긴 인용", "kind": "금지·범위" | "산출물" | "문구"}]"""
+CHECKS["A-quote"] = CHECKS["A"] + QUOTE_RULE
