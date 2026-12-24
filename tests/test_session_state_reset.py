@@ -185,10 +185,10 @@ def test_a_late_plan_check_note_from_conversation_a_is_not_added_to_conversation
     rig = _rig(tmp_path)
     k = rig.kernel
     a = k._session.conversation_id
-    k._plan_check._late = (a, "A 대화의 늦은 계획 검토 지적")
+    k._plan_check._late[a] = "A 대화의 늦은 계획 검토 지적"
     k.new_conversation()
     k._plan_check.start_run()
     assert not any("늦은 계획 검토" in str(m.get("content")) for m in k._session.conversation)
-    k._plan_check._late = (k._session.conversation_id, "B 대화의 지적")  # 같은 대화면 한 번 붙는다(기존 동작)
+    k._plan_check._late[k._session.conversation_id] = "B 대화의 지적"  # 같은 대화면 한 번 붙는다(기존 동작)
     k._plan_check.start_run()
     assert any("B 대화의 지적" in str(m.get("content")) for m in k._session.conversation)

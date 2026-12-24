@@ -55,8 +55,33 @@ class MemoryManager:
     settings: MemorySettings
     session_id: str
     confirm: Callable[[str], bool] = lambda text: False  # confirm 모드에서 사용자에게 묻는다
-    blocked: bool = False  # 사용자가 "저장하지 마"라고 했다: 이 세션에서는 저장하지 않는다
-    events: list[str] = field(default_factory=list)  # 이번 턴에 있었던 변경(종료 함수가 답에 붙인다)
+    # 지금 대화의 번호(커널이 넣는다). 아래 "저장하지 마"와 변경 알림은 대화마다 따로 둔다(2F-54 PR 8a-1)
+    conversation_fn: Callable[[], str] = lambda: ""
+    _blocked_in: set[str] = field(default_factory=set)  # "저장하지 마"라고 한 대화들
+    _events_of: dict[str, list[str]] = field(default_factory=dict)  # 대화 번호 → 이번 턴에 있었던 변경
+    _startup: list[str] = field(default_factory=list)  # 시작할 때의 설정 알림(처음 가져가는 대화가 받는다)
+
+    @property
+    def blocked(self) -> bool:
+        """사용자가 이 대화에서 "저장하지 마"라고 했다: 이 대화에서는 저장하지 않는다."""
+        return self.conversation_fn() in self._blocked_in
+
+    @blocked.setter
+    def blocked(self, value: bool) -> None:
+        (self._blocked_in.add if value else self._blocked_in.discard)(self.conversation_fn())
+
+    @property
+    def events(self) -> list[str]:
+        """이 대화의 이번 턴 변경 알림(종료 함수가 답에 붙인다)."""
+        return self._events_of.setdefault(self.conversation_fn(), [])
+
+    @events.setter
+    def events(self, value: list[str]) -> None:
+        self._events_of[self.conversation_fn()] = value
+
+    def notify_startup(self, text: str) -> None:
+        """프로세스 설정에 관한 알림. 어느 대화가 먼저 가져가든 한 번만 보인다(이전과 같다)."""
+        self._startup.append(text)
 
     # --- 사용자 말과 설정 ---------------------------------------------------------
     def note_user_message(self, text: str) -> None:
@@ -73,8 +98,9 @@ class MemoryManager:
         return f"저장 모드를 {mode}(으)로 바꿨습니다(이 실행 동안. 영구 변경은 설정 memory.save_mode)."
 
     def drain_events(self) -> tuple[str, ...]:
-        out, self.events = tuple(self.events), []
-        return out
+        out, self.events = (*self._startup, *self.events), []
+        self._startup = []
+        return tuple(out)
 
     # --- 검사 -------------------------------------------------------------------
     def _guard_write(self) -> None:
@@ -120,11 +146,14 @@ class MemoryManager:
         self._check_text(text)
         self._check_evidence(evidence, user_texts)
         self._check_limits(new_entry=True)
-        self._confirm(f"저장: {text}")
+        self._confirm(f"저장: {text}")  # 확인 카드를 기다리는 동안은 잠금을 쥐지 않는다
         entry = Entry(self.store.new_id(), OBSERVED if observed else CONFIRMED, time.strftime("%Y-%m-%d %H:%M"),
                       self.session_id, text, scope)
-        self.store.add(entry)
-        self.store.journal("save", self.session_id, id=entry.id, scope=scope, after=_dump(entry), evidence=evidence[:300])
+        with self.store.write_lock():  # 다른 대화가 그 사이에 저장했을 수 있으니 한도를 쓰기 직전에 다시 본다
+            self._check_limits(new_entry=True)
+            self.store.add(entry)
+            self.store.journal("save", self.session_id, id=entry.id, scope=scope, after=_dump(entry),
+                               evidence=evidence[:300])
         self.events.append(f"기억 저장: [{entry.id}] {text} ({entry.kind}) — 삭제하려면 `/기억 삭제 {entry.id}`")
         return entry
 
@@ -140,10 +169,16 @@ class MemoryManager:
         self._confirm(f"수정: {old.text} → {text}")
         new = Entry(self.store.new_id(), OBSERVED if observed else CONFIRMED, time.strftime("%Y-%m-%d %H:%M"),
                     self.session_id, text, old.scope)
-        self.store.replace_entry(Entry(old.id, f"대체됨(→ {new.id})", old.ts, old.session, old.text, old.scope))
-        self.store.add(new)
-        self.store.journal("update", self.session_id, id=new.id, replaces=old.id, scope=old.scope,
-                           before=_dump(old), after=_dump(new), evidence=evidence[:300])
+        with self.store.write_lock():  # 카드 뒤: 그 사이 다른 대화가 같은 항목을 바꿨거나 한도를 채웠는지 다시 본다
+            current = self.store.get(entry_id)
+            if current is None or not current.active:
+                raise ToolError(f"기억 항목이 없음: {entry_id}", "그 사이 다른 대화가 바꾸거나 지웠습니다.",
+                                "`memory_search`로 다시 확인하세요.")
+            self._check_limits(new_entry=False)
+            self.store.replace_entry(Entry(old.id, f"대체됨(→ {new.id})", old.ts, old.session, old.text, old.scope))
+            self.store.add(new)
+            self.store.journal("update", self.session_id, id=new.id, replaces=old.id, scope=old.scope,
+                               before=_dump(old), after=_dump(new), evidence=evidence[:300])
         self.events.append(f"기억 수정: [{old.id}] → [{new.id}] {text} (이전 항목은 '대체됨'으로 남김) — "
                            f"되돌리려면 `/기억 되돌리기`")
         return new

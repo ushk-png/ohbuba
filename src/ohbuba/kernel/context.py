@@ -26,5 +26,9 @@ class ConversationContext:
     model_name: str = ""  # 이 대화가 쓰는 모델과 추론 강도
     reasoning: str = ""
     pending_model: tuple[str, str] | None = None  # 실행 중에 고른 값: 다음 작업부터 적용
+    # 대화마다 따로 가져야 하는 실행 중 값(2F-54 PR 8a-1): 다른 대화의 값과 섞이면 안 되는 것들
+    turn_origin: tuple[str | None, str | None] = ("cli", None)  # (채널, 사용자): 이번 요청이 원격에서 왔는가를 가른다
+    pending_captures: list[dict[str, Any]] = field(default_factory=list)  # 이번 도구 묶음에서 찍은 화면(이 대화의 다음 메시지에만 붙는다)
+    runless_call_id: int | None = None  # 실행 밖 모델 호출(/검토)이 연 기록 번호
     # 이 대화의 실행 시작·끝과 이 대화를 바꾸는 순간이 겹치지 않게 하는 잠금(2F-54 PR 3). 다른 대화의 실행은 막지 않는다
     run_lock: Any = field(default_factory=threading.RLock)

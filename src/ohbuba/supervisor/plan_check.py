@@ -341,7 +341,7 @@ class PlanCheck:
         self._jobs: dict[int, _Job] = {}
         self._skipped: set[int] = set()
         self._checked: set[str] = set()  # 이 세션에서 이미 비교한 내용(같은 경고를 되풀이하지 않는다)
-        self._late: tuple[str, str] | None = None  # (대화 id, 다음 실행 때 모델에게 줄 글)
+        self._late: dict[str, str] = {}  # 대화 id → 다음 실행 때 모델에게 줄 글(대화마다 따로: 두 대화의 늦은 지적이 서로 덮지 않는다)
 
     # ------------------------------------------------------------ 커널이 부르는 곳(모두 작업 스레드)
     def on_plan(self, run: Any) -> None:
@@ -373,13 +373,13 @@ class PlanCheck:
             job.run_over = True
             if job.found is not None and not job.told_model:
                 self._tell_user(job)
-                self._late = (job.conversation_id, model_note(job.found))
+                self._late[job.conversation_id] = model_note(job.found)
 
     def start_run(self) -> None:
         """새 요청을 대화에 넣기 전. 늦게 온 지적을 같은 대화에만 한 번 넣는다."""
-        late, self._late = self._late, None
-        if late is not None and late[0] == self._k._session.conversation_id:
-            self._k._session.conversation.append({"role": "user", "content": late[1]})
+        late = self._late.pop(self._k._session.conversation_id, None)
+        if late is not None:
+            self._k._session.conversation.append({"role": "user", "content": late})
 
     # ------------------------------------------------------------ 시작
     def _settings(self) -> dict[str, Any]:
@@ -488,7 +488,7 @@ class PlanCheck:
             if job.run_over:  # 답이 이미 나갔다: 사용자에게 바로 알리고 모델에게는 다음 실행 때
                 if kernel._session.conversation_id == job.conversation_id:
                     self._tell_user(job)
-                    self._late = (job.conversation_id, model_note(shown))
+                    self._late[job.conversation_id] = model_note(shown)
 
     def _record(self, job: _Job, request: ModelRequest, started: float, seconds: float, usage: Usage,
                 cost: float | None, status: str) -> None:
