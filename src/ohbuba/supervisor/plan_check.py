@@ -61,6 +61,12 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}")
 _UNIX_PATH = re.compile(r"(?<![\w.~:/\\\-…])/(?:[\w.@+\-]+/)*[\w.@+\-]+/?")
 _WIN_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\[^\s\"'<>|*?`]*|\\\\[\w.$-]+\\[^\s\"'<>|*?`]*")
 _ACCOUNT_HOME = ("users", "home")
+# 계정 이름은 공백이 있어도 다음 구분자(\ 또는 /)까지 통째로 지운다(최대 세 낱말, 구분자가 바로 뒤따를 때만. 아니면 첫 공백까지)
+_ACCOUNT = r"(?:[^\s\\/\"'<>|*?`]+(?: [^\s\\/\"'<>|*?`]+){0,2}(?=[\\/])|[^\s\\/\"'<>|*?`]+)"
+_ACCOUNT_PATH = re.compile(
+    r"(?i)(?<![A-Za-z0-9])[A-Za-z]:\\Users\\" + _ACCOUNT + r"(?:\\[^\s\"'<>|*?`]*)?"
+    r"|(?<![\w.~:/\\\-…])/(?:Users|home)/" + _ACCOUNT + r"(?:/[^\s\"'<>|*?`]*)?")
+_QUOTED_PATH = re.compile(r"([\"'])((?:[A-Za-z]:\\|\\\\|/)[^\"'\n]+)\1")  # 따옴표 안은 한 덩어리 경로로 본다
 MASK_KINDS = ("url", "path", "email", "code")
 
 
@@ -106,6 +112,8 @@ def mask_text(text: str) -> tuple[str, dict[str, int]]:
     out = _INLINE.sub(code, out)
     out = _URL.sub(swap("url", _domain), out)
     out = _EMAIL.sub(swap("email", lambda _: "[이메일]"), out)
+    out = _QUOTED_PATH.sub(swap("path", lambda raw: _short_path(raw[1:-1])), out)
+    out = _ACCOUNT_PATH.sub(swap("path", _short_path), out)
     out = _WIN_PATH.sub(swap("path", _short_path), out)
     out = _UNIX_PATH.sub(swap("path", _short_path), out)
     return out, counts
@@ -238,6 +246,15 @@ def visible(finding: Finding) -> bool:
     """사용자와 주 모델에게 알릴 후보: 금지·범위 또는 산출물이고, 요구사항 목록에 **없는** 누락(번호 없음)이다.
     번호가 붙은 지적은 목록에 이미 있는 조항을 짚은 것이라 알리지 않는다(기록은 남김). 실측: 완전한 목록의 오탐 대부분이 이쪽이었다."""
     return finding.kind in SHOWN_KINDS and finding.number is None
+
+
+def hidden_counts(found: Sequence[Finding]) -> dict[str, int]:
+    """보이지 않은 지적의 개수(기록용, 서로 겹치지 않게 센다): 번호가 있는 것, 번호 없는 문구·기타, 표시만 남은 인용."""
+    return {
+        "hidden_numbered": sum(1 for f in found if f.number is not None),
+        "hidden_wording": sum(1 for f in found if f.number is None and f.kind not in SHOWN_KINDS),
+        "hidden": sum(1 for f in found if visible(f) and not meaningful(f.quote)),
+    }
 
 
 def pick_shown(found: Sequence[Finding]) -> list[Finding]:
@@ -416,10 +433,11 @@ class PlanCheck:
         if dropped:
             self._event(job.run_id, "plan_check_dropped", f"n={dropped}")
         usd = "?" if cost is None else f"{cost:.4f}"
+        counts = hidden_counts(found)
         self._event(job.run_id, "plan_check_done",
                     f"n={len(found) + dropped},dropped={dropped},shown={len(shown)},in={usage.input_tokens},"
                     f"out={usage.output_tokens},sec={seconds:.1f},usd={usd},"
-                    f"hidden={sum(1 for f in found if visible(f) and not meaningful(f.quote))}")
+                    f"hidden_numbered={counts['hidden_numbered']},hidden_wording={counts['hidden_wording']},hidden={counts['hidden']}")
         if not shown:
             return
         with job.lock:
