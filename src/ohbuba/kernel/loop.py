@@ -576,7 +576,7 @@ class Kernel:
         self._hidden_tools: frozenset[str] = frozenset()
         self._observer = observer
         self._ledger = ledger
-        self._ledger.session_id_fn = lambda: self._session.conversation_id if self._session is not None else None  # 지시·결정은 대화마다(2F-54 PR 8a-2)
+        self._ledger.session_id_fn = lambda: (self._active_context().ledger_key or self._session.conversation_id) if self._session is not None else None  # 지시·결정은 대화마다(2F-54 PR 8a-2)
         self._audit = audit
         self._audit.session_id_fn = lambda: self._session.session_id if self._session is not None else None  # 감사 기록에는 지금 대화의 session_id(2F-54 PR 2)
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
@@ -1152,6 +1152,7 @@ class Kernel:
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다
             session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
             session.conversation_id = cid
+            self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
             self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
@@ -1171,7 +1172,7 @@ class Kernel:
                     pass
 
     def new_conversation(self) -> str:
-        """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 계획, 최근 산출물 참조는 그대로이고 지시·결정(장부)은 대화별이라 비어 있다(2F-54 PR 8a-2). 실행 중이면 ConversationBusy."""
+        """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 계획, 최근 산출물 참조는 그대로이고 지시·결정(장부)은 대화별이라 비어 있다. /정리(`tidy`)만 장부를 이어받는다(2F-54 PR 8a-2). 실행 중이면 ConversationBusy."""
         cid = new_session_id()
         self._switch_conversation(cid, "new", keep_plan=True)
         return cid
@@ -2805,12 +2806,14 @@ class Kernel:
         return f"현재 프로필: {name}({what}). 다음 메시지부터 이 방식으로 일합니다."
 
     def tidy(self) -> str:
-        """계획, 최근 산출물 참조만 남기고 대화 원문을 비운다(지시·결정은 대화별이라 새 대화에서는 비어 있다, 2F-54 PR 8a-2)."""
+        """장부, 계획, 최근 산출물 참조만 남기고 대화 원문을 비운다."""
+        key = self._ledger.session_id
         try:
             self.new_conversation()
         except ConversationBusy:
             return "작업이 실행 중이라 대화를 비울 수 없습니다. 먼저 중지하세요."
-        return "대화를 비웠습니다. 새 대화로 시작합니다. 계획, 최근 산출물 참조는 그대로이고, 지시·결정은 이전 대화에 속해 새 대화에서는 비어 있습니다."
+        self._active_context().ledger_key = key  # /정리만 앞 대화의 지시·결정을 이어받는다(저장 형식은 그대로)
+        return "대화를 비웠습니다. 새 대화로 시작합니다. 장부, 계획, 최근 산출물 참조는 그대로입니다."
 
     def review(self) -> str | None:
         """사용자가 요청할 때만 같은 맥락에서 한 번 검토한다. 응답은 출구로만 나간다."""

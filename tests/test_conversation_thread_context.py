@@ -353,3 +353,19 @@ def test_the_default_approval_mode_stays_one_per_process(tmp_path):
     gw.approval_mode = "ask"
     k.new_conversation()
     assert gw.approval_mode == "ask"  # 승인 모드(기본값)는 프로세스 하나(요청한 대로 옮기지 않았다)
+
+
+def test_only_tidy_carries_the_ledger_to_the_new_conversation(tmp_path):
+    rig = make_rig(tmp_path, [text_response("x")])
+    k, ledger = rig.kernel, rig.ledger
+    ledger.add_user_instruction("말은 짧게")
+    assert k.tidy().startswith("대화를 비웠습니다")
+    assert [e.text for e in ledger.entries(kind="instruction")] == ["말은 짧게"]  # /정리: 이어받는다
+    ledger.add_user_instruction("두 번째 지시")
+    k.tidy()  # 이어받은 것을 또 이어받는다
+    assert len(ledger.entries(kind="instruction")) == 2
+    k.new_conversation()  # [새 대화]는 비운다
+    assert ledger.entries(kind="instruction") == []
+    ledger.add_user_instruction("새 대화의 지시")
+    k.tidy()
+    assert [e.text for e in ledger.entries(kind="instruction")] == ["새 대화의 지시"]  # 앞 줄기의 것은 돌아오지 않는다
