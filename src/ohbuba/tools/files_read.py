@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -73,6 +74,19 @@ def shown_upload(path: Any) -> str:
     return f"{label}({prefix})"
 
 
+def read_signature(path: Any, args: dict[str, Any], mtime_ns: int) -> dict[str, Any]:
+    """같은 도구·같은 경로·같은 범위·같은 파일 상태(크기, 수정 시각)의 읽기는 같은 표지를 갖는다(2F-44 C).
+
+    표지는 경로를 해시한 값이라 경로 글자가 기록에 가지 않는다. 확장자만 따로 준다. 크기를 알 수 없으면 표지를 만들지 않는다."""
+    try:
+        size = path.stat().st_size
+    except (OSError, AttributeError):
+        return {}
+    raw = f"{path}|{args.get('start_line')}|{args.get('end_line')}|{size}|{mtime_ns}"
+    ext = "".join(c for c in path.suffix.lower().lstrip(".") if c.isalnum())[:8] or "none"
+    return {"read_sig": hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest(), "read_ext": ext}
+
+
 class FilesRead:
     name = "files_read"
     action_class = ActionClass.READ
@@ -112,13 +126,14 @@ class FilesRead:
             env.artifacts.record(shown_upload(path), f"첨부 읽음 {datetime.now(UTC):%Y-%m-%dT%H:%MZ}")
         ranged = "start_line" in args or "end_line" in args
         mtime = ws.fs.mtime_ns(path)
+        seen = read_signature(path, args, mtime)  # 2F-44 C: 같은 읽기를 세는 표지(기록만, 읽기 결과는 바꾸지 않는다)
         if not ranged and env.read_cache.is_unchanged(path, mtime):
             reread = env.read_cache.note_read(path) > 0
             return ToolResult(
                 True,
                 f"[{shown}] 변경 없음(수정 시각 동일). 이미 읽은 내용이라 다시 보내지 않습니다. "
                 "원문이 필요하면 start_line/end_line을 지정해 다시 읽으세요.",
-                meta={"reread": reread, "cache_hit": True},
+                meta={"reread": reread, "cache_hit": True, **seen},
             )
 
         lines, encoding = text_lines(ws.fs.read_bytes(path), shown)
@@ -127,7 +142,7 @@ class FilesRead:
         reread = env.read_cache.note_read(path) > 0
         if total == 0:
             env.read_cache.mark_full(path, mtime)
-            return ToolResult(True, f"[{shown}] 빈 파일(0줄)", meta={"reread": reread})
+            return ToolResult(True, f"[{shown}] 빈 파일(0줄)", meta={"reread": reread, **seen})
 
         start = args.get("start_line", 1)
         end = args.get("end_line", total)
@@ -154,10 +169,10 @@ class FilesRead:
         if cut.truncated:
             next_line = start + max(cut.kept_lines - 1, 0)  # 머리말 한 줄을 뺀 만큼 보였다
             text = f"{cut.text}\n(다음은 start_line={next_line}부터 읽으면 이어집니다)"
-            return ToolResult(True, text, truncated=True, meta={"reread": reread})
+            return ToolResult(True, text, truncated=True, meta={"reread": reread, **seen})
         if start == 1 and end == total:
             env.read_cache.mark_full(path, mtime)
-        return ToolResult(True, full, meta={"reread": reread})
+        return ToolResult(True, full, meta={"reread": reread, **seen})
 
 
 def mark_prefetched_full(env: ToolEnv, path: Path) -> None:

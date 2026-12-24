@@ -71,7 +71,7 @@ LLM이 코딩할 때 흔히 하는 실수를 줄이기 위한 네 가지 원칙�
 
 ### Git
 - 사용자의 git 설정을 그대로 쓴다. `--author`, `-c user.name`, `-c user.email`, `git config user.*`를 쓰지 않는다. 시험용 저장소의 환경변수 신원은 `tests/gitrepo.py`, `scripts/make_sample_repo.py`에서만 허용한다.
-- 커밋 메시지 끝에 `Co-Authored-By: <모델 이름> <noreply@anthropic.com>`를 붙인다. PR은 draft로 연 뒤 사용자에게 알린다.
+- 커밋 메시지 끝에 `Co-Authored-By: <모델 이름 또는 Claude Code> <noreply@anthropic.com>`를 붙인다. PR은 draft로 연 뒤 사용자에게 알린다.
 
 ### 비밀과 개인 정보
 - 비밀(키, 토큰, 비밀번호)을 코드, 설정, 로그, 커밋, 보고서에 넣지 않는다. 사용자 대신 자격 증명을 입력하지 않는다.
