@@ -385,6 +385,7 @@ class SafetyGate:
         sensitive: list[str] = []  # 이 호출이 읽는 민감 경로(2F-2 B3)
         shell_why: list[str] | None = None  # 셸 명령이 안전 목록 밖이면 카드에 붙일 이유(점검 A S1). None이면 셸이 아니거나 안전
         external = False  # 외부 글의 문장이 인자에 그대로 들어 있다(점검 A S2: 모든 모드에서 카드)
+        tainted_memory = False  # 외부 글을 읽은 실행의 기억 저장(규칙 버튼·카드 학습 없음, 2F-55 PR 2)
         secret_leak = False  # 비밀 경로에서 읽은 값이 주소에 실렸다(카드에서 값을 가리고 규칙 버튼을 두지 않는다, 2F-55 PR 1)
         push_check = None  # A2: 푸시 전용 도구의 사전 검사 결과
         shell_push = False  # A2: 셸에서 직접 하는 푸시·발송(명령 문자열 검사, 보안선이 아니라 편의)
@@ -748,8 +749,10 @@ class SafetyGate:
             outbound_has_canary=external_comm and (canary.contains(canonical, oh_home)
                                                    or bool(push_check is not None and push_check.canary_hit)),
             outbound_has_secret=external_comm and redact(canonical) != canonical,
+            is_memory_write=name == "memory_save",
             over_auto_pass_cap=over_reads or over_deletes), run_id=run_id)
         a2_card = bool(a2.matched_rules) and a2.verdict is VerdictKind.CARD
+        tainted_memory = "a2_tainted_memory_write_card" in a2.matched_rules
         if a2.matched_rules and a2.verdict is VerdictKind.DENY:  # 예: 텔레그램 강한 꼬리표의 외부 행동, 카나리 뒤 외부 전송
             return self._security_denied(name, scope, run_id=run_id, canonical=redact(canonical), digest=digest,
                                          detail="A2 판정: " + " | ".join(a2.reasons))
@@ -849,7 +852,7 @@ class SafetyGate:
             card = replace(card, origin_text=origin[0].text, tier=origin[1].value, decided=origin[2])
             options = self._remember_options(tool, args, env, origin[1], early_session=not (external or warning)) \
                 if not (protected or sensitive_card) else ()
-            if options and not secret_leak:
+            if options and not (secret_leak or tainted_memory):
                 card = replace(card, remember_scopes=options, can_remember=True)
         # A1 5절 세션 한 번 승인 / 비밀 파일 이번 실행 허용 확인(좁은 범위 먼저, 해시 일치 필수)
         a1_cmd = str(args.get(command_param, "")) if command_param else None
@@ -895,7 +898,7 @@ class SafetyGate:
         who = "자동 통과(승인 모드 규칙)" if outcome is not None and not card_id else "사용자가 승인함"
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                           ok=True, detail=who + ": " + " | ".join(reasons))
-        if origin is not None and not sensitive_card:
+        if origin is not None and not sensitive_card and not tainted_memory:  # 외부 글 뒤 기억 저장 카드는 "같은 종류를 N번 허용" 제안 대상이 아니다
             self._after_approval(card, tool, args, env, origin[1])
         if a1_so_ok:
             self._decision.allow_ledger.grant_session_once(digest, run_id=run_id)
