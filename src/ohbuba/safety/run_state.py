@@ -26,3 +26,5 @@ class RunState:
     plan_grant: Any = None  # 2F-13: 계획 단위 허용(메모리 전용, 실행이 끝나면 지운다)
     high_run: int = 0  # 2C-3: 이번 작업에서 자동 모드로 진행한 에이전트의 고위험 수
     high_run_msg: str | None = None
+    nongit_ok: bool = False  # 사용자가 이 대화에서 비git 편집 경고를 허용했는가(실행이 바뀌어도 이 대화 동안 유지)
+    notes: list[str] = field(default_factory=list)  # 답 본문에 붙일 안내(실행 끝에 비운다)

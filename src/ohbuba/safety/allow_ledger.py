@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,6 +69,7 @@ class AllowEntry:
     created_at: float
     expires_at: float | None = None
     run_id: int | None = None
+    conv: str = ""  # 세션 항목을 만든 대화 번호(같은 대화에서만 맞는다. 저장하지 않는다, 2F-54)
 
     def active(self, now: float, *, run_id: int | None = None) -> bool:
         if self.expires_at is not None and now >= self.expires_at:
@@ -91,6 +93,7 @@ class AllowLedger:
         self._max_bytes = max_bytes
         self._max_days = max_days
         self._entries: list[AllowEntry] = []
+        self.conversation_fn: Callable[[], str] | None = None  # 지금 대화 번호(게이트가 넣는다, 2F-54)
 
     def _ensure_dir(self) -> Path | None:
         if self._dir is None:
@@ -155,8 +158,9 @@ class AllowLedger:
         run_id를 주면 이번 실행 한정(A2: 말로 지목한 폴더 읽기 카드를 승인했을 때)."""
         ts = time.time() if now is None else now
         real = os.path.realpath(folder_path)
-        entry = AllowEntry(scope="run" if run_id is not None else "session", match_kind="folder_read", key=real,
-                           created_at=ts, run_id=run_id)
+        scope = "run" if run_id is not None else "session"
+        entry = AllowEntry(scope=scope, match_kind="folder_read", key=real, created_at=ts, run_id=run_id,
+                           conv=self._conv() if scope == "session" else "")
         self._entries.append(entry)
         self._persist_entries()
         return entry
@@ -168,8 +172,16 @@ class AllowLedger:
         ]
         self._persist_entries()
 
-    def clear_session(self) -> None:
-        self._entries.clear()
+    def _conv(self) -> str:
+        return self.conversation_fn() if self.conversation_fn is not None else ""
+
+    def clear_session(self, conv: str | None = None) -> None:
+        """세션 항목을 지운다. conv(또는 지금 대화)를 알면 그 대화의 것만, 모르면 모두. 실행 한정 항목은 건드리지 않는다."""
+        conv = self._conv() if conv is None and self.conversation_fn is not None else conv
+        if conv is None:
+            self._entries.clear()
+        else:
+            self._entries = [e for e in self._entries if not (e.scope == "session" and (not e.conv or e.conv == conv))]
         self._persist_entries()
 
     def check(
@@ -222,6 +234,8 @@ class AllowLedger:
             reals = [os.path.realpath(p) for p in target_paths]
             for e in self._entries:
                 if e.match_kind == "folder_read" and e.active(ts, run_id=run_id):
+                    if e.scope == "session" and e.conv and e.conv != self._conv():
+                        continue  # 다른 대화에서 허용한 폴더 읽기는 이 대화에 맞지 않는다
                     if all(is_within(r, e.key) for r in reals):
                         return "folder_read"
 
