@@ -63,6 +63,7 @@ class WebAdapter(ChannelAdapter):
         self._stage_dir: Path | None = None
         self.inbox: Inbox | None = None
         self.gateway: Any = None  # 서버가 응답 전달과 중지에 쓴다(게이트웨이가 연결해 준다)
+        self.viewed_fn: Callable[[], str] | None = None  # 화면이 보는 대화(없으면 게이트웨이의 활성 대화, 2F-54 PR 4)
         self._lock = threading.RLock()
         # 이벤트 번호는 시작 시각(마이크로초)에서 센다. 다시 시작한 서버의 번호가 이전 서버가 쓴 번호보다 항상 커서,
         # 새로 고치지 않은 탭(번호가 이미 있는 항목은 다시 그리지 않는다)도 재시작 뒤의 새 항목을 받는다(2F-1 A5)
@@ -185,6 +186,9 @@ class WebAdapter(ChannelAdapter):
             self._emit("item", {"type": "notice", "level": "error", "text": str(payload.get("text", ""))})
         elif event.kind == PROGRESS:
             text = str(payload.get("text", ""))
+            cid, viewed = payload.get("conversation_id"), self.viewed_conversation()
+            if cid and viewed and cid != viewed:
+                return  # 다른 대화의 진행은 보고 있는 대화의 본문에 섞이지 않는다(목록의 "실행 중"으로만 보인다)
             if payload.get("work"):
                 self._emit("item", {"type": "work", "text": text})
             elif payload.get("ack"):  # 작업 전 "이렇게 이해했고 이렇게 하겠습니다" 한 문장(모델이 쓴 문장)
@@ -199,9 +203,15 @@ class WebAdapter(ChannelAdapter):
             else:
                 self._emit("progress", {"text": text}, store=False)
 
+    def viewed_conversation(self) -> str:
+        """지금 화면이 보여 주는 대화. 웹 화면은 활성 대화를 보여 준다."""
+        fn = self.viewed_fn if self.viewed_fn is not None else getattr(self.gateway, "conversation_fn", None)
+        return str(fn() or "") if callable(fn) else ""
+
     def present_approval(self, view: ApprovalView) -> ApprovalReply | None:
         card = view.card
-        self._emit("item", {
+        self._emit("item", {**({"conversation_label": view.conversation_label} if view.conversation_label else {}),
+                            **({"conversation_id": view.conversation_id} if view.conversation_id else {}),
             "type": "card", "card_id": view.card_id, "title": redact(card.title), "tool": card.tool,
             "command_text": redact(card.command_text), "impact": redact(card.impact),
             "reversible": redact(card.reversible), "reasons": [redact(r) for r in card.reasons],
@@ -230,10 +240,13 @@ class WebAdapter(ChannelAdapter):
                 if item.get("type") == "card" and item.get("card_id") == card_id and item.get("state") == "pending":
                     self._update(seq, state=state)
 
-    def close_pending_cards(self, state: str = "stopped") -> None:
-        """중지하면 열려 있던 승인 카드는 더 쓸 수 없다. 화면을 다시 열어도 버튼이 살아나지 않게 닫는다."""
+    def close_pending_cards(self, state: str = "stopped", conversation_id: str | None = None) -> None:
+        """중지하면 열려 있던 승인 카드는 더 쓸 수 없다. 화면을 다시 열어도 버튼이 살아나지 않게 닫는다.
+        conversation_id가 있으면 그 대화의 카드만 닫는다(2F-54 PR 4: 다른 대화의 카드는 그대로)."""
         with self._lock:
             for seq, item in self._items.items():
+                if conversation_id and item.get("conversation_id") not in (None, "", conversation_id):
+                    continue
                 if item.get("type") == "card" and item.get("state") == "pending":
                     self._update(seq, state=state)
 

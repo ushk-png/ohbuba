@@ -1272,10 +1272,13 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 adapter.unstage(str(data.get("id", "")))
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/stop":
-                cancelled = gw.request_stop(shown_to="web") if gw is not None else 0  # 비운 대기 메시지 수(2F-1 A1이 센다)
-                adapter.close_pending_cards()
+                target = str(data.get("conversation_id") or "") or adapter.viewed_conversation()  # 웹 중지는 보고 있는 대화(2F-54 PR 4)
+                cancelled = gw.request_stop(shown_to="web", conversation_id=target or None) if gw is not None else 0  # 비운 대기 메시지 수(2F-1 A1이 센다)
+                adapter.close_pending_cards(conversation_id=target or None)
+                label = gw.conversation_label(target) if gw is not None and target else ""
                 self._json(HTTPStatus.OK, {"result": "stopping", "cancelled": cancelled,
-                                           "notice": f"대기 중이던 {cancelled}개를 취소했습니다." if cancelled else ""})
+                                           "notice": f"대기 중이던 {cancelled}개를 취소했습니다." if cancelled else "",
+                                           **({"stopped": label} if label else {})})
             elif path == "/command":
                 text = str(data.get("text", "")).strip()
                 if not text.startswith("/") or len(text) > 2000:

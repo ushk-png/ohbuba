@@ -165,6 +165,7 @@
     if (c.plan_grant) return renderPlanGrantCard(c);
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
     if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
+    if (c.conversation_label) node.appendChild(el("div", "meta", "대화: " + c.conversation_label));  // 대화가 둘 이상일 때만 온다
     node.appendChild(el("h3", "", "승인 요청 · " + c.title));
     var plain = c.plain || (/작업 세트 상한/.test(c.title) ? "대화가 길어져 AI에게 더 많은 내용을 보냅니다. 비용이 조금 더 듭니다. 모르겠으면 승인해도 됩니다(작업 폴더 밖에는 영향이 없습니다)." : "");
     if (plain) node.appendChild(el("div", "card-plain", plain));

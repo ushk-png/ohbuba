@@ -869,6 +869,13 @@ class Kernel:
     def conversation_id(self) -> str:
         return self._session.conversation_id
 
+    def conversation_title(self, cid: str) -> str:
+        """대화 제목(없으면 빈 문자열). 카드·알림의 대화 표시에 쓴다."""
+        log = self._session_log
+        conv = log.conversation(cid) if log is not None else None
+        title = str(conv["title"]) if conv else ""
+        return "" if title == "(제목 없음)" else title
+
     def is_busy(self) -> bool:
         return self._run is not None
 

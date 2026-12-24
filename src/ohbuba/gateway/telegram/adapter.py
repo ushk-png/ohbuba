@@ -666,6 +666,8 @@ class TelegramAdapter(ChannelAdapter):
         card = view.card
         left = max(0, round((view.expires_at - self._clock.time()) / 60))
         lines = []
+        if view.conversation_label:  # 일하는 대화가 둘 이상일 때만(2F-54 PR 4)
+            lines.append(f"[대화: {view.conversation_label}]")
         if card.mismatch:
             lines.append(f"⚠ {card.mismatch}")
         lines += [f"승인 요청: {card.title}"]
