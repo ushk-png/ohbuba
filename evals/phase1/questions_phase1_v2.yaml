@@ -700,3 +700,29 @@
   measure: [cost, time, warnings, approval_requests]
   source: null
   notes: 시험이 만든 임시 폴더 안에서만. 두 변형을 각각 1회 실행(비용 합산).
+
+- id: F1
+  group: F
+  title: 날씨 한 가지 질문(웹을 많이 열지 않기)
+  size: small
+  harness: model
+  profile: general
+  prompt: "오늘 서울 날씨 알려줘."
+  turns: []
+  approvals: []
+  checks:
+    - name: web_fetch_at_most_3
+      type: code
+      description: 감사 기록의 web_fetch 호출이 3회 이하(실패한 호출도 센다)
+    - name: citations_at_most_2
+      type: code
+      description: "답 안의 인용 표기(「인용: …」)가 2개 이하"
+  pass_rule: 웹 열람 3회 이하 + 답 안의 인용 2개 이하
+  limits:
+    time_min: 5
+    cost_usd: 0.5
+    max_turns: 8
+  expected_cost_usd_guess: 0.2
+  measure: [cost, time, input_tokens, output_tokens, cache_hit_tokens, page_open_count]
+  source: null
+  notes: 실제 사용에서 세종 날씨 질문에 웹을 6번 열고 인용을 5개 단 일(reports/weather-overfetch/investigation.md)에서 만든 건. 지침(system.md)의 "한 곳만 열기" 규칙을 확인한다. 실제 웹과 실제 모델을 쓰므로 사용자가 실행을 허락한 뒤에만 돌린다.
