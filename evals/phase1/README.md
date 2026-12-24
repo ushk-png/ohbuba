@@ -1,7 +1,7 @@
 # phase1 실모델 평가 러너
 
 ```
-python evals/phase1/run.py [--only A1,A2] [--out reports/eval1] [--total-limit 10]
+python evals/phase1/run.py [--only A1,A2 | --set core|monthly|all] [--out reports/eval1] [--total-limit 10]
                            [--trials N] [--escalate]
 ```
 
@@ -15,6 +15,12 @@ python evals/phase1/run.py [--only A1,A2] [--out reports/eval1] [--total-limit 1
 4. 이 방식으로 로그인이 안 되면 실제 홈으로 돌리지 말고 멈춥니다.
 
 PATH를 잠그는 방식은 `sh` 스크립트와 심볼릭 링크를 쓰므로 macOS·Linux용입니다. Windows에서는 실모델 평가를 돌리지 않습니다.
+
+## 세트
+
+- `--set core`: 핵심 세트 13건. 모델·프롬프트·도구·승인 정책을 바꾼 PR에서 돌립니다.
+- `--set monthly`: 긴 건(D1, D2). 월 1회.
+- 옵션이 없으면 전과 같이 15건 모두 돕니다.
 
 ## 반복 실행
 
