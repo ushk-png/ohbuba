@@ -271,7 +271,11 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
 
     if name == "/정리":
         _note_slash(kernel, observer, "slash_compact", channel)
-        return kernel.tidy()
+        kernel.conversation_origin = channel  # 웹 화면의 안내 한 줄에 어느 채널에서 시작했는지 알린다
+        try:
+            return kernel.tidy()
+        finally:
+            kernel.conversation_origin = None
 
     if name == "/재개":
         note = _resume_schedules()  # 사용량 소진 등으로 멈춘 예약도 함께 재개(2B-3)
