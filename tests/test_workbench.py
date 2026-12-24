@@ -193,13 +193,16 @@ def _rich_task(home):
         workbench.apply("log_add", {"id": tid, "text": f"한 일 {i}", "external_text": i == 5})
     other = _new("다른 작업의 제목")
     workbench.apply("focus", {"id": tid})
+    data = workbench.load()  # 2F-51: 요약은 이 대화에 연결된 카드만 붙는다
+    next(t for t in data["tasks"] if t["id"] == tid)["links"]["conversations"].append({"value": "conv-1"})
+    workbench.save(data)
     return tid, other
 
 
 def test_brief_is_within_300_tokens_marked_as_data_and_excludes_notes_and_other_tasks(home):
     _rich_task(home)
-    text = workbench.current_brief()
-    assert estimate_tokens(text) <= 300
+    text = workbench.current_brief("conv-1")
+    assert estimate_tokens(text.replace(workbench.AUTO_RECORD_LINE, "")) <= 300  # 카드 요약만 잰다(연결된 카드에 붙는 고정 규칙 한 줄은 제외)
     assert text.startswith(workbench.BRIEF_HEADER) and "자료" in text
     assert "비밀 메모" not in text and "다른 작업의 제목" not in text
     assert "한 일 0" not in text  # 최근 3줄만
@@ -208,7 +211,7 @@ def test_brief_is_within_300_tokens_marked_as_data_and_excludes_notes_and_other_
 
 def test_brief_goes_into_the_context_only_as_marked_data(home):
     _rich_task(home)
-    brief = workbench.current_brief()
+    brief = workbench.current_brief("conv-1")
     assembled = assemble(system_prompt="sys", tools=[], conversation=[], tail=TailState(workbench=brief))
     last = assembled.messages[-1]["content"]
     assert assembled.messages[0]["content"] == "sys"  # 시스템 지시에는 들어가지 않는다

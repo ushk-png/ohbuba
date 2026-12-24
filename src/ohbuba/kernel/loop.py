@@ -1041,6 +1041,8 @@ class Kernel:
             session.written_paths.clear()
             session.pending_answer = ""
             session.history_block = ""
+            session.requirements = ()  # 요구사항 목록은 대화 소속: 새 대화로 넘기지 않는다(2F-51)
+            self._rules.clear_session()  # '이번 대화 허용' 규칙은 새 대화에서 사라진다. 폴더·전역 규칙은 그대로(2F-51)
             if not keep_plan:
                 session.plan = None  # 지난 대화로 옮겨 가면 다른 대화의 계획은 가져오지 않는다
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다

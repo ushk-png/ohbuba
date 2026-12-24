@@ -393,12 +393,13 @@
     actions.appendChild(no);
     if (c.alt) { var alt = el("button", "alt", c.alt); alt.onclick = function () { decide(c, false, "", false, "alt"); }; actions.appendChild(alt); }
     actions.appendChild(yes); slot.appendChild(actions);
-    var NAMES = { session: "이번 세션 허용", folder: "이 폴더 허용(30일)", global: "모든 폴더 허용(90일)" };
-    if ((c.remember_scopes || []).length) {  // 규칙 버튼: 똑같은 명령은 처음부터 "이번 세션", 나머지는 여러 번 허용한 뒤
+    var NAMES = { session: "이번 대화 허용", folder: "이 폴더 허용(30일)", global: "모든 폴더 허용(90일)" };
+    if ((c.remember_scopes || []).length) {  // 규칙 버튼: 똑같은 명령은 처음부터 "이번 대화", 나머지는 여러 번 허용한 뒤
       var onlySession = c.remember_scopes.length === 1 && c.remember_scopes[0] === "session";
       var rules = el("div", "actions"); rules.appendChild(el("span", "meta", onlySession
-        ? "똑같은 명령을 OhBuba를 다시 시작할 때까지 묻지 않게 할까요? "
+        ? "똑같은 명령을 이 대화가 끝날 때까지(새 대화를 시작하거나 OhBuba를 다시 시작할 때까지) 묻지 않게 할까요? "
         : "자주 허용하셨어요. 같은 요청을 다시 묻지 않게 할까요? "));
+      rules.appendChild(el("span", "hint", "폴더 허용은 새 대화에서도 유지돼요."));
       c.remember_scopes.forEach(function (sc) {
         var b = el("button", "small", NAMES[sc] || sc);
         b.onclick = function () {
@@ -1318,8 +1319,8 @@
     "approvals.card.diff_max_lines": ["변경 미리보기 최대 줄 수", "이보다 길면 앞부분만 보이고 나머지는 '외 N줄'로 줄입니다."],
     "approvals.log.enabled": ["승인 기록 남기기", "무엇을 허용·거절했는지 ~/.ohbuba/approvals/log.jsonl에 남깁니다(비밀·개인정보는 남기지 않음)."],
     "approvals.log.retention_days": ["승인 기록 보관 기간(일)", "이 기간이 지난 기록은 정리합니다."],
-    "approvals.rules.enabled": ["허용 규칙 사용", "카드의 [이번 세션 허용]·[이 폴더 허용]으로 만든 규칙이 같은 종류의 중위험 요청을 다시 묻지 않습니다. 고위험에는 규칙이 없습니다."],
-    "approvals.rules.session_rules": ["이번 세션 규칙", "세션이 끝나면 사라지는 규칙을 허용합니다."],
+    "approvals.rules.enabled": ["허용 규칙 사용", "카드의 [이번 대화 허용]·[이 폴더 허용]으로 만든 규칙이 같은 종류의 중위험 요청을 다시 묻지 않습니다. 고위험에는 규칙이 없습니다."],
+    "approvals.rules.session_rules": ["이번 대화 규칙", "새 대화를 시작하면 사라지는 규칙을 허용합니다."],
     "approvals.rules.folder_rules": ["이 폴더 규칙", "그 폴더에서만 쓰이는 규칙을 허용합니다(기본 30일 뒤 만료)."],
     "approvals.rules.global_rules": ["모든 폴더 규칙", "켜면 모든 폴더에서 같은 요청을 묻지 않게 됩니다(기본 90일 뒤 만료). 기본은 꺼짐입니다."],
     "approvals.rules.folder_ttl_days": ["이 폴더 규칙 유효 기간(일)", "지나면 규칙이 사라집니다."],

@@ -907,17 +907,13 @@ def _has_external(task: dict[str, Any]) -> bool:
 def current_brief(conversation_id: str = "") -> str:
     """커널이 꼬리 뒤에 붙이는 카드 요약(없으면 빈 글). 파일을 못 읽으면 빈 글.
 
-    이 대화에 연결된 카드가 있으면 그 카드를, 없으면 지금 작업(current)을 쓴다. 연결된 카드의 자동 기록이 켜져 있으면
+    이 대화에 연결된 카드가 있을 때만 그 카드를 쓴다(연결이 없으면 빈 글: 전역 '지금 작업'을 자동으로 붙이지 않는다). 연결된 카드의 자동 기록이 켜져 있으면
     코드가 쓴 고정 규칙 한 줄(AUTO_RECORD_LINE)을 덧붙인다(카드 내용이 아니라 어부바 코드의 문장)."""
     data = load()
     linked = linked_task(data, conversation_id)
     if linked is not None:
         text = brief(linked)
         return f"{text}\n{AUTO_RECORD_LINE}" if linked.get("auto_record") else text
-    cur = data.get("current")
-    for task in data["tasks"]:
-        if task.get("id") == cur and _active(task):
-            return brief(task)
     return ""
 
 
