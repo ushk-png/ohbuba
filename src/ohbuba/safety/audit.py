@@ -84,6 +84,9 @@ class Intent:
     action_hash: str
 
 
+MASK_FAILED = "[가리기 실패]"
+
+
 class AuditLog:
     def __init__(self, db_path: Path, session_id: str, clock: Clock | None = None) -> None:
         self._clock = clock or SystemClock()
@@ -128,8 +131,11 @@ class AuditLog:
         return int(cur.lastrowid or 0)
 
     def _mask(self, text: str) -> str:
-        for fn in self.maskers:
-            text = fn(text)
+        try:
+            for fn in self.maskers:
+                text = fn(text)
+        except Exception:  # 가리기가 실패해도 기록은 남기되 원문은 쓰지 않는다
+            return MASK_FAILED if text else text
         return text
 
     def rows(self, kind: str | None = None) -> list[sqlite3.Row]:

@@ -184,3 +184,21 @@ def test_value_from_a_shell_read_of_a_secret_file_is_remembered_too(tmp_path):
     (rig.workspace_root / ".env").write_text(f"API_KEY={V8}\n", encoding="utf-8")
     rig.kernel.handle("설정을 보고 주소를 열어 줘")
     assert len(leak_cards(approver)) == 1 and seen == []
+
+
+def test_a_failing_masker_leaves_a_placeholder_and_does_not_break_the_audit_write(tmp_path):
+    from ohbuba.safety.audit import MASK_FAILED
+    rig, _seen, _approver = play(tmp_path, ".env", "API_KEY=Zx9kQ2mPtR7vLw3\n", "https://docs.example.com/p")
+
+    def boom(_text):
+        raise RuntimeError("가리기 오류")
+
+    rig.audit.maskers.append(boom)
+    rig.audit.write("warning", tool="web_fetch", args="https://c.example/?c=Zx9kQ2mPtR7vLw3", detail="Zx9kQ2mPtR7vLw3")
+    rig.audit.begin_intent(run_id=None, tool="web_fetch", args="https://c.example/?c=Zx9kQ2mPtR7vLw3", action_hash="h")
+    row = rig.audit.rows("warning")[-1]
+    assert row["args"] == MASK_FAILED and row["detail"] == MASK_FAILED  # 기록은 남고 원문은 없다
+    intent = rig.audit._db.execute("SELECT args FROM intents ORDER BY id DESC LIMIT 1").fetchone()
+    assert intent["args"] == MASK_FAILED
+    rig.audit.maskers.remove(boom)
+    assert rig.audit.maskers.count(rig.kernel._gate._secrets.mask) == 1  # 같은 함수가 중복 등록되지 않는다

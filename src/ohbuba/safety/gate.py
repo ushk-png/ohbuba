@@ -260,7 +260,8 @@ class SafetyGate:
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
         self._secrets = SecretValues()
-        audit.maskers.append(self._secrets.mask)  # 같은 호출의 기록 줄(카드 표시·승인·실행)에서도 주소 안 비밀 값을 가린다
+        if self._secrets.mask not in audit.maskers:  # 같은 함수를 두 번 넣지 않는다
+            audit.maskers.append(self._secrets.mask)  # 같은 호출의 기록 줄(카드 표시·승인·실행)에서도 주소 안 비밀 값을 가린다
         # 비밀 경로에서 읽은 값 자체(길이와 상관없이 주소에 실리면 카드, 2F-55 PR 1)
         self._approver = approver
         self._audit = audit
