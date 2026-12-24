@@ -221,11 +221,11 @@ def test_long_names_are_ellipsized_by_css_and_100_items_render_in_one_pass():
 
 def test_search_box_style_matches_the_agreed_mockup():
     box = re.search(r"\.tv \.tv-input\{[^}]*\}", CSS).group(0)
-    assert "height:44px" in box and "border-radius:12px" in box and "border:2px solid var(--tv-teal-line)" in box
+    assert "height:44px" in box and "border-radius:12px" in box and "border:2px solid var(--tv-ink-line)" in box
     assert "padding:0 44px 0 46px" in box and "font-size:15px" in box
-    assert "--tv-teal-line:#1D9E75" in CSS
+    assert "--tv-ink-line:#34477A" in CSS and CSS.count("--tv-ink-line:#9DB0E8") == 2
     assert re.search(r"\.tv \.tv-input::placeholder\{font-size:11px;color:var\(--muted\)", CSS)
-    assert "box-shadow:0 0 0 4px rgba(29,158,117,.22)" in CSS
+    assert "box-shadow:0 0 0 4px var(--tv-ink-glow)" in CSS
     assert 'SEARCH_HINT = "이름이나 설명으로 찾기"' in SRC
 
 
