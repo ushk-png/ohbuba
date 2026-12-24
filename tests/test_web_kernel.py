@@ -474,11 +474,17 @@ def test_default_cap_is_120k_and_warning_stays_at_70_percent():
 NO_COMPACT = {"context__auto_compact_tokens": 1_000_000}  # 맥락 상한 시험: 자동 압축(2F-14)이 끼지 않게 기준을 상한 위로
 
 
+@pytest.fixture
+def large_conversation(monkeypatch):
+    """2F-57: 보고값만으로는 멈추지 않으므로, 우리 대화도 큰 경우로 둔다(추정 크기를 크게)."""
+    monkeypatch.setattr("ohbuba.kernel.loop._own_size", lambda messages, tools: 10**9)
+
+
 def _over_cap_steps(size):
     return [tool_response(("files_search", {"pattern": "x"}), input_tokens=size), text_response("이어서 끝")]
 
 
-def test_hitting_the_cap_asks_and_continues_after_the_user_confirms(tmp_path):
+def test_hitting_the_cap_asks_and_continues_after_the_user_confirms(tmp_path, large_conversation):
     approver = ScriptedApprover(True)
     rig, _ = make(tmp_path, _over_cap_steps(CAP + 5_000), approver=approver, general=False, config=cfg(**NO_COMPACT))
     rig.kernel.handle("무엇이든")
@@ -489,7 +495,7 @@ def test_hitting_the_cap_asks_and_continues_after_the_user_confirms(tmp_path):
     assert [r["kind"] for r in rig.audit.rows() if r["tool"] == "context_limit"] == ["approval"]
 
 
-def test_declining_stops_the_run_as_before(tmp_path):
+def test_declining_stops_the_run_as_before(tmp_path, large_conversation):
     approver = ScriptedApprover(False)
     rig, _ = make(tmp_path, _over_cap_steps(CAP + 5_000), approver=approver, general=False)
     rig.kernel.handle("무엇이든")
@@ -498,7 +504,7 @@ def test_declining_stops_the_run_as_before(tmp_path):
     assert [r["kind"] for r in rig.audit.rows() if r["tool"] == "context_limit"] == ["denial"]
 
 
-def test_without_a_way_to_ask_the_run_stops(tmp_path):
+def test_without_a_way_to_ask_the_run_stops(tmp_path, large_conversation):
     rig, _ = make(tmp_path, _over_cap_steps(CAP + 5_000), general=False)  # 기본 승인자는 전부 거절
     rig.kernel.handle("무엇이든")
     assert rig.sink.responses[0].outcome == "error" and len(rig.model.requests) == 1
@@ -511,7 +517,7 @@ def test_below_the_cap_nothing_is_asked(tmp_path):
     assert approver.cards == [] and rig.sink.responses[0].outcome == "answer"
 
 
-def test_raised_cap_holds_for_the_session_and_asks_again_when_exceeded(tmp_path):
+def test_raised_cap_holds_for_the_session_and_asks_again_when_exceeded(tmp_path, large_conversation):
     first = CAP + 5_000
     second = first + CAP // 2 + 1_000  # 올린 상한(= first + CAP//2)도 넘김
     steps = [tool_response(("files_search", {"pattern": "x"}), input_tokens=first),
@@ -523,7 +529,7 @@ def test_raised_cap_holds_for_the_session_and_asks_again_when_exceeded(tmp_path)
     assert len(approver.cards) == 2  # 두 번째 호출 직전에는 묻지 않았고, 세 번째 직전에만 다시 물었다
 
 
-def test_long_context_price_note_appears_when_the_new_cap_reaches_200k(tmp_path):
+def test_long_context_price_note_appears_when_the_new_cap_reaches_200k(tmp_path, large_conversation):
     approver = ScriptedApprover(False)
     rig, _ = make(tmp_path, _over_cap_steps(CAP + 80_000), approver=approver, general=False)
     rig.kernel.handle("무엇이든")

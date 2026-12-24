@@ -136,6 +136,7 @@ NON_WORK_TOOLS = frozenset({"plan_set", "ledger_record"})  # 계획 도구는 "�
 
 
 LONG_CONTEXT_NOTE_TOKENS = 200_000  # 가격표의 긴 맥락 단가가 시작되는 크기(경고 문구용)
+CONTEXT_SPIKE_MARGIN = 0.7  # 추정이 상한의 이 비율 아래면 보고값의 급증으로 본다(추정이 실제보다 낮을 수 있어 여유를 둔다)
 MAINTENANCE_EVERY_SEC = 86400.0  # 하루 한 번 정리(점검 B S9)
 LEAK_WINDOW = 20  # 내 컴퓨터에서 읽은 내용이 이 글자 수 이상 그대로 주소·검색어에 들어가면 경고
 _URL = re.compile(r"https?://\S+")
@@ -173,6 +174,16 @@ def _approval_log_from(config: Any) -> ApprovalLog:
     days = days if isinstance(days, int) and not isinstance(days, bool) and days > 0 else 90
     enabled = log.get("enabled", True)
     return ApprovalLog(ohbuba_home(), retention_days=days, enabled=enabled if isinstance(enabled, bool) else True)
+
+
+def _own_size(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> int | None:
+    """우리가 모델에 보내는 대화와 도구 정의의 추정 토큰. 알 수 없으면 None(이미지는 경로만 있어 크기를 잴 수 없다)."""
+    if any(m.get("x_images") for m in messages):
+        return None
+    try:
+        return estimate_messages_tokens(messages) + estimate_messages_tokens(tools)
+    except (TypeError, ValueError):
+        return None
 
 
 def _progress(approver: Any, kind: str, text: str) -> None:
@@ -1881,7 +1892,7 @@ class Kernel:
         self._note_stop(run, status, key, used, limit, unit)
         return _Ending("error", status, error=OhbubaError(what, why, nxt))
 
-    def _guards(self, run: _RunState, messages: list[dict[str, Any]]) -> _Ending | None:
+    def _guards(self, run: _RunState, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> _Ending | None:
         """모델을 부르기 전의 한도 검사. 멈춰야 하면 _Ending, 알리기만 하면 경고를 남기고 None."""
         session, config = self._session, self._config
         for _ in range(len(limitreview.KINDS)):  # 한도에 닿으면 재검토한다(연장하면 이어 가고, 아니면 멈춘다)
@@ -1935,6 +1946,12 @@ class Kernel:
         if size is None:
             size = estimate_messages_tokens(messages)
         cap = self._context_cap
+        if size > cap and session.last_input_tokens is not None:
+            # 보고값은 공급자 내장 검색 등으로 한때 크게 뛸 수 있다. 우리가 보내는 대화가 상한보다 충분히 작으면 멈추지 않는다(2F-57)
+            own = _own_size(messages, tools)
+            if own is not None and own < cap * CONTEXT_SPIKE_MARGIN:
+                self._observer.note_event(run.run_id, "context_spike", f"reported={size},own_est={own},cap={cap}")
+                return None
         if size > cap and self._ask_to_raise_cap(run, size, cap):
             cap = self._context_cap
         if size > cap:
@@ -2041,7 +2058,7 @@ class Kernel:
             if assembled.tail_dropped:
                 run.warn(f"꼬리 예산 초과: 오래된 항목 {assembled.tail_dropped}개를 꼬리에서 뺌(상태 줄에는 남음)")
             self._hold_budget()  # 남은 예산이 작으면 한 번에 한 대화만 확인→호출→기록(2F-54 PR 5)
-            stop = self._guards(run, assembled.messages)
+            stop = self._guards(run, assembled.messages, assembled.tools)
             if stop is not None:
                 return stop
             if self._compactor.maybe_compact(self, run):  # 한도 검사를 지난 뒤에만 압축(요약도 모델 호출이다). 다시 조립·검사한다
