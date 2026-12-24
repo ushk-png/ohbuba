@@ -131,3 +131,14 @@ def test_runless_call_id_is_per_conversation(tmp_path):
         assert k._runless_call_id is None
         k._runless_call_id = 9
     assert k._runless_call_id == 7 and b.runless_call_id == 9
+
+
+def test_late_plan_check_notes_of_two_conversations_do_not_overwrite_each_other(tmp_path):
+    k = _kernel(tmp_path)
+    check = k._plan_check
+    a = k._session.conversation_id
+    check._late[a] = "A의 지적"
+    check._late["other-conv"] = "다른 대화의 지적"  # 칸이 하나였을 때는 뒤의 것이 앞의 것을 덮었다
+    check.start_run()
+    assert [m["content"] for m in k._session.conversation if "지적" in str(m.get("content"))] == ["A의 지적"]
+    assert check._late == {"other-conv": "다른 대화의 지적"}  # 다른 대화 것은 그 대화가 다음 실행을 시작할 때까지 남는다
