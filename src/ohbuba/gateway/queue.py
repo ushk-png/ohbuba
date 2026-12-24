@@ -9,8 +9,8 @@ import threading
 from collections import deque
 from dataclasses import dataclass
 
-# 동시에 일할 수 있는 대화 수의 지금 상한. 설정(limits.max_concurrent_conversations)은 2까지 받지만 2F-54 PR 8 전에는 켜지 않는다
-ENABLED_MAX_CONCURRENT = 1
+# 동시에 일할 수 있는 대화 수의 코드상 상한. 설정(limits.max_concurrent_conversations)은 기본 1이고 2까지 받는다(2F-54 PR 8b)
+ENABLED_MAX_CONCURRENT = 2
 
 
 class RunSlots:

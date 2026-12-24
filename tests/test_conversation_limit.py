@@ -45,10 +45,10 @@ def test_setting_is_a_limit_kind_advanced_item_and_not_an_auto_suggestion_target
     assert KEY not in {r.key for r in RULES.values()}  # 멈춤 제안 카드가 자동으로 올리자고 하지 않는다
 
 
-def test_cap_2_is_accepted_as_a_value_but_not_turned_on_yet():
-    assert RunSlots(2).cap == 1 and RunSlots(1).cap == 1 and RunSlots(0).cap == 1
+def test_cap_2_is_turned_on_in_pr_8b_and_anything_above_is_cut_to_2():
+    assert RunSlots(2).cap == 2 and RunSlots(1).cap == 1 and RunSlots(0).cap == 1 and RunSlots(5).cap == 2
     gw, _ = make(max_concurrent=2)
-    assert gw.slots.cap == 1
+    assert gw.slots.cap == 2
 
 
 # ------------------------------------------------------------------ 대화별 대기열과 동시 실행 자리

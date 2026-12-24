@@ -18,6 +18,9 @@ from typing import Any
 
 from ohbuba.kernel.session import Session
 
+# 동시에 일할 수 있는 대화 수의 코드상 최대(설정 limits.max_concurrent_conversations의 상한, 기본값은 1). 2F-54 PR 8b
+MAX_CONCURRENT_CONVERSATIONS = 2
+
 
 @dataclass
 class ConversationContext:

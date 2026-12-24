@@ -165,6 +165,16 @@ class Gateway:
         self.__dict__["_task_states"].append(st)
         return st
 
+    def sync_conversation(self, old: str | None, new: str) -> None:
+        """첫 대화가 아닌 컨텍스트가 만들어졌거나(old 없음) 대화 번호를 바꿨을 때, 그 대화의 작업 상태를 새 번호에 맞춘다(PR 8b)."""
+        states = self.__dict__.setdefault("_conv_states", {})
+        state = states.pop(old, None) if old is not None else None
+        if state is None:
+            self.register_conversation(new)
+            return
+        state.conversation_id = new
+        states[new] = state
+
     def conversation_label(self, conversation_id: str | None = None) -> str:
         """카드·알림에 붙일 대화 표시. 대화가 하나뿐이면 빈 문자열(표시를 숨긴다)."""
         if len(self.conversations_fn()) < 2:

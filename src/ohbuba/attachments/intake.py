@@ -12,9 +12,9 @@ FIRST_NOTICE = "알림: 첨부한 파일의 내용은 모델 제공자(xAI)로 �
 
 
 class Intake:
-    def __init__(self, raw: dict[str, Any], session_id: str, notify: Callable[[str, str | None], None]) -> None:
+    def __init__(self, raw: dict[str, Any], session_id: str | Callable[[], str], notify: Callable[[str, str | None], None]) -> None:
         self.limits = Limits.from_raw(raw)
-        self.session_id = session_id
+        self._session_id = session_id  # 글자 또는 함수: 함수면 첨부를 저장할 때마다 불러 그때 도는 대화의 번호를 쓴다(상한 2)
         self.images_ok = str((raw.get("model") or {}).get("provider", "xai")) == "xai"  # 이미지 입력을 확인한 공급자
         self._notify = notify
         self._told = False
@@ -25,12 +25,13 @@ class Intake:
         attachments = list(getattr(task, "attachments", ()) or ())
         if not attachments:
             return text, ()
+        session_id = self._session_id() if callable(self._session_id) else self._session_id
         stored: list[Stored] = []
         for index, att in enumerate(attachments):
             try:
                 if index >= self.limits.max_files:
                     raise AttachmentError(f"한 메시지에는 파일 {self.limits.max_files}개까지만 받습니다: {att.name}")
-                stored.append(process(att, self.session_id, self.limits))
+                stored.append(process(att, session_id, self.limits))
             except AttachmentError as exc:
                 self._notify(f"첨부를 받지 않았습니다: {exc.reason}", task.channel)
             finally:
