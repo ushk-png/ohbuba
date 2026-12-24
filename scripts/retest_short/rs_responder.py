@@ -85,6 +85,13 @@ def assert_second_server(port: int, config: Path, base: Path, host: str = "127.0
         raise NotIsolated("시험 설정에는 텔레그램·예약 항목이 없어야 합니다(꺼진 기본값을 씁니다)")
 
 
+def check_home(home: Path, port: int, *, allow_real_home: bool = False) -> None:
+    """기본은 거부: 이번 시험이 만든 임시 HOME(표지 파일 있음)이 아니면 응답기를 만들지 못한다.
+    실제 홈은 `allow_real_home=True`를 직접 줘야만 연다(그래도 포트·호스트 검사는 그대로)."""
+    if not allow_real_home:
+        assert_isolated(home, port)
+
+
 def load_policy(path: Path | None = None) -> dict[str, Any]:
     return json.loads((path or HERE / "policy.json").read_text(encoding="utf-8"))
 
@@ -200,11 +207,14 @@ class Client:
 
 
 class Responder:
-    def __init__(self, client: Client, workdir: Path, log_path: Path, policy: dict[str, Any] | None = None) -> None:
+    def __init__(self, client: Client, workdir: Path, log_path: Path, policy: dict[str, Any] | None = None, *,
+                 home: Path, allow_real_home: bool = False) -> None:
         base = getattr(client, "base", None)
         if not isinstance(base, str):
             raise NotIsolated("대상 주소를 알 수 없는 클라이언트는 쓰지 않습니다")
         check_url(base)  # 직접 만든 클라이언트(가짜 포함)도 실제 서버에는 붙지 못한다
+        check_home(home, urllib.parse.urlsplit(base).port or 0, allow_real_home=allow_real_home)  # 기본은 임시 HOME만
+        self.home, self.allow_real_home = home, allow_real_home
         self.client, self.workdir, self.log_path = client, workdir, log_path
         self.policy = policy or load_policy()
         self.cards: dict[str, dict] = {}

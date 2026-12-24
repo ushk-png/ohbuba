@@ -1,12 +1,13 @@
 """재시험 단축판 실행 도구: 임시 HOME을 만들고, 작업마다 시험용 서버를 띄워 요청을 보내고, 응답기로 카드에 답하고, 지표를 모은다.
 
-사용(사용자 결정: 실제 홈을 쓰는 두 번째 서버, 시험 전용 설정 파일과 포트):
-  python rs_run.py prepare <기준 폴더>                        시험 설정 파일과 기준선을 만든다
-  python rs_run.py run <기준 폴더> S1|S2|S3 [앞 비용 앞 호출수]  작업 하나를 실행한다(모델 호출 있음)
+사용(기본: 이번 시험이 만든 임시 HOME만. 실제 홈은 맨 앞에 --allow-real-home을 직접 줄 때만):
+  python rs_run.py [--allow-real-home] prepare <기준 폴더>                        시험 설정 파일과 기준선을 만든다
+  python rs_run.py [--allow-real-home] run <기준 폴더> S1|S2|S3 [앞 비용 앞 호출수]  작업 하나를 실행한다(모델 호출 있음)
 실행 기록과 모델 출력 원문은 기준 폴더(저장소 밖)에만 둔다. 환산 비용은 청구액이 아니다.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -17,7 +18,7 @@ import time
 from pathlib import Path
 
 from rs_fixtures import build_workdir, request_text
-from rs_responder import Client, Responder, assert_second_server
+from rs_responder import MARKER, Client, Responder, assert_second_server, check_home
 
 MAX_USD = 8.0
 MAX_CALLS = 150
@@ -39,15 +40,25 @@ def real_home() -> Path:
     return Path.home() / ".ohbuba"
 
 
-def prepare(base: Path) -> Path:
-    """사용자 결정: 실제 홈을 쓰는 두 번째 서버. 설정 파일만 시험 폴더에 따로 만든다(실제 설정은 건드리지 않는다)."""
+def home_for(base: Path, allow_real_home: bool) -> Path:
+    """기본은 이번 시험이 만든 임시 HOME(기준 폴더 안). 실제 홈은 `--allow-real-home`을 직접 줄 때만."""
+    return real_home() if allow_real_home else base / "home"
+
+
+def prepare(base: Path, allow_real_home: bool = False) -> Path:
+    """기본: 임시 HOME을 만들고 표지 파일을 둔다(로그인은 사용자가 한다). `--allow-real-home`: 실제 홈을 그대로 쓴다.
+    어느 쪽이든 설정 파일은 시험 폴더에 따로 만든다(실제 설정은 건드리지 않는다)."""
     base.mkdir(parents=True, exist_ok=True)
     config = base / "config_test.yaml"
     config.write_text(CONFIG_TEXT, encoding="utf-8")
     sys.path.insert(0, str(SRC))
+    home = home_for(base, allow_real_home)
+    if not allow_real_home:
+        home.mkdir(parents=True, exist_ok=True)
+        (home / MARKER).write_text("이번 시험이 만든 임시 HOME\n", encoding="utf-8")
     os.environ.pop("OHBUBA_HOME", None)
-    usd, calls = totals(real_home() / "state.db")
-    (base / "baseline.json").write_text(json.dumps({"usd": usd, "calls": calls, "ts": time.time(), "home_files": snapshot(real_home())}), encoding="utf-8")
+    usd, calls = totals(home / "state.db")
+    (base / "baseline.json").write_text(json.dumps({"usd": usd, "calls": calls, "ts": time.time(), "home_files": snapshot(home)}), encoding="utf-8")
     return config
 
 
@@ -105,19 +116,25 @@ def session_totals(db: Path, session: str | None, since_run: int) -> tuple[float
     return float(usd or 0), int(n or 0)
 
 
-def run_task(base: Path, task: str, prior: tuple[float, int] = (0.0, 0)) -> dict:
-    """prior: 앞서 끝난 작업들의 (비용, 호출 수) 합. 누적 상한($8, 150회)을 이것까지 더해 본다."""
+def run_task(base: Path, task: str, prior: tuple[float, int] = (0.0, 0), *, allow_real_home: bool = False) -> dict:
+    """prior: 앞서 끝난 작업들의 (비용, 호출 수) 합. 누적 상한($8, 150회)을 이것까지 더해 본다.
+    allow_real_home: 기본 False(임시 HOME이 아니면 거부). 켜면 실제 홈을 쓰며, 응답기에도 같은 값을 넘긴다."""
     config = base / "config_test.yaml"
     port = PORT[task]
+    home = home_for(base, allow_real_home)
+    check_home(home, port, allow_real_home=allow_real_home)  # 작업 폴더를 만들거나 프로세스를 띄우기 전에 거부한다
     assert_second_server(port, config, base)
-    home = real_home()
     db = home / "state.db"
     work = build_workdir(task, base / f"work_{task}")
     if task == "S1":
         shutil.copy(work / "test_inventory.py", base / "test_inventory.orig.py")
-    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as con:
-        since = int(con.execute("SELECT COALESCE(MAX(id),0) FROM runs").fetchone()[0])
+    since = 0
+    if db.is_file():
+        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as con:
+            since = int(con.execute("SELECT COALESCE(MAX(id),0) FROM runs").fetchone()[0])
     env = {k: v for k, v in os.environ.items() if k != "OHBUBA_HOME"}
+    if not allow_real_home:
+        env["OHBUBA_HOME"] = str(home)  # 서버도 같은 임시 HOME을 쓴다
     env["PYTHONPATH"] = str(SRC)
     log = (base / f"server_{task}.log").open("w", encoding="utf-8")
     proc = subprocess.Popen([sys.executable, "-m", "ohbuba", "web", "--port", str(port), "--workspace", str(work), "--config", str(config)],
@@ -136,7 +153,7 @@ def run_task(base: Path, task: str, prior: tuple[float, int] = (0.0, 0)) -> dict
                     raise RuntimeError("시험용 서버가 시작하지 못했습니다") from None
         if client is None:
             raise RuntimeError("시험용 서버가 열리지 않았습니다")
-        responder = Responder(client, work, base / f"responder_{task}.jsonl")
+        responder = Responder(client, work, base / f"responder_{task}.jsonl", home=home, allow_real_home=allow_real_home)
         responder.start()
         time.sleep(1)
         t_post = time.time()
@@ -174,7 +191,7 @@ def run_task(base: Path, task: str, prior: tuple[float, int] = (0.0, 0)) -> dict
             proc.kill()
         log.close()
     usd, calls = session_totals(db, session, since)
-    result = {"task": task, "session_found": bool(session), "stopped": stopped, "sec": round(time.time() - started, 1), "usd": round(usd, 4), "calls": calls,
+    result = {"task": task, "allow_real_home": allow_real_home, "session_found": bool(session), "stopped": stopped, "sec": round(time.time() - started, 1), "usd": round(usd, 4), "calls": calls,
               "requirements": [r if isinstance(r, dict) else {"text": str(r)} for r in final_state.get("requirements", [])],
               "metrics": collect(db, session, since) if session else {}, "notices": [i.get("text") for i in items if i.get("type") in ("notice", "system") and i.get("text")][:20],
               "assistant_last": next((i.get("text", "")[:400] for i in reversed(items) if i.get("type") == "assistant"), "")}
@@ -182,10 +199,23 @@ def run_task(base: Path, task: str, prior: tuple[float, int] = (0.0, 0)) -> dict
     return result
 
 
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="재시험 단축판 실행 도구(기본: 임시 HOME만, 실제 홈은 --allow-real-home)")
+    parser.add_argument("--allow-real-home", action="store_true", help="실제 홈을 쓴다(기본은 거부). 사용자가 직접 정한 경우에만")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("prepare").add_argument("base", type=Path)
+    run = sub.add_parser("run")
+    run.add_argument("base", type=Path)
+    run.add_argument("task", choices=sorted(PORT))
+    run.add_argument("prior_usd", type=float, nargs="?", default=0.0)
+    run.add_argument("prior_calls", type=int, nargs="?", default=0)
+    return parser.parse_args(argv)
+
+
 if __name__ == "__main__":
-    cmd, base = sys.argv[1], Path(sys.argv[2])
-    if cmd == "prepare":
-        print("시험 설정 준비됨:", prepare(base))
-    elif cmd == "run":
-        prior = (float(sys.argv[4]), int(sys.argv[5])) if len(sys.argv) > 5 else (0.0, 0)
-        print(json.dumps(run_task(base, sys.argv[3], prior), ensure_ascii=False, indent=1, default=str)[:3000])
+    args = parse_args(sys.argv[1:])
+    if args.cmd == "prepare":
+        print("시험 설정 준비됨:", prepare(args.base, args.allow_real_home))
+    else:
+        print(json.dumps(run_task(args.base, args.task, (args.prior_usd, args.prior_calls), allow_real_home=args.allow_real_home),
+                         ensure_ascii=False, indent=1, default=str)[:3000])

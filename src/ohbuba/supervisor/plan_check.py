@@ -55,6 +55,42 @@ _COMMAND_START = re.compile(
     r"^\s*(?:\$\s*)?(?:sudo|rm|cp|mv|cd|ls|cat|mkdir|curl|wget|chmod|chown|npm|npx|yarn|pip3?|git|python3?|pytest|bash|sh|zsh|"
     r"powershell|docker|kubectl|brew|apt|make|ssh|scp)\s+\S", re.I)
 _PIPE_TO_SHELL = re.compile(r"\|\s*(?:sh|bash|xargs)\b")
+# 평문(백틱 밖) 실행 형태: 도구 이름 뒤에 그 도구의 하위 명령이나 옵션이 오는 경우만 가린다. 이름만 있는 문장("python은 …")은 그대로 둔다.
+# 인자는 ASCII 낱말로 한정하고 한글을 만나면 끊는다(뒤따르는 조사는 남는다)
+_PLAIN_ARG = r"[A-Za-z0-9_./:=@%+~*\-]*[A-Za-z0-9_/*=~+\-]"
+_PLAIN_COMMAND = re.compile(
+    r"(?<![\w./\\:@-])(?:sudo[ \t]+)?(?P<tool>python3?|pytest|git|npm|npx|yarn|pnpm|pip3?|docker|kubectl|brew|cargo|"
+    r"rm|curl|wget|chmod|chown|bash|sh|powershell)(?P<args>(?:[ \t]+" + _PLAIN_ARG + r")+)", re.I)
+_SUBCOMMANDS = {  # 도구 → 하위 명령(공백으로 나눈 낱말)
+    tool: frozenset(words.split()) for tool, words in {
+        "git": "add commit push pull clone checkout switch status log diff rebase merge stash branch fetch reset tag restore init remote show cherry-pick revert",
+        "npm": "install i ci run test start build publish init exec uninstall update",
+        "yarn": "install add run test build start remove upgrade",
+        "pnpm": "install add run test build start remove update",
+        "pip": "install uninstall freeze list show download check",
+        "docker": "run build compose ps exec pull push images stop rm logs",
+        "kubectl": "get apply delete describe logs exec rollout",
+        "brew": "install uninstall update upgrade tap",
+        "cargo": "build run test install check clippy fmt",
+    }.items()
+}
+_SUBCOMMANDS["npx"] = _SUBCOMMANDS["npm"]
+_SUBCOMMANDS["pip3"] = _SUBCOMMANDS["pip"]
+_FLAG_ONLY = frozenset({"rm", "curl", "wget", "chmod", "chown", "bash", "sh", "powershell"})  # 옵션이 와야 실행 형태로 본다
+
+
+def _plain_command_form(tool: str, args: str) -> bool:
+    """도구 이름 바로 뒤 낱말이 이 도구의 실행 형태인가(옵션, 하위 명령, 스크립트·경로 인자)."""
+    first, tool = args.split()[0], tool.lower()
+    if first.startswith("-"):
+        return True
+    if tool in _FLAG_ONLY:
+        return False
+    if tool.startswith("python"):
+        return first.endswith(".py")
+    if tool == "pytest":
+        return "/" in first or first.endswith(".py") or "::" in first
+    return first in _SUBCOMMANDS.get(tool, ())
 # 경로 부분은 한글에서 끊고(뒤따르는 조사를 남긴다), 쿼리·조각(`?`, `#` 뒤)은 공백까지 모두 지운다
 _URL = re.compile(r"(?i)(?:\b[a-z][a-z0-9+.-]*://|(?<![\w/.])www\.)[^\s<>\"'`()\[\]{}가-힣?#]*(?:[?#][^\s<>\"'`)\]}]*)?")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}")
@@ -108,8 +144,15 @@ def mask_text(text: str) -> tuple[str, dict[str, int]]:
             return fn(match.group(0))
         return run
 
+    def plain(match: re.Match[str]) -> str:
+        if not _plain_command_form(match.group("tool"), match.group("args")):
+            return match.group(0)
+        counts["code"] += 1
+        return "[명령어]"
+
     out = _FENCE.sub(code, text)
     out = _INLINE.sub(code, out)
+    out = _PLAIN_COMMAND.sub(plain, out)
     out = _URL.sub(swap("url", _domain), out)
     out = _EMAIL.sub(swap("email", lambda _: "[이메일]"), out)
     out = _QUOTED_PATH.sub(swap("path", lambda raw: _short_path(raw[1:-1])), out)
