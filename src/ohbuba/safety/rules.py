@@ -26,7 +26,7 @@ from ohbuba.safety.pathcheck import is_within, real_path
 
 RULES_NAME = "rules.yaml"
 SCOPES = ("session", "folder", "global")
-SCOPE_LABELS = {"session": "이번 세션", "folder": "이 폴더", "global": "모든 폴더"}
+SCOPE_LABELS = {"session": "이번 대화", "folder": "이 폴더", "global": "모든 폴더"}
 TIERS = ("read", "medium")  # 규칙으로 허용할 수 있는 단계(고위험은 규칙을 만들 수도, 따를 수도 없다)
 KINDS = ("shell", "folder_edit", "tool", "exact")  # exact: 사용자 도구의 정확히 같은 인자(도구 해시 포함)
 DAY = 86400.0
@@ -307,6 +307,13 @@ class RuleStore:
                 self._save()
             return before - len(self._session) - len(self._file)
 
+    def clear_session(self) -> int:
+        """이번 대화 한정 규칙만 지운다(새 대화를 시작할 때). 폴더·전역 규칙은 그대로. 지운 개수."""
+        with self._lock:
+            n = len(self._session)
+            self._session = []
+            return n
+
     def clear(self) -> int:
         with self._lock:
             n = len(self._session) + len(self._file)
@@ -319,6 +326,6 @@ class RuleStore:
         rules = self.all()
         head = [f"허용 규칙 {len(rules)}개(최대 {self.cfg.max_rules}개)"] + [f"주의: {w}" for w in self.warnings]
         if not rules:
-            return "\n".join([*head, "규칙이 없습니다. 카드의 [이번 세션 허용]·[이 폴더 허용] 버튼으로 만듭니다."])
+            return "\n".join([*head, "규칙이 없습니다. 카드의 [이번 대화 허용]·[이 폴더 허용] 버튼으로 만듭니다."])
         now = self._clock.time()
         return "\n".join([*head, *[r.describe(now) for r in rules], "지우기: /승인 규칙 삭제 <번호> · 모두 지우기: /승인 규칙 초기화"])

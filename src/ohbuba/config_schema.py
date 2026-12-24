@@ -75,7 +75,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("approvals.auto.pause_after_high_risk", int, 0, "자동 모드에서 에이전트가 만든 고위험 작업이 이만큼 넘으면 멈추고 계속할지 묻는다(기본 0: 끔, 묻지 않음)", min=0, max=1000),
     _s("approvals.auto.confirm_by_speech", str, "warn_screen", "말로 자동 모드를 켜 달라고 할 때: 경고 화면을 연다(warn_screen)", choices=("warn_screen",)),
     _s("approvals.rules.enabled", bool, True, "허용 규칙 사용(카드 버튼으로 만든 규칙이 같은 종류의 읽기·중위험 호출을 다시 묻지 않는다)"),
-    _s("approvals.rules.session_rules", bool, True, "이번 세션 규칙 허용(메모리에만 둠)"),
+    _s("approvals.rules.session_rules", bool, True, "이번 대화 규칙 허용(메모리에만 둠, 새 대화에서 사라짐)"),
     _s("approvals.rules.folder_rules", bool, True, "이 폴더 규칙 허용(기본 30일)"),
     _s("approvals.rules.global_rules", bool, False, "모든 폴더 규칙 허용(기본 90일). 켜면 모든 폴더에서 같은 요청을 묻지 않게 된다"),
     _s("approvals.rules.folder_ttl_days", int, 30, "이 폴더 규칙의 유효 기간(일)", min=1, max=365),

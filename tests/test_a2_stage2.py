@@ -308,6 +308,9 @@ def test_focused_task_with_external_text_tags_the_run_through_the_brief(repo, ri
     workbench.save(data)
     workbench.apply("focus", {"id": tid})
     rig = rigs([text_response("네")], approver=ScriptedApprover(True), workspace_root=repo)
+    data = workbench.load()  # 2F-51: 전역 '지금 작업'은 자동으로 붙지 않으므로 이 대화에 카드를 연결한다("이어서 작업"과 같은 상태)
+    data["tasks"][0]["links"]["conversations"].append({"value": rig.kernel._session.conversation_id})
+    workbench.save(data)
     rig.kernel.handle("지금 일 이어서 볼게")
     assert rig.kernel._gate.run_tag == source_tag.STRONG
 
