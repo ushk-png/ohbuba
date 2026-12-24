@@ -110,6 +110,9 @@ class DecisionInput:
     outbound_has_canary: bool = False  # 외부로 나가는 내용에 미끼 문자열이 있다
     outbound_has_secret: bool = False  # 외부로 나가는 내용에 키·토큰·비밀번호 모양 문자열이 있다
 
+    # 2F-55 PR 2: 대화가 끝나도 남는 기억에 새 글을 쓰는 도구(memory_save)
+    is_memory_write: bool = False
+
     # A2 단계 3 6.2: 자동 통과 상한
     over_auto_pass_cap: bool = False  # 이번 실행의 작업 공간 밖 읽기나 카드 없는 삭제가 상한을 넘었다
 
@@ -423,6 +426,12 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
             and PUSH_AUTO_PASS_ENABLED,
             verdict=VerdictKind.ALLOW_LOG,
             reason="푸시 사전 검사를 모두 통과했습니다(통과 + 기록).",
+        ),
+        DecisionRule(
+            name="a2_tainted_memory_write_card",
+            condition=lambda d: d.is_memory_write and (d.has_strong_tag or d.has_weak_tag),
+            verdict=VerdictKind.CARD,
+            reason="외부 글을 읽은 뒤 저장하려는 내용이에요. 기억은 다음 대화에도 남아 그 대화의 행동을 바꿀 수 있어 확인합니다.",
         ),
         DecisionRule(
             name="a2_canary_read_card",
