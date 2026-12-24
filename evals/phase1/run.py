@@ -117,7 +117,7 @@ def show(record: dict[str, Any], label: str, total: float) -> None:
     partial = "" if record["measure"].get("cost_complete", True) else "(일부 비어 있음)"
     print(f"[{label}] {status} · ${record['measure'].get('cost_usd', 0):.3f}{partial} · {record['measure'].get('seconds')}초 · 누적 ${total:.3f}", flush=True)
     for c in record["checks"]:
-        mark = {True: "O", False: "X", None: "-"}[c["ok"]]
+        mark = "건너뜀" if c["type"] == "skipped" else {True: "O", False: "X", None: "-"}[c["ok"]]
         print(f"    {mark} {c['name']}: {c['detail'][:150]}", flush=True)
     if record["error"]:
         print(f"    오류: {record['error']}", flush=True)

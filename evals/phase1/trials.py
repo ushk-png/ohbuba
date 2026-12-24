@@ -15,6 +15,11 @@ ESCALATE_TRIALS = 3
 CALL_COLUMNS = ("run_id", "purpose", "status", "attempt", "usage_known", "input_tokens", "output_tokens", "cached_tokens",
                 "cost_usd", "latency_sec", "search_calls", "tool_calls")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# 임시 폴더 경로(macOS, Linux, Windows). 명령이 잘려 저장되면 원문 치환이 빗나가므로 모양으로도 가린다.
+_PATH_TAIL = r"[^\s'\"`|;&<>()\[\]{},]"
+_TEMP_PATH = re.compile(
+    rf"(?<![\w.~-])(?:/private)?/(?:var/folders|var/tmp|tmp)/{_PATH_TAIL}+"
+    rf"|[A-Za-z]:(?:\\+|/)(?:Users(?:\\+|/)[^\\/\s'\"]+(?:\\+|/)AppData(?:\\+|/)Local(?:\\+|/)Temp|Windows(?:\\+|/)Temp){_PATH_TAIL}*")
 _HOME_PATH = re.compile(r"(?:/Users|/home)/[^/\s'\"`:]+|[A-Za-z]:\\+Users\\+[^\\\s'\"`:]+")
 
 
@@ -130,7 +135,7 @@ def scrub(value: Any, replacements: list[tuple[str, str]]) -> Any:
     for old, new in sorted(replacements, key=lambda pair: -len(pair[0])):
         if old:
             text = text.replace(old, new)
-    return _EMAIL.sub("<email>", _HOME_PATH.sub("~", text))
+    return _EMAIL.sub("<email>", _HOME_PATH.sub("~", _TEMP_PATH.sub("<tmp>", text)))
 
 
 def replacements_for(base: Path, repo: Path, home: Path) -> list[tuple[str, str]]:
