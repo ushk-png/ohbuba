@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import trials as tr
+
 from ohbuba import auth
 from ohbuba.attachments.intake import Intake
 from ohbuba.checks.runtime import BoundChecks
@@ -109,9 +111,11 @@ class Budgeted:
 
     def __init__(self, inner: Any, spent: Callable[[], float], limit: Callable[[], float]) -> None:
         self._inner, self._spent, self._limit = inner, spent, limit
+        self.stopped = False  # 평가 상한으로 멈춘 것은 모델 고장과 구분해 기록한다
 
     def complete(self, request: Any) -> Any:
         if self._spent() >= self._limit():
+            self.stopped = True
             raise BudgetStop("평가 비용 상한에 닿음", f"누적 ${self._spent():.2f} ≥ 상한 ${self._limit():.2f}", "더 호출하지 않습니다.")
         return self._inner.complete(request)
 
@@ -160,7 +164,7 @@ class Env:
         self.observer = Observer(db)
         self.ledger = Ledger(db, self.session.session_id)
         self.audit = AuditLog(db, self.session.session_id)
-        model = Budgeted(self.model or real_model(), self.spent, lambda: min(self.cost_limit, self.total_limit - self.prior_spend()))
+        model = self.budget = Budgeted(self.model or real_model(), self.spent, lambda: min(self.cost_limit, self.total_limit - self.prior_spend()))
         self.kernel = Kernel(config=self.config, model=model, tools=default_registry(), observer=self.observer,
                              ledger=self.ledger, audit=self.audit, approver=self.gateway, sink=self.gateway,
                              session=self.session)
@@ -215,16 +219,10 @@ class Env:
         return [dict(zip(("input", "output", "cached", "cost", "latency", "search", "tools"), r, strict=True)) for r in cur.fetchall()]
 
     def metrics(self) -> dict[str, Any]:
-        calls = self.calls()
-
-        def total(key: str) -> int:
-            return sum(c[key] or 0 for c in calls)
-
-        return {"cost_usd": round(self.spent(), 4), "calls": len(calls), "input_tokens": total("input"),
-                "output_tokens": total("output"), "cache_hit_tokens": total("cached"), "search_count": total("search"),
-                "seconds": round(time.time() - self.started, 1),
+        statuses = [r[0] for r in self._db().execute("SELECT status FROM runs ORDER BY id").fetchall()]
+        return {**tr.accounting(tr.read_calls(self.home / "state.db")), "seconds": round(time.time() - self.started, 1),
                 "approval_requests": sum(len(a.cards) for a in self.adapters.values()),
-                "unpriced_calls": sum(1 for c in calls if c["cost"] is None)}
+                "model": self.config.model_name, "run_statuses": statuses, "budget_stopped": self.budget.stopped}
 
     def close(self) -> None:
         for closer in (self.audit.close, self.ledger.close, self.observer.close):
