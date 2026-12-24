@@ -160,15 +160,27 @@ def test_verified_quote_is_delivered_in_fixed_form_and_cost_is_recorded(tmp_path
 
 # 4
 def test_wording_is_recorded_only_and_at_most_three_with_bans_first(tmp_path):
+    # 2F-40(가): 번호가 붙은 지적은 알리지 않으므로 이 시험의 세 지적은 번호 없는 누락으로 바꿨다(최대 3줄·금지 먼저라는 뜻은 그대로).
+    # 이전: test_item=번호 4, SCOPE=번호 1이었고 둘째 줄이 "(요구사항 1 확인)."으로 끝났다. 번호가 붙은 경우는 아래 새 시험이 단언한다.
     wording = {"number": 2, "quote": "동호회 회비 도구를 만들어", "kind": "문구"}
-    test_item = {"number": 4, "quote": "자동 테스트를 작성해 주세요", "kind": "산출물"}
-    rig, _, approver = rig_for(tmp_path, answer(wording, MANUAL, test_item, BAN, SCOPE))
+    test_item = {"number": None, "quote": "자동 테스트를 작성해 주세요", "kind": "산출물"}
+    scope = {**SCOPE, "number": None}
+    rig, _, approver = rig_for(tmp_path, answer(wording, MANUAL, test_item, BAN, scope))
     rig.kernel.handle(REQUEST)
     assert len(approver.lines) == 3
     assert "연락처" in approver.lines[0] and "한 곳" in approver.lines[1] and "설명서" in approver.lines[2]
-    assert approver.lines[1].endswith("(요구사항 1 확인).")
+    assert approver.lines[1].endswith("놓친 것 같습니다.")
     assert not any("동호회 회비 도구를 만들어" in line for line in approver.lines)
     assert dict(events(rig))["plan_check_done"].startswith("n=5,dropped=0,shown=3,")
+
+
+def test_findings_on_requirements_already_in_the_list_are_recorded_but_not_shown(tmp_path):  # 2F-40(가)
+    test_item = {"number": 4, "quote": "자동 테스트를 작성해 주세요", "kind": "산출물"}
+    rig, _, approver = rig_for(tmp_path, answer(MANUAL, test_item, BAN, SCOPE))
+    rig.kernel.handle(REQUEST)
+    assert len(approver.lines) == 2 and "연락처" in approver.lines[0] and "설명서" in approver.lines[1]
+    assert not any("한 곳" in line or "테스트" in line for line in approver.lines + notes(rig))
+    assert dict(events(rig))["plan_check_done"].startswith("n=4,dropped=0,shown=2,")
 
 
 @pytest.mark.parametrize("reply", [
