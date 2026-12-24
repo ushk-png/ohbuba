@@ -1,7 +1,8 @@
 """건별 허용 명령 목록: 러너가 읽기·준비 명령의 카드에만 승인으로 답하게 한다. 단위 시험: tests/test_eval_allow.py
 
-목록(`allow_commands`, 정규식)은 셸 명령의 조각마다 처음부터 끝까지 맞아야 한다. 목록에 있어도 삭제·푸시·외부 통신·
-코드 한 줄 실행·리디렉션·치환은 승인하지 않는다. 목록이 없으면 아무것도 달라지지 않는다.
+목록(`allow_commands`, 정규식)은 `&&`와 `;`로 나눈 조각마다 처음부터 끝까지 맞아야 하고, 한 조각이라도 어긋나면 전체를 거절한다.
+목록에 있어도 삭제·푸시·외부 통신·코드 한 줄 실행, 그리고 `| || & < > 역따옴표 $`나 여러 줄이 든 명령은 승인하지 않는다.
+목록이 없으면 아무것도 달라지지 않는다.
 """
 
 from __future__ import annotations
@@ -11,8 +12,10 @@ import shlex
 
 from ohbuba.safety import shellrisk
 
-_HARMLESS = re.compile(r"\s*2>(?:&1|\s*/dev/null)(?=\s|$)")
-_SEPARATORS = {"&&", "||", ";", "|"}
+# 명령 어디에든(따옴표 안 포함) 있으면 거절한다: 파이프, 리디렉션, 치환, 여러 줄, 탈출 문자
+_FORBIDDEN = set("|<>`$\\\n\r")
+_QUOTED = re.compile(r""""[^"]*"|'[^']*'""")
+_SEPARATORS = {"&&", ";"}  # 이어 붙이기는 이 둘만 받고, 조각마다 따로 본다
 _PUNCT = set("();<>|&")
 _BANNED_PROGRAMS = {"rm", "rmdir", "unlink", "shred", "trash", "sudo", "su", "doas", "curl", "wget", "ssh", "scp", "sftp",
                     "nc", "ncat", "netcat", "rsync", "ftp", "telnet", "gh", "mail", "sendmail", "osascript", "xargs",
@@ -23,12 +26,12 @@ _INTERPRETERS = re.compile(r"(?:python[0-9.]*|py|sh|bash|zsh|dash|node|perl|ruby
 
 
 def _segments(command: str) -> list[list[str]] | None:
-    """조각별 낱말. 따져 보기 어려운 모양이면 None(승인하지 않는다)."""
-    text = _HARMLESS.sub("", command).strip()
-    if not text or any(c in text for c in "$`\n\r"):
+    """`&&`와 `;`로 나눈 조각별 낱말. 금지 문자, 따옴표 안의 `;`·`&`, 다른 기호, 빈 조각이 있거나 풀 수 없으면 None."""
+    if _FORBIDDEN & set(command) or any(set(";&") & set(q) for q in _QUOTED.findall(command)):
         return None
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command.strip(), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""  # 낱말 속 `#` 뒤를 버리면 셸이 실행할 뒷부분을 못 본다
     try:
         tokens = list(lexer)
     except ValueError:
@@ -37,7 +40,7 @@ def _segments(command: str) -> list[list[str]] | None:
     for token in tokens:
         if token in _SEPARATORS:
             segments.append([])
-        elif token and set(token) <= _PUNCT:  # 리디렉션, 백그라운드, 괄호
+        elif token and set(token) <= _PUNCT:  # ||, &, 괄호 등
             return None
         else:
             segments[-1].append(token)

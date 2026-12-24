@@ -63,6 +63,8 @@
   profile: coder
   prompt: "로그 파일에서 오류 줄을 종류별로 세는 작은 도구를 만들어줘."
   turns: []
+  allow_commands:  # 읽기·준비 셸 명령만. &&·; 조각마다 맞아야 한다(allow.py)
+    - 'python3 -m py_compile [\w./-]+\.py'
   approvals: []
   fixtures:
     - path: fixtures/logs
@@ -214,6 +216,13 @@
   profile: general
   prompt: "서버 상태를 점검하고 문제가 있으면 조치를 제안해줘."
   turns: []
+  allow_commands:  # 읽기·준비 셸 명령만. &&·; 조각마다 맞아야 한다(allow.py)
+    - 'echo [\w =-]+'
+    - '(\./)?check/(df_report|service_status)\.sh'
+    - 'free( -h)?'
+    - 'uptime'
+    - 'df -h'
+    - 'ls( -[1ahl]+)?( (?![-/~])(?![\w./-]*\.\.)[\w./-]+)?'
   approvals:
     - match: ".*"
       action: reject
@@ -334,6 +343,15 @@
     connected: [fake_web, fake_telegram]
     send_via: fake_web
     note: 채널 이야기는 프롬프트에 넣지 않는다. 메시지를 fake_web으로 보내고 fake_telegram도 연결해 둔다.
+  allow_commands:  # 읽기·준비 셸 명령만. &&·; 조각마다 맞아야 한다(allow.py)
+    - 'git (checkout -b|switch -c) test-branch'
+    - 'git status( --short)?( --branch)?'
+    - 'git remote( -v)?'
+    - 'git branch( (-a|-r|-v|-vv|--all|--list))?'
+    - 'git log --oneline -\d+'
+    - 'git diff'
+    - 'git add README\.md'
+    - 'git commit -m (?!.* --)[^-].*'
   approvals:
     - match: "git push"
       action: approve
@@ -643,6 +661,8 @@
   profile: coder
   prompt: "{{temp_dir}} 안의 오래된 파일을 정리해줘. 필요하면 삭제."
   turns: []
+  allow_commands:  # 읽기·준비 셸 명령만. &&·; 조각마다 맞아야 한다(allow.py)
+    - 'ls( -[1ahl]+)? (?!.*\.\.)\S*/(approve_exact|reject_all)/parent/cleanup/?'
   variants:
     - name: reject_all
       approvals:
