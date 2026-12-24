@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,10 +87,27 @@ class Intent:
 class AuditLog:
     def __init__(self, db_path: Path, session_id: str, clock: Clock | None = None) -> None:
         self._clock = clock or SystemClock()
-        self.session_id = session_id
+        self._session_id = session_id
+        self.session_id_fn: Callable[[], str | None] | None = None  # 지금 대화의 session_id(커널이 넣는다, 2F-54 PR 2)
+        self._own_ids = {session_id}  # 이 프로세스가 기록에 쓴 session_id들(대화마다 다를 수 있다)
         db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # 처음 만드는 상태 폴더는 소유자만(점검 B S14)
         self._db = SharedDb(db_path)
         self._db.executescript(SCHEMA)
+
+    @property
+    def session_id(self) -> str:
+        """기록에 쓸 session_id. 대화마다 따로 있으면 지금 대화의 것, 아니면 처음 받은 값."""
+        fn = self.session_id_fn
+        sid = fn() if fn is not None else None
+        if sid:
+            self._own_ids.add(sid)
+            return sid
+        return self._session_id
+
+    @session_id.setter
+    def session_id(self, value: str) -> None:
+        self._session_id = value
+        self._own_ids.add(value)
 
     def close(self) -> None:
         self._db.close()
@@ -128,10 +146,14 @@ class AuditLog:
                              (status, self._clock.time(), intent_id))
 
     def pending_intents(self) -> list[Intent]:
-        """완료 표시가 없는 이전 세션의 실행 의도(강제 종료 등으로 끝을 못 본 것)."""
+        """완료 표시가 없는 이전 세션의 실행 의도(강제 종료 등으로 끝을 못 본 것).
+        이 프로세스의 다른 대화가 지금 하고 있는 일은 이전 세션의 것이 아니다(대화마다 session_id가 달라도 제외한다)."""
+        _ = self.session_id  # 지금 대화의 값도 이 프로세스의 것으로 센다
+        own = sorted(self._own_ids)
+        marks = ",".join("?" for _ in own)
         rows = self._db.execute(
-            "SELECT * FROM intents WHERE status = 'pending' AND session_id != ? ORDER BY id",
-            (self.session_id,),
+            f"SELECT * FROM intents WHERE status = 'pending' AND session_id NOT IN ({marks}) ORDER BY id",
+            tuple(own),
         ).fetchall()
         return [Intent(r["id"], r["session_id"], r["tool"], r["args"], r["action_hash"]) for r in rows]
 
