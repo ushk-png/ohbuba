@@ -1,0 +1,27 @@
+"""대화별 컨텍스트(2F-54 PR 1a): 커널이 들고 있던 "대화 하나에 속한 상태"를 한 객체로 묶는다.
+
+2F-52 조사 A표의 커널 소유 상태 중 대화별이어야 하는 것: 대화(`Session`), 실행 상태, 도구 환경(`ToolEnv`와 실행당 카운터),
+일시 정지한 작업, 지금 모델·추론 강도·실행 중에 고른 다음 모델.
+
+이 PR은 **동작을 바꾸지 않는다**: 컨텍스트는 한 개만 만들고, `Kernel`은 "활성 컨텍스트"를 통해 이전과 같은 이름
+(`_session`, `_run`, `_env`, `_paused`, `_model_name`, `_reasoning`, `_pending_model`)으로 그대로 읽고 쓴다.
+공유하는 것(영구 규칙, 예산, 감사, 기억, 작업카드 저장소)은 여기에 두지 않는다.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from ohbuba.kernel.session import Session
+
+
+@dataclass
+class ConversationContext:
+    session: Session | None
+    run: Any = None  # kernel.loop._RunState | None: 지금 도는 실행
+    env: Any = None  # tools.base.ToolEnv: 대화 번호, 실행당 호출 횟수(counters), 백업
+    paused: Any = None  # kernel.loop._Paused | None: /재개로 이어 갈 멈춘 작업
+    model_name: str = ""  # 이 대화가 쓰는 모델과 추론 강도
+    reasoning: str = ""
+    pending_model: tuple[str, str] | None = None  # 실행 중에 고른 값: 다음 작업부터 적용

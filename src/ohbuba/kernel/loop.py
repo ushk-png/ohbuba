@@ -59,6 +59,7 @@ from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import contract_hooks, limitreview, stopreason
 from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
+from ohbuba.kernel.context import ConversationContext
 from ohbuba.kernel.exit import (
     AUTO_SUMMARY_TITLE,
     START_LINE,
@@ -462,7 +463,40 @@ def _internal_reason(exc: Exception) -> str:
     return type(exc).__name__
 
 
+def _ctx_property(name: str, doc: str) -> property:
+    """`Kernel._이름`을 활성 대화 컨텍스트의 같은 이름 칸으로 잇는다(2F-54 PR 1a, 동작 불변)."""
+    def get(self: Kernel) -> Any:
+        return getattr(self._active_context(), name)
+
+    def put(self: Kernel, value: Any) -> None:
+        setattr(self._active_context(), name, value)
+
+    return property(get, put, doc=doc)
+
+
 class Kernel:
+    # 대화 하나에 속한 상태는 ConversationContext에 있다. 지금은 컨텍스트가 하나뿐이다(PR 1a)
+    _session = _ctx_property("session", "활성 대화(Session)")
+    _run = _ctx_property("run", "활성 대화의 실행 상태")
+    _env = _ctx_property("env", "활성 대화의 도구 환경")
+    _paused = _ctx_property("paused", "활성 대화의 멈춘 작업")
+    _model_name = _ctx_property("model_name", "활성 대화의 모델")
+    _reasoning = _ctx_property("reasoning", "활성 대화의 추론 강도")
+    _pending_model = _ctx_property("pending_model", "활성 대화에서 실행 중에 고른 다음 모델")
+
+    def _active_context(self) -> ConversationContext:
+        ctx = self.__dict__.get("_ctx")
+        if ctx is None:  # Kernel.__new__로 만든 시험용 껍데기도 같은 길을 쓴다
+            ctx = self.__dict__["_ctx"] = ConversationContext(session=None)
+            self.__dict__["_contexts"] = [ctx]
+        return ctx
+
+    @property
+    def contexts(self) -> tuple[ConversationContext, ...]:
+        """지금 있는 대화 컨텍스트들(PR 1a에서는 정확히 1개)."""
+        self._active_context()
+        return tuple(self.__dict__["_contexts"])
+
     def __init__(
         self,
         *,
@@ -482,6 +516,7 @@ class Kernel:
         skills_allowed: Any = None,
         tools_allowed: Any = None,
     ) -> None:
+        self._active_context()  # 활성 컨텍스트를 먼저 만든다(아래 _session 등은 모두 이 안에 들어간다)
         self._config = config
         # 예약 실행(2B-2)의 무인 실행 정책(schedule.unattended.UnattendedApprover). None이면 사용자가 보는 대화 실행
         self._unattended = unattended
