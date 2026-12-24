@@ -27,6 +27,7 @@ from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, shell_writes
+from ohbuba.safety.conversation_memory import AllValuesMasker, ConversationMemory
 from ohbuba.safety.decision import (
     A2_RULES,
     SHELL_PUSH_GUIDE,
@@ -224,6 +225,7 @@ class SafetyGate:
         telegram_limits_fn: Callable[[], Any] | None = None,
         auto_pass_caps: tuple[int, int, int] = (50, 10 * 1024 * 1024, 10),
         conversation_fn: Callable[[], str] | None = None,
+        conv_memory: ConversationMemory | None = None,
     ) -> None:
         self._conversation_fn = conversation_fn or (lambda: "")  # 지금 대화 번호(실행 상태와 세션 규칙을 대화별로 나눈다, 2F-54 PR 1c)
         self._runs: dict[str, RunState] = {}
@@ -261,7 +263,7 @@ class SafetyGate:
         self._shell_note_shown = False  # X1: 해석하지 못한 셸 명령 경고를 이 세션에서 보였는가
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
-        self._secrets = SecretValues()
+        self._secrets = (conv_memory or ConversationMemory(self._conversation_fn)).wrap(SecretValues, AllValuesMasker)  # 비밀 값도 대화별(2F-54 PR 8a-3)
         if self._secrets.mask not in audit.maskers:  # 같은 함수를 두 번 넣지 않는다
             audit.maskers.append(self._secrets.mask)  # 같은 호출의 기록 줄(카드 표시·승인·실행)에서도 주소 안 비밀 값을 가린다
         # 비밀 경로에서 읽은 값 자체(길이와 상관없이 주소에 실리면 카드, 2F-55 PR 1)

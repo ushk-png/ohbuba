@@ -609,6 +609,7 @@ class Kernel:
         self._rules.conversation_fn = lambda: self._session.conversation_id  # 이번 대화 허용 규칙을 대화별로 나눈다(2F-54 PR 1c)
         self._gate = SafetyGate(
             conversation_fn=lambda: self._session.conversation_id,
+            conv_memory=self._conv_memory,
             approver=self._approver,
             audit=audit,
             provenance=self._provenance,
