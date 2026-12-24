@@ -420,10 +420,15 @@ def api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], *, local: bool
         conv = log.conversation(cid)
         if conv is None or conv["deleted_ts"] is None:
             return 404, {"error": "휴지통에서 그 대화를 찾지 못했습니다"}
-        return 200, {"deleted": log.delete_forever(cid)}
+        deleted = log.delete_forever(cid)
+        kernel.forget_conversation_memory(cid)  # 영구 삭제한 대화의 읽은 글·비밀 값 기억도 푼다(2F-54 PR 8a-3)
+        return 200, {"deleted": deleted}
     if op == "empty_trash":
         gone = [i["id"] for i in log.list_conversations(trash=True, limit=10**6)[0]]
-        return 200, {"deleted": sum(log.delete_forever(c) for c in gone)}
+        deleted = sum(log.delete_forever(c) for c in gone)
+        for c in gone:
+            kernel.forget_conversation_memory(c)
+        return 200, {"deleted": deleted}
     if op == "continue":
         text = continue_one(kernel, gateway, cid)
         if text == BUSY_TEXT:

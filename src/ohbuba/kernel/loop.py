@@ -97,6 +97,7 @@ from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.cardfacts import CardConfig, runs_program, step_phrase
+from ohbuba.safety.conversation_memory import ConversationMemory
 from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
 from ohbuba.safety.modes import AUTO, resolve_mode
 from ohbuba.safety.provenance import Provenance
@@ -593,19 +594,22 @@ class Kernel:
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
         _safety = config.raw.get("safety") if isinstance(config.raw.get("safety"), dict) else {}
         self._cloned_dirs: list[str] = []  # A2 5.1: 이번 세션에 git clone으로 만든 폴더(약한 꼬리표)
-        self._provenance = Provenance(  # 2F-16: 파일·명령 출력은 30글자, 상용구는 겹침에서 뺀다. 웹은 12글자 그대로
+        # 읽은 글 기억은 대화별로 나눠 가진다(2F-54 PR 8a-3): 가장 최근에 쓴 몇 개 대화만 유지하고 나머지는 푼다
+        self._conv_memory = ConversationMemory(lambda: self._session.conversation_id)
+        self._provenance = self._conv_memory.wrap(lambda: Provenance(  # 2F-16: 파일·명령 출력은 30글자, 상용구는 겹침에서 뺀다. 웹은 12글자 그대로
             local_window=int(_safety.get("provenance_local_window", 30)),
-            boilerplate=tuple(str(x) for x in (_safety.get("provenance_boilerplate") or []) if isinstance(x, str)))
+            boilerplate=tuple(str(x) for x in (_safety.get("provenance_boilerplate") or []) if isinstance(x, str))))
         _prune_captures()  # 시작할 때도 지운다
         self._pending_captures: list[dict[str, Any]] = []  # 이번 도구 묶음에서 찍은 화면(이미지 메시지로 붙일 것)
         self._plan_token_mark = 0  # 마지막 plan_set 저장 때의 실행 토큰(계획 상한 판단용)
         self._written_hashes: dict[str, str] = {}  # 모델이 files_edit로 쓴 파일의 마지막 내용 해시(읽을 때 같으면 외부 글이 아니다)
-        self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
+        self._leak = self._conv_memory.wrap(lambda: Provenance(window=LEAK_WINDOW))  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
         approval_log = _approval_log_from(config)
         self._rules = RuleStore(ohbuba_home(), RulesConfig(config.raw))  # 허용 규칙(2C-4): 파일이 깨졌으면 규칙을 모두 쓰지 않는다
         self._rules.conversation_fn = lambda: self._session.conversation_id  # 이번 대화 허용 규칙을 대화별로 나눈다(2F-54 PR 1c)
         self._gate = SafetyGate(
             conversation_fn=lambda: self._session.conversation_id,
+            conv_memory=self._conv_memory,
             approver=self._approver,
             audit=audit,
             provenance=self._provenance,
@@ -719,7 +723,6 @@ class Kernel:
         self._env.user_texts = session.user_texts
         self._tool_defs: list[dict[str, Any]] = []
         self._rebuild_tools()  # 세션(대화) 중에 바뀌면 오류로 처리한다
-        self._context_cap = config.context_max_tokens  # 세션 중 사용자가 확인하면 올라간다
         self._last_patch_hash: str | None = None
         self._last_run_warnings: tuple[str, ...] = ()
         self._passed_checks: list[str] = []
@@ -1163,6 +1166,7 @@ class Kernel:
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다
             session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
             session.conversation_id = cid
+            self._active_context().context_cap = None  # 올린 맥락 상한은 새 대화·/정리·이어가기에서 설정 값으로 돌아간다(권한에 가까워 이어받지 않는다)
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
@@ -1181,6 +1185,25 @@ class Kernel:
                     listener(cid, reason)
                 except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
                     pass
+
+    @property
+    def _context_cap(self) -> int:
+        """이 대화의 맥락 상한. 사용자가 이 대화에서 올린 값이 있으면 그 값, 없으면 설정 값(2F-54 PR 8a-3)."""
+        raised = self._active_context().context_cap
+        return raised if raised is not None else self._config.context_max_tokens
+
+    @_context_cap.setter
+    def _context_cap(self, value: int) -> None:
+        self._active_context().context_cap = value
+
+    def clear_raised_caps(self) -> None:
+        """모든 대화에서 올려 둔 맥락 상한을 비운다(설정 화면 [적용]: 새 설정 값이 바로 적용된다)."""
+        for ctx in self.contexts:
+            ctx.context_cap = None
+
+    def forget_conversation_memory(self, cid: str) -> None:
+        """영구 삭제한 대화의 읽은 글 창과 비밀 값 기억을 푼다(2F-54 PR 8a-3)."""
+        self._conv_memory.forget(cid)
 
     def new_conversation(self) -> str:
         """새 대화를 시작한다(/정리와 [새 대화]의 같은 동작). 계획, 최근 산출물 참조는 그대로이고 지시·결정(장부)은 대화별이라 비어 있다. /정리(`tidy`)만 장부를 이어받는다(2F-54 PR 8a-2). 실행 중이면 ConversationBusy."""
@@ -2007,7 +2030,7 @@ class Kernel:
             tool="context_limit",
             command_text=f"작업 세트 상한 {cap:,}토큰 → {new_cap:,}토큰으로 올리고 이어 가기",
             impact="입력 토큰이 늘어 호출마다 비용과 시간이 늘 수 있습니다." + pricing_note
-                   + " 이 세션 안에서만 올라가며 설정 파일은 바뀌지 않습니다.",
+                   + " 이 대화 안에서만 올라가며 설정 파일은 바뀌지 않습니다.",
             reversible="올린 상한은 되돌릴 수 없지만(세션 안), 이미 쓴 토큰은 취소되지 않습니다. 거절하면 지금 멈춥니다.",
             reasons=[f"직전 호출 입력 {size:,}토큰이 상한 {cap:,}토큰을 넘음"],
             action_hash=digest,

@@ -323,7 +323,7 @@ def _context_value(raw: Any) -> tuple[int | None, str]:
 def apply_context(kernel: Any, value: int) -> bool:
     """저장한 컨텍스트 창을 실행 중인 커널에 넣는다(다음 모델 호출부터). 넣은 뒤 다시 읽어 맞을 때만 True."""
     kernel.config.raw.setdefault("context", {})["working_set_max_tokens"] = value
-    kernel._context_cap = value  # 세션 안에서 올린 상한도 사용자가 고른 값으로 바뀐다
+    kernel.clear_raised_caps()  # 어느 대화에서 올려 둔 상한도 비워 새 설정 값이 바로 적용된다
     return kernel.config.context_max_tokens == value and kernel._context_cap == value
 
 

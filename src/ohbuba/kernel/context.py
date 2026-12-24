@@ -50,6 +50,7 @@ class ConversationContext:
     tools: Any = None  # 이 대화의 도구 묶음(내장 + 이 대화의 사용자 도구)
     tool_defs: list[dict[str, Any]] = field(default_factory=list)
     hidden_tools: frozenset[str] = frozenset()
+    context_cap: int | None = None  # 이 대화에서 사용자가 승인해 올린 맥락 상한. 없으면 설정 값(2F-54 PR 8a-3)
     ledger_key: str | None = None  # 장부(지시·결정)를 읽고 쓰는 번호. 없으면 대화 번호. /정리만 앞 대화의 번호를 이어받는다
     # 이 대화의 실행 시작·끝과 이 대화를 바꾸는 순간이 겹치지 않게 하는 잠금(2F-54 PR 3). 다른 대화의 실행은 막지 않는다
     run_lock: Any = field(default_factory=threading.RLock)

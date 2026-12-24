@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import quote, quote_plus, unquote_plus, urlsplit
 
 MIN_CHARS = 8  # 이보다 짧은 값은 일반 낱말과 구별되지 않아 뺀다. 8은 `safety/secrets.py`의 `MIN_KNOWN_LEN`(알려진 비밀 값을 가리는 최소 길이)과 같다
@@ -46,10 +47,12 @@ def _candidates(text: str) -> list[str]:
 @dataclass
 class SecretValues:
     _values: dict[str, tuple[str, str]] = field(default_factory=dict)  # 소문자 값 → (원래 값, 출처)
+    _compiled: tuple[Any, dict[str, str]] | None = None  # 가리기용 정규식과 모양→가린 글(값이 늘면 비운다)
 
     def note(self, source: str, text: str) -> None:
         for value in _candidates(text)[:MAX_VALUES]:
             self._values.setdefault(value.lower(), (value, source))
+        self._compiled = None
 
     def check(self, url: str, trusted_texts: list[str]) -> list[SecretHit]:
         """주소(퍼센트 인코딩을 푼 것과 풀지 않은 것)에 기억한 값이 그대로 들어 있는가. 사용자가 적은 값은 뺀다."""
@@ -68,9 +71,17 @@ class SecretValues:
         return hits
 
     def mask(self, text: str) -> str:
-        """글 속의 기억한 값(원문·퍼센트 인코딩 모양)을 가린 모양으로 바꾼다. 카드와 기록에 값 원문이 나가지 않게 한다."""
-        for value, _source in self._values.values():
-            shown = value[:1] + "●" * min(len(value) - 1, 7)
-            for form in dict.fromkeys((value, quote(value, safe=""), quote_plus(value))):
-                text = re.sub(re.escape(form), shown, text, flags=re.IGNORECASE)
-        return text
+        """글 속의 기억한 값(원문·퍼센트 인코딩 모양)을 가린 모양으로 바꾼다. 카드와 기록에 값 원문이 나가지 않게 한다.
+
+        값이 많아도 느려지지 않게 한 번 만든 정규식 하나로 바꾼다(값을 더하면 다시 만든다)."""
+        compiled = self._compiled
+        if compiled is None:
+            forms: dict[str, str] = {}
+            for value, _source in list(self._values.values()):  # 감사 기록을 쓰는 다른 스레드와 겹쳐도 순회가 깨지지 않게 복사해서 돈다
+                shown = value[:1] + "●" * min(len(value) - 1, 7)
+                for form in (value, quote(value, safe=""), quote_plus(value)):
+                    forms.setdefault(form.lower(), shown)
+            pattern = re.compile("|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)), re.IGNORECASE) if forms else None
+            compiled = self._compiled = (pattern, forms)
+        pattern, forms = compiled
+        return text if pattern is None else pattern.sub(lambda m: forms[m.group(0).lower()], text)
