@@ -556,6 +556,7 @@ class Kernel:
         )
         self.history_settings = HistorySettings.from_raw(config.raw)
         self._history_index: list[str] = []  # /기록 목록의 번호 → 대화 id(목록을 보여 준 직후에만 유효)
+        self.conversation_origin: str | None = None  # 새 대화를 시작한 채널(웹 화면 안내용, /정리 처리 중에만 값이 있다)
         self.conversation_listeners: list[Callable[[str, str], None]] = []  # (대화 id, 이유): 웹 화면이 비운다
         self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)
         self._reasoning = ""

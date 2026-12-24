@@ -27,6 +27,10 @@ from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
 CHANNEL_COMMAND_SECURITY = SecurityDecl(trust="low", risk="low", remote_changeable=True)
 STOP_TEXT = "중지를 요청했습니다. 대기 중인 승인 카드는 거절되고, 진행 중인 모델 호출이 끝나면 멈춥니다."
 NOTHING_TO_STOP = "진행 중인 작업이 없습니다."
+NEW_BUSY_TEXT = "작업 중이라 새 대화를 시작하지 못했어요. 먼저 /stop 으로 멈춰 주세요."
+NOTHING_TO_STOP_EN = "멈출 작업이 없어요."
+MODEL_BUSY_TEXT = "작업 중이라 모델을 바꾸지 않았어요. 먼저 /stop 으로 멈추거나 끝난 뒤에 다시 보내 주세요."
+MODEL_UNKNOWN_TEXT = "목록에 없는 모델이라 바꾸지 않았어요. /models 로 쓸 수 있는 모델을 확인하세요."
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,49 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
         gateway.request_stop()
         return STOP_TEXT
 
+    def new(args: str, channel: str, user_id: str | None) -> str:
+        if gateway.queue.running is not None:  # 실행 중이면 새 대화를 만들지 않는다(/정리와 같은 경로는 그대로 쓴다)
+            return NEW_BUSY_TEXT
+        return queued("정리")(args, channel, user_id)
+
+    def stop_en(args: str, channel: str, user_id: str | None) -> str:
+        text = stop(args, channel, user_id)  # /중지와 같은 함수
+        return NOTHING_TO_STOP_EN if text == NOTHING_TO_STOP else text
+
+    def models(args: str, channel: str, user_id: str | None) -> str:
+        from ohbuba.models.provider import model_catalog
+
+        names = [m.name for m in model_catalog(kernel._config.provider)]
+        lines = [f"지금 쓰는 모델: {kernel.model_name}", "쓸 수 있는 모델:", *[f"- {n}" for n in names],
+                 "바꾸려면 /model 모델이름"]
+        return "\n".join(lines)
+
+    def model(args: str, channel: str, user_id: str | None) -> str:
+        from ohbuba.models.provider import check_model_choice
+
+        name = args.strip()
+        if not name:
+            return f"지금 쓰는 모델: {kernel.model_name} (목록은 /models)"
+        provider = kernel._config.provider
+        if check_model_choice(provider, name, "") is not None:
+            return MODEL_UNKNOWN_TEXT  # 목록(설정에 선언된 모델)에 있는 이름만 받는다
+        if kernel.is_busy() or gateway.queue.running is not None:
+            return MODEL_BUSY_TEXT
+        old = kernel.model_name
+        effort = kernel.reasoning_effort if check_model_choice(provider, name, kernel.reasoning_effort) is None else ""
+        kernel.choose_model(name, effort)  # 웹의 모델 선택과 같은 함수(지금 대화의 다음 메시지부터)
+        try:
+            kernel._audit.write("model_change", tool="telegram", ok=True, detail=f"{old} -> {name} | 채널: {channel} | 사용자 명령")
+            gateway.notify(f"Telegram에서 모델을 {name}(으)로 바꿨습니다.", "web")
+        except Exception:  # noqa: BLE001 - 기록·알림 실패가 이미 끝난 변경을 되돌리지는 않는다
+            pass
+        return f"모델을 {name}(으)로 바꿨어요. 다음 메시지부터 적용돼요."
+
     return [
+        ChannelCommand("new", "대화를 비우고 새로 시작(작업 중이면 시작하지 않음)", "", False, new),
+        ChannelCommand("stop", "진행 중인 작업 멈추기", "", True, stop_en),
+        ChannelCommand("models", "쓸 수 있는 모델 이름 보기", "", True, models),
+        ChannelCommand("model", "지금 모델 보기 또는 바꾸기", "[모델이름]", True, model),
         ChannelCommand("정리", "대화 원문을 비우고 새로 시작", "", False, queued("정리")),
         ChannelCommand("검토", "마지막 결과를 검토", "", False, queued("검토")),
         ChannelCommand("프로필", "프로필 보기 또는 바꾸기", "[coder|general]", False, queued("프로필")),

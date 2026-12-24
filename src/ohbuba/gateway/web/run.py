@@ -575,7 +575,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         """대화가 바뀌면(/정리, [새 대화], 이어가기) 화면의 대화를 비우고 한 줄로 알린다."""
         from ohbuba import history
 
-        adapter.reset_view("새 대화를 시작했습니다. " + history.SWITCH_NOTE if reason == "new" else history.CACHE_NOTE + " " + history.SWITCH_NOTE)
+        who = "텔레그램에서 새 대화를 시작함. " if kernel.conversation_origin == "telegram" else ""
+        adapter.reset_view(who + "새 대화를 시작했습니다. " + history.SWITCH_NOTE if reason == "new" else history.CACHE_NOTE + " " + history.SWITCH_NOTE)
 
     kernel.conversation_listeners.append(on_conversation)
     from ohbuba.schedule.web_api import ScheduleWeb
