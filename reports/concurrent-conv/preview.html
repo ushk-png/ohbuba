@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>동시 대화 표시 미리보기(가짜 데이터)</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--text:#1d2330;--sub:#5b6577;--line:#d9dee7;--accent:#2f5fd0;--warn:#a15c00;--chip:#e8eefc}
+.dark{--bg:#14171d;--panel:#1d222b;--text:#e7eaf0;--sub:#9aa5b8;--line:#323a48;--accent:#8aa9ff;--warn:#f0b35a;--chip:#26314d}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#888;padding:16px}
+h1{font-size:16px;margin:0 0 4px;color:#fff}p.note{margin:0 0 14px;color:#eee;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.frame{background:var(--bg);color:var(--text);border-radius:12px;padding:14px;width:380px}
+.frame.narrow{width:320px}.frame h2{font-size:13px;margin:0 0 10px;color:var(--sub);font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.meta{color:var(--sub);font-size:13px}.chip{display:inline-flex;gap:6px;align-items:center;background:var(--chip);color:var(--accent);border-radius:999px;padding:2px 10px;font-size:13px;margin-bottom:6px}
+.card h3{font-size:15px;margin:2px 0 6px}.btns{display:flex;gap:8px;margin-top:10px}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:8px;padding:6px 14px;font-size:14px}
+.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.tg{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;white-space:pre-wrap}
+.stop{border-left:3px solid var(--warn);padding:6px 10px;background:var(--panel);border-radius:6px}
+svg{vertical-align:-2px}
+</style></head><body>
+<h1>동시 대화 표시 미리보기</h1>
+<p class="note">가짜 데이터만 들어 있습니다. 대화가 하나일 때(표시 없음)와 둘 이상일 때(표시 있음)를 밝은 화면, 어두운 화면, 좁은 화면으로 보여 줍니다.</p>
+<div class="row">
+<div class="frame "><h2>밝은 화면</h2>
+<div class="card"><h3>승인 요청 · 파일 수정</h3><div class="meta">대화가 하나뿐이면 표시가 없습니다.</div>
+<div class="btns"><span class="btn primary">승인</span><span class="btn">거절</span></div></div>
+<div class="card"><div class="chip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/></svg>대화: 첫 번째 대화의 아주</div>
+<h3>승인 요청 · 파일 수정</h3><div class="meta">대화가 둘 이상이면 카드 맨 위에 어느 대화의 카드인지 보입니다.</div>
+<div class="btns"><span class="btn primary">승인</span><span class="btn">거절</span></div></div>
+<div class="tg">[첫 번째 대화의 아주] 3단계 완료(텔레그램: 일하는 대화가 둘 이상일 때만 앞에 붙습니다)</div>
+<div class="stop">중지를 요청했습니다. (멈춘 대화: 첫 번째 대화의 아주)</div></div>
+<div class="frame dark"><h2>어두운 화면</h2>
+<div class="card"><h3>승인 요청 · 파일 수정</h3><div class="meta">대화가 하나뿐이면 표시가 없습니다.</div>
+<div class="btns"><span class="btn primary">승인</span><span class="btn">거절</span></div></div>
+<div class="card"><div class="chip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/></svg>대화: 첫 번째 대화의 아주</div>
+<h3>승인 요청 · 파일 수정</h3><div class="meta">대화가 둘 이상이면 카드 맨 위에 어느 대화의 카드인지 보입니다.</div>
+<div class="btns"><span class="btn primary">승인</span><span class="btn">거절</span></div></div>
+<div class="tg">[첫 번째 대화의 아주] 3단계 완료(텔레그램: 일하는 대화가 둘 이상일 때만 앞에 붙습니다)</div>
+<div class="stop">중지를 요청했습니다. (멈춘 대화: 첫 번째 대화의 아주)</div></div>
+<div class="frame narrow"><h2>좁은 화면(320px)</h2>
+<div class="card"><h3>승인 요청 · 파일 수정</h3><div class="meta">대화가 하나뿐이면 표시가 없습니다.</div>
+<div class="btns"><span class="btn primary">승인</span><span class="btn">거절</span></div></div>
+<div class="card"><div class="chip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/></svg>대화: 첫 번째 대화의 아주</div>
+<h3>승인 요청 · 파일 수정</h3><div class="meta">대화가 둘 이상이면 카드 맨 위에 어느 대화의 카드인지 보입니다.</div>
+<div class="btns"><span class="btn primary">승인</span><span class="btn">거절</span></div></div>
+<div class="tg">[첫 번째 대화의 아주] 3단계 완료(텔레그램: 일하는 대화가 둘 이상일 때만 앞에 붙습니다)</div>
+<div class="stop">중지를 요청했습니다. (멈춘 대화: 첫 번째 대화의 아주)</div></div>
+</div></body></html>

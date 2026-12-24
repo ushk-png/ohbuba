@@ -22,6 +22,8 @@ class ApprovalView:
     confirm_chars: int  # 승인하려면 입력해야 하는 해시 앞자리 수(0이면 버튼만)
     hash_prefix: str
     expires_at: float
+    conversation_label: str = ""  # 대화가 둘 이상일 때만 값이 있다(2F-54). 한 대화만 있으면 비어 카드가 지금과 같다
+    conversation_id: str = ""  # 이 카드를 띄운 대화(대화별 중지가 그 대화의 카드만 닫는다)
 
 
 @dataclass(frozen=True)

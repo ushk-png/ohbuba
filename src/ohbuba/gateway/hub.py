@@ -35,6 +35,7 @@ from ohbuba.gateway.events import (
     Event,
     new_session_id,
 )
+from ohbuba.gateway.labels import conversation_label as make_label
 from ohbuba.gateway.output import render_for_channel
 from ohbuba.gateway.queue import QueuedTask, RunSlots, TaskQueue
 from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
@@ -103,12 +104,48 @@ class Gateway:
     _stop_task = _state_property("stop_task", "중지를 누른 때 실행 중이던 작업")
     queue = _state_property("queue", "활성 대화의 작업 대기열")
 
-    def _active_task_state(self) -> TaskState:
+    def _default_state(self) -> TaskState:
         st = self.__dict__.get("_ts")
         if st is None:  # Gateway.__new__로 만든 시험용 껍데기도 같은 길을 쓴다
             st = self.__dict__["_ts"] = TaskState()
             self.__dict__["_task_states"] = [st]
         return st
+
+    def _state_for(self, conversation_id: str | None) -> TaskState:
+        """그 대화의 작업 상태. 따로 등록하지 않은 대화는 기본 상태를 쓴다(상한 1은 지금처럼 하나뿐)."""
+        default = self._default_state()
+        return self.__dict__.get("_conv_states", {}).get(conversation_id or "", default)
+
+    def _active_task_state(self) -> TaskState:
+        """작업을 처리하는 스레드는 자기 대화의 상태(run_pending이 묶는다), 그 밖의 스레드는 활성 대화의 상태."""
+        bound = getattr(self.__dict__.setdefault("_bound", threading.local()), "st", None)
+        if bound is not None:
+            return bound
+        fn = self.__dict__.get("conversation_fn")
+        return self._state_for(fn() if fn is not None else "")
+
+    def register_conversation(self, conversation_id: str) -> TaskState:
+        """대화 하나에 자기 작업 상태(자기 대기열 포함)를 따로 준다. 상한 2(PR 8)에서 새 대화가 쓴다."""
+        st = TaskState(queue=TaskQueue(self._max_waiting, self.slots))
+        self.__dict__.setdefault("_conv_states", {})[conversation_id] = st
+        self._default_state()
+        self.__dict__["_task_states"].append(st)
+        return st
+
+    def conversation_label(self, conversation_id: str | None = None) -> str:
+        """카드·알림에 붙일 대화 표시. 대화가 하나뿐이면 빈 문자열(표시를 숨긴다)."""
+        if len(self.conversations_fn()) < 2:
+            return ""
+        cid = self.conversation_fn() if conversation_id is None else conversation_id
+        title = self.title_fn(cid) if self.title_fn is not None else ""
+        return make_label(title, cid)
+
+    def running_prefix(self) -> str:
+        """원격 채널 알림 앞에 붙일 대화 표시. 일하는 대화가 둘 이상일 때만 값이 있다."""
+        if sum(1 for st in self.task_states if st.queue.running is not None) < 2:
+            return ""
+        label = self.conversation_label()
+        return f"[{label}] " if label else ""
 
     @property
     def task_states(self) -> tuple[TaskState, ...]:
@@ -132,6 +169,10 @@ class Gateway:
         self.channels = Registry("channel")
         self.attachment_handlers = Registry("attachment")  # C5가 형식별 처리기를 등록한다(자리만)
         self.commands = Registry("command")  # C4가 채널 명령을 등록한다(자리만)
+        self._max_waiting = max_waiting
+        self.conversation_fn: Callable[[], str] = lambda: ""  # 지금 활성 대화 번호(cli가 커널에서 연결한다)
+        self.conversations_fn: Callable[[], list[str]] = lambda: [""]  # 지금 있는 대화 번호들
+        self.title_fn: Callable[[str], str] | None = None  # 대화 번호 → 제목(표시에 쓴다)
         self.slots = RunSlots(max_concurrent)  # 대화들이 같이 쓰는 동시 실행 자리
         self.queue = TaskQueue(max_waiting, self.slots)
         self.broker = CardBroker(self.policy, self._clock)
@@ -241,28 +282,32 @@ class Gateway:
 
     def run_pending(self, handler: Callable[[QueuedTask], None]) -> None:
         """실행 중으로 올라온 작업을 하나씩 처리한다. 응답은 요청이 온 채널로 간다."""
-        while self.queue.running is not None:
-            task = self.queue.running
-            self._origin = task.channel
-            self.begin_task(task)
-            failed = False
-            try:
-                handler(task)
-            except Exception as exc:  # 커널 밖(첨부 준비, 명령 처리 등)의 오류: 이 작업만 실패로 끝내고 다음 작업을 계속한다
-                failed = True
-                self._log(f"작업 처리 중 내부 오류({task.channel}): {type(exc).__name__}: {exc}")
-                text = DISK_FULL_TEXT if is_disk_full(exc) else INTERNAL_ERROR_TEXT  # 점검 B S12
-                self._send(task.channel, ERROR, {"code": "internal", "text": text})
-            finally:
-                stopped = self.stop_requested or failed
-                self.queue.finish()
-                n = len(self.progress_steps)
-                paused = bool(self.progress_steps) and self.progress_steps[-1].get("kind") == "paused"
-                if paused and not stopped:
-                    self.progress_event("paused_end", str(self.progress_steps[-1].get("text")))
-                else:
-                    self.progress_event("stopped" if stopped else "done",
-                                        ("내부 오류로 끝남" if failed else "중단됨") if stopped else f"{n}단계 완료")
+        try:
+            while self.queue.running is not None:
+                task = self.queue.running
+                self._origin = task.channel
+                self.__dict__.setdefault("_bound", threading.local()).st = self._active_task_state()  # 이 스레드는 이 대화의 일을 한다
+                self.begin_task(task)
+                failed = False
+                try:
+                    handler(task)
+                except Exception as exc:  # 커널 밖(첨부 준비, 명령 처리 등)의 오류: 이 작업만 실패로 끝내고 다음 작업을 계속한다
+                    failed = True
+                    self._log(f"작업 처리 중 내부 오류({task.channel}): {type(exc).__name__}: {exc}")
+                    text = DISK_FULL_TEXT if is_disk_full(exc) else INTERNAL_ERROR_TEXT  # 점검 B S12
+                    self._send(task.channel, ERROR, {"code": "internal", "text": text})
+                finally:
+                    stopped = self.stop_requested or failed
+                    self.queue.finish()
+                    n = len(self.progress_steps)
+                    paused = bool(self.progress_steps) and self.progress_steps[-1].get("kind") == "paused"
+                    if paused and not stopped:
+                        self.progress_event("paused_end", str(self.progress_steps[-1].get("text")))
+                    else:
+                        self.progress_event("stopped" if stopped else "done",
+                                            ("내부 오류로 끝남" if failed else "중단됨") if stopped else f"{n}단계 완료")
+        finally:
+            self.__dict__.setdefault("_bound", threading.local()).st = None  # 이 스레드의 대화 묶음을 푼다
 
     def _log(self, line: str) -> None:
         """운영 로그 한 줄(비밀 가림). CLI·웹 실행이 log에 오류 출력을 넣는다(서비스면 가려서 돌려 쓰는 로그 파일)."""
@@ -294,16 +339,17 @@ class Gateway:
                 self.stop_requested = False
             self._stop_task = None
 
-    def request_stop(self, *, shown_to: str | None = None) -> int:
+    def request_stop(self, *, shown_to: str | None = None, conversation_id: str | None = None) -> int:
         """중지 버튼: 대기 중인 승인 카드는 거절하고, 커널은 다음 호출 전에 작업을 멈춘다.
 
         같은 시점에 사용자 메시지 대기열을 비우고(예약 작업은 건드리지 않는다) 비운 개수를 알린다. 중지 뒤에 온 메시지는
         지우지 않는다. 비운 개수를 돌려준다. shown_to 채널은 부른 쪽이 개수를 직접 보이므로 알림을 보내지 않는다(같은 줄이
         두 번 보이지 않게, 점검 A 낮음 5-9)."""
-        with self._cond:
-            self.stop_requested = True
-            self._stop_task = self.queue.running
-            dropped = self.queue.clear_waiting()
+        st = self._active_task_state() if conversation_id is None else self._state_for(conversation_id)
+        with self._cond:  # 그 대화의 상태와 대기열만 건드린다(다른 대화는 그대로 일한다, 2F-54 PR 4)
+            st.stop_requested = True
+            st.stop_task = st.queue.running
+            dropped = st.queue.clear_waiting()
             self._cond.notify_all()
         if dropped:
             text = f"대기 중이던 {len(dropped)}개를 취소했습니다."
@@ -357,6 +403,12 @@ class Gateway:
         adapter = self._adapters.get(channel)
         if adapter is None:
             return
+        if kind == PROGRESS and "conversation_id" not in payload:
+            payload = {**payload, "conversation_id": self.conversation_fn()}  # 어느 대화의 진행인지(화면이 보는 대화만 보인다)
+        if kind in (PROGRESS, AGENT_RESPONSE) and self._remote.get(channel) and isinstance(payload.get("text"), str):
+            prefix = self.running_prefix()  # 일하는 대화가 둘 이상일 때만 어느 대화의 것인지 앞에 붙인다(2F-54 PR 4)
+            if prefix:
+                payload = {**payload, "text": prefix + payload["text"]}
         event = Event(kind, self.session_id, channel, payload=payload, ts=self._clock.time())
         self._safe(channel, lambda: adapter.send(event), sending=True)
 
@@ -543,7 +595,7 @@ class Gateway:
             self.progress_started = now
         started = self.progress_started if self.progress_started is not None else now
         step = {"kind": kind, "text": redact(text)[:120], "n": len(self.progress_steps) + (0 if kind in ("done", "stopped") else 1),
-                "elapsed": round(now - started, 1), "at": now}
+                "elapsed": round(now - started, 1), "at": now, "conversation_id": self.conversation_fn()}
         if kind not in ("done", "stopped"):
             self.progress_steps.append(step)
         for fn in list(self.progress_listeners):
@@ -609,13 +661,16 @@ class Gateway:
         user_tool = bool(getattr(card, "user_tool", False))
         record = self.broker.create(card.tool, card.action_hash, risk, names, origin=self.origin, user_tool=user_tool)
         started = self._clock.monotonic()
+        st = self._active_task_state()  # 이 카드를 띄운 대화의 상태(중지는 그 대화의 것만 본다)
+        conv_id = self.conversation_fn()
+        label = self.conversation_label(conv_id)
         # 비동기 채널에 먼저 띄우고, 그 자리에서 답을 읽는 채널(CLI)은 마지막에 띄운다.
         ordered = sorted(names, key=lambda n: self.channels.get(n).capabilities.blocking_approval)
         for name in ordered:
             adapter = self._adapters[name]
             can, chars, why = self.policy.decide(risk, self.trust_of(name), user_tool=user_tool)
             view = ApprovalView(record.card_id, card, risk.value, can, why, chars, card.action_hash[:8],
-                                record.expires)
+                                record.expires, conversation_label=label, conversation_id=conv_id)
             reply = self._safe(name, lambda a=adapter, v=view: a.present_approval(v))
             if isinstance(reply, ApprovalReply):
                 self.respond(name, reply)
@@ -630,7 +685,7 @@ class Gateway:
                     next_remind += self.policy.remind_after_min * 60
                     self._send(record.origin, PROGRESS, {"text": remind_text(card, reminds, self._clock.monotonic() - started,
                                                                               record.expires - self._clock.time()), "persist": True})
-                if self.stop_requested:
+                if st.stop_requested:
                     record.state, record.used = CardState.DENIED, True
                     break
                 if self.broker.expire_due():

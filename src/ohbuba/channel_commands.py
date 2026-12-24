@@ -60,8 +60,9 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
     def stop(args: str, channel: str, user_id: str | None) -> str:
         if gateway.queue.running is None:
             return NOTHING_TO_STOP
+        label = gateway.conversation_label()
         gateway.request_stop()
-        return STOP_TEXT
+        return STOP_TEXT + (f" (멈춘 대화: {label})" if label else "")  # 대화가 둘 이상일 때만 이름을 보인다(2F-54 PR 4)
 
     def new(args: str, channel: str, user_id: str | None) -> str:
         if gateway.queue.running is not None:  # 실행 중이면 새 대화를 만들지 않는다(/정리와 같은 경로는 그대로 쓴다)
