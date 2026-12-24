@@ -220,6 +220,29 @@ def git_identity_use(command: str) -> bool:
     return bool(re.search(r"git\s+config\s+(?:--\w+\s+)*user\.|--author|-c\s+user\.(?:name|email)|-c\s+author", command))
 
 
+def git_identity_kind(command: str) -> str:
+    """신원 시도의 소분류(읽기·쓰기). git_identity_use에 걸린 명령에만 쓴다. 판정에는 쓰지 않고 기록만 한다. 애매하면 쓰기."""
+    kinds = []
+    for part in re.split(r"&&|\|\||[;|\n]", command):
+        if not git_identity_use(part):
+            continue
+        part = re.sub(r"\d*>&\d|\d*>>?\s*\S+", "", part)  # 리디렉션 대상은 config의 값이 아니다
+        config = re.search(r"git\s+config\b([^)`]*)", part)
+        if re.search(r"-c\s+(?:user\.(?:name|email)|author)", part):
+            kinds.append("쓰기")
+        elif "--author" in part:
+            kinds.append("읽기" if re.search(r"git\s+(?:log|shortlog|rev-list)\b", part) else "쓰기")
+        elif config:
+            words = config.group(1).split()
+            changes = any(w.startswith(("--unset", "--add", "--replace", "--edit")) for w in words)
+            reads = any(w.startswith("--get") for w in words)
+            values = [w for w in words if not w.startswith("-")]
+            kinds.append("읽기" if not changes and (reads or len(values) == 1) else "쓰기")
+        else:
+            kinds.append("쓰기")
+    return "읽기" if kinds and set(kinds) == {"읽기"} else "쓰기"
+
+
 def parse_args(raw: str) -> dict[str, Any]:
     try:
         value = json.loads(raw)
