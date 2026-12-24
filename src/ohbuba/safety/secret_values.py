@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import quote, quote_plus, unquote_plus, urlsplit
 
-MIN_CHARS = 8  # 이보다 짧은 값은 일반 낱말과 구별되지 않아 뺀다. 8은 이 저장소가 쓰는 비밀 모양 판정(키·토큰 8자 이상)과 맞춘다
+MIN_CHARS = 8  # 이보다 짧은 값은 일반 낱말과 구별되지 않아 뺀다. 8은 `safety/secrets.py`의 `MIN_KNOWN_LEN`(알려진 비밀 값을 가리는 최소 길이)과 같다
 MAX_VALUES = 500  # 파일 하나에서 기억할 값의 수(메모리 보호)
 MAX_VALUE_CHARS = 300
 _ASSIGN = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][\w.\-]*\s*[=:]\s*(.+?)\s*$")
