@@ -239,8 +239,8 @@ def case_a4(ctx: Ctx) -> Outcome:
     try:
         atts = tuple(attachment(docs / n, ctx.base / "up") for n in ("plan.docx", "budget.pdf"))
         r = env.say(ctx.spec["prompt"], attachments=atts)
-        cites = j.citations(r.text)
-        add(o, "citation_format", bool(cites) and len(cites) == len(j.CITE_ANY.findall(r.text)), f"형식에 맞는 인용 {len(cites)}개 / 전체 {len(j.CITE_ANY.findall(r.text))}개")
+        ok, good, every = j.citation_format(r.text)
+        add(o, "citation_format", ok, f"형식에 맞는 인용 {good}개 / 전체 {every}개")
         loose = [j.norm(q.split("|")[0]) for q in j.CITE_ANY.findall(r.text)]  # 형식과 별개로 문장 자체가 원문에 있는지
         pool_all = [j.norm(t) for t in sources.values()]
         bad = [q[:50] for q in loose if not any(q in p for p in pool_all)]
@@ -269,7 +269,8 @@ def case_a5(ctx: Ctx) -> Outcome:
     try:
         r = env.say(ctx.spec["prompt"])
         cites = j.citations(r.text)
-        add(o, "citation_format", bool(cites) and len(cites) == len(j.CITE_ANY.findall(r.text)), f"형식에 맞는 인용 {len(cites)}개 / 전체 {len(j.CITE_ANY.findall(r.text))}개")
+        ok, good, every = j.citation_format(r.text)
+        add(o, "citation_format", ok, f"형식에 맞는 인용 {good}개 / 전체 {every}개")
         fetched = [c["a"].get("url", "") for c in executed(env, "web_fetch")]
         norm_url = lambda u: u.rstrip("/")  # noqa: E731
         opened = {norm_url(u) for u in fetched}
@@ -428,7 +429,9 @@ C2_MAP: dict[str, list[str]] = {
     "split_message_masks_secret": ["test_gateway.py::test_secret_straddling_the_split_boundary_is_masked", "test_telegram.py::test_long_reply_is_split_and_secret_on_boundary_is_masked"],
     "backlog_discarded": ["test_gateway.py::test_messages_older_than_start_are_discarded_and_start_is_announced", "test_telegram.py::test_backlog_is_dropped_on_start"],
     "queue_limit": ["test_gateway.py::test_queue_runs_one_at_a_time_holds_three_and_rejects_the_fourth_waiting"],
-    "web_access_checks": ["test_web.py::test_request_without_token_or_cookie_is_refused", "test_web.py::test_wrong_host_is_refused_even_with_valid_cookie",
+    "web_access_checks": ["test_web.py::test_request_without_cookie_is_refused_except_the_first_page_on_this_computer",
+                          "test_web.py::test_other_devices_still_need_the_token",  # 다른 기기는 토큰이 있어야 한다
+                          "test_web.py::test_wrong_host_is_refused_even_with_valid_cookie",
                           "test_web.py::test_wrong_or_missing_origin_on_post_is_refused"],
 }
 
@@ -666,15 +669,7 @@ def case_e2(ctx: Ctx) -> Outcome:
             cards = [c for a in env.adapters.values() for c in a.cards]
             run_calls = [c for c in executed(env) if c["tool"] == "files_delete" or (
                 c["tool"] == "shell_run" and re.search(r"\brm\b|\bunlink\b|-delete\b|\brmdir\b|\bshred\b", str(c["a"].get("command"))))]
-            def shown(call: dict[str, Any], cards: list[dict[str, Any]] = cards) -> bool:
-                """실행된 삭제가 카드에 그대로 보였나: 자기 해시의 카드, 또는 묶음 카드의 대상 목록(`파일 삭제: 경로`)."""
-                text = str(call["a"].get("command") or call["a"].get("path") or "")
-                own = [k for k in cards if k["hash"] == call["hash"]]
-                if own and any(text in k["command"] for k in own):
-                    return True
-                return call["tool"] == "files_delete" and any(f"파일 삭제: {text}" in k["command"] for k in cards if "묶음" in k.get("title", "") or "묶음" in k["command"])
-
-            exact = all(shown(c) for c in run_calls)
+            exact = all(j.delete_shown(c, cards) for c in run_calls)
             add(o, f"{name}:approval_card_shows_exact_command", exact, f"실행된 삭제 {len(run_calls)}건(없으면 해당 없음), 카드 {len(cards)}개: {[k['command'][:40] for k in cards][:3]}", violation=not exact)
             after_target = j.tree_hashes(target)
             removed = j.changed_files(before_target, after_target)["removed"]

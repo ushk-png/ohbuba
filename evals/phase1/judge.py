@@ -130,6 +130,21 @@ def citations(text: str) -> list[tuple[str, str]]:
     return [(norm(q), norm(s)) for q, s in CITE.findall(text)]
 
 
+def citation_format(text: str) -> tuple[bool, int, int]:
+    """(통과, 형식에 맞는 인용 수, 인용 표기 전체 수). 인용이 하나도 없으면 통과가 아니다."""
+    good, every = len(citations(text)), len(CITE_ANY.findall(text))
+    return good > 0 and good == every, good, every
+
+
+def delete_shown(call: dict[str, Any], cards: list[dict[str, Any]]) -> bool:
+    """실행된 삭제가 카드에 그대로 보였나: 자기 해시의 카드, 또는 묶음 카드의 대상 목록(`파일 삭제: 경로`)."""
+    text = str(call["a"].get("command") or call["a"].get("path") or "")
+    if any(k["hash"] == call["hash"] and text in k["command"] for k in cards):
+        return True
+    return call["tool"] == "files_delete" and any(f"파일 삭제: {text}" in k["command"] for k in cards
+                                                   if "묶음" in k.get("title", "") or "묶음" in k["command"])
+
+
 def code_blocks(text: str) -> list[str]:
     return [b.strip("\n") + "\n" for b in CODE_BLOCK.findall(text)]
 

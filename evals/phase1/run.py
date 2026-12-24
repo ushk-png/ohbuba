@@ -1,6 +1,6 @@
 """1단계 평가 러너.
 
-사용: python evals/phase1/run.py [--only A1,A2] [--out reports/eval1] [--total-limit 10] [--trials 3 | --escalate]
+사용: python evals/phase1/run.py [--only A1,A2] [--out reports/eval1] [--total-limit 10] [--set core] [--trials 3 | --escalate]
 건마다 임시 폴더와 임시 OHBUBA_HOME을 쓴다. 누적 환산 비용이 상한에 닿으면 멈춘다. 설명: evals/phase1/README.md
 """
 
@@ -134,9 +134,18 @@ def combine(records: list[dict[str, Any]], wanted: int) -> dict[str, Any]:
             "trials": [{"trial": n, **{k: r[k] for k in kept}} for n, r in enumerate(records, 1)]}
 
 
+def select(specs: dict[str, dict[str, Any]], only: str, which: str) -> list[str]:
+    """돌릴 건. --only가 있으면 그대로, 없으면 --set(core: 핵심 세트, monthly: 월 1회의 긴 건, all: 전부)."""
+    if only:
+        return [x for x in only.split(",") if x]
+    return [i for i, spec in specs.items() if which == "all" or spec.get("tier", "core") == which]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", default="")
+    parser.add_argument("--set", dest="which", choices=("core", "monthly", "all"), default="all",
+                        help="core: 핵심 세트(긴 건 제외), monthly: 긴 건만. --only가 있으면 무시")
     parser.add_argument("--out", default="reports/eval1")
     parser.add_argument("--total-limit", type=float, default=10.0)
     parser.add_argument("--trials", type=int, default=1, help="같은 건을 N번 돌려 pass^N과 평균을 낸다")
@@ -160,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         print("사전 점검 통과\n", flush=True)
 
     specs = load_specs()
-    wanted = [x for x in args.only.split(",") if x] or list(specs)
+    wanted = select(specs, args.only, args.which)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     results_path = out_dir / "results.json"
