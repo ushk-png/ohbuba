@@ -49,6 +49,7 @@ from ohbuba.safety.readonly_shell import (
     classify_shell_command,
     is_session_once_eligible,
 )
+from ohbuba.safety.run_state import RunState
 from ohbuba.safety.scope import (
     SHELL_SCOPE,
     Scope,
@@ -166,7 +167,30 @@ class Verdict:
     protected: bool = False  # 보호 항목(설정·승인·인증·보안)이라 승인 수준과 상관없이 카드를 띄웠다
 
 
+def _run_prop(name: str, doc: str) -> property:
+    def get(self: SafetyGate) -> Any:
+        return getattr(self._rs(), name)
+
+    def put(self: SafetyGate, value: Any) -> None:
+        setattr(self._rs(), name, value)
+
+    return property(get, put, doc=doc)
+
+
 class SafetyGate:
+    # 실행 하나에 속한 값은 RunState에 있고 대화 번호별로 따로 보관한다(2F-54 PR 1c)
+    run_tag = _run_prop("run_tag", "이번 실행의 출처 꼬리표(강·약). 거부된 시도도 꼬리표를 유지한다")
+    canary_rung = _run_prop("canary_rung", "이번 실행에 미끼 파일 내용 읽기 시도가 있었다")
+    auto_pushes = _run_prop("auto_pushes", "자동 통과한 푸시")
+    auto_deletes = _run_prop("auto_deletes", "카드 없이 통과한 삭제의 행동 해시")
+    _run_outside = _run_prop("run_outside", "이번 실행의 밖 읽기 파일")
+    _run_outside_bytes = _run_prop("run_outside_bytes", "이번 실행의 밖 읽기 바이트")
+    _run_deletes = _run_prop("run_deletes", "카드 없이 통과한 삭제 수")
+    _learn_run = _run_prop("learn_run", "이번 실행에 카드로 허용한 종류")
+    _plan_grant = _run_prop("plan_grant", "계획 단위 허용")
+    _high_run = _run_prop("high_run", "자동 모드 고위험 수")
+    _high_run_msg = _run_prop("high_run_msg", "그 수를 센 사용자 메시지")
+
     def __init__(
         self,
         *,
@@ -194,13 +218,11 @@ class SafetyGate:
         action_log: ActionLog | None = None,
         telegram_limits_fn: Callable[[], Any] | None = None,
         auto_pass_caps: tuple[int, int, int] = (50, 10 * 1024 * 1024, 10),
+        conversation_fn: Callable[[], str] | None = None,
     ) -> None:
+        self._conversation_fn = conversation_fn or (lambda: "")  # 지금 대화 번호(실행 상태와 세션 규칙을 대화별로 나눈다, 2F-54 PR 1c)
+        self._runs: dict[str, RunState] = {}
         self._caps = auto_pass_caps  # A2 6.2: (밖 읽기 파일 수, 밖 읽기 바이트, 카드 없는 삭제 수) 한 실행 상한
-        self._run_outside: set[str] = set()
-        self._run_outside_bytes = 0
-        self._run_deletes = 0
-        self.auto_deletes: set[str] = set()  # A2 6.5: 카드 없이 통과한 삭제의 행동 해시(자동 처리 요약용)
-        self._learn_run: dict[tuple[str, str, str, str], str] = {}  # A2 6.4: 이번 실행에 카드로 허용한 종류 → 보일 이름
         self._learn_offered: set[tuple[str, str, str, str]] = set()  # 이 세션에 규칙 제안을 이미 보인 종류(한 번만)
         self._mode_hint_shown = False  # A2 6.6: '중위험까지 확인' 안내를 이 세션에서 보였는가(세션당 한 번)
         self._telegram_limits_fn = telegram_limits_fn  # A2 6.1: 텔레그램 읽기 허용 폴더(설정 파일에서 그때그때 읽는다)
@@ -210,10 +232,7 @@ class SafetyGate:
         self._message_fn = message_fn  # 이번 작업의 사용자 메시지(요청 출처 판정 전용 필드). 없으면 판정하지 못한다(에이전트가 만든 작업)
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
         self._channel_fn = channel_fn  # A1 3절: 채널 표시(computer / telegram)
-        self.run_tag = source_tag.NONE  # A2 5.1: 이번 실행의 출처 꼬리표(강·약). 거부된 시도도 꼬리표를 유지한다
         self._push_granted: set[tuple[int | None, str]] = set()  # A2 5.2: (실행, 저장소) 강한 꼬리표 푸시 카드 승인
-        self.auto_pushes: list[dict[str, Any]] = []  # A2 5.2: 자동 통과한 푸시(자동 처리 요약 맨 위 목록용)
-        self.canary_rung = False  # A2 5.5: 이번 실행에 미끼 파일 내용 읽기 시도가 있었다(커널이 실행마다 되돌린다)
         canary.ensure(_ohbuba_home())  # 미끼 파일과 기록(보호 항목)이 없으면 만든다
         self._decision = decision_engine or DecisionEngine(allow_ledger=AllowLedger(), process_file_ledger=ProcessFileLedger())
         # 카드 감소 A2: A2 규칙은 판정 모듈의 규칙 목록(DecisionRule)으로 평가하고, 게이트의 기존 판정과 합쳐 더 엄격한 쪽을 따른다.
@@ -223,10 +242,7 @@ class SafetyGate:
         self._action_log = action_log or ActionLog()
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
         self._rules = rules  # 허용 규칙(2C-4). None이면 규칙을 쓰지 않는다
-        self._plan_grant: plan_grant_mod.PlanGrant | None = None  # 계획 단위 허용(2F-13, 메모리 전용)
         self._approved_kinds: dict[tuple[str, str, str, str], int] = {}  # 같은 종류를 이 세션에서 허용한 횟수(규칙 제안용)
-        self._high_run = 0  # 이번 작업에서 자동 모드로 진행한 에이전트의 고위험 수(자동 모드 일시 멈춤, 2C-3)
-        self._high_run_msg: str | None = None
         self._approval_log = approval_log  # 2C-1: 카드로 물은 결과(허용·거절·시간 초과)를 기록한다. None이면 기록하지 않는다
         self._card_cfg = card_cfg or cardfacts.CardConfig()
         # 예약 실행(2B-2)의 권한 스냅샷. None이면 대화 실행(승인 수준이 정한다). 값이 있으면 이 분류 밖의 호출은 경고가
@@ -255,13 +271,26 @@ class SafetyGate:
     def turn_external_seen(self, value: bool) -> None:
         self.run_tag = source_tag.STRONG if value else source_tag.NONE  # 원인을 모르는 외부 글은 강한 꼬리표
 
+    def _rs(self) -> RunState:
+        """지금 대화의 실행 상태. 대화가 하나뿐이면 늘 같은 것이다."""
+        return self._runs.setdefault(self._conversation_fn(), RunState())
+
+    @property
+    def run_states(self) -> dict[str, RunState]:
+        return dict(self._runs)
+
+    def forget_conversation(self, conversation_id: str) -> None:
+        """그 대화의 실행 상태를 버린다(대화를 떠날 때). 다른 대화의 것은 건드리지 않는다."""
+        self._runs.pop(conversation_id, None)
+
     def new_run(self) -> None:
-        """실행마다 다시 세는 것(카나리, 자동 통과 상한)을 되돌린다."""
-        self.canary_rung = False
-        self._run_outside, self._run_outside_bytes, self._run_deletes = set(), 0, 0
-        self._learn_run = {}
-        self.auto_pushes = []
-        self.auto_deletes = set()
+        """실행마다 다시 세는 것(카나리, 자동 통과 상한)을 되돌린다. **지금 대화의 것만** 되돌린다(2F-54 PR 1c)."""
+        rs = self._rs()
+        rs.canary_rung = False
+        rs.run_outside, rs.run_outside_bytes, rs.run_deletes = set(), 0, 0
+        rs.learn_run = {}
+        rs.auto_pushes = []
+        rs.auto_deletes = set()
 
     def run_outside(self) -> tuple[int, int]:
         """이번 실행의 작업 공간 밖 읽기(파일 수, 바이트). 자동 처리 요약(A2 6.5)용."""
@@ -1221,7 +1250,7 @@ class SafetyGate:
         if self._rules is None:
             return None
         rule = self._rules.match(tool.name, args, tier=tier.value, workspace=env.workspace.original_root.as_posix(),
-                                 command=command, target=target, exact=exact)
+                                 command=command, target=target, exact=exact, conv=self._conversation_fn())
         if rule is None:
             return None
         text = f"규칙 #{rule.id}로 허용: {cardfacts.title_for(tool.name, args, scope=scope.value)} (지우기: /승인 규칙 삭제 {rule.id})"
@@ -1293,7 +1322,8 @@ class SafetyGate:
         key = self._rules.key_for(tool.name, args, command, _exact_key(tool, args))
         if key is None:
             return
-        made = self._rules.add(scope, tool.name, key[0], key[1], tier.value, env.workspace.original_root.as_posix())
+        made = self._rules.add(scope, tool.name, key[0], key[1], tier.value, env.workspace.original_root.as_posix(),
+                                 conv=self._conversation_fn())
         notify = getattr(self._approver, "notify", None)
         if callable(notify):
             notify(f"허용 규칙 #{made.id}을(를) 만들었습니다: {made.describe(self._rules.now())}"
