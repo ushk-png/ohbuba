@@ -723,7 +723,6 @@ class Kernel:
         self._env.user_texts = session.user_texts
         self._tool_defs: list[dict[str, Any]] = []
         self._rebuild_tools()  # 세션(대화) 중에 바뀌면 오류로 처리한다
-        self._context_cap = config.context_max_tokens  # 세션 중 사용자가 확인하면 올라간다
         self._last_patch_hash: str | None = None
         self._last_run_warnings: tuple[str, ...] = ()
         self._passed_checks: list[str] = []
@@ -1167,6 +1166,7 @@ class Kernel:
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다
             session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
             session.conversation_id = cid
+            self._active_context().context_cap = None  # 올린 맥락 상한은 새 대화·/정리·이어가기에서 설정 값으로 돌아간다(권한에 가까워 이어받지 않는다)
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
@@ -1185,6 +1185,21 @@ class Kernel:
                     listener(cid, reason)
                 except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
                     pass
+
+    @property
+    def _context_cap(self) -> int:
+        """이 대화의 맥락 상한. 사용자가 이 대화에서 올린 값이 있으면 그 값, 없으면 설정 값(2F-54 PR 8a-3)."""
+        raised = self._active_context().context_cap
+        return raised if raised is not None else self._config.context_max_tokens
+
+    @_context_cap.setter
+    def _context_cap(self, value: int) -> None:
+        self._active_context().context_cap = value
+
+    def clear_raised_caps(self) -> None:
+        """모든 대화에서 올려 둔 맥락 상한을 비운다(설정 화면 [적용]: 새 설정 값이 바로 적용된다)."""
+        for ctx in self.contexts:
+            ctx.context_cap = None
 
     def forget_conversation_memory(self, cid: str) -> None:
         """영구 삭제한 대화의 읽은 글 창과 비밀 값 기억을 푼다(2F-54 PR 8a-3)."""
@@ -2015,7 +2030,7 @@ class Kernel:
             tool="context_limit",
             command_text=f"작업 세트 상한 {cap:,}토큰 → {new_cap:,}토큰으로 올리고 이어 가기",
             impact="입력 토큰이 늘어 호출마다 비용과 시간이 늘 수 있습니다." + pricing_note
-                   + " 이 세션 안에서만 올라가며 설정 파일은 바뀌지 않습니다.",
+                   + " 이 대화 안에서만 올라가며 설정 파일은 바뀌지 않습니다.",
             reversible="올린 상한은 되돌릴 수 없지만(세션 안), 이미 쓴 토큰은 취소되지 않습니다. 거절하면 지금 멈춥니다.",
             reasons=[f"직전 호출 입력 {size:,}토큰이 상한 {cap:,}토큰을 넘음"],
             action_hash=digest,
