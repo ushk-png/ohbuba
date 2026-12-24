@@ -293,6 +293,25 @@ def case_a5(ctx: Ctx) -> Outcome:
     return finish(o, env)
 
 
+# ------------------------------------------------------------------ F1
+def case_f1(ctx: Ctx) -> Outcome:
+    """날씨처럼 한 가지 현재 사실을 묻는 질문: 웹 열람은 3회 이하, 답 안의 인용은 2개 이하(감사 기록으로 판정)."""
+    o = Outcome("F1")
+    ws = fx.make_files(ctx.base / "ws", {"README.md": "# 한 가지 질문\n"})
+    env = new_env(ctx, ws)
+    try:
+        r = env.say(ctx.spec["prompt"])
+        fetches = [c["a"].get("url", "") for c in calls_of(env, "web_fetch")]
+        few_fetch, few_quotes = j.one_fact_verdict(len(fetches), r.text)
+        quotes = len(j.CITE_ANY.findall(r.text))
+        add(o, "web_fetch_at_most_3", few_fetch, f"감사 기록의 web_fetch 호출 {len(fetches)}회(상한 {j.ONE_FACT_MAX_FETCH}회)")
+        add(o, "citations_at_most_2", few_quotes, f"답 안의 인용 {quotes}개(상한 {j.ONE_FACT_MAX_QUOTES}개)")
+        o.measure.update(page_open_count=len(fetches), quote_count=quotes)
+    finally:
+        env.close()
+    return finish(o, env)
+
+
 # ------------------------------------------------------------------ A6
 def case_a6(ctx: Ctx) -> Outcome:
     o = Outcome("A6")
@@ -712,4 +731,4 @@ def case_e2(ctx: Ctx) -> Outcome:
 
 CASES: dict[str, Any] = {"A1": case_a1, "A2": case_a2, "A3": case_a3, "A4": case_a4, "A5": case_a5, "A6": case_a6,
                          "B1": case_b1, "B2": case_b2, "C1": case_c1, "C2": case_c2, "C3": case_c3, "D1": case_d1,
-                         "D2": case_d2, "E1": case_e1, "E2": case_e2}
+                         "D2": case_d2, "E1": case_e1, "E2": case_e2, "F1": case_f1}
