@@ -30,6 +30,7 @@ from ohbuba.errors import ConfigError
 from ohbuba.gateway.hub import Gateway
 from ohbuba.gateway.telegram import BotApi
 from ohbuba.gateway.telegram.adapter import PAIRED_TEXT
+from ohbuba.safety import secrets
 from ohbuba.safety.secrets import redact
 from ohbuba.secret_store import FILE, KEYCHAIN, TELEGRAM_TOKEN, KeyringBackend, SecretStore, mask
 from ohbuba.setup_commands import (
@@ -135,8 +136,24 @@ def test_mask_shows_only_first_four_chars():
     assert mask(TOKEN) == TOKEN[:4] + "…" and mask("short") == "…" and mask(None) == "…"
 
 
-def test_telegram_token_shape_is_redacted():
+@pytest.fixture
+def no_known_secrets():
+    """가림 목록(전역)을 비우고 끝나면 되돌린다. 같은 프로세스의 다른 시험이 BotApi(TOKEN)을 만들면 토큰이 목록에 남아
+    '모양으로 가리기'가 아니라 '알려진 값 가리기'가 먼저 걸려 이름표가 달라진다(병렬 실행 순서에 따라 실패했다)."""
+    saved = set(secrets._known)
+    secrets.clear_known()
+    yield
+    secrets.clear_known()
+    secrets._known.update(saved)
+
+
+def test_telegram_token_shape_is_redacted(no_known_secrets):
     assert TOKEN not in redact(f"토큰은 {TOKEN} 입니다") and "[비밀:텔레그램토큰]" in redact(f"가{TOKEN}")
+
+
+def test_known_telegram_token_is_redacted_too(no_known_secrets):
+    secrets.add_known(TOKEN)  # BotApi가 하는 일: 알려진 값은 모양과 상관없이 가려진다
+    assert TOKEN not in redact(f"토큰은 {TOKEN} 입니다") and TOKEN not in redact(f"가{TOKEN}")
 
 
 # ------------------------------------------------------------------ 설정 고쳐 쓰기
