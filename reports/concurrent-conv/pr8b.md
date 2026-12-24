@@ -53,7 +53,8 @@
 
 ## 알려진 한계
 - 스킬 상태(`SkillContext`), 기억 관리자, 사용자 도구·앱 상태는 두 대화가 같이 쓴다. 새 대화가 시작될 때 `_skills.new_conversation()`이 공유 스킬 상태를 다시 계산하므로 도는 대화의 스킬 목록 계산에 영향을 줄 수 있다(조사하지 않음).
-- `run_web`의 첨부 처리기(`Intake`)는 처음 세션 번호로 만들어져 두 번째 대화의 첨부도 같은 번호로 처리된다.
+- 새 대화를 시작하면 도는 대화의 불러온 스킬·고른 스킬이 비워진다(스킬 상태 공유). 이 PR에서는 고치지 않기로 했고 xfail(strict) 시험으로 남겼다. 후속 후보: 컨텍스트별 스킬 상태(중간 크기 PR 하나).
+- 읽기 도구는 첨부 보관 폴더 전체를 읽을 수 있어 한 대화의 모델이 다른 대화의 첨부를 읽을 수 있다(읽기 전용, 같은 사용자). 후속 후보: 현재 세션 폴더로 좁히기.
 - 승인 카드는 모든 채널에 뜨고 먼저 답한 쪽이 이긴다(지시서대로). 카드가 어느 대화의 것인지는 PR 4의 대화 표시를 쓴다.
 
 ## 추가 점검(#206 검토 반영)
@@ -89,17 +90,23 @@
 | `cli.py` | 상한 1 경로이며 대화 하나만 쓴다. 안 고침 |
 | `SkillContext`, 기억 관리자, 사용자 도구·앱 상태 | 두 대화가 공유(4항) |
 
-### 4. 새 대화 때 `_skills.new_conversation()`의 영향: **영향 있음, 아직 안 고침**
+### 4. 새 대화 때 `_skills.new_conversation()`의 영향: **영향 있음, 이 PR에서는 고치지 않기로 결정(사용자)**
 `SkillContext`는 하나를 두 대화가 쓴다. 새 대화를 시작하면 `new_conversation()`이 `loaded`·`picked`를 비우고 `proposed`를 되돌린다. 도는 대화가 이미 불러온 스킬 목록이 사라져, 같은 스킬을 다시 불러오게 되고(한도 `max_loaded_per_conversation`도 다시 셈) 사용자가 고른 스킬 우선 표시가 사라진다. 시험 `test_a_new_conversation_leaves_the_running_conversations_skill_state_alone`을 **xfail(strict)** 로 두어 지금 동작을 문서화했다(고치면 시험이 실패로 알려 주어 표시를 지우게 된다).
-고치는 길은 둘이다. **(가)** 지시서대로 "도는 대화가 있으면 다시 계산하지 않기"(`_reset_conversation`에서 다른 컨텍스트가 돌면 `new_conversation()`과 `_refresh_skill_block()`을 건너뜀): 작지만 새 대화가 이전 대화의 불러온 스킬을 물려받게 되어 **동작이 바뀐다**. **(나)** 컨텍스트마다 `SkillContext` 상태(`loaded`·`picked`·`block`·`listed`·`snapshot`)를 두기: 올바르지만 크다(도구가 `SkillContext`를 쥐고 있음). 동작 변경이라 먼저 알린다. 사용자 결정을 기다린다.
+고치는 길은 둘이다. **(가)** 지시서대로 "도는 대화가 있으면 다시 계산하지 않기"(`_reset_conversation`에서 다른 컨텍스트가 돌면 `new_conversation()`과 `_refresh_skill_block()`을 건너뜀): 작지만 새 대화가 이전 대화의 불러온 스킬을 물려받게 되어 **동작이 바뀐다**. **(나)** 컨텍스트마다 `SkillContext` 상태(`loaded`·`picked`·`block`·`listed`·`snapshot`)를 두기: 올바르지만 크다(도구가 `SkillContext`를 쥐고 있음). **결정**: (가)도 (나)도 이 PR에서는 하지 않는다. 시험은 `xfail(strict=True)`로 두었다(고치면 시험이 실패로 알려 줌). 한계는 "알려진 한계"와 설정 설명에 적었고, (나)는 후속 PR 후보다. **(나) 크기 추정**: `SkillContext`의 대화별 필드(`loaded`·`picked`·`proposed`·`pending_picks`·`block`·`listed`·`snapshot`·`find_on`)를 `ConversationContext`로 옮기고, `Kernel`·도구·스킬 호출부(`_skills`를 쥔 곳)가 활성 컨텍스트의 것을 읽게 하는 일. 파일 약 5곳(스킬 런타임, 커널 루프, 스킬 도구, 컨텍스트, 웹 스킬 화면), 시험 약 6건과 기존 스킬 시험 일부 손질. 안전 모듈은 건드리지 않는다. 중간 크기 PR 하나.
 
 ### 5. 같은 작업카드·같은 폴더 대기 안내: 위 1항 표의 두 시험으로 추가함.
 
-### 6. 첨부 처리기(`Intake`) 수정 크기: 보고만(구현 안 함)
-`Intake(raw, session_id, notify)`가 `process(att, self.session_id, limits)`로 첨부를 `uploads/<세션 번호>/`에 저장한다. 작은 수정: `session_id`를 값 대신 함수(`session_id_fn`)로 받아 `prepare()` 때 부른다(`attachments/intake.py` 3줄, `run.py` 1줄, 시험 1건). 단 `prepare()`가 어느 스레드에서 불리는지 확인이 필요하다(상한 2 작업 스레드는 컨텍스트에 묶여 있어 `kernel._session`이 맞는 세션을 준다). 구현하면 둘째 대화의 첨부가 자기 번호 폴더에 저장된다. 지금은 두 대화 첨부가 같은 폴더에 섞여 저장될 뿐 내용이 새지는 않는다(같은 사용자 컴퓨터).
+### 6. 첨부 처리기(`Intake`): 이 PR에서 고침
+- **고치기 전 확인**: 대화 A의 모델이 B의 첨부 폴더를 읽을 수 있는가 → **읽을 수 있다**. 읽기 도구(`files_read`·`files_search`)는 `allow_uploads=True`로 첨부 보관 폴더(`uploads_root()`) 전체를 읽기 전용으로 허용하며 세션 번호별로 나누지 않는다. 시험 `test_a_conversations_files_tool_can_read_the_other_conversations_upload_folder`가 이 현재 범위를 문서화한다. 같은 사용자·같은 컴퓨터이고 쓰기·삭제는 안 되지만, 대화별 격리가 아니다. 이번엔 바꾸지 않았다(읽기 범위 결정은 사용자 몫). 후속 후보: 읽기 허용을 현재 세션 번호 폴더로 좁히기(`resolve`가 세션 번호를 알아야 함, 작은 PR).
+- **수정**: `Intake(raw, session_id, notify)`의 `session_id`가 글자 또는 함수. 함수면 `prepare()`가 불릴 때마다 불러 그때 도는 대화의 번호를 쓴다(`attachments/intake.py`, `gateway/web/run.py` 한 줄: `lambda: kernel._session.session_id`; 작업 스레드는 `bind_conversation`으로 묶여 있어 맞는 세션을 준다). 글자도 받으므로 기존 시험은 그대로 통과. `intake.session_id` 속성은 제품 코드에서 읽는 곳이 없어 `_session_id`로 바꿨다.
+- **시험**(`tests/test_conv_intake.py`, 4건): 두 컨텍스트 스레드가 같은 처리기로 첨부를 저장하면 각자 자기 세션 번호 폴더에 간다 / 글자 번호도 동작 / A가 B 폴더를 읽는 현재 범위 / `run_web`이 함수를 넘긴다(소스 확인).
+- **틀린 구현 3가지**: 함수를 만들 때 한 번만 부름 → 잡음 / 함수를 무시하고 첫 세션 번호 → 잡음 / `run.py`가 첫 세션 번호를 넘김 → 잡음(소스 확인 시험). 되돌린 뒤 `git status`는 의도한 변경만 남음. (활성 대화를 쓰는 변형은 묶인 스레드에서 같은 값이라 틀린 구현이 아니어서 뺐다.)
 
-### 설정 설명에 넣을 문구 제안
-`limits.max_concurrent_conversations`: "한 번에 도는 대화 수(기본 1, 최대 2). 2는 아직 일부 미검증입니다: 서버 재시작 복원, 작업 사본(worktree), 웹 화면·텔레그램의 두 대화 표시는 확인하지 못했고, 스킬 상태는 두 대화가 같이 씁니다."
+### 설정 설명 문구(적용함)
+`config_schema.py`의 `limits.max_concurrent_conversations` 설명을 사용자가 정한 문구로 바꿨다: "한 번에 도는 대화 수(기본 1, 최대 2). 2는 아직 일부 미검증입니다. 서버 재시작 복원, 작업 사본(worktree), 웹 화면·텔레그램의 두 대화 표시는 확인하지 못했습니다. 승인 모드는 두 대화에 함께 적용됩니다. 한 대화에서 새 대화를 시작하면 도는 대화의 불러온 스킬이 비워져 다시 불러옵니다."
+
+## 시험을 돌린 횟수
+- 이번 라운드(교차 안전·Intake·마무리): 로컬 전체 시험 1번(올리기 전: 4644 통과, 3 건너뜀, 1 xfail), 관련 시험만 여러 번, 틀린 구현 확인은 새 시험 파일만(교차 안전 9가지, Intake 3가지), 수동 전체 실행(workflow_dispatch) 0번, 실제 모델 호출 0번.
 
 ## 사용자 손 점검(쉬운 말)
 1. `~/.ohbuba/ohbuba.yaml`에서 `limits.max_concurrent_conversations`를 2로 하고 웹 화면을 다시 켠다.

@@ -668,7 +668,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     out.write("끝내려면 Ctrl+C\n")
     out.flush()
 
-    intake = Intake(config.raw, session.session_id, gateway.notify)  # 웹과 Telegram의 첨부가 같은 길로 들어온다
+    intake = Intake(config.raw, lambda: kernel._session.session_id, gateway.notify)  # 웹과 Telegram의 첨부가 같은 길로 들어온다
     adapter.attach_limits = intake.limits
     cleanup(intake.limits.keep_days)
 
