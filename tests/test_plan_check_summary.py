@@ -44,6 +44,8 @@ EVENTS = [
     (ts("2026-12-05"), "plan_check_failed", "ReadTimeout"),
     (ts("2026-12-05"), "plan_check_notice", "n=2,reqs="),
     (ts("2026-12-05"), "slow_call", "chat 40.0"),  # 계획 검토 기록이 아니다
+    (ts("2026-12-03"), "reread_detected", "n=2,tokens=1200,ext=py,compacted=no"),
+    (ts("2026-12-05"), "reread_detected", "n=3,tokens=300,ext=md,compacted=unknown"),
 ]
 CALLS = [("supervisor", ts("2026-12-01"), 0.03), ("supervisor", ts("2026-12-03"), 0.02), ("chat", ts("2026-12-01"), 1.5)]
 
@@ -61,6 +63,7 @@ def test_summary_counts_are_right(tmp_path):
     assert (result["hidden_numbered"], result["hidden_wording"], result["hidden"], result["dropped"]) == (3, 1, 1, 1)
     assert result["skipped"] == {"below_threshold": 2, "no_requirements": 1}
     assert result["failed"] == {"input_command": 1, "ReadTimeout": 1}
+    assert (result["rereads"], result["reread_tokens"]) == (2, 1500)
     assert result["calls"] == 2 and result["usd"] == pytest.approx(0.05)  # 감독관 호출만(chat 제외)
     code, text = run([db])
     assert code == 0 and "2026-12-01 ~ 2026-12-05" in text and "2회, 그중 경고가 보인 횟수(shown>0): 1회" in text
@@ -71,6 +74,7 @@ def test_since_filter_keeps_only_later_rows(tmp_path):
     db = make_db(tmp_path / "state.db", EVENTS, CALLS)
     code, text = run([db, "--since", "2026-12-03"])
     assert code == 0 and "1회, 그중 경고가 보인 횟수(shown>0): 0회" in text and "$0.0200" in text and "2026-12-03 ~ 2026-12-05" in text
+    assert "재읽기(reread_detected): 2회, 추정 토큰 합계 1500" in text
     assert pcs.summarize(db, pcs.since_ts("2026-12-31"))["done"] == 0
 
 

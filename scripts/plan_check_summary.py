@@ -45,6 +45,7 @@ def summarize(db: Path, since: float = 0.0) -> dict:
     con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5)  # 읽기 전용: 없으면 만들지 않고 실패한다
     try:
         events = _rows(con, "SELECT ts, kind, detail FROM events WHERE kind LIKE 'plan_check_%' AND ts >= ? ORDER BY id", (since,))
+        rereads = _rows(con, "SELECT detail FROM events WHERE kind = 'reread_detected' AND ts >= ?", (since,))
         calls = _rows(con, "SELECT COUNT(*), COALESCE(SUM(cost_usd),0), MIN(started_at), MAX(started_at) FROM calls "
                            "WHERE purpose='supervisor' AND started_at >= ?", (since,))
     finally:
@@ -63,6 +64,7 @@ def summarize(db: Path, since: float = 0.0) -> dict:
         "skipped": Counter(_reason(d) for _t, k, d in events if k == "plan_check_skipped"),
         "failed": Counter(_reason(d) for _t, k, d in events if k == "plan_check_failed"),
         "calls": int(count or 0), "usd": float(usd or 0.0),
+        "rereads": len(rereads), "reread_tokens": sum(int(dict(_NUM.findall(d)).get("tokens", 0)) for (d,) in rereads),
     }
 
 
@@ -84,6 +86,7 @@ def render(result: dict) -> str:
         f"인용 검증 탈락 합계(dropped): {result['dropped']}",
         f"건너뜀(plan_check_skipped) 이유별: {_counts(result['skipped'])}",
         f"실패(plan_check_failed) 이유별: {_counts(result['failed'])}",
+        f"같은 파일 재읽기(reread_detected): {result['rereads']}회, 추정 토큰 합계 {result['reread_tokens']}",
         f"감독관 호출: {result['calls']}회, 환산 비용 합계 ${result['usd']:.4f} (저장된 토큰으로 계산한 값이며 청구액이 아닙니다)",
     ])
 

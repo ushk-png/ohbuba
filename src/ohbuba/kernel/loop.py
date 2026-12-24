@@ -314,6 +314,7 @@ class _RunState:
     tool_uses: int = 0
     plan_calls: int = 0
     repeats: dict[str, int] = field(default_factory=dict)
+    reads: dict[str, list[int]] = field(default_factory=dict)  # 2F-44 C: 읽기 표지 → [횟수, 마지막으로 읽은 모델 호출 번호]
     check_failures: list[str] = field(default_factory=list)
     check_retry_base: int | None = None  # 첫 검사 실패 시점의 실행 누적 토큰. 재시도 토큰 상한은 이 값 이후 쓴 토큰과 비교한다
     warnings: list[str] = field(default_factory=list)
@@ -2144,6 +2145,7 @@ class Kernel:
             run.warn(f"반복 호출 {name} ×{repeat_n}")
             self._observer.record_event(run.run_id, "repeat_call", f"{name} x{repeat_n}")
         self._limits.note_step(run, name, raw_args, prepared, result, text)
+        self._note_reread(run, name, result, text)
         self._observer.record_tool_call(
             run_id=run.run_id,
             name=name,
@@ -2424,6 +2426,29 @@ class Kernel:
         self._audit.finish_intent(intent.id, "redone")
         self._observer.end_run(run_id, "recovery")
         return f"이전에 시도한 {intent.tool}을(를) 다시 실행했습니다: {redact(result.text)[:300]}"
+
+    def _note_reread(self, run: _RunState, name: str, result: Any, text: str) -> None:
+        """2F-44 C: 한 실행에서 같은 읽기(같은 경로·범위·파일 상태)의 두 번째 이후를 숫자로만 기록한다. 읽기 결과는 바꾸지 않는다."""
+        try:
+            sig = result.meta.get("read_sig") if name == "files_read" and result.ok else None
+            if not sig:
+                return
+            seen = run.reads.get(sig)
+            if seen is None:
+                run.reads[sig] = [1, run.calls]
+                return
+            seen[0] += 1
+            try:  # 압축기는 이 실행에서 마지막으로 압축한 시점만 안다: 그 뒤라면 사이에 압축이 있었다
+                state = self._compactor._state
+                last = state.compacted_at if state.run_id == run.run_id else None
+                compacted = "yes" if last is not None and last >= seen[1] else "no"
+            except AttributeError:
+                compacted = "unknown"
+            seen[1] = run.calls
+            self._observer.note_event(run.run_id, "reread_detected",
+                                      f"n={seen[0]},tokens={estimate_tokens(text)},ext={result.meta.get('read_ext', 'none')},compacted={compacted}")
+        except Exception:  # noqa: BLE001 - 측정 기록 때문에 읽기가 실패하면 안 된다
+            return
 
     @staticmethod
     def _args_key(name: str, raw_args: str) -> str:
