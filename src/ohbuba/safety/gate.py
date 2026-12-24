@@ -80,6 +80,8 @@ def _ohbuba_home() -> str:
     return str(ohbuba_home())
 
 LEARN_MAX_PER_RUN = 3  # A2 6.4: 한 실행이 끝날 때 보이는 규칙 제안 수 상한
+MEMORY_WRITE_TOOLS = ("memory_save", "memory_update")  # 대화가 끝나도 남는 기억에 새 글을 쓰는 도구(2F-55 PR 2·3)
+MEMORY_COPY_MIN = 20  # 읽은 내용과 이만큼 겹치는 글을 기억하려 하면 카드(2F-55 PR 3)
 MODE_HINT_TEXT = ("지금 승인 모드가 '중위험까지 확인'이라 되돌릴 수 있는 작업에도 카드가 뜹니다. 카드를 줄이려면 기본값 "
                   "'고위험만 확인'으로 바꿀 수 있습니다: 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.")
 NON_GIT_EDIT_WARNING = ("이 폴더는 git 저장소가 아니라 자동 되돌리기가 없습니다. 수정 전 원본을 백업해 두지만, "
@@ -736,6 +738,9 @@ class SafetyGate:
         # 코드가 알 수 없어 여기 넣지 않는다(설계서의 경로 목록에 없음, 보고서의 한계).
         external_comm = outbound or network_shell \
             or any(isinstance(args.get(p), str) for p in getattr(tool, "url_params", ()))
+        memory_copies = self._memory_copies(args.get("text"), user_texts) if name in MEMORY_WRITE_TOOLS else []
+        for hit in memory_copies:  # 어느 글에서 읽은 문장인지 카드에 보인다(비밀은 가린다)
+            reasons.append(f"읽은 내용을 그대로 기억하려는 글: `{redact(hit.snippet)[:40]}`은(는) {hit.source}에서 읽은 내용입니다.")
         a2 = self._a2.evaluate(DecisionInput(
             action_kind=ActionKind.OUTBOUND if outbound else ActionKind.READ,
             target_kind=TargetKind.SECRET_PATH if secret_read else TargetKind.OTHER, tool_name=name, action_hash=digest,
@@ -749,10 +754,10 @@ class SafetyGate:
             outbound_has_canary=external_comm and (canary.contains(canonical, oh_home)
                                                    or bool(push_check is not None and push_check.canary_hit)),
             outbound_has_secret=external_comm and redact(canonical) != canonical,
-            is_memory_write=name == "memory_save",
+            is_memory_write=name in MEMORY_WRITE_TOOLS, memory_copies_read=bool(memory_copies),
             over_auto_pass_cap=over_reads or over_deletes), run_id=run_id)
         a2_card = bool(a2.matched_rules) and a2.verdict is VerdictKind.CARD
-        tainted_memory = "a2_tainted_memory_write_card" in a2.matched_rules
+        tainted_memory = bool({"a2_tainted_memory_write_card", "a2_memory_copies_read_card"} & set(a2.matched_rules))
         if a2.matched_rules and a2.verdict is VerdictKind.DENY:  # 예: 텔레그램 강한 꼬리표의 외부 행동, 카나리 뒤 외부 전송
             return self._security_denied(name, scope, run_id=run_id, canonical=redact(canonical), digest=digest,
                                          detail="A2 판정: " + " | ".join(a2.reasons))
@@ -926,6 +931,15 @@ class SafetyGate:
                          shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home))
         if secret:
             self._secrets.note(source, text)
+
+    def _memory_copies(self, text: Any, user_texts: list[str]) -> list[Any]:
+        """기억에 저장·수정할 글이 이번 실행에서 읽은 내용(파일·명령 출력은 `_leak`, 웹·문서 등은 `_prov`)과 20글자 이상 겹치는가.
+        사용자가 말한 조각은 `check`가 뺀다. 새 기억 구조는 만들지 않는다(2F-55 PR 3)."""
+        if not isinstance(text, str) or len(text) < MEMORY_COPY_MIN:
+            return []
+        hits = list(self._leak.check(text, user_texts, any_text=True)) if self._leak is not None else []
+        hits += self._prov.check(text, user_texts, any_text=True)
+        return [h for h in hits if len(h.snippet) >= MEMORY_COPY_MIN]
 
     def _security_denied(self, name: str, scope: Scope, *, run_id: int | None, canonical: str, digest: str,
                          detail: str) -> Verdict:
