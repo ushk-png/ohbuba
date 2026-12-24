@@ -52,11 +52,22 @@ def _post(s, changes, csrf=True):
     return resp.status, raw.decode("utf-8")
 
 
+def _post_confirmed(s, changes):
+    """보안 성격 설정(2F-50 PR-3): 저장하면 확인 카드가 오고, 카드의 [바꾸기]를 눌러야 적용된다."""
+    status, text = _post(s, changes)
+    card = json.loads(text).get("confirm")
+    assert status == 200 and card, text
+    resp, raw = s.req("POST", "/api/config/confirm", {"id": card["id"], "csrf": s.token})
+    return resp.status, raw.decode("utf-8")
+
+
 def test_web_settings_screen_turns_the_check_on_and_off_and_applies_it_live(stack):
     status, text = _post(stack, {"supervisor.plan_check.enabled": True})
+    assert status == 200 and "confirm" in json.loads(text) and plan_check().get("enabled") is not True  # 카드만 오고 아직 안 바뀜
+    status, _ = _post_confirmed(stack, {"supervisor.plan_check.enabled": True})
     assert status == 200 and plan_check()["enabled"] is True
     assert stack.kernel.config.raw["supervisor"]["plan_check"]["enabled"] is True  # 실행 중인 설정에 바로 들어감(다시 시작 불필요)
-    status, _ = _post(stack, {"supervisor.plan_check.enabled": False, "supervisor.plan_check.min_requirements": 6})
+    status, _ = _post_confirmed(stack, {"supervisor.plan_check.enabled": False, "supervisor.plan_check.min_requirements": 6})
     assert status == 200 and plan_check()["enabled"] is False and plan_check()["min_requirements"] == 6
 
 

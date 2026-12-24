@@ -319,7 +319,7 @@ def test_settings_screen_shows_only_the_essential_settings():
     js = pathlib.Path("src/ohbuba/gateway/web/static/app.js").read_text(encoding="utf-8")
     block = js[js.index("var ESSENTIAL_KEYS"):js.index("var HIDDEN_KEYS")]
     keys = [k.strip('" ') for k in block.replace("\n", " ").split("{", 1)[1].split("}", 1)[0].split(",") if ":" in k for k in [k.split(":")[0]]]
-    assert 10 <= len(keys) <= 16
+    assert len(keys) == 8  # 2F-50 PR-3: 첫 화면은 8개
     assert "limits.grace.level_interactive" in keys and "budget.daily_usd" in keys
     assert "ESSENTIAL_KEYS[k]" in js
 

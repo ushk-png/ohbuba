@@ -610,6 +610,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     server.config_path = config_path
     kernel.config_path = config_path  # 설정 감시가 같은 파일을 본다(Rev 2.2)
     server.live_appliers = live_appliers(gateway, kernel)
+    server.settings_audit = lambda kind, **kw: kernel._audit.write(kind, **kw)  # 설정 화면의 값 바꾸기를 감사 기록에 남긴다(2F-50 PR-3)
     from ohbuba.safety.modes import resolve_mode
     start_mode, moved = resolve_mode(config.raw)  # 옛 승인 수준은 읽기만 하고 지우지 않는다. 옮겼으면 처음에 한 줄로 알린다
     gateway.approval_default = gateway.approval_mode = start_mode
