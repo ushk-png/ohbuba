@@ -60,7 +60,7 @@ from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import contract_hooks, limitreview, restore, stopreason
 from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
-from ohbuba.kernel.context import ConversationContext
+from ohbuba.kernel.context import MAX_CONCURRENT_CONVERSATIONS, ConversationContext
 from ohbuba.kernel.exit import (
     AUTO_SUMMARY_TITLE,
     START_LINE,
@@ -624,7 +624,7 @@ class Kernel:
             card_cfg=CardConfig.from_raw(config.raw),
             policy=RequestPolicy.from_raw(config.raw),
             default_mode=resolve_mode(config.raw)[0],
-            message_fn=lambda: session.turn_message,
+            message_fn=lambda: self._session.turn_message,
             remote_fn=lambda: self._turn_remote(),
             channel_fn=lambda: str(self.turn_origin[0] or 'cli'),
             rules=self._rules,
@@ -657,6 +657,10 @@ class Kernel:
         self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)
         self._reasoning = ""
         self._pending_model: tuple[str, str] | None = None  # 실행 중에 고른 값: 다음 작업부터 적용
+        # 동시에 가질 수 있는 대화(컨텍스트) 수: 설정값을 코드상 최대로 자른다. 1이면 이전과 똑같이 대화 하나만 쓴다(2F-54 PR 8b)
+        self._max_contexts = max(1, min(int(config.max_concurrent_conversations), MAX_CONCURRENT_CONVERSATIONS))
+        # (이전 번호 또는 None, 새 번호): 첫 대화가 아닌 컨텍스트가 만들어지거나 번호를 바꿀 때. 허브가 그 대화의 작업 상태를 맞춘다
+        self.conversation_id_listeners: list[Callable[[str | None, str], None]] = []
         self._list_lock = threading.RLock()  # 대화 목록·활성 대화를 바꾸는 소수 구역만 전역으로 막는다(대화 전환, 새 대화)
         self._retention_migrate: int | None = None
         self._history_notes: list[str] = []
@@ -689,7 +693,7 @@ class Kernel:
             allowed=allowed,
             review=None if unattended is not None else self._review_skill,
             remote=lambda: self._turn_remote(),
-            message=lambda: session.turn_message,
+            message=lambda: self._session.turn_message,
             previous_answer=self._previous_answer,
         )
         self._env.skills = self._skills
@@ -703,7 +707,7 @@ class Kernel:
             log=approval_log,
             remote=lambda: self._turn_remote(),
             review=None if unattended is not None else self._review_tool,
-            message=lambda: session.turn_message,
+            message=lambda: self._session.turn_message,
         )
         self._env.user_tools = self._user_tools
         # 외부 앱: 예약 실행에서는 쓰지 않는다. 릴레이는 앱을 띄울 때만(설정이 켜져 있을 때) 연다
@@ -714,7 +718,7 @@ class Kernel:
                                 default_model=lambda: self._config.model_name, remote=lambda: self._turn_remote(),
                                 channel=lambda: str(self.turn_origin[0] or "cli")
                                 + (":web-remote" if self.turn_origin[1] == "web-remote" else ""),
-                                message=lambda: session.turn_message, defer=self.defer_command,
+                                message=lambda: self._session.turn_message, defer=self.defer_command,
                                 unattended=unattended is not None, log=approval_log)
         self._env.apps = self._apps
         self._refresh_skill_block()
@@ -1143,11 +1147,78 @@ class Kernel:
                 store.reject(draft.id, channel=channel)
         return outcome, reason
 
+    def _live_context(self, cid: str) -> ConversationContext | None:
+        for ctx in self.contexts:
+            if ctx.session is not None and ctx.session.conversation_id == cid:
+                return ctx
+        return None
+
+    def context_for(self, cid: str) -> ConversationContext | None:
+        """그 대화 번호의 컨텍스트(실행 중이거나 열려 있는 것). 없으면 None."""
+        return self._live_context(cid)
+
+    def _new_context(self) -> ConversationContext:
+        """다른 대화가 실행 중일 때 새 대화가 쓸 빈 컨텍스트를 만든다(2F-54 PR 8b). 작업 폴더 상태(worktree)와 백업, 도구 환경은
+        이 대화만의 것이고, 기억·스킬·사용자 도구·기록 색인은 프로세스 하나를 같이 쓴다."""
+        base = self._session
+        ws = base.workspace
+        ws2 = type(ws)(list(ws._origin), fs=ws.fs, git=ws.git)
+        session = Session(workspace=ws2, system_prompt=self._base_prompt, profile=base.profile, kind="chat")
+        session.bind_model(self._config.provider, self._config.model_name)
+        env = ToolEnv(
+            workspace=ws2, limits=ToolLimits.from_config(self._config), actions=_Actions(self), session_id=session.session_id,
+            backup=BackupStore(ohbuba_home(), session.session_id, ws2.original_root, BackupConfig.from_raw(self._config.raw)),
+        )
+        env.session_log, env.memory, env.skills = self._session_log, self._memory, self._skills
+        env.user_tools, env.apps, env.user_texts = self._user_tools, self._apps, session.user_texts
+        ctx = ConversationContext(session=session, env=env, model_name=self._config.model_name)
+        ctx.tools = self._base_tools
+        return ctx
+
     def _switch_conversation(self, cid: str, reason: str, *, restore_model: tuple[str, str] | None = None,
                              history_block: str = "", keep_plan: bool = False) -> None:
         """대화를 바꾼다. 작업이 실행 중이면 ConversationBusy. 멈춰 둔 작업은 이전 대화의 것이라 버린다.
-        작업 계획은 지난 대화로 옮겨 갈 때 버리고, /정리·새 대화에서는 설계대로 남긴다(keep_plan)."""
-        with self._list_lock, self._run_lock:  # 항상 목록 잠금 → 대화 잠금 순서
+        작업 계획은 지난 대화로 옮겨 갈 때 버리고, /정리·새 대화에서는 설계대로 남긴다(keep_plan).
+
+        동시 대화(2F-54 PR 8b, 상한 2): 이미 열려 있는 대화 번호면 그 대화로 보는 쪽만 옮긴다. 지금 대화가 실행 중이고 자리가
+        있으면 ConversationBusy 대신 새 컨텍스트를 만들어 거기서 시작한다. 상한 1에서는 이전과 같다."""
+        with self._list_lock:
+            current = self._active_context()
+            live = self._live_context(cid)
+            if live is not None and live is not current:
+                self.__dict__["_ctx"] = live  # 이미 열려 있는 대화: 보는 대화만 바꾼다(내용은 그대로)
+                self._notify_conversation(cid, reason)
+                return
+            target, created = current, False
+            if current.run is not None:
+                if len(self.contexts) >= self._max_contexts:
+                    raise ConversationBusy()
+                target, created = self._new_context(), True
+            old_cid = target.session.conversation_id
+            with self.use_context(target):
+                self._reset_conversation(target, cid, restore_model=restore_model, history_block=history_block, keep_plan=keep_plan)
+            if created:
+                self.__dict__["_contexts"].append(target)
+                self.__dict__["_ctx"] = target
+            if created or target is not self.contexts[0]:
+                for listener in list(self.conversation_id_listeners):
+                    try:
+                        listener(None if created else old_cid, cid)
+                    except Exception:  # noqa: BLE001 - 허브 쪽 오류가 대화 바꾸기를 막지 않는다
+                        pass
+            self._notify_conversation(cid, reason)
+
+    def _notify_conversation(self, cid: str, reason: str) -> None:
+        for listener in list(self.conversation_listeners):
+            try:
+                listener(cid, reason)
+            except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
+                pass
+
+    def _reset_conversation(self, ctx: ConversationContext, cid: str, *, restore_model: tuple[str, str] | None,
+                            history_block: str, keep_plan: bool) -> None:
+        """`ctx`(이 스레드에 묶인 대화)를 비우고 새 번호로 시작한다. 대화 목록 잠금은 부른 쪽이 잡고 있다."""
+        with self._run_lock:
             if self._run is not None:
                 raise ConversationBusy()
             session = self._session
@@ -1180,11 +1251,6 @@ class Kernel:
                 if model and check_model_choice(self._config.provider, model, effort) is None:
                     self._apply_model(model, effort)  # 이 대화에서 쓰던 모델(목록에 아직 있을 때만)
             session.history_block = history_block
-            for listener in list(self.conversation_listeners):
-                try:
-                    listener(cid, reason)
-                except Exception:  # noqa: BLE001 - 화면 쪽 오류가 대화 바꾸기를 막지 않는다
-                    pass
 
     @property
     def _context_cap(self) -> int:

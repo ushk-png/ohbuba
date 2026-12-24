@@ -715,8 +715,25 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         schedules = None
 
     gateway.log = err  # 작업 처리 중 내부 오류는 가려서 이 출력에 남긴다
+    # 동시 대화(상한 2, 2F-54 PR 8b): 대화마다 작업 스레드를 둔다. 상한 1은 아래의 한 스레드 방식 그대로다
+    multi = kernel._max_contexts > 1
+    workers = None
+    if multi:
+        from ohbuba.gateway.conv_workers import ConversationWorkers
+
+        workers = ConversationWorkers(gateway, kernel, handler)
+        kernel.conversation_id_listeners.append(gateway.sync_conversation)
     try:
         while until is None or not until.is_set():
+            if workers is not None:
+                try:
+                    busy = workers.step()
+                    if not busy and schedules is not None:  # 사용자 작업이 없을 때만 예약을 시작한다
+                        schedules.step(user_busy=False)
+                except Exception as exc:  # noqa: BLE001
+                    err.write(redact(f"작업 배정 중 내부 오류: {type(exc).__name__}: {exc}") + "\n")
+                time.sleep(0.1)
+                continue
             current = gateway.queue.running
             try:
                 if current is not None:
@@ -733,6 +750,10 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     except KeyboardInterrupt:
         out.write("\n웹 화면을 끕니다.\n")
     finally:
+        if workers is not None and not cut:
+            info = workers.running_info()
+            if info is not None:
+                cut.update(info, cards=len(adapter.pending_cards()))
         if cut:
             interrupt.record(cut["channel"], cut["running"], cut["waiting"], cut["cards"])
         if old_term is not None:

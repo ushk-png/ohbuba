@@ -177,7 +177,7 @@ def test_clearing_goes_through_the_rule_store_only_no_new_allow_path():
 
     from ohbuba.kernel import loop
 
-    src = inspect.getsource(loop.Kernel._switch_conversation)
+    src = inspect.getsource(loop.Kernel._switch_conversation) + inspect.getsource(loop.Kernel._reset_conversation)  # 비우는 본문은 PR 8b에서 _reset_conversation으로 옮겼다
     assert "clear_session()" in src and "_rules.add" not in src and "approve" not in src
 
 
