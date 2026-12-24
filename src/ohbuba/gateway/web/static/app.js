@@ -29,15 +29,36 @@
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function scrollDown() { chat.scrollTop = chat.scrollHeight; }
 
+  // 접힌 근거 목록의 글도 복사·저장에 들어가도록 잠깐 펼치고 읽는다
+  function answerText(body) {
+    var closed = Array.prototype.slice.call(body.querySelectorAll("details.cites:not([open])"));
+    closed.forEach(function (d) { d.open = true; });
+    var text = body.innerText;
+    closed.forEach(function (d) { d.open = false; });
+    return text;
+  }
+
+  // 본문의 근거 번호를 누르면 그 답의 근거 목록을 펼치고 해당 줄을 보여 준다
+  chat.addEventListener("click", function (e) {
+    var ref = e.target.closest && e.target.closest(".cite-ref button");
+    if (!ref) return;
+    var list = ref.closest(".body").querySelector("details.cites");
+    if (!list) return;
+    list.open = true;
+    Array.prototype.forEach.call(list.querySelectorAll("li"), function (li) { li.classList.toggle("picked", li.dataset.cite === ref.dataset.cite); });
+    var row = list.querySelector("li.picked");
+    if (row) row.scrollIntoView({ block: "nearest" });
+  });
+
   // 답마다 복사, 파일로 저장, 다시 만들기(바로 앞 사용자 메시지를 입력창에 채워 다시 보냄)
   function messageActions(node, body) {
     var bar = el("div", "msg-actions");
     function act(label, fn) { var b = el("button", "link", label); b.type = "button"; b.onclick = function () { fn(b); }; bar.appendChild(b); }
     act("복사", function (b) {
-      if (navigator.clipboard) navigator.clipboard.writeText(body.innerText).then(function () { b.textContent = "복사됨"; setTimeout(function () { b.textContent = "복사"; }, 1500); });
+      if (navigator.clipboard) navigator.clipboard.writeText(answerText(body)).then(function () { b.textContent = "복사됨"; setTimeout(function () { b.textContent = "복사"; }, 1500); });
     });
     act("파일로 저장", function () {
-      var url = URL.createObjectURL(new Blob([body.innerText], { type: "text/markdown" }));
+      var url = URL.createObjectURL(new Blob([answerText(body)], { type: "text/markdown" }));
       var a = document.createElement("a"); a.href = url; a.download = "ohbuba-answer.md"; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
     });
     act("다시 만들기", function () {
