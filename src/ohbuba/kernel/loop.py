@@ -535,6 +535,7 @@ class Kernel:
         self._observer = observer
         self._ledger = ledger
         self._audit = audit
+        self._audit.session_id_fn = lambda: self._session.session_id if self._session is not None else None  # 감사 기록에는 지금 대화의 session_id(2F-54 PR 2)
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
         _safety = config.raw.get("safety") if isinstance(config.raw.get("safety"), dict) else {}
         self._cloned_dirs: list[str] = []  # A2 5.1: 이번 세션에 git clone으로 만든 폴더(약한 꼬리표)
