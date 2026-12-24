@@ -57,7 +57,7 @@ from ohbuba.errors import (
 from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
-from ohbuba.kernel import contract_hooks, limitreview, stopreason
+from ohbuba.kernel import contract_hooks, limitreview, restore, stopreason
 from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
 from ohbuba.kernel.context import ConversationContext
 from ohbuba.kernel.exit import (
@@ -665,7 +665,7 @@ class Kernel:
         self._env.apps = self._apps
         self._refresh_skill_block()
         self._load_memory_prefix()
-        self._prefix_notes = [*self._history_notes, *self._prefix_notes]  # 보관 기간 정리 알림도 첫 응답에 한 번 붙는다
+        self._prefix_notes = [*self._history_notes, *self._prefix_notes, *self._restart_notes()]  # 보관 기간 정리·재시작 복원 알림도 첫 응답에 한 번 붙는다
         self._env.user_texts = session.user_texts
         self._tool_defs: list[dict[str, Any]] = []
         self._rebuild_tools()  # 세션(대화) 중에 바뀌면 오류로 처리한다
@@ -806,11 +806,23 @@ class Kernel:
         self._save_snapshot()
         return _Ending("paused", "paused", text=pause_text(exc))
 
+    def paused_conversations(self) -> list[restore.PausedConversation]:
+        """재시작 전에 멈춘 채 끝난 대화들(정지 사본 파일 + 마지막 실행이 정지). 읽기만 한다."""
+        log = self._session_log
+        try:
+            return restore.scan(ohbuba_home() / "paused", self._observer.last_run_status,
+                                log.conversation if log is not None else (lambda cid: None))
+        except Exception:  # noqa: BLE001 - 안내를 못 만들어도 시작은 막지 않는다
+            return []
+
+    def _restart_notes(self) -> list[str]:
+        return restore.notice(self.paused_conversations())
+
     def _save_snapshot(self) -> None:
         """정지 시점의 대화를 파일에 남긴다(턴 경계라 대화는 끝난 도구 결과까지 일관된다)."""
         session = self._session
         try:
-            path = ohbuba_home() / "paused" / f"{session.session_id}.json"
+            path = restore.snapshot_path(ohbuba_home() / "paused", session.session_id, session.conversation_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             plan = dataclasses.asdict(session.plan) if session.plan is not None and dataclasses.is_dataclass(session.plan) else None
             text = json.dumps({"conversation_id": session.conversation_id, "conversation": session.conversation,

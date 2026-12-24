@@ -120,6 +120,12 @@ class Observer:
             )
         return int(cur.lastrowid or 0)
 
+    def last_run_status(self, session_id: str) -> str | None:
+        """그 session_id의 마지막 실행 상태(실행이 없으면 None). 재시작 뒤 복원 안내가 쓴다(읽기만)."""
+        row = self._db.execute("SELECT status FROM runs WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+                               (session_id,)).fetchone()
+        return str(row[0]) if row else None
+
     def end_run(self, run_id: int, status: str) -> None:
         with self._db:
             self._db.execute(
