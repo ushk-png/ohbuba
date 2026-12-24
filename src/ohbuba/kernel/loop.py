@@ -88,7 +88,7 @@ from ohbuba.models.recovery import (
 from ohbuba.models.repeat import was_cut
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
-from ohbuba.safety import canary, source_tag
+from ohbuba.safety import canary, shellrisk, source_tag
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
@@ -96,7 +96,7 @@ from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.cardfacts import CardConfig, runs_program, step_phrase
 from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
-from ohbuba.safety.modes import resolve_mode
+from ohbuba.safety.modes import AUTO, resolve_mode
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.rules import RulesConfig, RuleStore
 from ohbuba.safety.secrets import redact
@@ -307,6 +307,7 @@ class _RunState:
     run_id: int
     started: float
     auto_deleted: list[str] = field(default_factory=list)  # A2 6.5: 카드 없이 휴지통으로 옮긴 것(복원 명령 포함 한 줄)
+    auto_installs: list[str] = field(default_factory=list)  # 2F-45: 자동 모드에서 카드 없이 설치한 패키지(이름·버전)
     wait_base: float = 0.0  # 시작할 때까지 쌓인 승인 대기 시간(실행 시간 상한에서 뺀다)
     calls: int = 0
     last_input_tokens: int | None = None
@@ -1473,6 +1474,8 @@ class Kernel:
                 top.append(f"| 건너뜀 | {item.get('tool', '')}: {str(item.get('what', ''))[:60]} |")
         for item in run.auto_deleted:
             rest.append(f"| 휴지통 | {item} |")
+        for item in run.auto_installs:
+            rest.append(f"| 설치 | {item} |")
         outside, size = self._gate.run_outside()
         if outside:
             rest.append(f"| 밖 읽기 | 파일 {outside}개({size / 1048576:.1f}MB) |")
@@ -2337,6 +2340,9 @@ class Kernel:
             self._audit.finish_intent(intent)  # 완료 표시는 결과 기록 뒤에
         if getattr(tool, "writes_files", False):
             self._autocommit(run, f"ohbuba: {name} {self._source_label(args)}")
+        if name == "shell_run" and result.ok and not verdict.carded \
+                and getattr(self._approver, "approval_mode", None) == AUTO:
+            run.auto_installs.extend(shellrisk.package_installs(str(args.get("command", "")), shell=self._gate._shell))
         self._count_receipt(run, name, tool, result)  # 여기까지 온 호출만 실제로 실행됐다(거절·인자 오류는 세지 않는다)
         if name == "shell_run":
             self._note_model_test(args, result)
