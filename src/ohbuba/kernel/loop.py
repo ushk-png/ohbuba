@@ -487,6 +487,23 @@ class Kernel:
     turn_origin = _ctx_property("turn_origin", "활성 대화의 요청 출처(채널, 사용자)")
     _pending_captures = _ctx_property("pending_captures", "활성 대화가 이번 묶음에서 찍은 화면")
     _runless_call_id = _ctx_property("runless_call_id", "활성 대화의 실행 밖 모델 호출 기록 번호")
+    last_run_id = _ctx_property("last_run_id", "활성 대화의 last_run_id")
+    last_run_status = _ctx_property("last_run_status", "활성 대화의 last_run_status")
+    last_stop = _ctx_property("last_stop", "활성 대화의 last_stop")
+    _last_run_warnings = _ctx_property("last_run_warnings", "활성 대화의 last_run_warnings")
+    _passed_checks = _ctx_property("passed_checks", "활성 대화의 passed_checks")
+    _model_note = _ctx_property("model_note", "활성 대화의 model_note")
+    _last_patch_hash = _ctx_property("last_patch_hash", "활성 대화의 last_patch_hash")
+    _exec_sec = _ctx_property("exec_sec", "활성 대화의 exec_sec")
+    _batch_wait = _ctx_property("batch_wait", "활성 대화의 batch_wait")
+    _deferred = _ctx_property("deferred", "활성 대화의 deferred")
+    _plan_token_mark = _ctx_property("plan_token_mark", "활성 대화의 plan_token_mark")
+    _cloned_dirs = _ctx_property("cloned_dirs", "활성 대화의 cloned_dirs")
+    _memory_block = _ctx_property("memory_block", "활성 대화의 memory_block")
+    _skill_notes = _ctx_property("skill_notes", "활성 대화의 skill_notes")
+    _tools = _ctx_property("tools", "활성 대화의 tools")
+    _tool_defs = _ctx_property("tool_defs", "활성 대화의 tool_defs")
+    _hidden_tools = _ctx_property("hidden_tools", "활성 대화의 hidden_tools")
 
     @property
     def _run_lock(self) -> threading.RLock:
@@ -618,7 +635,7 @@ class Kernel:
                                BackupConfig.from_raw(config.raw)),
         )
         self.history_settings = HistorySettings.from_raw(config.raw)
-        self._history_index: list[str] = []  # /기록 목록의 번호 → 대화 id(목록을 보여 준 직후에만 유효)
+        self._history_index: dict[str, list[str]] = {}  # 채널 → /기록 목록의 번호별 대화 id(그 채널에 목록을 보여 준 직후에만 유효, 2F-54 PR 8a-2)
         self.conversation_origin: str | None = None  # 새 대화를 시작한 채널(웹 화면 안내용, /정리 처리 중에만 값이 있다)
         self.conversation_listeners: list[Callable[[str, str], None]] = []  # (대화 id, 이유): 웹 화면이 비운다
         self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)

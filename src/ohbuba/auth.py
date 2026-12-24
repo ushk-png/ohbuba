@@ -55,6 +55,7 @@ SCOPES = (
 REFRESH_MARGIN_MS = 5 * 60 * 1000
 DEFAULT_TTL_S = 60 * 60
 HTTP_TIMEOUT_S = 15.0
+LOCK_WAIT_S = 20.0  # 다른 갱신이 끝나기를 기다리는 시간: 갱신 요청 하나(HTTP_TIMEOUT_S)가 끝까지 걸려도 기다릴 수 있게 그보다 길게(2F-54 PR 8a-2)
 LOGIN_COMMAND = "ohbuba login"
 _IS_WINDOWS = os.name == "nt"
 _NEEDS_QUOTES = re.compile(r"[\s'\"$`\\!&;|<>()*?\[\]{}#~^]")
@@ -163,7 +164,7 @@ def remove_token() -> bool:
 
 
 @contextlib.contextmanager
-def _lock(timeout_s: float = 15.0) -> Iterator[None]:
+def _lock(timeout_s: float = LOCK_WAIT_S) -> Iterator[None]:
     """프로세스 사이 잠금. 토큰 갱신이 겹쳐 갱신 토큰이 무효화되는 일을 막는다."""
     lock = token_path().with_suffix(".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)

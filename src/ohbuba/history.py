@@ -151,10 +151,10 @@ def list_view(kernel: Any, gateway: Any, *, kind: str = "chat", offset: int = 0,
 
 
 # ---------------------------------------------------------------- 공통 동작(명령과 API가 함께 쓴다)
-def resolve(kernel: Any, ref: str) -> str | None:
+def resolve(kernel: Any, ref: str, channel: str | None = None) -> str | None:
     """번호(마지막 목록 기준) 또는 대화 번호(앞 8자 이상)를 대화 id로 바꾼다."""
     ref = ref.strip().lstrip("#")
-    shown: list[str] = getattr(kernel, "_history_index", [])
+    shown: list[str] = getattr(kernel, "_history_index", {}).get(channel or "cli", [])
     if ref.isdigit() and 1 <= int(ref) <= len(shown):
         return shown[int(ref) - 1]
     if len(ref) >= 8 and all(c in "0123456789abcdef" for c in ref.lower()):
@@ -244,7 +244,7 @@ def handle(rest: str, kernel: Any, *, channel: str | None, user: str | None, gat
     arg = arg.strip()
     if not sub:
         items, more = log.list_conversations(kind="chat", limit=CLI_LIST)
-        kernel._history_index = [i["id"] for i in items]
+        kernel._history_index[channel or "cli"] = [i["id"] for i in items]
         if not items:
             return "저장된 대화가 없습니다."
         return "\n".join(["최근 대화(번호는 이 목록을 본 직후에만 유효합니다):",
@@ -256,7 +256,6 @@ def handle(rest: str, kernel: Any, *, channel: str | None, user: str | None, gat
         rows, more = log.find(arg, limit=CLI_LIST)
         if not rows:
             return "일치하는 대화가 없습니다."
-        kernel._history_index = []
         seen: list[str] = []
         lines = []
         for r in rows:
@@ -264,11 +263,11 @@ def handle(rest: str, kernel: Any, *, channel: str | None, user: str | None, gat
                 seen.append(r["conversation_id"])
             n = seen.index(r["conversation_id"]) + 1
             lines.append(f"{n}. {r['title']} · {datetime.fromtimestamp(r['ts']):%m-%d %H:%M} · {r['before']}[{r['match']}]{r['after']}")
-        kernel._history_index = seen
+        kernel._history_index[channel or "cli"] = seen
         return "\n".join(lines + (["더 있습니다. 웹 화면에서 확인하세요."] if more else []))
     if sub == "휴지통":
         items, _ = log.list_conversations(trash=True, limit=CLI_LIST)
-        kernel._history_index = [i["id"] for i in items]
+        kernel._history_index[channel or "cli"] = [i["id"] for i in items]
         if not items:
             return "휴지통이 비어 있습니다."
         return "\n".join([f"휴지통({kernel.history_settings.trash_days}일 뒤 영구 삭제):",
@@ -282,7 +281,7 @@ def handle(rest: str, kernel: Any, *, channel: str | None, user: str | None, gat
     if sub == "새":
         return new_one(kernel, gateway)
     ref, _, extra = arg.partition(" ")
-    cid = resolve(kernel, ref) if ref else None
+    cid = resolve(kernel, ref, channel) if ref else None
     if sub in ("열기", "이름", "고정", "삭제", "복구", "이어가기"):
         if not ref:
             return f"사용법: /기록 {sub} <번호>" + (" <제목>" if sub == "이름" else "")

@@ -8,8 +8,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from ohbuba.clock import Clock, SystemClock
@@ -106,6 +107,10 @@ class Gateway:
     waited_sec = _state_property("waited_sec", "활성 대화의 승인 대기 누적 시간")
     limit_reached = _state_property("limit_reached", "활성 대화가 닿은 승인 대기 상한의 이유")
     limit_info = _state_property("limit_info", "활성 대화의 상한 기록용 값")
+    _origin = _state_property("origin", "활성 대화의 작업이 온 채널")
+    progress_steps = _state_property("progress_steps", "활성 대화의 진행 단계 목록")
+    _last_work = _state_property("last_work", "활성 대화의 마지막 작업 문구")
+    progress_started = _state_property("progress_started", "활성 대화 작업의 시작 시각")
 
     def _default_state(self) -> TaskState:
         st = self.__dict__.get("_ts")
@@ -187,7 +192,6 @@ class Gateway:
         self.errors: list[tuple[str, str]] = []  # (채널, 오류 종류)
         self.ignored = 0  # 무시한 이벤트 수(모르는 이벤트, 허용 밖 사용자, 시작 전 메시지)
         self.started_at: float | None = None
-        self._origin = "cli"
         self._cond = threading.Condition()
         self._active_task_state()  # 작업 상태는 이 안에 있다(대화별 상태 객체, 지금은 하나뿐 · 2F-54 PR 1b)
         self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
@@ -196,9 +200,6 @@ class Gateway:
         self.scope_preset = ""  # 사용자가 고른 작업 범위(메모리에만, 다시 시작하면 해제)
         self.scope_test_command = ""
         self.progress_listeners: list[Any] = []
-        self.progress_steps: list[dict[str, Any]] = []
-        self._last_work = ""
-        self.progress_started: float | None = None
         self.log: Any = None  # 운영 로그 출력(없으면 남기지 않음). CLI·웹 실행이 오류 출력을 넣는다
         self.schedule_running: str | None = None  # 지금 실행 중인 예약 이름(2B-5 상단 상태 '예약 실행 중')
         self._max_wait_sec = (max_total_wait_min if max_total_wait_min is not None
@@ -280,13 +281,25 @@ class Gateway:
             self._send(event.channel, PROGRESS, {"text": f"대기열에 넣었습니다({self.queue.waiting()}번째). 승인 카드가 떠 있으면 먼저 승인하거나 거절해야 앞의 작업이 끝납니다."})
         return result
 
+    @contextlib.contextmanager
+    def use_state(self, conversation_id: str) -> Iterator[None]:
+        """이 스레드가 한 동안은 그 대화의 작업 상태로 일한다(2F-54 PR 8a-2). 다른 스레드는 영향이 없고, 끝나면 이전 묶음으로
+        돌아간다. 커널의 `use_context`와 함께 거는 `kernel.context.bind_conversation`이 쓴다(쓰는 곳은 PR 8b)."""
+        local = self.__dict__.setdefault("_bound", threading.local())
+        before = getattr(local, "st", None)
+        local.st = self._state_for(conversation_id)
+        try:
+            yield
+        finally:
+            local.st = before
+
     def run_pending(self, handler: Callable[[QueuedTask], None]) -> None:
         """실행 중으로 올라온 작업을 하나씩 처리한다. 응답은 요청이 온 채널로 간다."""
         try:
             while self.queue.running is not None:
                 task = self.queue.running
-                self._origin = task.channel
                 self.__dict__.setdefault("_bound", threading.local()).st = self._active_task_state()  # 이 스레드는 이 대화의 일을 한다
+                self._origin = task.channel
                 self.begin_task(task)
                 failed = False
                 try:
