@@ -346,6 +346,11 @@ def test_n12_a_question_or_a_complaint_is_not_a_command_the_registry_says_so_and
     assert started == [] and len(approver.cards) == 1
 
 
+def test_2f57_tool_description_limits_the_scope_to_ohbuba_itself():
+    head = OhbubaCommand().description().split("명령 목록:")[0]
+    assert "어부바 자신의 상태와 설정" in head and "사용자 서버나 컴퓨터 시스템의 점검에는 쓰지 않는다" in head
+
+
 # ------------------------------------------------------------------ N-13 한 턴 3개
 def test_n13_four_commands_in_one_turn_run_three_and_tell_about_the_rest(tmp_path):
     steps = [tool_response(*[call("상태", {}, "상태 봐줘")] * 4), text_response("끝")]
