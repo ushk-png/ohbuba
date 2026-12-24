@@ -32,7 +32,7 @@ _LIMIT = frozenset({
     "approvals.card_ttl_min", "approvals.log.enabled", "approvals.log.retention_days", "approvals.max_total_wait_min",
     "approvals.remind_after_min", "approvals.wait_counts_toward_run_limit", "approvals.warn_wait_min",
     "context.working_set_max_tokens", "limits.grace.loop_no_progress_steps", "limits.grace.loop_repeat_calls",
-    "limits.grace.loop_repeat_errors", "provider.pause_notify", "provider.retry.base_delay_sec",
+    "limits.grace.loop_repeat_errors", "limits.max_concurrent_conversations", "provider.pause_notify", "provider.retry.base_delay_sec",
     "provider.retry.max_attempts_429", "provider.retry.max_attempts_5xx", "provider.retry.max_attempts_timeout",
     "provider.retry.max_retry_wait_sec", "queue.max_waiting", "schedule.max_queue", "schedule.max_schedules",
     "ui.details_always_open", "ui.enter_to_send", "ui.font_size",

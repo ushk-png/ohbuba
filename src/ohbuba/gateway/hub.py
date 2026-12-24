@@ -36,7 +36,7 @@ from ohbuba.gateway.events import (
     new_session_id,
 )
 from ohbuba.gateway.output import render_for_channel
-from ohbuba.gateway.queue import QueuedTask, TaskQueue
+from ohbuba.gateway.queue import QueuedTask, RunSlots, TaskQueue
 from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
 from ohbuba.kernel.exit import START_LINE, Response
 from ohbuba.safety import modes as modes_mod
@@ -44,6 +44,7 @@ from ohbuba.safety.approval import Card, action_hash
 from ohbuba.safety.scope import FEW_AUTO, Scope
 from ohbuba.safety.secrets import redact
 
+WAIT_OTHER_TEXT = "다른 대화가 실행 중이라 순서를 기다려요."  # 동시 실행 자리가 없어 이 대화의 대기열에서 기다린다(2F-54 PR 3)
 BUSY_TEXT = "작업 중입니다. 대기열이 가득 차서 이 메시지는 받지 못했습니다. 잠시 뒤에 다시 보내세요."
 INTERNAL_ERROR_TEXT = "내부 오류로 이 작업을 끝냈습니다. 다음 작업은 계속합니다. 되풀이되면 터미널에서 `ohbuba doctor`로 점검하세요."
 POLL_SEC = 0.05
@@ -100,6 +101,7 @@ class Gateway:
     last_channel = _state_property("last_channel", "마지막 카드를 답한 채널")
     stop_requested = _state_property("stop_requested", "중지 요청")
     _stop_task = _state_property("stop_task", "중지를 누른 때 실행 중이던 작업")
+    queue = _state_property("queue", "활성 대화의 작업 대기열")
 
     def _active_task_state(self) -> TaskState:
         st = self.__dict__.get("_ts")
@@ -120,6 +122,7 @@ class Gateway:
         clock: Clock | None = None,
         policy: ApprovalPolicy | None = None,
         max_waiting: int = 3,
+        max_concurrent: int = 1,
         session_id: str | None = None,
         max_total_wait_min: float | None = None,
     ) -> None:
@@ -129,7 +132,8 @@ class Gateway:
         self.channels = Registry("channel")
         self.attachment_handlers = Registry("attachment")  # C5가 형식별 처리기를 등록한다(자리만)
         self.commands = Registry("command")  # C4가 채널 명령을 등록한다(자리만)
-        self.queue = TaskQueue(max_waiting)
+        self.slots = RunSlots(max_concurrent)  # 대화들이 같이 쓰는 동시 실행 자리
+        self.queue = TaskQueue(max_waiting, self.slots)
         self.broker = CardBroker(self.policy, self._clock)
         self._adapters: dict[str, ChannelAdapter] = {}
         self._remote: dict[str, bool] = {}
@@ -229,6 +233,8 @@ class Gateway:
                                               attachments))
         if result == TaskQueue.BUSY:
             self._send(event.channel, ERROR, {"code": "busy", "text": BUSY_TEXT})
+        elif result == TaskQueue.QUEUED and self.queue.waiting_for_other:
+            self._send(event.channel, PROGRESS, {"text": WAIT_OTHER_TEXT})
         elif result == TaskQueue.QUEUED:
             self._send(event.channel, PROGRESS, {"text": f"대기열에 넣었습니다({self.queue.waiting()}번째). 승인 카드가 떠 있으면 먼저 승인하거나 거절해야 앞의 작업이 끝납니다."})
         return result

@@ -10,7 +10,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from typing import Any
 
 from ohbuba.kernel.session import Session
@@ -25,3 +26,5 @@ class ConversationContext:
     model_name: str = ""  # 이 대화가 쓰는 모델과 추론 강도
     reasoning: str = ""
     pending_model: tuple[str, str] | None = None  # 실행 중에 고른 값: 다음 작업부터 적용
+    # 이 대화의 실행 시작·끝과 이 대화를 바꾸는 순간이 겹치지 않게 하는 잠금(2F-54 PR 3). 다른 대화의 실행은 막지 않는다
+    run_lock: Any = field(default_factory=threading.RLock)
