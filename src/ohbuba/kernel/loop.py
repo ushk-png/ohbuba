@@ -548,7 +548,9 @@ class Kernel:
         self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
         approval_log = _approval_log_from(config)
         self._rules = RuleStore(ohbuba_home(), RulesConfig(config.raw))  # 허용 규칙(2C-4): 파일이 깨졌으면 규칙을 모두 쓰지 않는다
+        self._rules.conversation_fn = lambda: self._session.conversation_id  # 이번 대화 허용 규칙을 대화별로 나눈다(2F-54 PR 1c)
         self._gate = SafetyGate(
+            conversation_fn=lambda: self._session.conversation_id,
             approver=self._approver,
             audit=audit,
             provenance=self._provenance,
@@ -1079,7 +1081,8 @@ class Kernel:
             session.pending_answer = ""
             session.history_block = ""
             session.requirements = ()  # 요구사항 목록은 대화 소속: 새 대화로 넘기지 않는다(2F-51)
-            self._rules.clear_session()  # '이번 대화 허용' 규칙은 새 대화에서 사라진다. 폴더·전역 규칙은 그대로(2F-51)
+            self._rules.clear_session()  # '이번 대화 허용' 규칙은 떠나는 대화의 것만 지운다(규칙 저장소가 지금 대화 번호를 안다). 폴더·전역 규칙은 그대로(2F-51, 2F-54 PR 1c)
+            self._gate.forget_conversation(session.conversation_id)  # 떠나는 대화의 실행 상태도 버린다
             if not keep_plan:
                 session.plan = None  # 지난 대화로 옮겨 가면 다른 대화의 계획은 가져오지 않는다
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다

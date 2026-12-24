@@ -15,6 +15,7 @@ import os
 import re
 import tempfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,7 @@ class Rule:
     created: float
     last_used: float
     expires: float | None  # 세션 규칙은 None
+    conv: str = ""  # 세션 규칙을 만든 대화 번호. 같은 대화에서만 맞는다(저장하지 않는다, 2F-54 PR 1c)
 
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "scope": self.scope, "tool": self.tool, "kind": self.kind, "match": self.match,
@@ -100,6 +102,7 @@ class RuleStore:
         self.cfg = cfg or RulesConfig()
         self._clock = clock or SystemClock()
         self._lock = threading.Lock()
+        self.conversation_fn: Callable[[], str] | None = None  # 지금 대화 번호(커널이 넣는다, 2F-54 PR 1c)
         self._session: list[Rule] = []
         self._file: list[Rule] = []
         self._next = 1
@@ -217,7 +220,7 @@ class RuleStore:
         return len(self.all())
 
     def match(self, tool: str, args: dict[str, Any], *, tier: str, workspace: str, command: str | None = None,
-              target: str | None = None, exact: str | None = None) -> Rule | None:
+              target: str | None = None, exact: str | None = None, conv: str = "") -> Rule | None:
         """이 호출에 맞는 규칙. 읽기·중위험이 아니면 None. 맞으면 마지막 사용 시각을 갱신한다.
 
         `exact`는 사용자 도구의 (인자 + 도구 해시) 글자다. 주어지면 같은 글자의 exact 규칙만 맞는다(다른 종류는 무시)."""
@@ -229,6 +232,8 @@ class RuleStore:
                 continue
             if rule.scope == "folder" and real_path(rule.folder) != ws:
                 continue
+            if rule.scope == "session" and rule.conv and rule.conv != conv:
+                continue  # 이번 대화 허용은 만든 대화에서만 맞는다(대화 번호 없이 만든 규칙은 이전처럼 어디서나 맞는다)
             if exact is not None or rule.kind == "exact":
                 if exact is None or rule.kind != "exact" or rule.match != exact:
                     continue
@@ -258,7 +263,7 @@ class RuleStore:
             return "folder_edit", "작업 폴더 안 파일 수정"
         return "tool", tool
 
-    def add(self, scope: str, tool: str, kind: str, match: str, tier: str, workspace: str) -> Rule | str:
+    def add(self, scope: str, tool: str, kind: str, match: str, tier: str, workspace: str, conv: str = "") -> Rule | str:
         """규칙을 만든다. 만들 수 없으면 사유 문구(str)."""
         if scope not in SCOPES or not self.cfg.allows(scope):
             return f"{SCOPE_LABELS.get(scope, scope)} 규칙은 설정에서 꺼져 있습니다."
@@ -273,7 +278,7 @@ class RuleStore:
             ttl = {"session": None, "folder": self.cfg.folder_ttl_days, "global": self.cfg.global_ttl_days}[scope]
             rule = Rule(id=self._next, scope=scope, tool=tool, kind=kind, match=match, tier=tier,
                         folder=real_path(workspace) if scope == "folder" else "", created=now, last_used=now,
-                        expires=None if ttl is None else now + ttl * DAY)
+                        expires=None if ttl is None else now + ttl * DAY, conv=conv if scope == "session" else "")
             self._next += 1
             if scope == "session":
                 self._session.append(rule)
@@ -307,11 +312,16 @@ class RuleStore:
                 self._save()
             return before - len(self._session) - len(self._file)
 
-    def clear_session(self) -> int:
-        """이번 대화 한정 규칙만 지운다(새 대화를 시작할 때). 폴더·전역 규칙은 그대로. 지운 개수."""
+    def clear_session(self, conv: str | None = None) -> int:
+        """이번 대화 한정 규칙만 지운다(새 대화를 시작할 때). 폴더·전역 규칙은 그대로. 지운 개수.
+        conv를 주거나 `conversation_fn`이 있으면 그 대화의 규칙만 지운다(다른 대화 것은 남긴다. 번호 없는 규칙은 함께 지운다).
+        둘 다 없으면 모두 지운다."""
+        if conv is None and self.conversation_fn is not None:
+            conv = self.conversation_fn()
         with self._lock:
-            n = len(self._session)
-            self._session = []
+            keep = [] if conv is None else [r for r in self._session if r.conv and r.conv != conv]
+            n = len(self._session) - len(keep)
+            self._session = keep
             return n
 
     def clear(self) -> int:
