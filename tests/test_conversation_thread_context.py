@@ -142,3 +142,87 @@ def test_late_plan_check_notes_of_two_conversations_do_not_overwrite_each_other(
     check.start_run()
     assert [m["content"] for m in k._session.conversation if "지적" in str(m.get("content"))] == ["A의 지적"]
     assert check._late == {"other-conv": "다른 대화의 지적"}  # 다른 대화 것은 그 대화가 다음 실행을 시작할 때까지 남는다
+
+
+# ---------------------------------------------------------------- 기억 저장(2F-54 PR 8a-1)
+def _memory(tmp_path, **kw):
+    from ohbuba.memory.manager import MemoryManager, MemorySettings
+    from ohbuba.memory.store import MemoryStore
+
+    settings = MemorySettings(require_evidence=False, **kw)
+    manager = MemoryManager(MemoryStore(tmp_path, "proj"), settings, "s")
+    current = {"conv": "A"}
+    manager.conversation_fn = lambda: current["conv"]
+    return manager, current
+
+
+def _save(manager, text):
+    return manager.save(text, scope="user", evidence="", observed=False, user_texts=[])
+
+
+def test_no_save_request_and_change_notices_stay_with_their_conversation(tmp_path):
+    from ohbuba.errors import ToolError
+
+    manager, current = _memory(tmp_path)
+    manager.note_user_message("이건 저장하지 마, 참고만 해")  # A에서 말했다
+    assert manager.blocked
+    with pytest.raises(ToolError):
+        _save(manager, "A에서는 못 저장")
+    current["conv"] = "B"
+    assert not manager.blocked  # B는 막히지 않는다(새 대화는 새 세션처럼)
+    entry = _save(manager, "B에서 저장")
+    current["conv"] = "A"
+    assert manager.drain_events() == ()  # A의 알림에 B의 저장 알림이 섞이지 않는다
+    current["conv"] = "B"
+    notes = manager.drain_events()
+    assert len(notes) == 1 and entry.id in notes[0]
+
+
+def test_startup_notice_is_shown_once_to_whoever_drains_first(tmp_path):
+    manager, current = _memory(tmp_path)
+    manager.notify_startup("기억 설정: 시작 알림")
+    current["conv"] = "B"
+    assert manager.drain_events() == ("기억 설정: 시작 알림",)
+    current["conv"] = "A"
+    assert manager.drain_events() == ()
+
+
+def test_waiting_for_a_confirm_card_does_not_block_another_conversations_save(tmp_path):
+    manager, current = _memory(tmp_path, save_mode="confirm")
+    other_done = threading.Event()
+    started = threading.Event()
+
+    def confirm(summary):
+        if "느린 카드" in summary:
+            started.set()
+            return other_done.wait(5)  # 이 카드는 다른 대화의 저장이 끝난 뒤에야 답한다
+        return True
+
+    manager.confirm = confirm
+    result: dict[str, object] = {}
+    slow = threading.Thread(target=lambda: result.__setitem__("slow", _save(manager, "느린 카드")))
+    slow.start()
+    assert started.wait(5)
+    fast = threading.Thread(target=lambda: (_save(manager, "빠른 저장"), other_done.set()))
+    fast.start()
+    fast.join(5)
+    slow.join(5)
+    assert not fast.is_alive() and not slow.is_alive()  # 카드를 기다리는 동안 잠금을 쥐고 있었다면 서로 기다려 멈춘다
+    assert {e.text for e in manager.store.active()} == {"느린 카드", "빠른 저장"}
+
+
+def test_update_rechecks_that_the_entry_is_still_active_before_writing(tmp_path):
+    from ohbuba.errors import ToolError
+
+    manager, _ = _memory(tmp_path)
+    entry = _save(manager, "고칠 항목")
+
+    def confirm(summary):  # 카드를 기다리는 사이 다른 대화가 그 항목을 지운다
+        manager.store.remove(entry.id)
+        return True
+
+    manager.settings.save_mode = "confirm"
+    manager.confirm = confirm
+    with pytest.raises(ToolError):
+        manager.update(entry.id, "새 내용", evidence="", observed=False, user_texts=[])
+    assert manager.store.active() == []  # 지워진 항목이 되살아나거나 새 항목이 생기지 않는다

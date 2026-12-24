@@ -319,7 +319,6 @@ def test_hub_progress_steps_survive_another_conversations_task_start():
     assert _two_threads(a_side, b_side)["a"] == 2
 
 
-@pytest.mark.xfail(strict=True, reason="PR 8a-1 세 번째 커밋: 기억 저장의 한도 검사와 쓰기가 한 잠금 안에 없다")
 def test_memory_limit_holds_when_two_conversations_save_at_the_same_time(tmp_path):
     settings = MemorySettings(max_entries=1, max_saves_per_day=10, require_evidence=False, save_mode="auto")
     manager = MemoryManager(MemoryStore(tmp_path, "proj"), settings, "s")

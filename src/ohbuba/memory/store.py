@@ -157,6 +157,11 @@ class MemoryStore:
             if candidate not in taken:
                 return candidate
 
+    @staticmethod
+    def write_lock() -> threading.RLock:
+        """한도 검사와 쓰기를 한 덩어리로 하려는 쪽이 쓰는 같은 잠금(다시 잡아도 막히지 않는다)."""
+        return _WRITE_LOCK
+
     def add(self, entry: Entry) -> None:
         with _WRITE_LOCK:
             self._write(entry.scope, self.load(entry.scope) + [entry])
