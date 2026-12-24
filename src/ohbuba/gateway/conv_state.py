@@ -28,6 +28,7 @@ class TaskState:
     waited_sec: float = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다). 대화마다 따로(2F-54 PR 8a-1)
     limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
     limit_info: tuple[str, float, float, str] | None = None  # 같은 일의 기록용 값: 설정 키, 사용량, 한도, 단위
+    conversation_id: str | None = None  # register_conversation이 넣는다. 없으면(기본 상태) 지금 활성 대화를 따른다
     origin: str = "cli"  # 이 대화의 작업이 온 채널
     progress_steps: list[dict[str, Any]] = field(default_factory=list)  # 이 대화의 진행 단계(2F-54 PR 8a-2)
     last_work: str = ""

@@ -124,6 +124,31 @@ class Gateway:
         default = self._default_state()
         return self.__dict__.get("_conv_states", {}).get(conversation_id or "", default)
 
+    def _scope_key(self) -> str:
+        """작업 범위를 고른 대화의 번호: 이 스레드가 묶인 대화, 아니면 지금 활성 대화."""
+        bound = getattr(self.__dict__.setdefault("_bound", threading.local()), "st", None)
+        if bound is not None and bound.conversation_id is not None:
+            return bound.conversation_id
+        fn = self.__dict__.get("conversation_fn")
+        return fn() if fn is not None else ""
+
+    @property
+    def scope_preset(self) -> str:
+        """이 대화에서 사용자가 고른 작업 범위. 새 대화는 비어 있다(2F-54 PR 8a-2)."""
+        return self._scopes.get(self._scope_key(), ("", ""))[0]
+
+    @scope_preset.setter
+    def scope_preset(self, value: str) -> None:
+        self._scopes[self._scope_key()] = (value, self.scope_test_command if value else "")
+
+    @property
+    def scope_test_command(self) -> str:
+        return self._scopes.get(self._scope_key(), ("", ""))[1]
+
+    @scope_test_command.setter
+    def scope_test_command(self, value: str) -> None:
+        self._scopes[self._scope_key()] = (self.scope_preset, value)
+
     def _active_task_state(self) -> TaskState:
         """작업을 처리하는 스레드는 자기 대화의 상태(run_pending이 묶는다), 그 밖의 스레드는 활성 대화의 상태."""
         bound = getattr(self.__dict__.setdefault("_bound", threading.local()), "st", None)
@@ -134,7 +159,7 @@ class Gateway:
 
     def register_conversation(self, conversation_id: str) -> TaskState:
         """대화 하나에 자기 작업 상태(자기 대기열 포함)를 따로 준다. 상한 2(PR 8)에서 새 대화가 쓴다."""
-        st = TaskState(queue=TaskQueue(self._max_waiting, self.slots))
+        st = TaskState(queue=TaskQueue(self._max_waiting, self.slots), conversation_id=conversation_id)
         self.__dict__.setdefault("_conv_states", {})[conversation_id] = st
         self._default_state()
         self.__dict__["_task_states"].append(st)
@@ -197,8 +222,7 @@ class Gateway:
         self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
         self.approval_default = modes_mod.DEFAULT_MODE
         self.mode_recorder: Any = None  # 2F-35: (종류, 내용)을 감사 기록에 남기는 함수. CLI·웹 실행이 감사 기록을 만든 뒤 넣는다
-        self.scope_preset = ""  # 사용자가 고른 작업 범위(메모리에만, 다시 시작하면 해제)
-        self.scope_test_command = ""
+        self._scopes: dict[str, tuple[str, str]] = {}  # 대화 번호 → (사용자가 고른 작업 범위, 허용할 테스트 명령). 메모리에만, 다시 시작하면 해제
         self.progress_listeners: list[Any] = []
         self.log: Any = None  # 운영 로그 출력(없으면 남기지 않음). CLI·웹 실행이 오류 출력을 넣는다
         self.schedule_running: str | None = None  # 지금 실행 중인 예약 이름(2B-5 상단 상태 '예약 실행 중')

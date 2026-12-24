@@ -310,3 +310,46 @@ def test_a_new_conversation_starts_without_the_previous_conversations_instructio
     rig.ledger.add_user_instruction("이전 대화의 지시")
     k.new_conversation()
     assert rig.ledger.entries(kind="instruction") == []
+
+
+# ---------------------------------------------------------------- 분리 커밋 2: 작업 범위(scope_preset)를 대화별로(2F-54 PR 8a-2)
+def _hub_following(k):
+    from ohbuba.gateway.hub import Gateway
+
+    gw = Gateway()
+    gw.conversation_fn = lambda: k._session.conversation_id  # cli가 하는 연결 그대로
+    return gw
+
+
+def test_a_new_conversation_starts_without_the_chosen_work_scope(tmp_path):
+    k = _kernel(tmp_path)
+    gw = _hub_following(k)
+    assert gw.set_scope_preset("edit_test", "pytest -q") is None
+    assert (gw.scope_preset, gw.scope_test_command) == ("edit_test", "pytest -q")
+    k.new_conversation()  # /정리와 [새 대화]
+    assert (gw.scope_preset, gw.scope_test_command) == ("", "")  # 새 대화는 범위를 다시 고른다(안전한 쪽으로 비움)
+
+
+def test_work_scope_of_two_conversations_do_not_mix(tmp_path):
+    from ohbuba.gateway.hub import Gateway
+
+    k = _kernel(tmp_path)
+    gw = Gateway()
+    gw.conversation_fn = lambda: k._session.conversation_id
+    gw.register_conversation("other-conv")
+    gw.set_scope_preset("edit")  # 활성 대화(A)
+    with gw.use_state("other-conv"):  # 다른 대화(B)의 스레드: 게이트가 `scope_preset`을 읽는 자리
+        assert gw.scope_preset == ""
+        gw.set_scope_preset("read")
+        assert gw.scope_preset == "read"
+    assert gw.scope_preset == "edit"  # A는 그대로
+    with gw.use_state("other-conv"):
+        assert (gw.scope_preset, gw.scope_test_command) == ("read", "")
+
+
+def test_the_default_approval_mode_stays_one_per_process(tmp_path):
+    k = _kernel(tmp_path)
+    gw = _hub_following(k)
+    gw.approval_mode = "ask"
+    k.new_conversation()
+    assert gw.approval_mode == "ask"  # 승인 모드(기본값)는 프로세스 하나(요청한 대로 옮기지 않았다)
