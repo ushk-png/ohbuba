@@ -677,6 +677,44 @@ _PKG_VERBS = {"pip": {"install", "download", "wheel"}, "pip3": {"install", "down
               "cargo": {"install"}, "go": {"install", "get"}}
 
 
+_PKG_VALUE_OPTS = frozenset({"-r", "--requirement", "-c", "--constraint", "-i", "--index-url", "--extra-index-url", "--registry",
+                             "-t", "--target", "--prefix", "--root", "-e", "--editable", "-f", "--find-links", "--python",
+                             "--cache", "--cache-dir", "--proxy", "--platform", "--only-binary", "--no-binary"})
+
+
+def package_installs(command: str, *, shell: str) -> list[str]:
+    """명령에서 패키지 설치 조각을 뽑아 `관리자: 이름 이름==버전` 줄로 돌려준다(자동 처리 요약에 이름을 보이려고).
+
+    지정한 이름만 보인다: 이름이 없으면(`npm install`, `-r 파일`) 그렇다고 적는다. 판정에는 쓰지 않는다."""
+    out: list[str] = []
+    for seg in _split(command, shell):
+        i = _first_cmd(seg.words)
+        if i >= len(seg.words):
+            continue
+        cmd, args = _base(seg.words[i]), seg.words[i + 1:]
+        if _kind(cmd, args, [a.lower() for a in args], seg) != "package_install":
+            continue
+        names: list[str] = []
+        skip = False
+        verb_seen = False
+        for word in args:
+            if skip:
+                skip = False
+                continue
+            if _is_option(word):
+                skip = "=" not in word and word in _PKG_VALUE_OPTS
+                continue
+            if not verb_seen and word.lower() in ("install", "i", "add", "pip", "-m", "download", "wheel", "tool", "dlx", "x", "exec"):
+                if word.lower() != "pip":
+                    verb_seen = True
+                continue
+            verb_seen = True
+            names.append(word)
+        label = "python -m pip" if _PYTHON.fullmatch(cmd) else cmd
+        out.append(f"{label}: " + (" ".join(names)[:120] if names else "(이름 지정 없음: 요구 파일 또는 프로젝트 목록)"))
+    return out
+
+
 def _short_cluster_has(args: list[str], letters: str) -> bool:
     """첫 위치 인자 앞의 짧은 옵션 묶음(`-ne`, `-Bc`)에 letters 가운데 하나가 있는가."""
     for a in args:
