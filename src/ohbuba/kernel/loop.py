@@ -313,6 +313,7 @@ class _RunState:
     plan_calls: int = 0
     repeats: dict[str, int] = field(default_factory=dict)
     check_failures: list[str] = field(default_factory=list)
+    check_retry_base: int | None = None  # 첫 검사 실패 시점의 실행 누적 토큰. 재시도 토큰 상한은 이 값 이후 쓴 토큰과 비교한다
     warnings: list[str] = field(default_factory=list)
     retry_next: bool = False
     soft_limit_warned: bool = False
@@ -1976,7 +1977,9 @@ class Kernel:
             if run.nudged and not run.tools_used:
                 run.receipt.promised_only = True  # 재촉 뒤에도 도구 없이 끝났다: 영수증에 "실행하지 않음"
             failure = self._first_check_failure()
-            if failure is not None:
+            if failure is None:
+                run.check_retry_base = None  # 검사가 통과했다: 다음 실패는 새 기준점에서 센다
+            else:
                 ending = self._retry_or_stop(run, failure)
                 if ending is not None:
                     return ending
@@ -2442,7 +2445,11 @@ class Kernel:
             return self._check_stop(run, failure, "같거나 비슷한 실패가 되풀이되어 재시도를 멈췄습니다.")
         if len(run.check_failures) - 1 >= self._config.limit("check_retries"):
             return self._check_stop(run, failure, "완료 검사 재시도가 상한에 닿았습니다.")
-        if self._observer.run_tokens(run.run_id) > self._config.limit("check_retry_max_tokens"):
+        now = self._observer.run_tokens(run.run_id)
+        if run.check_retry_base is None:
+            run.check_retry_base = now  # 검사가 통과해 지워질 때까지 같은 기준점을 쓴다(실행당 재시도 총량)
+        retry_tokens = now - run.check_retry_base
+        if retry_tokens > self._config.limit("check_retry_max_tokens"):
             return self._check_stop(run, failure, "재시도 토큰 상한에 닿았습니다.")
         summary = "\n".join(
             f"{index}. {item.splitlines()[0][:160]}" for index, item in enumerate(run.check_failures, 1)
@@ -2452,7 +2459,7 @@ class Kernel:
             "content": f"{CHECK_RETRY_HEAD} {failure}\n이전 시도 요약:\n{summary}",
         })
         run.retry_next = True
-        self._observer.record_event(run.run_id, "check_retry", failure.splitlines()[0][:160])
+        self._observer.record_event(run.run_id, "check_retry", f"{failure.splitlines()[0][:160]} | 재시도토큰={retry_tokens}")
         return None
 
     def _check_stop(self, run: _RunState, failure: str, why: str) -> _Ending:
