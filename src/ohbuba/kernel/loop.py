@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ohbuba import prefetch, telegram_limits, workbench, worktree
+from ohbuba import locks, prefetch, telegram_limits, workbench, worktree
 from ohbuba.attachments.names import uploads_root
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
@@ -1416,6 +1416,7 @@ class Kernel:
         self._session.web_pages.clear()
         self._session.written_paths.clear()
         ending = _Ending("error", "internal_error")
+        locks.set_notifier(lambda text: self._progress("wait", text))  # 다른 대화 때문에 기다리게 되면 진행 줄로 알린다(2F-54 PR 5)
         try:
             if resume is None:
                 self._env.counters.clear()  # 요청마다 도구별 호출 횟수를 새로 센다
@@ -1445,6 +1446,9 @@ class Kernel:
                     "서비스로 켰다면 `ohbuba service logs`에 자세한 기록이 있습니다.",
                 ),
             )
+        finally:
+            locks.BUDGET.leave()  # 예산 직렬화를 쥔 채 끝나는 길이 없게(어느 길로 끝나도 놓는다)
+            locks.set_notifier(None)
         if ending.outcome == "answer" and ending.text:
             ending = replace(ending, text=hide_upload_paths(self._limit_skill_proposal(ending.text)))
         elif ending.text:
@@ -1936,6 +1940,15 @@ class Kernel:
             run.warn(f"맥락 상한을 {cap:,}에서 {new_cap:,}토큰으로 올림(사용자 확인, 이 세션만)")
         return approved
 
+    def _hold_budget(self) -> None:
+        """오늘 남은 예산이 '오늘 가장 비쌌던 호출' 두 번 값보다 작으면, 확인과 기록 사이를 다른 대화가 끼어들지 못하게 한다.
+        기준은 오늘 실제로 기록된 호출 비용의 최댓값이다(가격을 지어내지 않는다). 가격표가 없거나 기록이 없으면 하지 않는다."""
+        spent = self._spent_today()
+        if spent is None:
+            return
+        biggest = self._observer.max_call_cost_since(self._today_start())
+        locks.BUDGET.enter(self._config.daily_usd - spent, biggest, locks.BUDGET_WAIT)
+
     def _spent_today(self) -> float | None:
         now = self._clock.time()
         midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1963,6 +1976,7 @@ class Kernel:
             )
             if assembled.tail_dropped:
                 run.warn(f"꼬리 예산 초과: 오래된 항목 {assembled.tail_dropped}개를 꼬리에서 뺌(상태 줄에는 남음)")
+            self._hold_budget()  # 남은 예산이 작으면 한 번에 한 대화만 확인→호출→기록(2F-54 PR 5)
             stop = self._guards(run, assembled.messages)
             if stop is not None:
                 return stop
@@ -2030,6 +2044,7 @@ class Kernel:
                 slow=slow,
                 cost_usd=cost,
             )
+            locks.BUDGET.leave()
             self._record_searches(run, response.searches)
             if response.searches:
                 self._tag(source_tag.STRONG)  # A2 5.1: 검색 결과는 외부 글이다
@@ -2410,10 +2425,16 @@ class Kernel:
         guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot(run)
         folder = self._unattended.folder_guard if self._unattended is not None else None
         folder_snap = folder.snapshot() if folder is not None else None
+        write_lock = None
+        if name in locks.WRITE_TOOLS:  # 같은 작업 폴더에 쓰는 도구는 한 번에 하나: 다른 대화가 쓰는 중이면 안내하고 기다린다
+            write_lock = locks.folder_lock(str(self._env.workspace.original_root))
+            locks.acquire(write_lock, locks.FOLDER_WAIT)
         exec_start = self._clock.monotonic()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
+            if write_lock is not None:
+                write_lock.release()
             self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
             self._env.grant, self._env.outside_ok = None, False
             self._env.approved_risks = frozenset()
