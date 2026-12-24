@@ -7,8 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "plan_check_mask"))
 
 import pytest
-from fixtures import CASES, MAX_CALLS, R1, R1_EXPECTED, R2, R2_EXPECTED
-from score import overlaps, score
+from mask_fixtures import CASES, MAX_CALLS, R1, R1_EXPECTED, R2, R2_EXPECTED
+from mask_score import overlaps, score
 
 from ohbuba.supervisor import plan_check
 from ohbuba.supervisor.plan_check import Finding

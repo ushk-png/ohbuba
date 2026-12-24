@@ -11,8 +11,8 @@ import sys
 import uuid
 from pathlib import Path
 
-from fixtures import CASES, DIAGNOSTIC, MAX_CALLS, MAX_USD
-from score import score
+from mask_fixtures import CASES, DIAGNOSTIC, MAX_CALLS, MAX_USD
+from mask_score import score
 
 from ohbuba.config import DEFAULTS
 from ohbuba.models.base import ModelRequest
