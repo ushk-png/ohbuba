@@ -15,6 +15,7 @@ from ohbuba.observe import Observer
 from ohbuba.safety.audit import AuditLog
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.workspace import Workspace
+from real_home_guard import require_temp_home
 
 
 class FakeClock:
@@ -53,6 +54,7 @@ class Rig:
 
 def make_rig(tmp_path: Path, steps, *, clock=None, config: Config | None = None, checks=None,
              approver=None, workspace_root: Path | None = None, tools=None, sleep=None) -> Rig:
+    require_temp_home()
     root = workspace_root or tmp_path / "ws"
     root.mkdir(exist_ok=True)
     model = FakeModel(steps)

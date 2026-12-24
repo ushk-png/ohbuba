@@ -20,6 +20,7 @@ from fake_telegram import FakeBotApi  # noqa: E402
 from ohbuba import cli  # noqa: E402
 from ohbuba.gateway.telegram import api as tg_api  # noqa: E402
 from ohbuba.models.fake import FakeModel, text_response, tool_response  # noqa: E402
+from real_home_guard import require_temp_home  # noqa: E402
 
 
 class DemoModel(FakeModel):
@@ -55,6 +56,7 @@ class DemoModel(FakeModel):
 
 
 def main() -> int:
+    require_temp_home()
     bot = FakeBotApi()
     mode = os.environ.get("DEMO_TG", "")
     base = bot.base_url if mode != "offline" else "http://127.0.0.1:9"
