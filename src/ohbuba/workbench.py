@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from ohbuba import locks
 from ohbuba.config import ohbuba_home
 
 STATUSES = ("todo", "doing", "waiting", "done")
@@ -405,6 +406,18 @@ def find_candidates(query: str = "", *, limit: int = 5) -> dict[str, Any]:
     return {"candidates": top, "ambiguous": ambiguous}
 
 
+def _serialized(fn):
+    """`load()`→`save()` 사이를 한 구간으로 묶는다(2F-54 PR 5). 두 대화의 갱신이 겹쳐도 둘 다 남고, 기다리게 되면 안내가 나간다."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with locks.hold(locks.WORKBENCH, locks.WORKBENCH_WAIT):
+            return fn(*args, **kwargs)
+
+    return run
+
+
 def _record_change(task: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
     change = {"id": _new_id(), "at": _now(), **change}
     task["changes"] = [*task.get("changes", []), change][-MAX_CHANGES:]
@@ -416,6 +429,7 @@ def _counts_text(counts: dict[str, int]) -> str:
     return ", ".join(f"{label} {counts[k]}" for k, label in names if counts.get(k))
 
 
+@_serialized
 def ai_create(*, title: str, goal: str = "", done: Any = None, todo: Any = None, blocked: Any = None,
               next_index: int | None = None, external: bool = False, conversation_id: str = "") -> dict[str, Any]:
     """AI가 카드를 곧바로 만든다(확인 카드 없음). 이 대화로 만든 카드가 이미 있으면 새로 만들지 않고 그 카드에 더한다."""
@@ -454,6 +468,7 @@ def ai_create(*, title: str, goal: str = "", done: Any = None, todo: Any = None,
             "notice": f"작업카드를 만들었어요: {task['title']}"}
 
 
+@_serialized
 def ai_update(*, task_id: str, done: Any = None, todo: Any = None, blocked: Any = None,
               next_index: int | None = None, suggest: Any = None, reason: str = "", external: bool = False,
               auto: bool = False) -> dict[str, Any]:
@@ -587,6 +602,7 @@ def _undo(task: dict[str, Any], change_id: Any) -> str:
     return f"{note} 그대로 둔 것: {', '.join(kept)}" if kept else note
 
 
+@_serialized
 def apply(op: str, body: dict[str, Any]) -> dict[str, Any]:
     """사용자 버튼 길 하나. 바꾼 뒤 전체 상태를 돌려준다. 거절은 WorkbenchError."""
     data = load()

@@ -257,6 +257,11 @@ class Observer:
             (since_ts,)).fetchone()
         return float(row["s"])
 
+    def max_call_cost_since(self, since_ts: float) -> float:
+        """since_ts 이후 기록된 호출 하나의 환산 비용 최댓값(없으면 0). 일일 예산 직렬화의 기준(2F-54 PR 5)."""
+        row = self._db.execute("SELECT COALESCE(MAX(cost_usd), 0) AS m FROM calls WHERE started_at >= ?", (since_ts,)).fetchone()
+        return float(row["m"])
+
     def spend_usd_since(self, since_ts: float) -> float:
         """since_ts 이후 호출마다 저장한 환산 비용의 합. 가격이 없는 호출은 더하지 않는다."""
         row = self._db.execute(
