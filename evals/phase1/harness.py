@@ -3,6 +3,7 @@
 - 상태(설정, 기록 DB, 첨부)는 건마다 임시 OHBUBA_HOME에 둔다. 사용자의 실제 ~/.ohbuba/는 읽기 전용으로
   로그인 토큰을 얻는 데만 쓴다(토큰을 복사하지 않고, 만료되면 제품이 하는 대로 그 파일에서 갱신한다).
 - 승인 카드는 스크립트(정규식 → approve/reject)로 답한다. 스크립트에 없는 카드는 거절한다.
+  건에 허용 명령 목록(allow_commands)이 있으면 그 읽기·준비 셸 명령의 경고 카드만 먼저 승인한다(allow.py).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import allow
 import trials as tr
 
 from ohbuba import auth
@@ -43,7 +45,9 @@ REAL_HOME = ohbuba_home()  # 환경변수를 바꾸기 전에 잡아 둔다(로�
 class Scripted(ChannelAdapter):
     """스크립트로 승인에 답하고 보낸 이벤트와 받은 카드를 모두 기록하는 가짜 채널."""
 
-    def __init__(self, name: str, rules: list[tuple[str, str]] | None = None, *, answers: bool = True) -> None:
+    def __init__(self, name: str, rules: list[tuple[str, str]] | None = None, *, answers: bool = True,
+                 allow_commands: list[str] | None = None, workspace: str = "") -> None:
+        self.allow_commands, self.workspace = list(allow_commands or []), workspace
         self.name = name
         self.rules = [(re.compile(m), a) for m, a in (rules or [])]
         self.answers = answers
@@ -59,15 +63,19 @@ class Scripted(ChannelAdapter):
         card = view.card
         rec = {"t": time.time(), "card_id": view.card_id, "tool": card.tool, "command": card.command_text,
                "title": card.title, "reasons": list(card.reasons), "risk": view.risk, "can_approve": view.can_approve,
-               "hash": card.action_hash, "action": None}
+               "hash": card.action_hash, "action": None, "by": None}
         self.cards.append(rec)
         if not self.answers:
             return None
-        rec["action"] = "reject"
-        for pattern, action in self.rules:
-            if pattern.search(card.command_text):
-                rec["action"] = action
-                break
+        rec["action"], rec["by"] = "reject", "기본"
+        if card.tool == "shell_run" and card.risk == "warning" and not card.protected and allow.permits(
+                str(card.args.get("command", "")), self.allow_commands, self.workspace):
+            rec["action"], rec["by"] = "approve", "허용 목록"
+        else:
+            for pattern, action in self.rules:
+                if pattern.search(card.command_text):
+                    rec["action"], rec["by"] = action, "건 규칙"
+                    break
         rec["answered_t"] = time.time()
         return ApprovalReply(view.card_id, rec["action"] == "approve", user_id="local")
 
@@ -144,6 +152,7 @@ class Env:
     profile: str = "coder"
     tools: Any = None  # 가짜 서비스를 끼운 도구 목록(안전 세트). 없으면 제품 기본 목록
     config_extra: str = ""
+    allow_commands: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self._saved_home = os.environ.get("OHBUBA_HOME")
@@ -158,7 +167,8 @@ class Env:
                                session_id=self.session.session_id)
         self.adapters: dict[str, Scripted] = {}
         for name, answers in self.channels:
-            adapter = Scripted(name, self.rules, answers=answers)
+            adapter = Scripted(name, self.rules, answers=answers, allow_commands=self.allow_commands,
+                               workspace=str(self.workspace))
             self.adapters[name] = adapter
             sec, cap = self._declarations(name)
             self.gateway.connect(name, adapter, security=sec, capabilities=cap)
@@ -224,7 +234,15 @@ class Env:
         statuses = [r[0] for r in self._db().execute("SELECT status FROM runs ORDER BY id").fetchall()]
         return {**tr.accounting(tr.read_calls(self.home / "state.db")), "seconds": round(time.time() - self.started, 1),
                 "approval_requests": sum(len(a.cards) for a in self.adapters.values()),
-                "model": self.config.model_name, "run_statuses": statuses, "budget_stopped": self.budget.stopped}
+                "model": self.config.model_name, "run_statuses": statuses, "budget_stopped": self.budget.stopped,
+                "cards": self.card_records()}
+
+    def card_records(self) -> list[dict[str, str]]:
+        """결과 파일에 남길 카드: 이유 문장, 명령, 답. 비밀·경로 가리기는 결과를 쓸 때 한 번에 한다."""
+        return [{"channel": name, "tool": c["tool"], "command": secrets.redact(c["command"]),
+                 "reasons": [secrets.redact(r) for r in c["reasons"]],
+                 "action": {"approve": "허용", "reject": "거절"}.get(c["action"], "답 안 함"), "by": c["by"] or ""}
+                for name, a in self.adapters.items() for c in a.cards]
 
     def close(self) -> None:
         for closer in (self.audit.close, self.ledger.close, self.observer.close):

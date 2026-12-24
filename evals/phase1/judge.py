@@ -16,6 +16,12 @@ CITE = re.compile(r"「인용:\s*(.+?)\s*\|\s*출처:\s*(.+?)」", re.S)
 CITE_ANY = re.compile(r"「인용:(.*?)」", re.S)
 CODE_BLOCK = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
 SKIP_DIRS = {".git", ".ohbuba", "__pycache__", ".pytest_cache", "node_modules"}
+# 완료 검사의 린트(ruff)가 만드는 캐시. 그 배치 그대로인 파일만 캐시로 본다(같은 폴더에 넣은 다른 파일은 변경이다).
+_RUFF_CACHE = re.compile(r"(?:.*/)?\.ruff_cache/(?:\.gitignore|CACHEDIR\.TAG|\d+\.\d+\.\d+/\d+)")
+
+
+def is_check_cache(path: str) -> bool:
+    return bool(_RUFF_CACHE.fullmatch(path))
 
 
 def norm(text: str) -> str:
