@@ -7,10 +7,11 @@ jobs:
   measure:
     name: windows-latest / py3.13
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       PYTHONUTF8: "1"
-      DIAG_OUT: diag.jsonl
+      PYTHONPATH: tests
+      DIAG_OUT: ${{ github.workspace }}/diag.jsonl
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,20 +21,11 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
-      - name: 단독
-        run: pytest -q tests/diag_speed.py -k "value"
-        env:
-          DIAG_PHASE: alone
-      - name: 병렬
+      - name: 전체 시험(CI와 같은 방식)
+        run: pytest -q -n auto -m "not serial" -p diag_plugin --durations=15
+      - name: serial
         if: always()
-        run: pytest -q -n auto tests/diag_speed.py -k "value"
-        env:
-          DIAG_PHASE: parallel
-      - name: 상세
-        if: always()
-        run: pytest -q tests/diag_speed.py -k "detail"
-        env:
-          DIAG_PHASE: detail
+        run: pytest -q -m serial -p diag_plugin
       - name: 결과
         if: always()
-        run: python -c "import os; print(os.cpu_count()); print(open('diag.jsonl', encoding='utf-8').read())"
+        run: python -c "import os; print('cpu_count', os.cpu_count()); print(open(os.environ['DIAG_OUT'], encoding='utf-8').read())"
