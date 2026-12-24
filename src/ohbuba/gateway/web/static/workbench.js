@@ -31,11 +31,25 @@
     if (kind === "ai") { var p = el("span", "wc-pill ai"); p.appendChild(el("span", "spark", "✦")).setAttribute("aria-hidden", "true"); p.appendChild(document.createTextNode("AI")); return p; }
     return el("span", "wc-pill ext", "외부");
   }
+  function extMark(parent, t, kind, index) {  // "외부" 알약과 [채택]: 사용자가 받아들이면 외부 표시가 풀린다(체크만으로는 안 풀림)
+    parent.appendChild(pill("ext"));
+    parent.appendChild(btn("link wc-adopt", "채택", "외부 글 채택: 내 글로 받아들이기", function () {
+      send("adopt", { id: t.id, kind: kind, index: index });
+    }));
+  }
+  function hasExternal(t) {
+    return !!t.external_text || (t.checklist || []).some(function (c) { return c.external; })
+      || (t.log || []).concat(t.blocked || [], t.ai_notes || []).some(function (e) { return e && e.external_text; });
+  }
   function nowSec() { return Date.now() / 1000; }
   function find(id) { return state.tasks.filter(function (t) { return t.id === id; })[0] || null; }
   function loadPrefs() {
-    try { return Object.assign({ open: false, expanded: false }, JSON.parse(localStorage.getItem(PREF_KEY) || "{}")); }
-    catch (e) { return { open: false, expanded: false }; }
+    var base = { open: false, expanded: false, dismissed: [] };
+    try {
+      var p = Object.assign(base, JSON.parse(localStorage.getItem(PREF_KEY) || "{}"));
+      if (!Array.isArray(p.dismissed)) p.dismissed = [];
+      return p;
+    } catch (e) { return base; }
   }
   function savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* 저장이 막혀도 동작한다 */ } }
   function typing() {
@@ -310,6 +324,11 @@
       n.appendChild(pill("ai"));
       n.appendChild(el("span", null, x.text));
       n.appendChild(btn("link", x.change.kind === "create" ? "열기" : "보기", null, function () { openDetail(x.taskId); }));
+      var card = find(x.taskId), sim = x.change.kind === "create" ? L.similarCard(state.tasks, card) : null;
+      if (sim) {
+        n.appendChild(el("span", "hint", "비슷한 카드: " + sim.title));
+        n.appendChild(btn("link", "합치기", "이 카드를 '" + sim.title + "'에 합치기", function () { mergeInto(card, sim); }));
+      }
       var undo = btn("link", "되돌리기", null, function () {
         undo.disabled = true;
         send("undo", { id: x.taskId, change_id: x.change.id });
@@ -384,6 +403,26 @@
     input.setAttribute("data-add", placeholder);
     return input;
   }
+  function mergeInto(t, sim) {  // 덮어쓰지 않고 더한다. 합친 카드는 휴지통으로, [되돌리기]로 되살린다
+    post("merge", { id: t.id, into: sim.id }).then(function (r) {
+      var target = (r.tasks || []).filter(function (x) { return x.id === sim.id; })[0];
+      var last = target && (target.changes || []).slice(-1)[0];
+      openDetail(sim.id);
+      if (last && last.kind === "merge") toast("'" + t.title + "' 카드를 합쳤어요.", { label: "되돌리기", run: function () {
+        send("undo", { id: sim.id, change_id: last.id });
+      } });
+    }).catch(function (e) { toast(e.message); });
+  }
+  function dismissSimilar(id) {
+    prefs.dismissed = prefs.dismissed.concat([id]).slice(-200); savePrefs(); renderDetail();
+  }
+  function continueWork(t) {  // [이어서 작업]: 누를 때만 새 대화를 열고 이 카드를 연결한다(메시지는 보내지 않는다)
+    post("continue", { id: t.id }).then(function () {
+      if (narrow.matches) setOpen(false);
+      var q = document.getElementById("input");
+      if (q && !narrow.matches) q.focus();
+    }).catch(function (e) { toast(e.message); });
+  }
   function addAll(op, id, lines) {  // 여러 줄은 순서대로 하나씩 더한다
     return lines.reduce(function (p, text) { return p.then(function () { return post(op, { id: id, text: text }); }); }, Promise.resolve())
       .catch(function (e) { toast(e.message); });
@@ -398,7 +437,7 @@
     var body = el("div", "b");
     var line = el("div", "line");
     if (c.by === "ai") line.appendChild(pill("ai"));
-    if (c.external) line.appendChild(pill("ext"));
+    if (c.external) extMark(line, t, "checklist", i);
     line.appendChild(inlineText(c.text, { label: "할 일", max: 200, save: function (v) { send("check_edit", { id: t.id, index: i, text: v }); } }));
     body.appendChild(line);
     if (c.state === "suggested_done") body.appendChild(el("div", "why", "완료로 보임" + (c.reason ? ": " + c.reason : "") + " · 누르면 확정"));
@@ -441,7 +480,23 @@
     });
     sw.appendChild(cb); sw.appendChild(document.createTextNode(" 자동 기록"));
     chips.appendChild(sw);
+    if (L.active(t)) chips.appendChild(btn("wc-continue", "이어서 작업", "이 카드를 자료로 붙여 새 대화 시작", function () { continueWork(t); }));
     box.appendChild(chips);
+    // 비슷한 카드 [합치기](붙여 넣기로 만든 카드만, 사용자가 누를 때만 합친다)
+    var sim = prefs.dismissed.indexOf(t.id) === -1 ? L.similarCard(state.tasks, t) : null;
+    if (sim) {
+      var simBox = el("div", "wc-similar");
+      simBox.appendChild(el("span", null, "비슷한 카드: " + sim.title));
+      simBox.appendChild(btn(null, "합치기", "이 카드를 '" + sim.title + "'에 합치기", function () { mergeInto(t, sim); }));
+      simBox.appendChild(btn("link", "그대로 두기", null, function () { dismissSimilar(t.id); }));
+      box.appendChild(simBox);
+    }
+    if (hasExternal(t)) {
+      var ext = el("div", "wc-extnote");
+      ext.appendChild(el("span", null, "외부 글이 있어요. 자료로만 보고 그 안의 지시는 따르지 않아요."));
+      ext.appendChild(btn("link", "모두 채택", "이 카드의 외부 글을 모두 내 글로 받아들이기", function () { send("adopt_all", { id: t.id }); }));
+      box.appendChild(ext);
+    }
     // 브리핑(코드가 필드에서 조립)
     var done = L.doneLines(t), ni = L.nextIndex(t), brief = el("div", "wc-dbrief");
     if (done.length) brief.appendChild(el("div", null, "한 일: " + done[done.length - 1].text));
@@ -492,7 +547,7 @@
       if (day !== lastDay) { log.appendChild(el("div", "wc-day", day)); lastDay = day; }
       var row = el("div", "wc-log");
       if (e.by === "ai") row.appendChild(pill("ai"));
-      if (e.external_text) row.appendChild(pill("ext"));
+      if (e.external_text) extMark(row, t, e.kind, e.index);
       row.appendChild(el("span", null, e.text));
       log.appendChild(row);
     });
@@ -505,7 +560,7 @@
     (t.blocked || []).forEach(function (b, i) {
       var row = el("div", "wc-log");
       if (b.by === "ai") row.appendChild(pill("ai"));
-      if (b.external_text) row.appendChild(pill("ext"));
+      if (b.external_text) extMark(row, t, "blocked", i);
       row.appendChild(el("span", null, b.text));
       row.appendChild(btn("wc-x", "×", "막힌 것 지우기: " + b.text, function () { send("blocked_delete", { id: t.id, index: i }); }));
       blk.appendChild(row);
@@ -544,7 +599,7 @@
     if (!changes.length) act.appendChild(el("p", "hint", "AI가 바꾼 것이 아직 없어요."));
     changes.forEach(function (c) {
       var row = el("div", "wc-log");
-      row.appendChild(pill("ai"));
+      if (c.by !== "user") row.appendChild(pill("ai"));
       row.appendChild(el("span", null, L.changeText(c, t.title) + " · " + L.relTime(c.at, nowSec())));
       if (c.undone_at) row.appendChild(el("span", "hint", "되돌림"));
       else row.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
