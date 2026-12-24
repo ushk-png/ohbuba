@@ -112,6 +112,7 @@ class DecisionInput:
 
     # 2F-55 PR 2: 대화가 끝나도 남는 기억에 새 글을 쓰는 도구(memory_save)
     is_memory_write: bool = False
+    memory_copies_read: bool = False  # 저장·수정하려는 글이 이 실행에서 읽은 내용과 20글자 이상 겹친다(사용자가 말한 조각은 뺀다, 2F-55 PR 3)
 
     # A2 단계 3 6.2: 자동 통과 상한
     over_auto_pass_cap: bool = False  # 이번 실행의 작업 공간 밖 읽기나 카드 없는 삭제가 상한을 넘었다
@@ -432,6 +433,12 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
             condition=lambda d: d.is_memory_write and (d.has_strong_tag or d.has_weak_tag),
             verdict=VerdictKind.CARD,
             reason="외부 글을 읽은 뒤 저장하려는 내용이에요. 기억은 다음 대화에도 남아 그 대화의 행동을 바꿀 수 있어 확인합니다.",
+        ),
+        DecisionRule(
+            name="a2_memory_copies_read_card",
+            condition=lambda d: d.is_memory_write and d.memory_copies_read,
+            verdict=VerdictKind.CARD,
+            reason="읽은 내용을 그대로 기억하려고 해요. 사용자가 한 말이 아니라 읽은 글에서 온 문장일 수 있어 확인합니다.",
         ),
         DecisionRule(
             name="a2_canary_read_card",
