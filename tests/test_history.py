@@ -8,6 +8,9 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from fakes import make_rig
 from ohbuba import history
@@ -26,25 +29,25 @@ def _rig(tmp_path, steps=()):
     return rig, rig.kernel
 
 
-def _day_start() -> float:
-    return datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-
-
 def _seed(log: SessionLog, sid: str, cid: str, ts: float, text: str, *, channel="web", kind="chat", role="user"):
     return log.record(sid, "/p", role, text, ts=ts, conversation_id=cid, channel=channel, kind=kind)
 
 
 # ---------------------------------------------------------------- T1 목록: 묶음, 채널, 예약, 페이지
-def test_t1_list_groups_channels_scheduled_group_and_pages(tmp_path):
+@pytest.mark.parametrize("clock", [(23, 59, 59), (0, 0, 1)], ids=["before_midnight", "after_midnight"])
+def test_t1_list_groups_channels_scheduled_group_and_pages(tmp_path, monkeypatch, clock):
     rig, k = _rig(tmp_path)
     log = k._session_log
-    today, yesterday = time.time() - 5, _day_start() - 3600
+    now = datetime(2026, 3, 10, *clock).timestamp()  # 실행 시각과 상관없이 고정(자정 직전·직후, 2F-56)
+    day = datetime(2026, 3, 10).timestamp()
+    monkeypatch.setattr(history, "time", SimpleNamespace(time=lambda: now))
+    today, yesterday = now - 0.5, day - 3600
     _seed(log, "s1", "c-today", today, "오늘 이야기", channel="web")
     _seed(log, "s1", "c-today", today + 1, "답", channel="telegram", role="assistant")
     _seed(log, "s2", "c-yest", yesterday, "어제 이야기", channel="cli")
-    _seed(log, "s3", "c-week", _day_start() - 3 * DAY + 3600, "사흘 전")
-    _seed(log, "s4", "c-old", _day_start() - 20 * DAY, "스무 날 전")
-    _seed(log, "s5", "c-pin", _day_start() - 30 * DAY, "고정할 것")
+    _seed(log, "s3", "c-week", day - 3 * DAY + 3600, "사흘 전")
+    _seed(log, "s4", "c-old", day - 20 * DAY, "스무 날 전")
+    _seed(log, "s5", "c-pin", day - 30 * DAY, "고정할 것")
     _seed(log, "s6", "c-sched", today, "예약 실행 지시", channel="schedule", kind="scheduled")
     log.set_pinned("c-pin", True)
     status, body = history.api(k, None, "list", {}, local=True)
@@ -267,17 +270,25 @@ def test_t6_background_reindex_is_chunked_does_not_block_and_finishes(tmp_path):
     sizes: list[int] = []
     real = log.index_pending
 
+    first_chunk_done, release = threading.Event(), threading.Event()
+
     def spy(limit=None):
         sizes.append(limit or 0)
-        return real(limit=limit)
+        done = real(limit=limit)
+        if len(sizes) == 1:  # 아래 "도는 동안" 확인이 끝날 때까지 색인을 붙잡아 둔다(실행 속도와 무관하게, 2F-56)
+            first_chunk_done.set()
+            release.wait(10)
+        return done
 
     log.index_pending = spy  # type: ignore[method-assign]
     assert log.start_reindex(chunk=200)
+    assert first_chunk_done.wait(10)
     assert not log.start_reindex(chunk=200)  # 이미 돌고 있으면 또 시작하지 않는다
     t0 = time.time()
-    log.reindex_progress()
+    assert log.reindex_progress()["running"]
     log.find("대량")  # 색인이 도는 동안에도 앱은 응답한다
     assert time.time() - t0 < 2
+    release.set()
     assert log.wait_reindex(30)
     assert log.reindex_progress() == {"running": False, "done": 3000, "total": 3000}
     assert max(sizes) == 200 and len(sizes) >= 15  # 나눠서 했다
