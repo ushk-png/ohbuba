@@ -25,6 +25,7 @@ from ohbuba.gateway.cards import (
     TaskWait,
     risk_of,
 )
+from ohbuba.gateway.conv_state import TaskState
 from ohbuba.gateway.events import (
     AGENT_RESPONSE,
     APPROVAL_RESPONSE,
@@ -77,7 +78,42 @@ def remind_text(card: Card, nth: int, waited_sec: float, left_sec: float) -> str
             f"{when} 응답하지 않으면 거절로 처리됩니다.")
 
 
+def _state_property(name: str, doc: str) -> property:
+    """`Gateway.이름`을 활성 작업 상태의 같은 칸으로 잇는다(2F-54 PR 1b, 동작 불변)."""
+    def get(self: Gateway) -> Any:
+        return getattr(self._active_task_state(), name)
+
+    def put(self: Gateway, value: Any) -> None:
+        setattr(self._active_task_state(), name, value)
+
+    return property(get, put, doc=doc)
+
+
 class Gateway:
+    # 작업 하나에 속한 상태는 TaskState에 있다. 지금은 상태가 하나뿐이다(PR 1b)
+    _task_wait = _state_property("task_wait", "활성 작업의 승인 대기 합계")
+    _choices = _state_property("choices", "활성 작업의 카드 번호별 사용자 선택")
+    last_choice = _state_property("last_choice", "마지막 카드에서 고른 다른 선택지")
+    last_reason = _state_property("last_reason", "마지막 거절 이유")
+    last_outcome = _state_property("last_outcome", "마지막 카드 결과")
+    last_card_id = _state_property("last_card_id", "마지막 카드 번호")
+    last_channel = _state_property("last_channel", "마지막 카드를 답한 채널")
+    stop_requested = _state_property("stop_requested", "중지 요청")
+    _stop_task = _state_property("stop_task", "중지를 누른 때 실행 중이던 작업")
+
+    def _active_task_state(self) -> TaskState:
+        st = self.__dict__.get("_ts")
+        if st is None:  # Gateway.__new__로 만든 시험용 껍데기도 같은 길을 쓴다
+            st = self.__dict__["_ts"] = TaskState()
+            self.__dict__["_task_states"] = [st]
+        return st
+
+    @property
+    def task_states(self) -> tuple[TaskState, ...]:
+        """지금 있는 작업 상태들(PR 1b에서는 정확히 1개)."""
+        self._active_task_state()
+        return tuple(self.__dict__["_task_states"])
+
     def __init__(
         self,
         *,
@@ -105,14 +141,12 @@ class Gateway:
         self.started_at: float | None = None
         self._origin = "cli"
         self._cond = threading.Condition()
-        self._task_wait = TaskWait()
+        self._active_task_state()  # 작업 상태는 이 안에 있다(대화별 상태 객체, 지금은 하나뿐 · 2F-54 PR 1b)
         self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
         self.approval_default = modes_mod.DEFAULT_MODE
         self.mode_recorder: Any = None  # 2F-35: (종류, 내용)을 감사 기록에 남기는 함수. CLI·웹 실행이 감사 기록을 만든 뒤 넣는다
         self.scope_preset = ""  # 사용자가 고른 작업 범위(메모리에만, 다시 시작하면 해제)
         self.scope_test_command = ""
-        self._choices: dict[str, dict[str, Any]] = {}  # 카드 번호 → 사용자가 카드에서 고른 규칙 버튼·제외 항목(2C-4)
-        self.last_choice = self.last_reason = self.last_outcome = self.last_card_id = self.last_channel = ""
         self.progress_listeners: list[Any] = []
         self.progress_steps: list[dict[str, Any]] = []
         self._last_work = ""
@@ -120,8 +154,6 @@ class Gateway:
         self.waited_sec = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다)
         self.limit_reached: str | None = None  # 승인 대기 상한에 닿은 이유(커널이 작업을 멈춘다)
         self.limit_info: tuple[str, float, float, str] | None = None  # 같은 일의 기록용 값: 설정 키, 사용량, 한도, 단위
-        self.stop_requested = False  # 사용자가 중지를 눌렀다(커널이 다음 호출 전에 작업을 멈춘다)
-        self._stop_task: QueuedTask | None = None  # 중지를 누른 때 실행 중이던 작업(begin_task가 중지를 지울지 정한다)
         self.log: Any = None  # 운영 로그 출력(없으면 남기지 않음). CLI·웹 실행이 오류 출력을 넣는다
         self.schedule_running: str | None = None  # 지금 실행 중인 예약 이름(2B-5 상단 상태 '예약 실행 중')
         self._max_wait_sec = (max_total_wait_min if max_total_wait_min is not None
@@ -244,7 +276,7 @@ class Gateway:
 
     def begin_task(self, task: QueuedTask | None = None) -> None:
         self._task_wait = TaskWait()
-        self._choices.clear()
+        self._choices.clear()  # 이 작업 상태의 것만 비운다
         self._last_work = ""
         self.progress_event("start", START_LINE)
         self.limit_reached = None

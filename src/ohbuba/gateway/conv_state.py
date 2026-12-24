@@ -1,0 +1,26 @@
+"""대화별 작업 상태(2F-54 PR 1b): 허브가 "지금 도는 작업 하나"에 대해 들고 있던 값을 한 객체로 묶는다.
+
+PR 1a의 `ConversationContext`와 짝이다. 이 PR은 **동작을 바꾸지 않는다**: 상태 객체는 한 개만 만들고, `Hub`는 이전과
+같은 이름(`_task_wait`, `last_*`, `stop_requested`, `_stop_task`, `_choices`)으로 그대로 읽고 쓴다.
+카드 번호로 찾는 부분(카드 중개, 카드 상태)은 옮기지 않는다. 채널 연결, 승인 모드, 진행 표시 목록도 옮기지 않는다.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from ohbuba.gateway.cards import TaskWait
+
+
+@dataclass
+class TaskState:
+    task_wait: TaskWait = field(default_factory=TaskWait)  # 이 작업의 승인 대기 합계와 승인 횟수 비교(2C-3)
+    choices: dict[str, dict[str, Any]] = field(default_factory=dict)  # 카드 번호 → 사용자가 고른 규칙 버튼·제외 항목(2C-4)
+    last_choice: str = ""  # 마지막 카드에서 거절과 함께 고른 다른 선택지
+    last_reason: str = ""  # 거절하며 적은 이유(데이터)
+    last_outcome: str = ""  # 마지막 카드의 결과: approved / denied / expired
+    last_card_id: str = ""
+    last_channel: str = ""
+    stop_requested: bool = False  # 사용자가 중지를 눌렀다
+    stop_task: Any = None  # 중지를 누른 때 실행 중이던 작업(begin_task가 중지를 지울지 정한다)
