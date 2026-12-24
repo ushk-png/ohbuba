@@ -2326,6 +2326,8 @@ class Kernel:
                 self._session.written_paths.append(written)  # 제출 문서 속 주소 인용도 완료 검사에서 본다
         if result.ok and name in ("files_read", "shell_run"):
             self._note_local_read(f"{name}({self._source_label(prepared.args) if prepared else '?'})", text)
+            if prepared is not None:  # 비밀 경로에서 읽은 값은 길이와 상관없이 따로 기억한다(2F-55 PR 1)
+                self._gate.note_secret_read(name, prepared.args, result.text, self._env, self._source_label(prepared.args))
         if repeat_n >= self._config.limit("repeat_warn_at"):
             text += (
                 f"\n[경고] 같은 도구를 같은 인자로 {repeat_n}번째 호출했습니다. "

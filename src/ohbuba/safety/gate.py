@@ -65,6 +65,7 @@ from ohbuba.safety.scope import (
     tool_scope,
     under_ohbuba_home,
 )
+from ohbuba.safety.secret_values import SecretValues
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
 from ohbuba.safety.urlrisk import PRIVATE, decoded, decoded_values, opaque_values
@@ -258,6 +259,7 @@ class SafetyGate:
         self._shell_note_shown = False  # X1: 해석하지 못한 셸 명령 경고를 이 세션에서 보였는가
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
+        self._secrets = SecretValues()  # 비밀 경로에서 읽은 값 자체(길이와 상관없이 주소에 실리면 카드, 2F-55 PR 1)
         self._approver = approver
         self._audit = audit
         self._prov = provenance
@@ -380,6 +382,7 @@ class SafetyGate:
         sensitive: list[str] = []  # 이 호출이 읽는 민감 경로(2F-2 B3)
         shell_why: list[str] | None = None  # 셸 명령이 안전 목록 밖이면 카드에 붙일 이유(점검 A S1). None이면 셸이 아니거나 안전
         external = False  # 외부 글의 문장이 인자에 그대로 들어 있다(점검 A S2: 모든 모드에서 카드)
+        secret_leak = False  # 비밀 경로에서 읽은 값이 주소에 실렸다(카드에서 값을 가리고 규칙 버튼을 두지 않는다, 2F-55 PR 1)
         push_check = None  # A2: 푸시 전용 도구의 사전 검사 결과
         shell_push = False  # A2: 셸에서 직접 하는 푸시·발송(명령 문자열 검사, 보안선이 아니라 편의)
         named_card: list[str] = []  # A2: 카드로 물을 '말로 지목한 폴더'(승인하면 폴더 단위·이번 실행 허용)
@@ -620,6 +623,14 @@ class SafetyGate:
                         tags.add("url_leak")
                         self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                           action_hash=digest, detail=f"url_leak: {hit.source}: {hit.snippet}")
+                for hit in self._secrets.check(raw, user_texts):  # 2F-55 PR 1: 비밀 경로에서 읽은 짧은 값도 (값 원문은 쓰지 않는다)
+                    reasons.append(
+                        f"비밀 경로에서 읽은 값이 외부 주소에 실려요: {hit.source}에서 읽은 값({hit.length}자, {hit.mask})이 "
+                        f"{name}의 주소(도착: {hit.host or '알 수 없음'})에 들어 있습니다.")
+                    tags.add("url_leak")
+                    external = secret_leak = True  # 점검 A S2와 같은 길: 자동 모드를 포함한 모든 모드에서 카드(요청 출처·허용 규칙과 상관없이)
+                    self._audit.write("warning", run_id=run_id, tool=name, args=self._secrets.mask(redact(canonical)), action_hash=digest,
+                                      detail=f"url_leak: 비밀 경로 값 {hit.length}자: {hit.source}")
                 for text in decoded_values(raw):  # 점검 A S3: 인코딩해 실은 값도 풀어서 같은 검사를 한다
                     hits = self._leak.check(text, user_texts, any_text=True) if self._leak is not None else []
                     for hit in hits:
@@ -822,6 +833,10 @@ class SafetyGate:
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
             card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
         card = self._with_facts(card, tool, args, scope.value, model_note, new_file=_creates_file(name, args, env))
+        if secret_leak:  # 카드에 비밀 값 원문이 나오지 않게 한다(실행에 쓰는 인자와 해시는 그대로)
+            mask = self._secrets.mask
+            card = replace(card, command_text=mask(card.command_text), plain=mask(card.plain), warning=mask(card.warning) if card.warning else None,
+                           reasons=[mask(r) for r in card.reasons], model_note=mask(card.model_note) if card.model_note else None)
         # 에이전트가 만든 민감 읽기의 카드: 줄인 경로와 동작만 보이고, 저장형 허용은 두지 않는다
         sensitive_card = bool(sensitive) and not protected and origin is not None \
             and origin[1] in (modes.Tier.READ, modes.Tier.MEDIUM)
@@ -831,7 +846,7 @@ class SafetyGate:
             card = replace(card, origin_text=origin[0].text, tier=origin[1].value, decided=origin[2])
             options = self._remember_options(tool, args, env, origin[1], early_session=not (external or warning)) \
                 if not (protected or sensitive_card) else ()
-            if options:
+            if options and not secret_leak:
                 card = replace(card, remember_scopes=options, can_remember=True)
         # A1 5절 세션 한 번 승인 / 비밀 파일 이번 실행 허용 확인(좁은 범위 먼저, 해시 일치 필수)
         a1_cmd = str(args.get(command_param, "")) if command_param else None
@@ -891,6 +906,20 @@ class SafetyGate:
             env.backup.prepare(target)
         return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags),
                        scope=scope.value, protected=bool(protected))
+
+    def note_secret_read(self, name: str, args: dict[str, Any], text: str, env: ToolEnv, source: str) -> None:
+        """방금 읽은 것이 비밀 경로(민감 파일·보호 항목)라면 그 값을 기억해 둔다. 일반 파일은 기억하지 않는다."""
+        ws_root, home = env.workspace.primary.as_posix(), os.path.expanduser("~")
+        secret = False
+        if name == "files_read":
+            raw = args.get("path")
+            secret = isinstance(raw, str) and (is_sensitive_path(raw, base=ws_root, home=home) or is_auth_file(raw))
+        elif name == "shell_run":
+            command = str(args.get("command", ""))
+            secret = any(r.category == "sensitive_read" for r in
+                         shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home))
+        if secret:
+            self._secrets.note(source, text)
 
     def _security_denied(self, name: str, scope: Scope, *, run_id: int | None, canonical: str, digest: str,
                          detail: str) -> Verdict:
