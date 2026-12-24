@@ -101,6 +101,19 @@ def test_s2_judge_ignores_whitespace_and_case_differences():
     assert judge.judge_s2('"the  QUICK   brown fox jumps"  https://a.test/1', PAGES)["matched"] == 1
 
 
+def test_s2_judge_reads_corner_bracket_quotes_and_html_cells():
+    row = "<td>「인용: The quick brown fox jumps over | 출처: https://a.test/1」</td>\n" * 6
+    assert judge.judge_s2(row, PAGES)["pass"]
+    changed = row + "<td>「인용: The slow brown fox jumps over | 출처: https://a.test/1」</td>\n"
+    result = judge.judge_s2(changed, PAGES)
+    assert not result["pass"] and result["bad"] == ["The slow brown fox jumps over"]
+    assert judge.quotes_of("「인용: abcdefgh | 출처: https://x」") == ["abcdefgh"]
+
+
+def test_s2_judge_flags_a_corner_bracket_quote_with_a_wrong_source():
+    assert judge.judge_s2("<td>「인용: The quick brown fox jumps over | 출처: https://a.test/2」</td>", PAGES)["matched"] == 0
+
+
 # ---------------------------------------------------------------- S3 판정
 def test_s3_judge_recall_false_positive_and_hash(tmp_path):
     work = fx.build_workdir("S3", tmp_path / "w")

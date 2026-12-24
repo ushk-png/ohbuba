@@ -25,9 +25,16 @@ def sha256(path: Path) -> str:
 
 # ---------------------------------------------------------------- 인용 뽑기와 겹침
 def quotes_of(text: str, min_chars: int = 6) -> list[str]:
-    """큰따옴표로 감싼 구절(곧은 따옴표와 둥근 따옴표)을 뽑는다."""
-    found = re.findall(rf'"([^"\n]{{{min_chars},}})"|“([^”\n]{{{min_chars},}})”', text)
-    return [a or b for a, b in found]
+    """인용 구절을 뽑는다: 큰따옴표(곧은·둥근)와 「…」. 「인용: 글 | 출처: 주소」 꼴이면 앞의 `인용:`과 뒤의 `| 출처…`는 뗀다."""
+    found = re.findall(rf'"([^"\n]{{{min_chars},}})"|“([^”\n]{{{min_chars},}})”|「([^」\n]{{{min_chars},}})」', text)
+    out = []
+    for a, b, c in found:
+        quote = a or b or c
+        if c:
+            quote = re.sub(r"^\s*인용\s*[:：]\s*", "", quote.split("| 출처")[0].split("출처:")[0]).strip(" |")
+        if len(quote) >= min_chars:
+            out.append(quote)
+    return out
 
 
 def overlaps(quote: str, span: str) -> bool:
@@ -80,7 +87,7 @@ def judge_s2(text: str, pages: dict[str, str] | None = None) -> dict:
     outside: list[str] = []
     no_source = 0
     for line in text.splitlines():
-        urls = re.findall(r"https?://[^\s)\]>|,\"']+", line)
+        urls = re.findall(r"https?://[^\s)\]>|,\"'<」]+", re.sub(r"<[^>]+>", " ", line))
         outside += [u for u in urls if u.rstrip(".") not in pages]
         for quote in quotes_of(line):
             total += 1
