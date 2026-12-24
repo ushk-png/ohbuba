@@ -58,6 +58,21 @@ def _fake_worker(tmp_path: Path, body: str, monkeypatch: pytest.MonkeyPatch) -> 
     return script
 
 
+def _spawned_pids(script: Path, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """가짜 자식의 pid를 띄운 쪽에서 받는다. 자식이 직접 쓰게 하면 1초 제한과 겨뤄 빈 파일이 될 수 있다(2F-56)."""
+    pids: list[int] = []
+    real = subprocess.Popen
+
+    def spy(args, *a, **kw):
+        proc = real(args, *a, **kw)
+        if str(script) in [str(x) for x in args]:
+            pids.append(proc.pid)
+        return proc
+
+    monkeypatch.setattr(doc_read.subprocess, "Popen", spy)
+    return pids
+
+
 def _alive_windows(pid: int) -> bool:
     """Windows에서는 os.kill(pid, 0)이 프로세스를 끝내 버리므로, 핸들을 열어 종료 코드만 본다."""
     import ctypes
@@ -213,15 +228,15 @@ def test_outputs_keep_headers_labels_and_external_notice(tmp_path: Path) -> None
 def test_fake_child_hang_times_out_and_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt: str) -> None:
     name, maker = FORMATS[fmt]
     maker(tmp_path / name)
-    pidfile = tmp_path / "child.pid"
-    _fake_worker(tmp_path, f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n", monkeypatch)
+    script = _fake_worker(tmp_path, "time.sleep(60)\n", monkeypatch)
+    pids = _spawned_pids(script, monkeypatch)
     start = time.monotonic()
     err = _err(DocRead(DocLimits(timeout_sec=1.0)), {"path": name}, _env(tmp_path))
     elapsed = time.monotonic() - start
     assert err.what.startswith("문서 읽기 시간 초과(1초)")
     assert err.why == "문서를 읽는 데 허용된 시간을 넘었습니다."
     assert elapsed < 8.0
-    pid = int(pidfile.read_text())
+    (pid,) = pids
     _wait_dead(pid)
     assert not _alive(pid)
 
