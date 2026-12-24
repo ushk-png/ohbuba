@@ -190,6 +190,8 @@ class SafetyGate:
     _plan_grant = _run_prop("plan_grant", "계획 단위 허용")
     _high_run = _run_prop("high_run", "자동 모드 고위험 수")
     _high_run_msg = _run_prop("high_run_msg", "그 수를 센 사용자 메시지")
+    _nongit_ok = _run_prop("nongit_ok", "이 대화에서 비git 편집 경고를 허용했는가")
+    _notes = _run_prop("notes", "답 본문에 붙일 안내(상태 줄의 '자세히'에 숨기지 않는다)")
 
     def __init__(
         self,
@@ -235,6 +237,8 @@ class SafetyGate:
         self._push_granted: set[tuple[int | None, str]] = set()  # A2 5.2: (실행, 저장소) 강한 꼬리표 푸시 카드 승인
         canary.ensure(_ohbuba_home())  # 미끼 파일과 기록(보호 항목)이 없으면 만든다
         self._decision = decision_engine or DecisionEngine(allow_ledger=AllowLedger(), process_file_ledger=ProcessFileLedger())
+        if conversation_fn is not None:
+            self._decision.allow_ledger.conversation_fn = conversation_fn  # 세션 허용 항목도 대화별로 나눈다(2F-54)
         # 카드 감소 A2: A2 규칙은 판정 모듈의 규칙 목록(DecisionRule)으로 평가하고, 게이트의 기존 판정과 합쳐 더 엄격한 쪽을 따른다.
         # 같은 장부를 쓰므로 허용 장부 규칙(외부 행동은 어떤 허용으로도 풀리지 않음)도 그대로 지켜진다.
         self._a2 = DecisionEngine(rules=A2_RULES, allow_ledger=self._decision.allow_ledger,
@@ -251,9 +255,7 @@ class SafetyGate:
         self._scope_exempt = scope_exempt
         self._web_port = web_port  # 실행 중인 웹 서버를 셸로 직접 부르는지 보는 데 쓴다
         self._nongit = nongit  # None이면 비git 편집을 허용하지 않는다(이전 동작)
-        self._nongit_ok = False  # 이 세션에서 사용자가 비git 편집 경고를 허용했는가
         self._shell_note_shown = False  # X1: 해석하지 못한 셸 명령 경고를 이 세션에서 보였는가
-        self._notes: list[str] = []  # 답 본문에 붙일 안내(상태 줄의 '자세히'에 숨기지 않는다)
         self._delete_exempt = delete_exempt  # 에이전트가 이번 세션에 만든 파일만 지우는 셸 rm은 카드를 생략
         self._leak = leak  # 내가 읽은 내용(20글자 창)이 주소로 나가는지 보는 기억
         self._approver = approver
@@ -282,6 +284,7 @@ class SafetyGate:
     def forget_conversation(self, conversation_id: str) -> None:
         """그 대화의 실행 상태를 버린다(대화를 떠날 때). 다른 대화의 것은 건드리지 않는다."""
         self._runs.pop(conversation_id, None)
+        self._decision.allow_ledger.clear_session(conversation_id)  # 그 대화에서 허용한 세션 항목도 함께 지운다
 
     def new_run(self) -> None:
         """실행마다 다시 세는 것(카나리, 자동 통과 상한)을 되돌린다. **지금 대화의 것만** 되돌린다(2F-54 PR 1c)."""
