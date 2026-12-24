@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -15,7 +16,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -483,13 +484,32 @@ class Kernel:
     _model_name = _ctx_property("model_name", "활성 대화의 모델")
     _reasoning = _ctx_property("reasoning", "활성 대화의 추론 강도")
     _pending_model = _ctx_property("pending_model", "활성 대화에서 실행 중에 고른 다음 모델")
+    turn_origin = _ctx_property("turn_origin", "활성 대화의 요청 출처(채널, 사용자)")
+    _pending_captures = _ctx_property("pending_captures", "활성 대화가 이번 묶음에서 찍은 화면")
+    _runless_call_id = _ctx_property("runless_call_id", "활성 대화의 실행 밖 모델 호출 기록 번호")
 
     @property
     def _run_lock(self) -> threading.RLock:
         """활성 대화의 실행 잠금(대화마다 따로, 2F-54 PR 3). 대화 목록을 바꾸는 구역은 `_list_lock`이 따로 막는다."""
         return self._active_context().run_lock
 
+    @contextlib.contextmanager
+    def use_context(self, ctx: ConversationContext) -> Iterator[None]:
+        """이 스레드가 한 동안은 `ctx`의 대화로 일한다(2F-54 PR 8a-1). 다른 스레드는 영향이 없다. 묶지 않은 스레드는
+        지금처럼 활성 컨텍스트를 쓴다. 실행 중에 이 스레드가 만드는 기록·알림·원격 판정이 자기 대화의 값을 보게 한다."""
+        local = self.__dict__.setdefault("_bound", threading.local())
+        before = getattr(local, "ctx", None)
+        local.ctx = ctx
+        try:
+            yield
+        finally:
+            local.ctx = before
+
     def _active_context(self) -> ConversationContext:
+        """이 스레드가 묶인 대화의 컨텍스트, 묶이지 않았으면 활성 컨텍스트."""
+        bound = getattr(self.__dict__.setdefault("_bound", threading.local()), "ctx", None)
+        if bound is not None:
+            return bound
         ctx = self.__dict__.get("_ctx")
         if ctx is None:  # Kernel.__new__로 만든 시험용 껍데기도 같은 길을 쓴다
             ctx = self.__dict__["_ctx"] = ConversationContext(session=None)

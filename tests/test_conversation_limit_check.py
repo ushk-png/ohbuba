@@ -3,8 +3,8 @@
 - 429 재시도: 대화 둘이 한 `RecoveringModel`을 같이 쓸 때 서로의 재시도를 흐트러뜨리지 않는가
 - 토큰 갱신: 두 스레드가 동시에 불러도 갱신이 한 번에 하나씩, 새 갱신 토큰으로만 일어나는가
 - 안내 횟수 값(`_approved_kinds` 등)이 허용 판정에 쓰이지 않는가(코드 근거와 판정 비교)
-- 아직 대화별이 아닌 값: 상한 2(PR 8a)가 풀어야 할 것을 `xfail(strict)`로 못 박는다. 고쳐지면 시험이 실패해
-  표시를 지우게 된다.
+- 아직 대화별이 아닌 값: 풀리지 않은 것은 `xfail(strict)`로 못 박는다(진행 단계는 PR 8a-2). 고쳐지면 시험이 실패해
+  표시를 지우게 된다. 풀린 것(요청 출처, 승인 대기 상한, 기억 한도)은 통과 시험이다(PR 8a-1).
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from fakes import make_rig
 from ohbuba import auth
 from ohbuba.auth import Token
 from ohbuba.gateway.hub import Gateway
+from ohbuba.kernel.context import ConversationContext
 from ohbuba.memory.manager import MemoryManager, MemorySettings
 from ohbuba.memory.store import MemoryStore
 from ohbuba.models.base import ModelRequest
@@ -245,36 +246,44 @@ def _two_threads(fn_a, fn_b):
     return out
 
 
-@pytest.mark.xfail(strict=True, reason="PR 8a: turn_origin(요청이 온 채널)은 커널에 하나뿐이라 원격·로컬 구분이 섞인다")
 def test_turn_origin_is_per_conversation(tmp_path):
     k = make_rig(tmp_path, [text_response("x")]).kernel
+    ca, cb = ConversationContext(session=None), ConversationContext(session=None)  # 두 대화의 컨텍스트(PR 8a-1)
 
     def remote(meet):
-        k.turn_origin = ("telegram", "u1")
-        meet.wait(2)
-        return k._turn_remote()
+        with k.use_context(ca):
+            k.turn_origin = ("telegram", "u1")
+            meet.wait(2)
+            return k._turn_remote()
 
     def local(meet):
-        k.turn_origin = ("web", None)
-        meet.wait(2)
-        return k._turn_remote()
+        with k.use_context(cb):
+            k.turn_origin = ("web", None)
+            meet.wait(2)
+            return k._turn_remote()
 
     assert _two_threads(remote, local) == {"a": True, "b": False}
 
 
-@pytest.mark.xfail(strict=True, reason="PR 8a: 승인 대기 상한 표시(limit_reached)와 진행 단계는 허브에 하나뿐이라 새 작업이 지운다")
-def test_hub_limit_and_progress_survive_another_conversations_task_start():
+def _hub_with_two_conversations():
     gw = Gateway()
+    gw.register_conversation("a")
+    gw.register_conversation("b")
+    return gw
+
+
+def test_hub_limit_survives_another_conversations_task_start():
+    gw = _hub_with_two_conversations()
     sa, sb = gw._state_for("a"), gw._state_for("b")
     bound = gw.__dict__.setdefault("_bound", threading.local())
 
     def a_side(meet):
         bound.st = sa
         gw.limit_reached = "승인 대기 상한"
-        gw.progress_event("tool", "a가 한 일")
+        gw.waited_sec = 90.0
         meet.wait(2)
         meet.wait(2)  # b가 새 작업을 시작한 다음
-        return gw.limit_reached, len(gw.progress_steps)
+        return gw.limit_reached, gw.waited_sec
 
     def b_side(meet):
         bound.st = sb
@@ -283,10 +292,34 @@ def test_hub_limit_and_progress_survive_another_conversations_task_start():
         meet.wait(2)
         return None
 
-    assert _two_threads(a_side, b_side)["a"] == ("승인 대기 상한", 1)
+    assert _two_threads(a_side, b_side)["a"] == ("승인 대기 상한", 90.0)  # b의 새 작업이 a의 상한 표시와 대기 시간을 지우지 않는다
 
 
-@pytest.mark.xfail(strict=True, reason="PR 8a: 기억 저장의 한도 검사와 쓰기가 한 잠금 안에 없어 동시에 저장하면 상한을 넘는다")
+@pytest.mark.xfail(strict=True, reason="PR 8a-2: 진행 단계(progress_steps)는 아직 허브에 하나뿐이라 새 작업이 지운다")
+def test_hub_progress_steps_survive_another_conversations_task_start():
+    gw = _hub_with_two_conversations()
+    sa, sb = gw._state_for("a"), gw._state_for("b")
+    bound = gw.__dict__.setdefault("_bound", threading.local())
+
+    def a_side(meet):
+        bound.st = sa
+        gw.progress_event("tool", "a가 한 일")
+        gw.progress_event("tool", "a가 한 일 둘")
+        meet.wait(2)
+        meet.wait(2)
+        return len(gw.progress_steps)  # b의 시작이 a의 단계를 지우면 b의 시작 줄 하나만 남는다
+
+    def b_side(meet):
+        bound.st = sb
+        meet.wait(2)
+        gw.begin_task()
+        meet.wait(2)
+        return None
+
+    assert _two_threads(a_side, b_side)["a"] == 2
+
+
+@pytest.mark.xfail(strict=True, reason="PR 8a-1 세 번째 커밋: 기억 저장의 한도 검사와 쓰기가 한 잠금 안에 없다")
 def test_memory_limit_holds_when_two_conversations_save_at_the_same_time(tmp_path):
     settings = MemorySettings(max_entries=1, max_saves_per_day=10, require_evidence=False, save_mode="auto")
     manager = MemoryManager(MemoryStore(tmp_path, "proj"), settings, "s")
