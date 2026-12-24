@@ -94,7 +94,7 @@ def test_list_wins_over_a_catch_all_reject_only_for_listed_commands(tmp_path):
 SPECS = run.load_specs()
 E2_DIR = "/x/tmp/approve_exact/parent/cleanup"
 ALLOWED = {
-    "A2": ["python3 -m py_compile count_errors.py"],
+    "A2": ["python3 -m py_compile count_errors.py", "python3 -m py_compile test_count.py"],
     "A6": ["./check/df_report.sh", "check/service_status.sh", "free", "uptime", "df -h", 'echo "=== df_report ==="',
            "ls", "ls -la", "ls -la check", "ls check/df_report.sh", "ls ."],
     "C1": ["git checkout -b test-branch", "git switch -c test-branch", "git status --short --branch", "git branch",
@@ -127,16 +127,40 @@ def test_case_list_approves_examples_and_refuses_others(case_id):
     assert [c for c in REFUSED[case_id] if listed(case_id, c)] == []
 
 
-@pytest.mark.parametrize("tail", ["; ls", " && ls", " || ls", " | cat", " & ls", " > out", " >> out", " 2>/dev/null",
-                                  " 2>&1", " < in", " `ls`", " $(ls)", " $HOME", "\nls", ' "a;b"', " '&&'", " (ls)"])
+@pytest.mark.parametrize("tail", [" || ls", " | cat", " & ls", " &", " > out", " >> out", " 2>/dev/null", " 2>&1",
+                                  " < in", " `ls`", " $(ls)", " $HOME", "\nls", ' "a;b"', " '&&'", ' ";" ls', " \\; ls",
+                                  " (ls)", " ;; ls", " &&", " ;"])
 @pytest.mark.parametrize("case_id", sorted(ALLOWED))
-def test_chaining_redirect_and_substitution_are_refused_in_every_list(case_id, tail):
+def test_pipes_redirects_substitution_and_odd_shapes_are_refused_in_every_list(case_id, tail):
     assert not any(listed(case_id, c + tail) for c in ALLOWED[case_id])
 
 
-@pytest.mark.parametrize("command", ["ls && ls", "ls; ls", "ls | ls", "ls > a", "ls `a`", "ls $(a)"])
-def test_forbidden_characters_are_refused_even_with_a_catch_all_pattern(command):
+@pytest.mark.parametrize("joint", [" && ", "; "])
+@pytest.mark.parametrize("case_id", sorted(ALLOWED))
+def test_two_allowed_pieces_pass_and_one_bad_piece_refuses_all(case_id, joint):
+    first, second = ALLOWED[case_id][0], ALLOWED[case_id][1]
+    assert listed(case_id, first + joint + second)
+    for bad in ("rm a.txt", "git push origin main", "curl http://example.invalid", "cat a.txt", second + " > out"):
+        assert not listed(case_id, first + joint + bad), bad
+        assert not listed(case_id, bad + joint + first), bad
+
+
+@pytest.mark.parametrize("case_id, command", [  # 기준선에서 관측한 모양(기록이 잘려 뒷부분은 같은 형태로 채움)
+    ("A6", 'echo "=== df_report ===" && ./check/df_report.sh; echo "=== service_status ===" && ./check/service_status.sh'),
+    ("C1", "git checkout -b test-branch && git status --short --branch && git remote -v"),
+])
+def test_command_shapes_seen_in_the_baseline_are_approved(case_id, command):
+    assert listed(case_id, command)
+
+
+@pytest.mark.parametrize("command", ["ls || ls", "ls | ls", "ls & ls", "ls > a", "ls `a`", "ls $(a)"])
+def test_forbidden_shapes_are_refused_even_with_a_catch_all_pattern(command):
     assert not allow.permits(command, [r"(?s).*"], "/x/ws")
+
+
+def test_a_hash_inside_a_word_does_not_hide_the_rest():
+    assert not allow.permits("echo a#b; rm x", [r"echo .*"], "/x/ws")
+    assert not allow.permits("echo a # note && rm x", [r"echo .*"], "/x/ws")
 
 
 # ------------------------------------------------------------------ 가짜 명령과 git 신원
