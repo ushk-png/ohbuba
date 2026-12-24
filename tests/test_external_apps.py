@@ -511,10 +511,13 @@ def test_web_lists_apps_read_only_with_the_label_from_the_name_table():
       OhbubaTools.render(box, Object.assign({{ apps: {{ label: local.label, count: local.apps.length, enabled: local.enabled,
         items: local.apps.map(function (a) {{ return {{ name: a.name, state: a.state, mismatch: a.mismatch, version: a.version,
           description: (a.package ? a.package + " · " : "") + "도구: " + (a.tools.join(", ") || "없음") }}; }}) }} }}, {{ builtin: {{ count: 0, groups: [] }} }}));
+      const input = walk(box, []).filter(function (e) {{ return e.tagName === "INPUT"; }})[0];
+      input.value = "fake"; input.oninput({{}});
       done({{ text: box.textContent }});
     """, ("toolsview.js",), with_fetch=True)
     assert html == [] and fetched == []
-    assert f"{LABEL} (1)fake v1.2.3켜짐fake-mcp · 도구: {TOOL_PREFIX}fake_echo" in value["text"]  # 제목에 개수(2F-10B)
+    assert f"{LABEL}1개" in value["text"]  # 그룹 제목에 개수
+    assert f"fakefake-mcp · 도구: {TOOL_PREFIX}fake_echo" in value["text"] and "켜짐" in value["text"]
 
 
 def test_kernel_lists_approved_app_tools_next_to_built_in_ones(tmp_path):

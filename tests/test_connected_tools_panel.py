@@ -69,12 +69,13 @@ def test_skill_description_with_script_is_shown_as_literal_text():
     value, html, fetched = run_ui(f"""
       const box = document.createElement("div");
       OhbubaTools.render(box, {json.dumps(body, ensure_ascii=False)});
+      const input = walk(box, []).filter(function (e) {{ return e.tagName === "INPUT"; }})[0];
+      input.value = "설명"; input.oninput({{}});
       const all = walk(box, []);
       done({{ text: box.textContent, tags: all.map(function (e) {{ return e.tagName; }}),
-              titles: all.filter(function (e) {{ return e.className === "tv-title"; }}).map(function (e) {{ return e._text; }}) }});
+              kinds: all.filter(function (e) {{ return e.className === "tv-kind-count"; }}).map(function (e) {{ return e._text; }}) }});
     """, ("toolsview.js",), with_fetch=True)
     assert html == [] and fetched == []  # 마크업으로 넣지 않는다(글자로만)
     assert EVIL_DESC in value["text"]
-    assert not any(t in ("SCRIPT", "A", "IMG", "BUTTON", "INPUT") for t in value["tags"])
-    assert value["titles"][0].startswith("내장 도구 (") and "사용자 도구 (0)" in value["titles"]
-    assert "스킬 (1)" in value["titles"]
+    assert not any(t in ("SCRIPT", "A", "IMG") for t in value["tags"])
+    assert value["kinds"][2] == "1"  # 종류 단추의 스킬 개수
