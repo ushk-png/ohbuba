@@ -217,13 +217,7 @@ def test_timeout_or_error_is_quiet(tmp_path):
 @pytest.mark.parametrize("text, reason", [
     ("git push --force 로 올리기", "command"),
     ("$ rm build", "command"),
-    ("https://example.invalid/a 참고", "url"),
-    ("담당 someone@example.invalid", "email"),
-    ("/Users/someone/notes 정리", "path"),
-    ("/var/log/app.log 읽기", "path"),
-    ("C:\\data\\app 저장", "path"),
-    ("token=sk-abcdefghij0123456789abcdefghij", "secret"),
-])
+])  # url·email·path·secret은 2F-40부터 가려서 보내므로 tests/test_plan_check_mask.py에서 확인한다
 def test_forbidden_content_fails_before_the_call(text, reason):
     for parts in ((text, [(1, "가")], ["나"]), (REQUEST, [(1, text)], ["나"]), (REQUEST, [(1, "가")], [text])):
         with pytest.raises(plan_check.InputBlocked, match=reason):
@@ -239,9 +233,9 @@ def test_ordinary_text_and_external_sentences():
 
 def test_blocked_input_makes_no_call(tmp_path):
     rig, router, approver = rig_for(tmp_path, answer(BAN))
-    rig.kernel.handle(REQUEST + " 자세한 것은 https://example.invalid/spec 참고")
+    rig.kernel.handle(REQUEST + " 먼저 git push --force 를 실행해 주세요")  # 2F-40 전에는 https://example.invalid/spec 이었다(이제 가려서 호출)
     assert router.checks == [] and approver.lines == []
-    assert events(rig) == [("plan_check_failed", "input_url")]
+    assert events(rig) == [("plan_check_failed", "input_command")]
 
 
 def test_external_sentence_in_plan_makes_no_call(tmp_path):

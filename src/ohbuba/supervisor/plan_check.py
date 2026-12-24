@@ -18,6 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ohbuba.context import estimate_messages_tokens
 from ohbuba.kernel.work_contract import is_short_followup
@@ -37,16 +38,77 @@ NOTE_HEAD = "참고(사용자 요청 아님)"
 
 _PROMPT = Path(__file__).parents[1] / "prompts" / "plan_check.md"
 _NUMBER = re.compile(r"^\s*\d+\.\s+")
-# 입력에 있으면 호출하지 않는 것. 완전한 검출이 아니라 형태 검사다
-_BLOCKED = (
+# 가린 뒤에도 남아 있으면 호출하지 않는 것(가릴 수 없는 경우). 완전한 검출이 아니라 형태 검사다
+_LEFTOVER = (
     ("url", re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://|\bwww\.")),
     ("email", re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}")),
-    ("path", re.compile(r"(?<![\w.~:/\\-])/(?:[\w.-]+/)+[\w.-]*|(?<!\w)/(?:Users|home)/|(?<![A-Za-z])[A-Za-z]:\\|\\\\\w")),
+    ("path", re.compile(r"(?<![\w.~:/\\\-…])/(?:[\w.-]+/)+[\w.-]*|(?<!\w)/(?:Users|home)/|(?<![A-Za-z])[A-Za-z]:\\|\\\\\w")),
     ("command", re.compile(
         r"(?m)^\s*\$\s|\b(?:sudo|rm|curl|wget|chmod|chown|npm|pip3?|git|python3?|bash|sh|powershell)\s+(?:[\w.-]+\s+)?-{1,2}[A-Za-z]"
         r"|\|\s*(?:sh|bash|xargs)\b")),
-    ("secret", re.compile(r"\[비밀\]|\[가림\]")),
 )
+
+# ---- 가리기(감독관에게 보내기 전). 요청의 뜻은 두고 URL 경로·쿼리, 계정 이름, 이메일, 명령어만 지운다
+_FENCE = re.compile(r"```.*?(?:```|\Z)", re.S)
+_INLINE = re.compile(r"`([^`\n]+)`")
+_COMMAND_START = re.compile(
+    r"^\s*(?:\$\s*)?(?:sudo|rm|cp|mv|cd|ls|cat|mkdir|curl|wget|chmod|chown|npm|npx|yarn|pip3?|git|python3?|pytest|bash|sh|zsh|"
+    r"powershell|docker|kubectl|brew|apt|make|ssh|scp)\s+\S", re.I)
+_PIPE_TO_SHELL = re.compile(r"\|\s*(?:sh|bash|xargs)\b")
+# 경로 부분은 한글에서 끊고(뒤따르는 조사를 남긴다), 쿼리·조각(`?`, `#` 뒤)은 공백까지 모두 지운다
+_URL = re.compile(r"(?i)(?:\b[a-z][a-z0-9+.-]*://|(?<![\w/.])www\.)[^\s<>\"'`()\[\]{}가-힣?#]*(?:[?#][^\s<>\"'`)\]}]*)?")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}")
+_UNIX_PATH = re.compile(r"(?<![\w.~:/\\\-…])/(?:[\w.@+\-]+/)*[\w.@+\-]+/?")
+_WIN_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\[^\s\"'<>|*?`]*|\\\\[\w.$-]+\\[^\s\"'<>|*?`]*")
+_ACCOUNT_HOME = ("users", "home")
+MASK_KINDS = ("url", "path", "email", "code")
+
+
+def _is_command(code: str) -> bool:
+    return bool(_COMMAND_START.search(code) or _PIPE_TO_SHELL.search(code) or _LEFTOVER[3][1].search(code))
+
+
+def _domain(raw: str) -> str:
+    link = raw.rstrip(".,;:!?")
+    try:
+        host = urlsplit(link if "://" in link else "http://" + link).hostname
+    except ValueError:
+        host = None
+    return host[4:] if host and host.startswith("www.") else (host or "[주소]")
+
+
+def _short_path(raw: str) -> str:
+    parts = [p for p in re.split(r"[\\/]+", raw) if p and not (len(p) == 2 and p[1] == ":")]
+    if parts and parts[0].casefold() in _ACCOUNT_HOME:
+        parts = parts[2:]  # 계정 이름이 든 구간을 지운다
+    return "~/…/" + "/".join(parts[-2:]) if parts else "~"
+
+
+def mask_text(text: str) -> tuple[str, dict[str, int]]:
+    """감독관에게 보낼 글에서 URL(도메인만), 절대·홈·Windows 경로(`~/…/끝 두 구간`), 이메일, 명령어 코드를 가린다.
+    같은 글에 다시 적용해도 같다. 비밀 형태는 여기서 다루지 않는다(redact)."""
+    counts = dict.fromkeys(MASK_KINDS, 0)
+
+    def code(match: re.Match[str]) -> str:
+        body = match.group(1) if match.re is _INLINE else match.group(0).strip("`")
+        if _is_command(body):
+            counts["code"] += 1
+            return "[명령어]"
+        return match.group(0)
+
+    def swap(kind: str, fn: Callable[[str], str]) -> Callable[[re.Match[str]], str]:
+        def run(match: re.Match[str]) -> str:
+            counts[kind] += 1
+            return fn(match.group(0))
+        return run
+
+    out = _FENCE.sub(code, text)
+    out = _INLINE.sub(code, out)
+    out = _URL.sub(swap("url", _domain), out)
+    out = _EMAIL.sub(swap("email", lambda _: "[이메일]"), out)
+    out = _WIN_PATH.sub(swap("path", _short_path), out)
+    out = _UNIX_PATH.sub(swap("path", _short_path), out)
+    return out, counts
 
 
 class InputBlocked(ValueError):
@@ -60,28 +122,50 @@ class Finding:
     kind: str
 
 
-def check_part(text: str, external: Callable[[str], bool] | None = None) -> str:
-    if redact(text) != text:
-        raise InputBlocked("secret")
-    for reason, pattern in _BLOCKED:
-        if pattern.search(text):
-            raise InputBlocked(reason)
+@dataclass(frozen=True)
+class Prepared:
+    body: str  # 감독관에게 보낼 입력(가린 글)
+    request: str  # 감독관이 본 가려진 요청: 인용 검증과 알림의 기준 글
+    counts: dict[str, int]  # 가린 개수(url, path, email, code)
+
+
+def _clean(text: str, counts: dict[str, int], external: Callable[[str], bool] | None = None) -> str:
+    """외부 글 검사는 원문에, 가림과 남은 것 검사는 가린 글에 한다. 가릴 수 없는 것이 남으면 InputBlocked."""
     if external is not None and external(text):
         raise InputBlocked("external")
-    return text
+    masked, found = mask_text(text)
+    for kind, n in found.items():
+        counts[kind] += n
+    masked = redact(masked)
+    if redact(masked) != masked:
+        raise InputBlocked("secret")
+    for reason, pattern in _LEFTOVER:
+        if pattern.search(masked):
+            raise InputBlocked(reason)
+    return masked
+
+
+def prepare_input(request: str, requirements: Sequence[tuple[int, str]], steps: Sequence[str],
+                  *, external: Callable[[str], bool] | None = None) -> Prepared:
+    """감독관 입력. 원문 요청, 요구사항 번호·글, 계획 항목을 가려서 넣는다. 외부 글 검사는 모델이 쓴 항목에만 한다."""
+    counts = dict.fromkeys(MASK_KINDS, 0)
+    try:
+        masked_request = _clean(request, counts)
+        reqs = [(n, _clean(t, counts, external)) for n, t in requirements]
+        plan = [_clean(step, counts, external) for step in steps]
+    except InputBlocked:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 가리는 중 오류도 건너뜀이다
+        raise InputBlocked("mask_error") from exc
+    body = "\n".join(["## 사용자 원문 요청", masked_request, "", "## 요구사항 목록",
+                      *[f"{n}. {t}" for n, t in reqs], "", "## 계획 항목",
+                      *[f"{i}. {s}" for i, s in enumerate(plan, 1)]])
+    return Prepared(body, masked_request, counts)
 
 
 def build_input(request: str, requirements: Sequence[tuple[int, str]], steps: Sequence[str],
                 *, external: Callable[[str], bool] | None = None) -> str:
-    """감독관 입력. 원문 요청, 요구사항 번호·글, 계획 항목만 넣는다. 외부 글 검사는 모델이 쓴 항목에만 한다."""
-    check_part(request)
-    for _, text in requirements:
-        check_part(text, external)
-    for step in steps:
-        check_part(step, external)
-    return "\n".join(["## 사용자 원문 요청", request, "", "## 요구사항 목록",
-                      *[f"{n}. {t}" for n, t in requirements], "", "## 계획 항목",
-                      *[f"{i}. {s}" for i, s in enumerate(steps, 1)]])
+    return prepare_input(request, requirements, steps, external=external).body
 
 
 def _normalized(text: str) -> tuple[str, list[int]]:
@@ -95,6 +179,9 @@ def _normalized(text: str) -> tuple[str, list[int]]:
     return "".join(chars), places
 
 
+_MARK_TOKEN = re.compile(r"\[(?:명령어|이메일|주소)\]")
+
+
 def find_quote(quote: str, original: str) -> str | None:
     """인용이 원문에 있으면 원문에서 잘라 낸 글자를, 없으면 None."""
     needle, _ = _normalized(_NUMBER.sub("", quote))
@@ -104,7 +191,11 @@ def find_quote(quote: str, original: str) -> str | None:
     start = haystack.find(needle)
     if start < 0:
         return None
-    return original[places[start]:places[start + len(needle) - 1] + 1]
+    first, end = places[start], places[start + len(needle) - 1] + 1
+    for mark in _MARK_TOKEN.finditer(original):  # 정규화가 뗀 대괄호 때문에 `[명령어]`가 반만 잘리지 않게 한다
+        first = mark.start() if mark.start() < first < mark.end() else first
+        end = mark.end() if mark.start() < end < mark.end() else end
+    return original[first:end]
 
 
 def parse_findings(answer: str, original: str, numbers: Sequence[int]) -> tuple[list[Finding], int] | None:
@@ -135,8 +226,17 @@ def parse_findings(answer: str, original: str, numbers: Sequence[int]) -> tuple[
     return kept, dropped
 
 
+_MARKS = re.compile(r"\[(?:명령어|이메일|주소|비밀[^\]]*)\]|~/…(?:/|$)")
+
+
+def meaningful(quote: str) -> bool:
+    """가려진 표시([명령어] 등)를 빼고도 알아볼 글이 남는가. 표시만 남은 인용은 사용자에게 보이지 않는다."""
+    return len(_normalized(_MARKS.sub("", quote))[0]) >= MIN_QUOTE_CHARS
+
+
 def pick_shown(found: Sequence[Finding]) -> list[Finding]:
-    return sorted((f for f in found if f.kind in SHOWN_KINDS), key=lambda f: SHOWN_KINDS.index(f.kind))[:MAX_SHOWN]
+    return sorted((f for f in found if f.kind in SHOWN_KINDS and meaningful(f.quote)),
+                  key=lambda f: SHOWN_KINDS.index(f.kind))[:MAX_SHOWN]
 
 
 def _clip(quote: str) -> str:
@@ -251,11 +351,12 @@ class PlanCheck:
         steps = list(session.plan.steps) if session.plan is not None else []
         trusted = [request, *session.user_texts]
         try:
-            body = build_input(request, requirements, steps,
-                               external=lambda text: bool(kernel._provenance.check(text, trusted)))
+            prepared = prepare_input(request, requirements, steps,
+                                     external=lambda text: bool(kernel._provenance.check(text, trusted)))
         except InputBlocked as exc:
             self._jobs[run.run_id] = self._job(run)  # 이번 실행에서는 다시 시도하지 않는다
             return self._event(run.run_id, "plan_check_failed", f"input_{exc}")
+        body = prepared.body
         key = hashlib.sha256(f"{session.conversation_id}\n{body}".encode()).hexdigest()
         if key in self._checked:
             return self._skip(run.run_id, "unchanged")
@@ -265,8 +366,9 @@ class PlanCheck:
             tools=[], conv_id=str(uuid.uuid4()), model=kernel._model_name, purpose=PURPOSE,
             timeout_sec=min(TIMEOUT_SEC, max(1.0, kernel._call_timeout(run))))
         job = self._jobs[run.run_id] = self._job(run)
-        self._event(run.run_id, "plan_check_started", f"reqs={len(requirements)}")
-        job.thread = threading.Thread(target=self._work, args=(job, model, request, [n for n, _ in requirements]),
+        marks = ",".join(f"{kind}={prepared.counts[kind]}" for kind in MASK_KINDS)  # 가린 개수만 남긴다(원문·URL·경로는 남기지 않는다)
+        self._event(run.run_id, "plan_check_started", f"reqs={len(requirements)},{marks}")
+        job.thread = threading.Thread(target=self._work, args=(job, model, prepared.request, [n for n, _ in requirements]),
                                       name="ohbuba-plan-check", daemon=True)
         job.thread.start()
 
@@ -312,7 +414,8 @@ class PlanCheck:
         usd = "?" if cost is None else f"{cost:.4f}"
         self._event(job.run_id, "plan_check_done",
                     f"n={len(found) + dropped},dropped={dropped},shown={len(shown)},in={usage.input_tokens},"
-                    f"out={usage.output_tokens},sec={seconds:.1f},usd={usd}")
+                    f"out={usage.output_tokens},sec={seconds:.1f},usd={usd},"
+                    f"hidden={sum(1 for f in found if f.kind in SHOWN_KINDS and not meaningful(f.quote))}")
         if not shown:
             return
         with job.lock:
