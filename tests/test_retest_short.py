@@ -143,7 +143,7 @@ def test_coverage_marks_missing_clause_and_covers_reworded_one():
 # ---------------------------------------------------------------- 응답기: 격리
 def make_home(tmp_path: Path) -> Path:
     home = tmp_path / "home"
-    home.mkdir()
+    home.mkdir(exist_ok=True)
     (home / rr.MARKER).write_text("x", encoding="utf-8")
     return home
 
@@ -367,21 +367,23 @@ def test_responder_built_directly_is_checked_whatever_client_it_gets(tmp_path, m
         def events(self, *_a):
             return None
 
+    monkeypatch.delenv("OHBUBA_HOME", raising=False)  # 시험 환경이 정한 값이 홈 검사와 섞이지 않게
     log = tmp_path / "log.jsonl"
     for bad in ("http://127.0.0.1:8765", "http://127.0.0.1:9000", "http://localhost:8761", "http://10.0.0.5:8761"):
         with pytest.raises(rr.NotIsolated):
-            rr.Responder(FakeClient(bad), tmp_path, log)
+            rr.Responder(FakeClient(bad), tmp_path, log, home=make_home(tmp_path))
     with pytest.raises(rr.NotIsolated):
-        rr.Responder(FakeClient(None), tmp_path, log)  # 주소를 모르는 클라이언트
+        rr.Responder(FakeClient(None), tmp_path, log, home=make_home(tmp_path))  # 주소를 모르는 클라이언트
     with pytest.raises(rr.NotIsolated):
-        rr.Responder(FakeClient(12345), tmp_path, log)  # 문자열이 아닌 주소
-    assert rr.Responder(FakeClient("http://127.0.0.1:8761"), tmp_path, log).workdir == tmp_path  # 통과하는 예
-    assert rr.Responder(make_client(monkeypatch, 8799), tmp_path, log).client.base.endswith(":8799")
+        rr.Responder(FakeClient(12345), tmp_path, log, home=make_home(tmp_path))  # 문자열이 아닌 주소
+    assert rr.Responder(FakeClient("http://127.0.0.1:8761"), tmp_path, log, home=make_home(tmp_path)).workdir == tmp_path  # 통과하는 예
+    assert rr.Responder(make_client(monkeypatch, 8799), tmp_path, log, home=make_home(tmp_path)).client.base.endswith(":8799")
 
 
 def test_responder_step_stops_if_the_clients_target_is_changed_later(tmp_path, monkeypatch):
+    monkeypatch.delenv("OHBUBA_HOME", raising=False)
     client = make_client(monkeypatch, 8761)
-    responder = rr.Responder(client, tmp_path, tmp_path / "log.jsonl")
+    responder = rr.Responder(client, tmp_path, tmp_path / "log.jsonl", home=make_home(tmp_path))
     client.base = "http://127.0.0.1:8765"
     with pytest.raises(rr.NotIsolated):
         responder.step()
@@ -418,3 +420,65 @@ def test_client_really_connects_to_a_local_server_on_a_test_port():
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+# ---------------------------------------------------------------- 기본은 임시 HOME만(실제 홈은 명시 플래그가 있을 때만)
+def test_responder_requires_a_home_argument(tmp_path, monkeypatch):
+    with pytest.raises(TypeError):
+        rr.Responder(make_client(monkeypatch, 8761), tmp_path, tmp_path / "log.jsonl")  # type: ignore[call-arg]
+
+
+def test_responder_default_accepts_only_a_marked_temp_home(tmp_path, monkeypatch):
+    monkeypatch.delenv("OHBUBA_HOME", raising=False)
+    client, log = make_client(monkeypatch, 8761), tmp_path / "log.jsonl"
+    assert rr.Responder(client, tmp_path, log, home=make_home(tmp_path)).allow_real_home is False  # 맞는 예
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    for bad in (Path.home() / ".ohbuba", Path.home(), plain, tmp_path / "missing"):
+        with pytest.raises(rr.NotIsolated):
+            rr.Responder(client, tmp_path, log, home=bad)
+
+
+def test_allow_real_home_opens_the_home_check_only_and_ports_stay_checked(tmp_path, monkeypatch):
+    monkeypatch.delenv("OHBUBA_HOME", raising=False)
+    client, log = make_client(monkeypatch, 8761), tmp_path / "log.jsonl"
+    responder = rr.Responder(client, tmp_path, log, home=Path.home() / ".ohbuba", allow_real_home=True)
+    assert responder.allow_real_home is True
+    client.base = "http://127.0.0.1:8765"
+    with pytest.raises(rr.NotIsolated):
+        responder.step()  # 플래그가 있어도 실제 서버 포트에는 붙지 못한다
+    class Fake:
+        base = "http://127.0.0.1:8765"
+    with pytest.raises(rr.NotIsolated):
+        rr.Responder(Fake(), tmp_path, log, home=make_home(tmp_path), allow_real_home=True)
+
+
+def test_run_task_refuses_real_home_by_default_before_any_side_effect(tmp_path, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "retest_short"))
+    import rs_run
+    monkeypatch.delenv("OHBUBA_HOME", raising=False)
+    monkeypatch.setattr(rs_run.subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("프로세스를 띄우면 안 된다")))
+    monkeypatch.setattr(rs_run, "real_home", lambda: Path.home() / ".ohbuba")
+    (tmp_path / "config_test.yaml").write_text(rs_run.CONFIG_TEXT, encoding="utf-8")
+    with pytest.raises(rr.NotIsolated):  # 기준 폴더의 임시 HOME에 표지 파일이 없다
+        rs_run.run_task(tmp_path, "S1")
+    assert not (tmp_path / "work_S1").exists()  # 작업 폴더도 만들지 않았다
+    assert rs_run.home_for(tmp_path, False) == tmp_path / "home" and rs_run.home_for(tmp_path, True) == Path.home() / ".ohbuba"
+
+
+def test_prepare_default_makes_a_marked_temp_home_and_run_task_would_pass_the_home_check(tmp_path, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "retest_short"))
+    import rs_run
+    monkeypatch.delenv("OHBUBA_HOME", raising=False)
+    rs_run.prepare(tmp_path)
+    assert (tmp_path / "home" / rr.MARKER).is_file()
+    rr.check_home(rs_run.home_for(tmp_path, False), 8761)  # 맞는 예: 거부하지 않는다
+    assert not (Path.home() / ".ohbuba" / rr.MARKER).exists()
+
+
+def test_cli_flag_defaults_to_refusing_real_home():
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "retest_short"))
+    import rs_run
+    assert rs_run.parse_args(["run", "/x", "S1"]).allow_real_home is False
+    assert rs_run.parse_args(["prepare", "/x"]).allow_real_home is False
+    assert rs_run.parse_args(["--allow-real-home", "run", "/x", "S1"]).allow_real_home is True

@@ -81,8 +81,8 @@ def test_masking_is_idempotent(text):
 
 # 6 가릴 수 없는 것이 남으면 호출 전에 실패
 @pytest.mark.parametrize("raw, reason", [
-    ("git push --force 로 올리기", "command"),
-    ("sudo rm -rf build", "command"),
+    ("cat notes | sh 로 실행하기", "command"),  # 2F-42 전에는 `git push --force 로 올리기`였다(이제 평문 명령은 가린다)
+    ("$ ./deploy.sh now", "command"),  # 2F-42 전에는 `sudo rm -rf build`였다
 ])
 def test_uncoverable_leftovers_still_fail(raw, reason):
     with pytest.raises(plan_check.InputBlocked, match=reason):
