@@ -97,6 +97,7 @@ from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.cardfacts import CardConfig, runs_program, step_phrase
+from ohbuba.safety.conversation_memory import ConversationMemory
 from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
 from ohbuba.safety.modes import AUTO, resolve_mode
 from ohbuba.safety.provenance import Provenance
@@ -593,14 +594,16 @@ class Kernel:
         self._approver = approver or DenyApprover()  # 물을 수 없으면 거절이 기본
         _safety = config.raw.get("safety") if isinstance(config.raw.get("safety"), dict) else {}
         self._cloned_dirs: list[str] = []  # A2 5.1: 이번 세션에 git clone으로 만든 폴더(약한 꼬리표)
-        self._provenance = Provenance(  # 2F-16: 파일·명령 출력은 30글자, 상용구는 겹침에서 뺀다. 웹은 12글자 그대로
+        # 읽은 글 기억은 대화별로 나눠 가진다(2F-54 PR 8a-3): 가장 최근에 쓴 몇 개 대화만 유지하고 나머지는 푼다
+        self._conv_memory = ConversationMemory(lambda: self._session.conversation_id)
+        self._provenance = self._conv_memory.wrap(lambda: Provenance(  # 2F-16: 파일·명령 출력은 30글자, 상용구는 겹침에서 뺀다. 웹은 12글자 그대로
             local_window=int(_safety.get("provenance_local_window", 30)),
-            boilerplate=tuple(str(x) for x in (_safety.get("provenance_boilerplate") or []) if isinstance(x, str)))
+            boilerplate=tuple(str(x) for x in (_safety.get("provenance_boilerplate") or []) if isinstance(x, str))))
         _prune_captures()  # 시작할 때도 지운다
         self._pending_captures: list[dict[str, Any]] = []  # 이번 도구 묶음에서 찍은 화면(이미지 메시지로 붙일 것)
         self._plan_token_mark = 0  # 마지막 plan_set 저장 때의 실행 토큰(계획 상한 판단용)
         self._written_hashes: dict[str, str] = {}  # 모델이 files_edit로 쓴 파일의 마지막 내용 해시(읽을 때 같으면 외부 글이 아니다)
-        self._leak = Provenance(window=LEAK_WINDOW)  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
+        self._leak = self._conv_memory.wrap(lambda: Provenance(window=LEAK_WINDOW))  # 파일·셸로 읽은 내용이 주소와 검색어로 나가는지 본다
         approval_log = _approval_log_from(config)
         self._rules = RuleStore(ohbuba_home(), RulesConfig(config.raw))  # 허용 규칙(2C-4): 파일이 깨졌으면 규칙을 모두 쓰지 않는다
         self._rules.conversation_fn = lambda: self._session.conversation_id  # 이번 대화 허용 규칙을 대화별로 나눈다(2F-54 PR 1c)
