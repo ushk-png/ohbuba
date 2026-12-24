@@ -157,7 +157,10 @@
       <div class="set-side">
         <button type="button" class="close set-back" data-close="panel-settings"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg><span>대화로 돌아가기</span></button>
         <h2>설정</h2>
-        <input type="search" id="set-q" placeholder="설정 검색" aria-label="설정 검색" autocomplete="off">
+        <div class="tv-search set-search">
+          <input type="search" id="set-q" class="tv-input" placeholder="설정 검색(이름·설명·키)" aria-label="설정 검색" autocomplete="off">
+          <button type="button" id="set-q-clear" class="tv-clear" aria-label="검색어 지우기" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
         <nav id="set-nav" class="set-nav" aria-label="설정 분류"></nav>
       </div>
       <div class="set-main" id="set-main">

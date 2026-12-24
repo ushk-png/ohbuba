@@ -12,6 +12,7 @@ import os
 import secrets
 import socket
 import threading
+from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -150,6 +151,8 @@ class WebServer:
         self.connect_flow.ctx.api_factory = self._connect_api
         self.telegram_runtime: Any = None
         self.live_appliers: dict[str, Any] = {}  # 설정 저장 뒤 실행 중인 서버에 바로 넣는 함수(config_apply)
+        self.settings_audit: Callable[..., Any] | None = None  # 설정 변경을 감사 기록에 남기는 함수(run.py가 연결한다)
+        self._settings_changes: Any = None
         self.config_path: Any = None
         self.started_at = 0.0
         self.connect_flow.on_change = self._telegram_changed
@@ -511,6 +514,20 @@ class WebServer:
         return {"fresh": not has_config and not has_login, "mode": mode,
                 "steps": {"model": has_login, "telegram": telegram, "approval": saved}}
 
+    def settings_changes_for(self) -> Any:
+        """설정 화면의 값 바꾸기 처리기(고정·확인 카드·되돌리기·감사). 처음 쓸 때 만든다."""
+        if self._settings_changes is None:
+            from ohbuba import settings_view
+            from ohbuba.config import load_config
+
+            def audit(kind: str, **kw: Any) -> None:
+                if self.settings_audit is not None:
+                    self.settings_audit(kind, **kw)
+
+            self._settings_changes = settings_view.SettingsChanges(
+                config_path=self.config_path, load_raw=lambda: load_config(self.config_path).raw, audit=audit)
+        return self._settings_changes
+
     def csrf_for(self, session: str) -> str:
         """세션에 묶인 CSRF. 응답 본문에만 주고 로그에는 남기지 않는다."""
         with self._lock:
@@ -574,7 +591,8 @@ def _static(name: str) -> bytes:
 CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(E4·E1)
 # 설정·승인 값을 바꾸는 POST(2F-8 R2). 모두 이 컴퓨터에서만 되는 경로라 원격은 각 처리기가 CSRF와 상관없이 거부한다
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
-                             "/api/approvals/level", "/api/stopcard"})
+                             "/api/approvals/level", "/api/stopcard", "/api/config/confirm",
+                             "/api/config/cancel", "/api/config/undo"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -1028,12 +1046,16 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     node = node.get(part) if isinstance(node, dict) else None
                 values[setting.path] = node
             gw = adapter.gateway
+            from ohbuba import settings_view
+            changes = server.settings_changes_for()
             self._json(HTTPStatus.OK, {"values": values, "local": self._local(),
+                                       "meta": settings_view.meta_for(cfg.raw), "recent": changes.public_recent(),
                                        "mode": getattr(gw, "approval_mode", "high_only"),
                                        "preset": getattr(gw, "scope_preset", ""), "test_command": getattr(gw, "scope_test_command", ""),
                                        "default_mode": getattr(gw, "approval_default", "high_only")})
 
         def _config_post(self, data: dict[str, Any]) -> None:
+            """설정 저장(2F-50 PR-3): 고정 항목은 거절, 보안 성격은 확인 카드(값은 코드가 계산), 나머지는 바로 적용 + 되돌리기."""
             if not self._local():
                 self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
                 return
@@ -1041,21 +1063,41 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if not isinstance(changes, dict) or not changes:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "바꿀 항목이 없습니다"})
                 return
-            from ohbuba import config_store
-            from ohbuba.errors import ConfigError
             try:
-                config_store.update({str(k): v for k, v in changes.items()}, path=server.config_path)
-            except ConfigError as exc:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": exc.format().splitlines()[0]})
-                return
+                result = server.settings_changes_for().request({str(k): v for k, v in changes.items()})
             except OSError as exc:  # 디스크 가득 참 등: 저장하지 못한 이유를 화면에 보인다(점검 B S12)
                 from ohbuba.errors import DISK_FULL_TEXT, is_disk_full
                 why = DISK_FULL_TEXT if is_disk_full(exc) else f"설정 파일을 쓰지 못했습니다({type(exc).__name__})."
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": why})
                 return
-            from ohbuba.config_apply import apply_live
-            changes = {str(k): v for k, v in changes.items()}
-            self._json(HTTPStatus.OK, apply_live(changes, server.live_appliers))
+            self._config_reply(result)
+
+        def _config_action(self, path: str, data: dict[str, Any]) -> None:
+            """확인 카드의 [바꾸기]·[취소]와 [원래대로]. 화면은 번호만 보내고, 값은 서버가 카드를 만들 때 계산해 둔 것을 쓴다."""
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            changes = server.settings_changes_for()
+            op = {"/api/config/confirm": changes.confirm, "/api/config/cancel": changes.cancel,
+                  "/api/config/undo": changes.undo}[path]
+            try:
+                self._config_reply(op(data.get("id")))
+            except OSError as exc:
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"설정 파일을 쓰지 못했습니다({type(exc).__name__})."})
+
+        def _config_reply(self, result: dict[str, Any]) -> None:
+            status = int(result.pop("status", 200))
+            if status != 200:
+                self._json(status, result)
+                return
+            applied = result.get("changes") or {}
+            body: dict[str, Any] = {}
+            if applied:
+                from ohbuba.config_apply import apply_live
+                body.update(apply_live({str(k): v for k, v in applied.items()}, server.live_appliers))
+            body.update({k: v for k, v in result.items() if k != "changes"})
+            body["recent"] = server.settings_changes_for().public_recent()
+            self._json(HTTPStatus.OK, body)
 
         def _schedules(self, data: dict[str, Any], *, read: bool) -> None:
             """예약 탭(2B-5). 바꾸는 요청은 CSRF 확인값이 있어야 하고, 원격은 지금 실행·끄기만 된다(ScheduleWeb이 판단)."""
@@ -1349,6 +1391,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._approval_level(data, local)
             elif path == "/api/config":
                 self._config_post(data)
+            elif path in ("/api/config/confirm", "/api/config/cancel", "/api/config/undo"):
+                self._config_action(path, data)
             elif path.startswith("/api/connect"):
                 self._connect_post(path, data)
             else:

@@ -244,8 +244,8 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 .set-card>button{display:block;margin:.7rem 0;padding:.4rem .85rem}
 .set-name{font-weight:600}
 .set-row.field{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:1.5rem;align-items:center}
-.set-row.field>.set-name,.set-row.field>.hint{grid-column:1}
-.set-row.field>:not(.set-name):not(.hint):not(.key-name){grid-column:2;grid-row:1 / span 2;justify-self:end;max-width:18rem}
+.set-row.field>.set-name,.set-row.field>.hint,.set-row.field>.set-meaning,.set-row.field>.set-tags{grid-column:1}
+.set-row.field>:not(.set-name):not(.hint):not(.key-name):not(.set-meaning):not(.set-tags){grid-column:2;grid-row:1 / span 2;justify-self:end;max-width:18rem}
 .set-row.field>.restart-hint{grid-column:1 / -1;grid-row:auto}
 .set-row.field>.key-name{grid-column:1 / -1}
 .set-row.field label{margin:0}
@@ -681,3 +681,19 @@ body.wc-expanded .stage{display:none}
 .stopcard{align-self:center;max-width:90%;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:.7rem .9rem;display:flex;flex-direction:column;gap:.35rem}
 .stopcard-title{font-weight:600}
 .stopcard-actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.2rem}
+
+/* 설정 화면 정리(2F-50 PR-3) */
+.set-search{margin:.2rem 0 .5rem}
+.set-meaning{font-size:.9em;color:var(--fg);margin-top:.1rem}
+.set-tags{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin-top:.3rem}
+.set-tags .ui-chip.warn{background:var(--tv-warn-bg);color:var(--tv-warn-fg);border-color:transparent}
+.set-confirm{border:2px solid var(--tv-warn-fg);border-radius:12px;background:var(--card);padding:.8rem 1rem;margin:.6rem 0;display:flex;flex-direction:column;gap:.4rem}
+.set-confirm-line{font-weight:600}
+.set-adv{display:flex;flex-direction:column;gap:.4rem}
+.set-adv-group{border:1px solid var(--line);border-radius:10px;padding:.4rem .8rem}
+.set-adv-group>summary{cursor:pointer;font-weight:600;padding:.3rem 0}
+
+.set-search .tv-input{width:100%;box-sizing:border-box;height:44px;border:2px solid var(--tv-teal-line);border-radius:12px;padding:0 44px 0 46px;font:inherit;font-size:15px;background:var(--card);color:var(--fg)}
+.set-search .tv-input::placeholder{font-size:11px;color:var(--muted)}
+.set-search .tv-input:focus,.set-search .tv-input:focus-visible{outline:none;box-shadow:0 0 0 4px rgba(29,158,117,.22)}
+.set-search{position:relative}
