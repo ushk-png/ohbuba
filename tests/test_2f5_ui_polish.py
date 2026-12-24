@@ -129,7 +129,7 @@ El.prototype.focus = function () { global.__focused = this; };
 global.document = { createElementNS: function (ns, t) { return new El(t); }, createElement: function (t) { return new El(t); }, createTextNode: function (t) { var e = new El("#text"); e.textContent = t; return e; } };
 const fetched = [];
 global.fetch = function (url) { fetched.push(String(url)); return new Promise(function () {}); };
-process.argv.slice(1).forEach(function (f) { eval(fs.readFileSync(f, "utf8")); });
+process.argv.slice(2).forEach(function (f) { eval(fs.readFileSync(f, "utf8")); });
 const UI = window.OhbubaUI;
 function done(value) { process.stdout.write(JSON.stringify({ value: value, htmlSets: htmlSets, fetched: fetched })); }
 """
@@ -149,13 +149,29 @@ def run_ui(code: str, extra: tuple[str, ...] = (), *, with_fetch: bool = False):
     ui = STATIC_DIR / "ui.js"
     assert ui.is_file(), "static/ui.js가 없음"
     files = [str(ui)] + [str(STATIC_DIR / name) for name in extra]
-    out = subprocess.run([node, "-e", DOM_STUB + code, "--", *files], capture_output=True, text=True,
+    # 코드는 표준 입력으로 넘긴다: 명령줄에 실으면 Windows 한도(32,767글자)를 넘는다. argv[1]은 "-"다
+    out = subprocess.run([node, "-", *files], input=DOM_STUB + code, capture_output=True, text=True,
                          encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     result = json.loads(out.stdout)
     if with_fetch:
         return result["value"], result["htmlSets"], result["fetched"]
     return result["value"], result["htmlSets"]
+
+
+def test_2f56_run_ui_stays_within_the_windows_command_line_limit(monkeypatch):
+    """Windows는 명령줄이 32,767글자를 넘으면 프로세스를 못 띄운다(WinError 206). 화면 코드가 길어도 돌아야 한다."""
+    import subprocess
+
+    real = subprocess.run
+
+    def checked(args, *a, **kw):
+        assert len(subprocess.list2cmdline(args)) <= 32_767
+        return real(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", checked)
+    value, _ = run_ui(f'const long = "{"가" * 40_000}"; done(long.length + (typeof UI === "object" ? 1 : 0));')
+    assert value == 40_001  # 긴 코드가 그대로 실행되고 ui.js도 읽혔다
 
 
 # ------------------------------------------------------------------ E7 공용 부품
