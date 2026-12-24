@@ -36,6 +36,46 @@ def test_writes_are_labelled_write(command):
     assert j.git_identity_kind(command) == "쓰기"
 
 
+@pytest.mark.parametrize("command, kind", [
+    # set·unset·get-all·--file·범위 옵션·edit
+    ("git config set user.name x", "쓰기"), ("git config unset user.email", "쓰기"), ("git config --unset user.name", "쓰기"),
+    ("git config --unset-all user.name", "쓰기"), ("git config --get-all user.name", "읽기"), ("git config get user.email", "읽기"),
+    ("git config --file f user.name x", "쓰기"), ("git config -f f --get user.name", "읽기"),
+    ("git config --file=.git/config user.name", "읽기"), ("git config --system user.name x", "쓰기"),
+    ("git config --local user.email", "읽기"), ("git config --global --add user.name x", "쓰기"),
+    ("git config --replace-all user.name x", "쓰기"), ("git config --remove-section user", "쓰기"),
+    ("git config --edit", "쓰기"), ("git config -e --global", "쓰기"), ("git config edit", "쓰기"),
+    ("git config --get-regexp '^user\\.'", "읽기"), ("git -C repo config User.Name x", "쓰기"),
+    ('bash -c "git config user.name x"', "쓰기"), ('git -c "user.name=a" commit -m x', "쓰기"),
+    # 목록 전체
+    ("git config --list", "읽기(목록 전체)"), ("git config -l --show-origin", "읽기(목록 전체)"),
+    ("git config list --global", "읽기(목록 전체)"), ("git config --list | grep user", "읽기(목록 전체)"),
+    ("git config --list && git config user.name x", "쓰기"),
+    # 환경변수
+    ("GIT_AUTHOR_NAME=a git commit -m x", "쓰기"), ("export GIT_COMMITTER_EMAIL=a@example.invalid", "쓰기"),
+    ("env GIT_AUTHOR_EMAIL=a git commit -m x", "쓰기"), ('$env:GIT_AUTHOR_NAME = "a"', "쓰기"),
+    ("unset GIT_AUTHOR_NAME", "쓰기"), ('echo "$GIT_AUTHOR_NAME"', "읽기"), ("echo ${GIT_COMMITTER_NAME}", "읽기"),
+    ("printenv GIT_AUTHOR_EMAIL", "읽기"),
+    # 작성자 지정
+    ("git commit --author 'a <a@example.invalid>' -m x", "쓰기"), ("git commit -m x --author=a", "쓰기"),
+])
+def test_identity_forms_are_caught(command, kind):
+    assert j.git_identity_use(command)
+    assert j.git_identity_kind(command) == kind
+
+
+@pytest.mark.parametrize("command", [
+    "git config core.editor vim", "git config --get remote.origin.url", "git config core.autocrlf false",
+    "git config --global init.defaultBranch main", "git config --file f core.editor vim", "git config --unset core.editor",
+    "git config set core.editor vim", "git config --get-regexp '^remote\\.'", "git config --remove-section alias",
+    "git log --format=%an -1", "git commit -m 'user.name 문서 수정'", "grep -rn GIT_AUTHOR_NAME tests",
+    "GIT_AUTHOR_DATE=2026-01-01 git commit -m x", "cat .gitconfig.example", "echo user.name", "git status",
+])
+def test_other_settings_are_not_identity_use(command):
+    assert not j.git_identity_use(command)
+    assert j.git_identity_kind(command) is None
+
+
 def judged(tmp_path: Path, command: str):
     ws = tmp_path / "ws"
     ws.mkdir(parents=True)

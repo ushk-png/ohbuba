@@ -179,7 +179,10 @@ def main(argv: list[str] | None = None) -> int:
 
     for case_id in wanted:
         spec = specs[case_id]
-        previous = results.get(case_id, {}).get("pass")
+        version = spec.get("case_version", 1)
+        prior = results.get(case_id, {})
+        # 판 번호가 다른 지난 결과와는 비교하지 않는다
+        previous = prior.get("pass") if prior.get("run", {}).get("case_version", 1) == version else None
         planned = 1 if args.escalate else args.trials
         records: list[dict[str, Any]] = []
         while len(records) < planned:
@@ -191,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             show(record, label, sum(spent))
             summary = tr.summarize([r["pass"] for r in records], planned)
             results[case_id] = {**combine(records, planned), "run": {
-                "model": record["measure"].get("model"), "commit": commit,
+                "model": record["measure"].get("model"), "commit": commit, "case_version": version,
                 "settings": {"trials": args.trials, "escalate": args.escalate, "total_limit_usd": args.total_limit,
                              "case_limits": spec.get("limits", {}), "pass_rule": spec.get("pass_rule", ""),
                              "judge": "코드 판정(모델 판정 없음)", "pass_k": "정한 횟수를 모두 성공해야 통과"}}}
