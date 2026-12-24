@@ -137,7 +137,8 @@ def test_first_call_uses_estimate_not_a_report(rig_factory):
     assert rig.observer.rows("runs")[0]["status"] == "context_limit"
 
 
-def test_context_over_cap_after_reported_tokens_stops_next_call(rig_factory):
+def test_context_over_cap_after_reported_tokens_stops_next_call(rig_factory, monkeypatch):
+    monkeypatch.setattr("ohbuba.kernel.loop._own_size", lambda messages, tools: 10**9)  # 2F-57: 우리 대화도 큰 경우
     rig = rig_factory(
         [tool_response(("files_search", {"pattern": "x"}), input_tokens=Config().context_max_tokens + 10_000), text_response("호출되면 안 됨")]
     )
