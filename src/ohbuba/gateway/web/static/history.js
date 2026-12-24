@@ -187,7 +187,7 @@
     });
   }
   function newChat() {
-    post({ op: "new" }).then(function (r) { note(r.error || ""); closeView(); refresh(); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); });
+    post({ op: "new" }).then(function (r) { note(r.error || ""); if (!r.error) closePanels(); closeView(); refresh(); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); });
   }
   function continueChat(id, messages) {  // 이어가기: 대화를 바꾸고, 지난 메시지를 채팅 화면에 다시 보인다(안 그리면 초기 화면처럼 보인다)
     id = typeof id === "string" ? id : state.viewId; if (!id) return;
@@ -195,7 +195,7 @@
     var startedAt = Date.now();
     post({ op: "continue", id: id }).then(function (r) {
       note(r.error || "");
-      if (!r.error) { closeView(); if (window.OhbubaChat) window.OhbubaChat.showPast(messages, startedAt); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); }
+      if (!r.error) { closeView(); closePanels(); if (window.OhbubaChat) window.OhbubaChat.showPast(messages, startedAt); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); }
       refresh();
     });
   }
@@ -204,7 +204,7 @@
       if (r.error) { note(r.error); return; }
       if (r.conversation.deleted_ts) { openView(id); return; }
       if (r.current) {  // 이미 지금 대화: 화면에 대화가 있으면 그대로 두고, 비어 있으면(다시 열었을 때) 지난 메시지를 다시 그린다
-        closeView(); closeDrawer();
+        closeView(); closePanels(); closeDrawer();
         if (window.OhbubaChat) window.OhbubaChat.showIfEmpty(r.messages);
         return;
       }
@@ -232,9 +232,7 @@
       var go = $("cv-continue");
       go.disabled = !!r.busy || !!r.conversation.deleted_ts || r.current;
       go.title = r.busy ? "작업이 실행 중입니다. 먼저 중지하세요." : (r.conversation.deleted_ts ? "먼저 복구하세요." : (r.current ? "이미 이 대화입니다." : ""));
-      $("panel-memory").hidden = true; $("panel-schedule").hidden = true; $("panel-tools").hidden = true;  // 가운데에는 하나만 보인다
-      $("sb-memory").setAttribute("aria-expanded", "false"); $("sb-schedule").setAttribute("aria-expanded", "false");
-      $("sb-tools").setAttribute("aria-expanded", "false");
+      closePanels();  // 가운데에는 하나만 보인다
       $("conv-view").hidden = false;
       closeDrawer();  // 좁은 화면: 서랍이 읽기 보기를 가리지 않게 닫는다
       var target = focusId ? body.querySelector('[data-mid="' + focusId + '"]') : null;
@@ -242,6 +240,7 @@
     });
   }
   function closeView() { state.viewId = ""; $("conv-view").hidden = true; }
+  function closePanels() { if (window.OhbubaPanels) window.OhbubaPanels.closeMain(); }  // 판을 닫는 코드는 app.js 한 곳에 있다
 
   // ------------------------------------------------------------ 검색
   function filters() {
