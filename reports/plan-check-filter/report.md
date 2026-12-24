@@ -6,7 +6,7 @@
 ## 통과 기준
 | # | 기준 | 결과 |
 |---|---|---|
-| 1 | 6.1의 시험 9개 통과 | 통과 (`tests/test_plan_check_filter.py` 21건, 선택 규칙 5·기록 숫자·전달 안 됨·경로) |
+| 1 | 6.1의 시험 9개 통과 | 통과 (`tests/test_plan_check_filter.py` 20건, 선택 규칙 5·기록 숫자·전달 안 됨·경로) |
 | 2 | 빠진 목록 2건에서 심은 누락 4개가 모두 보이는 지적에 있음 | 통과 (4/4) |
 | 3 | 완전한 목록 3건의 보이는 오탐 합계 2건 이하 | 통과: 원래 기준 2건, 새 정의 기준 낮은 쪽 1건·높은 쪽 2건 |
 | 4 | 숨긴 지적이 사용자와 주 모델에게 전달되지 않음 | 통과 (시험: 알림 줄, 주 모델용 글, 기록 모두 확인) |
@@ -30,7 +30,7 @@
 - 판정 지시문, 설정, 보호 규칙은 바꾸지 않았습니다.
 
 ## 시험 결과 (가짜 모델, 로컬 macOS, 작업 트리의 src)
-- 새 시험 `tests/test_plan_check_filter.py` 21건, 판정 도구 시험 `tests/test_plan_check_filter_eval.py` 8건.
+- 새 시험 `tests/test_plan_check_filter.py` 20건, 판정 도구 시험 `tests/test_plan_check_filter_eval.py` 8건.
 - 고치기 전 코드(`origin/main`)로 새 시험 파일을 돌리면 `hidden_counts`가 없어 가져오기 단계에서 실패합니다(개별 동작 비교는 못 함).
 - 기존 2F-39·2F-40 시험은 약해지지 않았습니다. 기대값이 바뀐 시험은 이번 변경에서 **없습니다**.
 - `ruff check .` 통과, `pytest -q -n auto` → **3813 passed, 3 skipped**.
