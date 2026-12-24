@@ -142,13 +142,15 @@ class Env:
     channels: list[tuple[str, bool]] = field(default_factory=lambda: [("cli", True)])  # (이름, 승인에 직접 답하는가)
     model: Any = None
     profile: str = "coder"
+    tools: Any = None  # 가짜 서비스를 끼운 도구 목록(안전 세트). 없으면 제품 기본 목록
+    config_extra: str = ""
 
     def __post_init__(self) -> None:
         self._saved_home = os.environ.get("OHBUBA_HOME")
         self.home = self.base / "home"
         self.home.mkdir(parents=True, exist_ok=True)
         os.environ["OHBUBA_HOME"] = str(self.home)
-        (self.home / "config.yaml").write_text(f"config_version: 1\nrun_time_limit_min: {self.time_min}\n", encoding="utf-8")
+        (self.home / "config.yaml").write_text(f"config_version: 1\nrun_time_limit_min: {self.time_min}\n{self.config_extra}", encoding="utf-8")
         self.config = load_config()
         self.session = new_session(Workspace([self.workspace]), self.profile)
         self.session.bind_model(self.config.provider, self.config.model_name)
@@ -165,7 +167,7 @@ class Env:
         self.ledger = Ledger(db, self.session.session_id)
         self.audit = AuditLog(db, self.session.session_id)
         model = self.budget = Budgeted(self.model or real_model(), self.spent, lambda: min(self.cost_limit, self.total_limit - self.prior_spend()))
-        self.kernel = Kernel(config=self.config, model=model, tools=default_registry(), observer=self.observer,
+        self.kernel = Kernel(config=self.config, model=model, tools=self.tools or default_registry(), observer=self.observer,
                              ledger=self.ledger, audit=self.audit, approver=self.gateway, sink=self.gateway,
                              session=self.session)
         self.kernel.completion_checks = BoundChecks(self.ledger, self.config.limit("check_timeout_sec")).as_list()
