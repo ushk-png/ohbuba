@@ -545,6 +545,7 @@ class Kernel:
         self._run: _RunState | None = None
         self.last_run_id: int | None = None
         self.last_run_status: str | None = None  # 마지막 실행의 종료 상태(예약 실행 기록이 읽는다)
+        self.last_stop: dict[str, Any] | None = None  # 2F-50 PR-2: 방금 끝난 실행의 멈춤 기록(코드가 남긴 것, 제안 카드의 유일한 근거)
         self._env = ToolEnv(
             workspace=session.workspace,
             limits=ToolLimits.from_config(config),
@@ -1357,6 +1358,7 @@ class Kernel:
         with self._run_lock:
             self._run = run
         self.last_run_id = run.run_id
+        self.last_stop = None
         if resume is None:
             self._session.model_tests_passed = None
             self._session.program_ran = False
@@ -1717,6 +1719,11 @@ class Kernel:
             return {"key": info[0], "used": info[1], "limit": info[2], "unit": info[3]}
         return {}
 
+    def take_stop(self) -> dict[str, Any] | None:
+        """방금 끝난 실행이 멈춘 이유(한 번 가져가면 비운다). 멈춘 게 아니면 None."""
+        info, self.last_stop = self.last_stop, None
+        return info
+
     def _note_limit_stop(self, run: _RunState, kind: str, cause: str | None) -> None:
         if cause == "loop":  # 같은 일 반복·진전 없음: 어느 한도에서 판정했는지는 cause 옆 key에 남긴다
             self._note_stop(run, "loop_stop", None, self._limits.used(run, kind), self._limits.limit(run, kind),
@@ -1750,8 +1757,11 @@ class Kernel:
             if getattr(run, "stop_noted", False):
                 return
             run.stop_noted = True
-            self._observer.record_event(run.run_id, stopreason.EVENT_KIND,
-                                        stopreason.detail(reason, key, used, limit, unit, cause))
+            text = stopreason.detail(reason, key, used, limit, unit, cause)
+            self._observer.record_event(run.run_id, stopreason.EVENT_KIND, text)
+            info = stopreason.parse(text)
+            if info is not None:
+                self.last_stop = {**info, "run_id": run.run_id, "scheduled": self._unattended is not None}
         except Exception as exc:  # noqa: BLE001 - 기록 때문에 멈춤 처리가 망가지면 안 된다
             self._observer._log(f"멈춤 이유 기록 실패({reason}): {type(exc).__name__}")
 

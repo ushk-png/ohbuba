@@ -49,6 +49,8 @@ class WebAdapter(ChannelAdapter):
         self.skills_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 '스킬' 묶음(2-E)
         self.tools_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # '스킬과 도구'의 도구 목록
         self.apps_fn: Callable[[bool], dict[str, Any]] | None = None  # 사이드바 '연결된 도구'의 외부 앱 목록(읽기)
+        self.stopcard_fn: Callable[[str, str], dict[str, Any]] | None = None  # 멈춤 제안 카드 단추(2F-50 PR-2): (카드 번호, 동작)
+        self._stop_seq: dict[str, int] = {}
         self.connected_fn: Callable[[bool], dict[str, Any]] | None = None  # 사이드바 '연결된 도구' 전체 목록(읽기, 2F-10B)
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
         self.result_files: list[dict[str, str]] = []  # 마지막 실행이 만든 파일: {"path", "kind"}(kernel.exit.Response.files)
@@ -149,6 +151,15 @@ class WebAdapter(ChannelAdapter):
     # ------------------------------------------------------------ 어댑터 인터페이스
     def start(self, inbox: Inbox) -> None:
         self.inbox = inbox
+
+    def show_stop_card(self, card: dict[str, Any]) -> None:
+        """멈춤 제안 카드를 대화에 한 번 보인다(코드가 만든 카드만 받는다)."""
+        self._stop_seq[card["card_id"]] = self._emit("item", card)
+
+    def update_stop_card(self, card_id: str, **changes: Any) -> None:
+        seq = self._stop_seq.get(card_id)
+        if seq is not None:
+            self._update(seq, **changes)
 
     def add_user_message(self, text: str, who: str) -> None:
         self._emit("item", {"type": "user", "text": text, "who": who})

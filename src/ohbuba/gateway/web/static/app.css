@@ -620,3 +620,8 @@ body.wc-expanded .stage{display:none}
 .auto-summary .auto-top { color: var(--warn, #a15c00); }
 .auto-summary table { border-collapse: collapse; margin-top: 4px; }
 .auto-summary td { padding: 2px 8px 2px 0; vertical-align: top; }
+
+/* 멈춤 제안 카드(2F-50 PR-2) */
+.stopcard{align-self:center;max-width:90%;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:.7rem .9rem;display:flex;flex-direction:column;gap:.35rem}
+.stopcard-title{font-weight:600}
+.stopcard-actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.2rem}
