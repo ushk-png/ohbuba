@@ -210,3 +210,33 @@ def test_policy_file_is_pinned_and_has_no_broad_shell_rule():
     for pattern in POLICY["allow_shell"]:
         assert pattern.startswith("^") and pattern.endswith("$")
         assert ".*" not in pattern
+
+
+# ---------------------------------------------------------------- 두 번째 서버 검사(사용자 결정으로 실제 홈을 쓰는 방식)
+def test_second_server_check_accepts_test_config_and_refuses_real_port_real_config_and_telegram(tmp_path):
+    base = tmp_path / "base"
+    base.mkdir()
+    ok = base / "config_test.yaml"
+    ok.write_text("approvals:\n  mode: high_only\n", encoding="utf-8")
+    rr.assert_second_server(8761, ok, base)  # 맞는 예시
+    with pytest.raises(rr.NotIsolated):
+        rr.assert_second_server(8765, ok, base)
+    with pytest.raises(rr.NotIsolated):
+        rr.assert_second_server(8761, ok, base, host="0.0.0.0")
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("a: 1\n", encoding="utf-8")
+    with pytest.raises(rr.NotIsolated):
+        rr.assert_second_server(8761, outside, base)
+    with pytest.raises(rr.NotIsolated):
+        rr.assert_second_server(8761, base / "missing.yaml", base)
+    bad = base / "with_tg.yaml"
+    bad.write_text("channels:\n  telegram:\n    enabled: true\n", encoding="utf-8")
+    with pytest.raises(rr.NotIsolated):
+        rr.assert_second_server(8761, bad, base)
+
+
+def test_prepared_config_text_has_only_the_two_test_settings():
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "retest_short"))
+    import rs_run
+    assert "telegram" not in rs_run.CONFIG_TEXT and "schedule" not in rs_run.CONFIG_TEXT
+    assert "high_only" in rs_run.CONFIG_TEXT and "enabled: true" in rs_run.CONFIG_TEXT

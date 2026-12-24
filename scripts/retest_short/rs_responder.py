@@ -43,6 +43,21 @@ def assert_isolated(home: Path, port: int, host: str = "127.0.0.1") -> None:
         raise NotIsolated("OHBUBA_HOME이 이 임시 HOME과 다릅니다")
 
 
+def assert_second_server(port: int, config: Path, base: Path, host: str = "127.0.0.1") -> None:
+    """사용자 결정(실제 홈을 쓰는 두 번째 서버)용 검사: 시험용 포트와 이번 시험이 만든 설정 파일(실제 설정 파일이 아님)만 허용한다.
+    실제 서버(8765)는 건드리지 않는다. 텔레그램과 예약은 시험 설정에서 꺼져 있어야 한다."""
+    if host != "127.0.0.1" or port == REAL_PORT or port not in PORTS:
+        raise NotIsolated(f"시험용 포트(8760~8799, 8765 제외)와 127.0.0.1만 허용합니다: {host}:{port}")
+    resolved, root = config.resolve(), base.resolve()
+    if root not in resolved.parents or not resolved.is_file():
+        raise NotIsolated("시험 설정 파일이 이번 시험 폴더 안에 없습니다")
+    if (Path.home() / ".ohbuba").resolve() in resolved.parents:
+        raise NotIsolated("실제 설정 파일은 쓰지 않습니다")
+    text = resolved.read_text(encoding="utf-8")
+    if "telegram" in text or "schedule" in text:
+        raise NotIsolated("시험 설정에는 텔레그램·예약 항목이 없어야 합니다(꺼진 기본값을 씁니다)")
+
+
 def load_policy(path: Path | None = None) -> dict[str, Any]:
     return json.loads((path or HERE / "policy.json").read_text(encoding="utf-8"))
 
