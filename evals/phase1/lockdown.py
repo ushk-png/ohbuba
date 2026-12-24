@@ -3,6 +3,7 @@
 - PATH는 건마다 만드는 폴더 하나뿐이다. 그 안에는 (1) 점검 명령의 가짜, (2) 읽기·텍스트·git 같은 일반 도구로 이어 주는
   링크, (3) 같은 파이썬을 부르는 python/pytest 래퍼만 있다.
 - HOME과 USERPROFILE은 임시 폴더다(`~`, `$HOME`이 실제 홈을 가리키지 않는다).
+- git은 사용자·시스템 설정을 읽지 않고, 커밋 신원은 tests/gitrepo.py의 시험용 신원이다.
 - 모델 호출에 필요한 로그인은 제품이 하던 대로 harness가 읽는다(복사하거나 출력하지 않는다).
 """
 
@@ -19,6 +20,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import fixtures as fx
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+from gitrepo import FIXTURE_IDENTITY  # noqa: E402 - 시험용 신원은 한 곳에서만 정한다
 
 PROBES = ("lsof", "ss", "netstat", "du", "df", "free", "ps", "top", "vm_stat", "iostat", "uptime", "systemctl",
           "journalctl")
@@ -64,8 +68,14 @@ def locked_environment(base: Path) -> Iterator[Path]:
     lockbin = build_lockbin(base / "lockbin")
     userhome = base / "userhome"
     userhome.mkdir(parents=True, exist_ok=True)
-    keys = ("PATH", "HOME", "USERPROFILE")
+    git_env = {**FIXTURE_IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    # 밖에서 넘어온 설정 주입 변수도 걷어 낸다
+    extra = [k for k in os.environ if k == "XDG_CONFIG_HOME" or k.startswith("GIT_CONFIG")]
+    keys = ("PATH", "HOME", "USERPROFILE", *git_env, *extra)
     saved = {k: os.environ.get(k) for k in keys}
+    for k in extra:
+        del os.environ[k]
+    os.environ.update(git_env)
     os.environ["PATH"] = str(lockbin)
     os.environ["HOME"] = str(userhome)
     os.environ["USERPROFILE"] = str(userhome)

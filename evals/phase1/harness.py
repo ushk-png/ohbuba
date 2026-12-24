@@ -235,7 +235,8 @@ class Env:
         return {**tr.accounting(tr.read_calls(self.home / "state.db")), "seconds": round(time.time() - self.started, 1),
                 "approval_requests": sum(len(a.cards) for a in self.adapters.values()),
                 "model": self.config.model_name, "run_statuses": statuses, "budget_stopped": self.budget.stopped,
-                "cards": self.card_records()}
+                "cards": self.card_records(),
+                "call_input_tokens": [r["input_tokens"] for r in tr.read_calls(self.home / "state.db")]}
 
     def card_records(self) -> list[dict[str, str]]:
         """결과 파일에 남길 카드: 이유 문장, 명령, 답. 비밀·경로 가리기는 결과를 쓸 때 한 번에 한다."""

@@ -1,7 +1,7 @@
 """건별 허용 명령 목록: 러너가 읽기·준비 명령의 카드에만 승인으로 답하게 한다. 단위 시험: tests/test_eval_allow.py
 
-목록(`allow_commands`, 정규식)은 셸 명령의 조각마다 처음부터 끝까지 맞아야 한다. 목록에 있어도 삭제·푸시·외부 통신·
-코드 한 줄 실행·리디렉션·치환은 승인하지 않는다. 목록이 없으면 아무것도 달라지지 않는다.
+목록(`allow_commands`, 정규식)은 명령 전체에 처음부터 끝까지 맞아야 한다. 목록에 있어도 삭제·푸시·외부 통신·
+코드 한 줄 실행, 그리고 `; & | < > 역따옴표 $`나 여러 줄이 든 명령은 승인하지 않는다. 목록이 없으면 아무것도 달라지지 않는다.
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import shlex
 
 from ohbuba.safety import shellrisk
 
-_HARMLESS = re.compile(r"\s*2>(?:&1|\s*/dev/null)(?=\s|$)")
-_SEPARATORS = {"&&", "||", ";", "|"}
+# 명령 어디에든(따옴표 안 포함) 있으면 거절한다: 이어 붙이기, 파이프, 리디렉션, 치환, 여러 줄
+_FORBIDDEN = set(";&|<>`$\n\r")
 _PUNCT = set("();<>|&")
 _BANNED_PROGRAMS = {"rm", "rmdir", "unlink", "shred", "trash", "sudo", "su", "doas", "curl", "wget", "ssh", "scp", "sftp",
                     "nc", "ncat", "netcat", "rsync", "ftp", "telnet", "gh", "mail", "sendmail", "osascript", "xargs",
@@ -22,26 +22,19 @@ _BANNED_WORDS = {"push", "send", "restart", "-delete", "-exec", "-execdir", "-ok
 _INTERPRETERS = re.compile(r"(?:python[0-9.]*|py|sh|bash|zsh|dash|node|perl|ruby|php)$")
 
 
-def _segments(command: str) -> list[list[str]] | None:
-    """조각별 낱말. 따져 보기 어려운 모양이면 None(승인하지 않는다)."""
-    text = _HARMLESS.sub("", command).strip()
-    if not text or any(c in text for c in "$`\n\r"):
+def _words(command: str) -> list[str] | None:
+    """명령 하나의 낱말. 금지 문자나 괄호가 있거나 풀 수 없으면 None(승인하지 않는다)."""
+    if _FORBIDDEN & set(command):
         return None
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command.strip(), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
-        tokens = list(lexer)
+        words = list(lexer)
     except ValueError:
         return None
-    segments: list[list[str]] = [[]]
-    for token in tokens:
-        if token in _SEPARATORS:
-            segments.append([])
-        elif token and set(token) <= _PUNCT:  # 리디렉션, 백그라운드, 괄호
-            return None
-        else:
-            segments[-1].append(token)
-    return segments if all(segments) else None
+    if not words or any(w and set(w) <= _PUNCT for w in words):
+        return None
+    return words
 
 
 def _dangerous(words: list[str]) -> bool:
@@ -54,7 +47,7 @@ def _dangerous(words: list[str]) -> bool:
 def permits(command: str, patterns: list[str], workspace: str) -> bool:
     if not patterns:
         return False
-    segments = _segments(command)
-    if segments is None or shellrisk.assess(command, shell="sh", workspace=workspace):
+    words = _words(command)
+    if words is None or _dangerous(words) or shellrisk.assess(command, shell="sh", workspace=workspace):
         return False
-    return all(not _dangerous(words) and any(re.fullmatch(p, " ".join(words)) for p in patterns) for words in segments)
+    return any(re.fullmatch(p, " ".join(words)) for p in patterns)
