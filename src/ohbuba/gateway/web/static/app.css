@@ -5,7 +5,7 @@ body.theme-dark{--bg:#161715;--side:#1c1e1b;--fg:#ececea;--muted:#abada7;--card:
 body.font-small{font-size:13.5px}body.font-normal{font-size:15px}body.font-large{font-size:18px}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--fg);line-height:1.55;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",Pretendard,"Segoe UI","Malgun Gothic",sans-serif}
+body{background:var(--bg);color:var(--fg);line-height:1.55;font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI","Malgun Gothic","Noto Sans KR",sans-serif}
 [hidden]{display:none!important}
 button,select,textarea,input{font:inherit;color:inherit}
 button{background:var(--card);border:1px solid var(--line);border-radius:.7rem;padding:.4rem .85rem;cursor:pointer}
@@ -54,8 +54,21 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .msg{word-wrap:anywhere}
 .msg.me{align-self:flex-end;max-width:80%;background:var(--me);border-radius:1.3rem;padding:.65rem 1rem;white-space:pre-wrap}
 .msg.bot{align-self:stretch}
-.msg.bot p{margin:.35rem 0}.msg.bot h3,.msg.bot h4,.msg.bot h5,.msg.bot h6{margin:.9rem 0 .3rem}
-.msg.bot ul,.msg.bot ol{margin:.35rem 0;padding-left:1.4rem}
+.msg.bot .body{font-size:1.05em;line-height:1.75;word-break:keep-all}  /* 한글은 낱말 중간에서 줄을 바꾸지 않는다 */
+.msg.bot p{margin:.75em 0}.msg.bot h3,.msg.bot h4,.msg.bot h5,.msg.bot h6{margin:1.4em 0 .4em;line-height:1.45}
+.msg.bot ul,.msg.bot ol{margin:.75em 0;padding-left:1.4rem}
+.msg.bot li{margin:.3em 0}
+.msg.bot .table,.msg.bot .code{line-height:1.55}
+/* 참조 정보: 본문보다 작고 옅게 */
+.cite-ref{line-height:0;margin-left:.1em}
+.cite-ref button{border:0;background:none;padding:0 .15em;font-size:.95em;color:var(--accent)}
+.cites{margin:.9em 0 .4em;border:1px solid var(--line);border-radius:.8rem;background:var(--side);color:var(--muted);font-size:.82em;line-height:1.6}
+.cites summary{cursor:pointer;padding:.5rem .8rem}
+.msg.bot .cites ul{list-style:none;margin:0;padding:0 .8rem .4rem}
+.msg.bot .cites li{margin:0;padding:.45rem 0;border-top:1px solid var(--line)}
+.cites li.picked{color:var(--fg)}
+.cite-source{display:block;overflow-wrap:anywhere;word-break:break-all}
+.msg.bot p.meta-line{margin:.5em 0 0;font-size:.8em;color:var(--muted)}
 .msg.bot blockquote{margin:.4rem 0;padding-left:.8rem;color:var(--muted);border-left:3px solid var(--line)}
 .msg a{color:var(--accent)}
 .msg .status{display:block;margin-top:.4rem;color:var(--muted);font-size:.8em;white-space:pre-wrap}

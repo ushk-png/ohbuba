@@ -10,6 +10,8 @@ import html
 import re
 from urllib.parse import urlsplit
 
+from ohbuba.kernel.exit import RECEIPT_LEAD, TOOLS_UNVERIFIED_NOTE, UNVERIFIED_NOTE
+
 _FENCE = re.compile(r"^```\s*([A-Za-z0-9_+\-]*)\s*$")
 _IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]*)[^)]*\)")
 _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)[^)]*\)")
@@ -122,6 +124,82 @@ def esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
+# --- 인용: 본문에는 번호만 두고 원문과 출처는 답 끝의 접힌 목록에 모은다. 저장·검사되는 답 글은 바꾸지 않는다 ---
+_CITE_OPEN, _CITE_SOURCE = "「인용:", " | 출처: "
+_CITE_MARK = re.compile("\x01(\\d+)\x01")
+_CITE_ONLY_LINE = re.compile("(?:[-*+]|\\d+[.)])?[\\s.,;·]*(?:\x01\\d+\x01[\\s.,;·]*)+")
+
+
+def _take_cites(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """「인용: 문장 | 출처: 주소」를 번호 표시로 바꾸고 (문장, 출처) 목록을 낸다. 코드 안과 닫히지 않은 표기는 그대로 둔다.
+
+    괄호를 찾는 규칙은 완료 검사(checks/judges.py)와 같다: 인용문 안의 「 」 때문에 일찍 닫지 않는다.
+    """
+    cites: list[tuple[str, str]] = []
+
+    def take(chunk: str) -> str:
+        out: list[str] = []
+        last = 0
+        start = chunk.find(_CITE_OPEN)
+        while start != -1:
+            after = start + len(_CITE_OPEN)
+            nxt = chunk.find(_CITE_OPEN, after)
+            limit = nxt if nxt != -1 else len(chunk)
+            sep = chunk.find(_CITE_SOURCE, after, limit)
+            end = chunk.find("」", sep + len(_CITE_SOURCE) if sep != -1 else after, limit)
+            in_code = chunk.count("`", chunk.rfind("\n", 0, start) + 1, start) % 2 == 1
+            if end != -1 and not in_code:
+                body = " ".join(chunk[after:end].split())
+                quote, found, source = body.rpartition(_CITE_SOURCE)
+                cite = (quote.strip(), source.strip()) if found else (body, "")
+                if cite[0]:
+                    if cite not in cites:
+                        cites.append(cite)
+                    out.append(chunk[last:start] + f"\x01{cites.index(cite) + 1}\x01")
+                    last = end + 1
+            start = nxt
+        out.append(chunk[last:])
+        return "".join(out)
+
+    parts: list[str] = []
+    plain: list[str] = []
+    in_fence = False
+    for line in text.replace("\x01", "").split("\n"):
+        if _FENCE.match(line.strip()) or (in_fence and line.strip().startswith("```")):
+            if not in_fence and plain:
+                parts.append(take("\n".join(plain)))
+                plain = []
+            parts.append(line)
+            in_fence = not in_fence
+        elif in_fence:
+            parts.append(line)
+        else:
+            plain.append(line)
+    if plain:
+        parts.append(take("\n".join(plain)))
+    return "\n".join(parts), cites
+
+
+def _cite_list(cites: list[tuple[str, str]]) -> str:
+    rows: list[str] = []
+    hosts: list[str] = []
+    for n, (quote, source) in enumerate(cites, 1):
+        shown = ""
+        if _SAFE_URL.match(source):
+            parts = urlsplit(source)
+            if parts.hostname and parts.hostname not in hosts:
+                hosts.append(parts.hostname)
+            note = '<span class="link-host"> (긴 주소)</span>' if len(parts.query) > LONG_QUERY else ""
+            shown = f'<a href="{esc(source)}" rel="noopener noreferrer" target="_blank">{esc(source)}</a>{note}'
+        elif source:
+            shown = esc(source)
+        rows.append(f'<li data-cite="{n}"><span class="cite-n">[{n}]</span> <span class="cite-quote">{esc(quote)}</span>'
+                    + (f'<span class="cite-source">{shown}</span>' if shown else "") + "</li>")
+    where = ", ".join(hosts[:2]) + (f" 외 {len(hosts) - 2}곳" if len(hosts) > 2 else "")
+    title = f"근거 {len(cites)}개" + (f" · {where}" if where else "")
+    return f'<details class="cites"><summary>{esc(title)}</summary><ul>{"".join(rows)}</ul></details>'
+
+
 def _inline(text: str) -> str:
     """한 줄 안의 서식. 입력은 이스케이프 전의 원문이다."""
     holders: list[str] = []
@@ -153,6 +231,8 @@ def _inline(text: str) -> str:
     out = esc(_with_math(text))
     out = _BOLD.sub(r"<strong>\1</strong>", out)
     out = _ITALIC.sub(r"<em>\1</em>", out)
+    out = _CITE_MARK.sub(lambda m: f'<sup class="cite-ref"><button type="button" data-cite="{m.group(1)}" '
+                                   f'aria-label="근거 {m.group(1)} 보기">[{m.group(1)}]</button></sup>', out)
     out = out.replace(_SUP_O, "<sup>").replace(_SUP_C, "</sup>").replace(_SUB_O, "<sub>").replace(_SUB_C, "</sub>")
     return re.sub("\x00(\\d+)\x00", lambda m: holders[int(m.group(1))], out)
 
@@ -183,7 +263,8 @@ def _row(tag: str, line: str, aligns: list[str]) -> str:
 
 
 def to_html(text: str) -> str:
-    lines = _join_display_math(text.replace("\r\n", "\n").split("\n"))
+    text, cites = _take_cites(text.replace("\r\n", "\n"))
+    lines = _join_display_math(text.split("\n"))
     out: list[str] = []
     para: list[str] = []
     list_kind: str | None = None
@@ -198,6 +279,14 @@ def to_html(text: str) -> str:
         if list_kind:
             out.append(f"</{list_kind}>")
             list_kind = None
+
+    listed = False
+
+    def add_cites() -> None:
+        nonlocal listed
+        if cites and not listed:
+            out.append(_cite_list(cites))
+            listed = True
 
     i = 0
     while i < len(lines):
@@ -217,6 +306,9 @@ def to_html(text: str) -> str:
             i += 1
             continue
         stripped = line.strip()
+        if _CITE_ONLY_LINE.fullmatch(stripped):  # 번호만 남는 줄은 그리지 않는다(아래 목록에 있다)
+            i += 1
+            continue
         aligns = _aligns(stripped, lines[i + 1]) if i + 1 < len(lines) else None
         if aligns is not None:
             flush_para()
@@ -235,6 +327,11 @@ def to_html(text: str) -> str:
         if not stripped:
             flush_para()
             close_list()
+        elif stripped.startswith(RECEIPT_LEAD) or stripped in (UNVERIFIED_NOTE, TOOLS_UNVERIFIED_NOTE):
+            flush_para()
+            close_list()
+            add_cites()  # 근거 목록은 본문 바로 아래, 코드가 붙인 참조 줄 위에 둔다
+            out.append('<p class="meta-line">' + _inline(stripped) + "</p>")
         elif heading:
             flush_para()
             close_list()
@@ -258,4 +355,5 @@ def to_html(text: str) -> str:
         i += 1
     flush_para()
     close_list()
+    add_cites()
     return "\n".join(out)
