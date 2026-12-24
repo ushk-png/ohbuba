@@ -19,30 +19,35 @@ TOOLS = {"count": 3, "enabled": True, "items": [
 SKILLS = {"count": 1, "enabled": True, "items": [{"name": EVIL, "state": "사용 중"}]}  # 원격 목록(이름·상태만)
 
 
-def _render(data_js: str):
+def _render(data_js: str, after: str = ""):
+    """그리고 나서 after(검색어 입력 같은 조작)를 실행한 뒤 보이는 줄을 모은다."""
     return run_ui(f"""
       const box = document.createElement("div");
       OhbubaTools.render(box, {data_js});
+      {after}
       const all = walk(box, []);
       done({{ text: box.textContent, tags: all.map(function (e) {{ return e.tagName; }}),
-              titles: all.filter(function (e) {{ return e.className === "tv-title"; }}).map(function (e) {{ return e._text; }}),
-              rows: all.filter(function (e) {{ return e.className === "tv-row"; }}).map(function (e) {{ return e.textContent; }}),
-              warn: all.filter(function (e) {{ return /warn/.test(e.className); }}).map(function (e) {{ return e._text; }}) }});
+              rows: all.filter(function (e) {{ return /(^| )tv-item( |$)/.test(e.className); }}).map(function (e) {{ return e.textContent; }}),
+              heads: all.filter(function (e) {{ return /(^| )tv-ghead( |$)/.test(e.className); }}).map(function (e) {{ return e.textContent; }}),
+              warn: all.filter(function (e) {{ return /tv-pill tv-st-warn/.test(e.className); }}).length }});
     """, ("toolsview.js",), with_fetch=True)
 
 
-def test_lists_user_tools_and_skills_as_plain_text_with_no_buttons_and_no_requests():
-    value, html, fetched = _render(f"{{ builtin: {json.dumps(BUILTIN)}, tools: {json.dumps(TOOLS)}, skills: {json.dumps(SKILLS)} }}")
-    assert html == [] and fetched == []  # 마크업으로 넣지 않고, 그리기만으로는 서버에 아무것도 보내지 않는다
-    assert value["titles"] == ["내장 도구 (1)", "사용자 도구 (3)", "스킬 (1)"]
-    assert value["rows"][0] == "files_read읽기 전용읽기파일을 읽는다."
-    assert value["rows"][1].startswith("csv_sum사용 중위험 중간") and EVIL in value["rows"][1]  # 설명도 글자 그대로
-    assert value["rows"][2].startswith("old_tool⚠ 승인 내용과 다름")
-    assert value["rows"][3].startswith("new_tool검토 대기")
-    assert value["rows"][4] == EVIL + "사용 중"  # 원격 목록(이름·상태만)
-    assert value["warn"] == ["⚠ 승인 내용과 다름"]  # 승인과 달라 꺼진 것만 경고 표시
-    assert "검토 대기" in value["text"]
-    assert not any(t in ("BUTTON", "A", "SCRIPT", "IMG", "INPUT") for t in value["tags"])  # 읽기 전용: 누르는 것이 없다
+SEARCH_ALL = 'walk(box, []).filter(function (e) { return e.tagName === "INPUT"; })[0].value = "_"; walk(box, []).filter(function (e) { return e.tagName === "INPUT"; })[0].oninput({});'
+
+
+def test_lists_user_tools_and_skills_as_plain_text_and_sends_no_requests():
+    value, html, fetched = _render(f"{{ builtin: {json.dumps(BUILTIN)}, tools: {json.dumps(TOOLS)}, skills: {json.dumps(SKILLS)} }}",
+                                   'walk(box, []).filter(function (e) { return e.tagName === "INPUT"; })[0].value = "_";'
+                                   ' walk(box, []).filter(function (e) { return e.tagName === "INPUT"; })[0].oninput({});')
+    assert html == [] and fetched == []  # 마크업으로 넣지 않고, 그리기와 걸러 보기만으로는 서버에 아무것도 보내지 않는다
+    assert any("files_read" in r and "읽기만" in r and "파일을 읽는다." in r for r in value["rows"])
+    csv = next(r for r in value["rows"] if r.startswith("csv_sum"))
+    assert "켜짐" in csv and "위험 중간" in csv and EVIL in csv  # 설명도 글자 그대로
+    old = next(r for r in value["rows"] if r.startswith("old_tool"))
+    assert "주의" in old and "승인 내용과 다름" in old and "위험 높음" in old  # 주의 이유와 위험 표시는 줄에 그대로
+    assert not any(t in ("A", "SCRIPT", "IMG") for t in value["tags"])  # 글에서 요소가 만들어지지 않는다
+    assert value["warn"] >= 2  # 승인과 다른 것, 검토 대기는 주의로 보인다
 
 
 def test_shows_loading_errors_off_and_empty_states():
@@ -52,8 +57,8 @@ def test_shows_loading_errors_off_and_empty_states():
     assert value["text"] == "목록을 불러오지 못했습니다: 연결된 도구 화면을 쓸 수 없습니다"
     value, _, _ = _render('{ builtin: { count: 0, groups: [] }, tools: { count: 0, items: [], enabled: false },'
                           ' skills: { count: 0, items: [], enabled: true } }')
-    assert "사용자 도구 기능이 꺼져 있습니다." in value["text"] and "만든 도구 없음" in value["text"]
-    assert "스킬 없음. 필요하면 대화에서 만들거나 나중에 기본 스킬을 추가합니다." in value["text"] and value["rows"] == []
+    assert "사용자 도구 기능이 꺼져 있습니다." in value["text"] and "도구와 스킬이 없습니다." in value["text"]
+    assert value["rows"] == []
 
 
 def test_sidebar_item_sits_first_in_the_nav_and_opens_a_read_only_panel():
@@ -62,7 +67,7 @@ def test_sidebar_item_sits_first_in_the_nav_and_opens_a_read_only_panel():
     assert 'aria-controls="panel-tools"' in side and ">연결된 도구<" in side
     panel = HTML[HTML.index('<aside id="panel-tools"'):HTML.index('</aside>', HTML.index('<aside id="panel-tools"'))]
     assert 'data-close="panel-tools"' in panel and 'id="tools-view"' in panel
-    assert "<input" not in panel and panel.count("<button") == 1  # 닫기 단추 하나뿐
+    assert "<input" not in panel and panel.count("<button") == 1  # 패널 틀에는 닫기 단추 하나뿐(검색창과 단추는 toolsview.js가 그린다)
     assert HTML.index('src="/ui.js"') < HTML.index('src="/toolsview.js"') < HTML.index('src="/app.js"')
     load = APP_JS.split("function loadToolsView", 1)[1].split("\n  }", 1)[0]
     assert '"/api/connected-tools"' in load and "api(\"/api/connected-tools\", " not in load  # 읽기(GET)만

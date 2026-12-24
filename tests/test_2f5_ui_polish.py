@@ -125,7 +125,8 @@ Object.defineProperty(El.prototype, "textContent", {
 El.prototype.insertAdjacentHTML = function (p, v) { htmlSets.push(String(v)); };
 function walk(e, out) { out.push(e); e.children.forEach(function (c) { walk(c, out); }); return out; }
 global.window = global;
-global.document = { createElement: function (t) { return new El(t); }, createTextNode: function (t) { var e = new El("#text"); e.textContent = t; return e; } };
+El.prototype.focus = function () { global.__focused = this; };
+global.document = { createElementNS: function (ns, t) { return new El(t); }, createElement: function (t) { return new El(t); }, createTextNode: function (t) { var e = new El("#text"); e.textContent = t; return e; } };
 const fetched = [];
 global.fetch = function (url) { fetched.push(String(url)); return new Promise(function () {}); };
 process.argv.slice(1).forEach(function (f) { eval(fs.readFileSync(f, "utf8")); });
