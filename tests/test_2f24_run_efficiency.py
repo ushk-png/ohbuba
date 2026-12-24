@@ -72,7 +72,7 @@ def test_short_followup_detection():
 # ---------------------------------------------------------------- 5번: 프롬프트 길이
 def test_system_prompt_length_within_limit_and_has_new_rules():
     text = build_system_prompt()
-    assert len(text) <= 4_700
+    assert len(text) <= 4_900  # 한 가지 현재 사실 규칙 한 줄을 더하며 4,700에서 올림
     for needle in ("plan_set을 쓴다", "요청하지 않은 환경 점검", "이미 실행 중이었다", "소스 읽기는 실행 실패 때만"):
         assert needle in text
 
