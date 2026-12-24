@@ -673,6 +673,13 @@
     $(OPENERS[id]).focus();
   }
 
+  function closeMainPanels() {  // 대화로 이동할 때 가운데를 덮은 판(기억·예약작업·연결된 도구)을 모두 닫는다
+    ["panel-memory", "panel-schedule", "panel-tools"].forEach(function (id) {
+      $(id).hidden = true; $(OPENERS[id]).setAttribute("aria-expanded", "false");
+    });
+  }
+  window.OhbubaPanels = { closeMain: closeMainPanels };
+
   function memCall(body) {
     return api("/api/memory", body).then(function (r) { if (r.message) $("mem-note").textContent = r.message; loadMemory(true); });
   }
