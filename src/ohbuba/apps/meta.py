@@ -66,6 +66,21 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _extra_names(raw: Any, problems: list[str]) -> tuple[str, ...]:
+    """extras 목록. 이름은 추가 기능 하나이고, 없거나 null이면 빈 목록. 잘못되면 문제를 보태고 빈 튜플."""
+    if raw is None:
+        raw = []
+    if (not isinstance(raw, list) or len(raw) > 8
+            or not all(isinstance(item, str) and EXTRA_RE.fullmatch(item) for item in raw)):
+        problems.append("extras는 추가 기능 이름 목록이어야 합니다(예: [mcp], 8개 이하)")
+        return ()
+    names: list[str] = []
+    for item in raw:
+        if item not in names:
+            names.append(item)
+    return tuple(names)
+
+
 def parse(text: str) -> tuple[AppMeta | None, list[str]]:
     """app.yaml 글을 검사한다. 문제가 있으면 (None, 문제 목록)."""
     try:
