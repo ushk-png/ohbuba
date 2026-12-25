@@ -172,7 +172,7 @@ def test_settings_message_uses_the_right_particles(cmd_rig):
     out = _cmd(cmd_rig, "/설정 자세히 켜기")
     assert out.startswith("자세히를 끄기에서 켜기로 바꿨습니다") and "(를)" not in out
     out = _cmd(cmd_rig, "/설정 실행시간한도 10")
-    assert "실행시간한도를 90에서 10으로 바꿨습니다" in out
+    assert "실행시간한도를 30에서 10으로 바꿨습니다" in out
     out = _cmd(cmd_rig, "/설정 말명령 끄기")
     assert out.startswith("말명령을 ")
 

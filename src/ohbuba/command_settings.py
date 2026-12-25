@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from ohbuba import config_store
+from ohbuba.config import DEFAULTS
 from ohbuba.errors import ConfigError
 from ohbuba.safety.modes import HIGH_ONLY, LEGACY_LEVELS, MEDIUM_UP
 
@@ -29,27 +30,40 @@ SETTINGS: dict[str, tuple[str, str, Any]] = {
     "유예수준_지켜보는": ("limits.grace.level_interactive", "0(끔) · 1 · 2 · 3",
                    lambda v: int(v) if v in ("0", "1", "2", "3") else None),
     "유예수준_예약": ("limits.grace.level_scheduled", "0(끔) · 1 · 2 · 3", lambda v: int(v) if v in ("0", "1", "2", "3") else None),
-    "실행시간한도": ("limits.hard_max_minutes", "1~25(분). 하루 예산과 25분 상한을 넘길 수는 없습니다",
-               lambda v: int(v) if v.isdigit() and 1 <= int(v) <= 25 else None),
+    "실행시간한도": ("run_time_limit_min", "1~{max}(분). 상한은 limits.hard_max_minutes이고 하루 예산은 따로 적용됩니다",
+               lambda v: int(v) if v.isdigit() and int(v) >= 1 else None),  # 위쪽 범위는 지금 설정의 상한으로 본다
     "말명령": ("commands.natural_language", "켜기 · 끄기", lambda v: BOOL_WORDS.get(v.lower())),
     "확인방식": ("commands.confirm_mode", "smart(기본) · always(되돌릴 수 있는 변경도 카드)",
              lambda v: v if v in ("smart", "always") else None),
 }
-USAGE = "사용법: /설정 <이름> <값>\n" + "\n".join(f"  {n}: {desc}" for n, (_k, desc, _c) in SETTINGS.items())
+
+
+def _hard_max(kernel: Any) -> int:
+    limits = kernel.config.raw.get("limits") or {}
+    return int(limits.get("hard_max_minutes", DEFAULTS["limits"]["hard_max_minutes"]))
+
+
+def _usage(kernel: Any) -> str:
+    top = _hard_max(kernel)
+    return "사용법: /설정 <이름> <값>\n" + "\n".join(f"  {n}: {desc.format(max=top)}" for n, (_k, desc, _c) in SETTINGS.items())
 
 
 def settings_command(rest: str, kernel: Any, *, remote: bool = False) -> str:
     name, _, value = rest.strip().partition(" ")
     value = value.strip()
     if not name:
-        return USAGE
+        return _usage(kernel)
     spec = SETTINGS.get(name)
     if spec is None:
-        return f"모르는 설정 이름입니다: {name}\n{USAGE}"
+        return f"모르는 설정 이름입니다: {name}\n{_usage(kernel)}"
     key, desc, convert = spec
+    if key == "run_time_limit_min":
+        desc = desc.format(max=_hard_max(kernel))
     if not value:
         return f"{name}의 값을 정해 주세요: {desc}"
     new = convert(value)
+    if key == "run_time_limit_min" and new is not None and new > _hard_max(kernel):
+        new = None
     if new is None:
         return f"{name}의 값이 올바르지 않습니다: {value!r} (가능한 값: {desc})"
     if name == "승인수준":
@@ -60,11 +74,12 @@ def settings_command(rest: str, kernel: Any, *, remote: bool = False) -> str:
         node = node.get(part) if isinstance(node, dict) else None
     old = node.get(leaf) if isinstance(node, dict) else None
     try:
-        config_store.update({key: new}, path=getattr(kernel, "config_path", None))
+        config_store.update({key: new}, path=getattr(kernel, "config_path", None),
+                            unlisted=frozenset({key} & {"run_time_limit_min"}))  # 스키마에 없는 기본 시간 한도
     except ConfigError as exc:
         return exc.format().splitlines()[0]
     live = _apply_live(kernel.config.raw, key, new)
-    after = ("지금 실행 중인 어부바에 바로 적용됐습니다." if live and key.split(".")[0] in ("limits", "commands")
+    after = ("지금 실행 중인 어부바에 바로 적용됐습니다." if live and key.split(".")[0] in ("limits", "commands", "run_time_limit_min")
              else "설정 파일에 저장했습니다. 이미 떠 있는 화면과 세션에는 다음에 시작할 때(또는 설정 화면을 다시 열 때) 반영됩니다.")
     def show(v: Any) -> str:
         return {True: "켜기", False: "끄기"}.get(v, v) if isinstance(v, bool) else str(v)

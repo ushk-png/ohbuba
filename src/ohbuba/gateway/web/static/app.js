@@ -1362,7 +1362,7 @@
     "approvals.approve_high_risk_remote": ["고위험 카드를 폰에서 눌러 승인하기", "켜면 폰(Telegram)에 뜬 고위험 승인 카드를 폰에서 눌러 승인할 수 있습니다. 폰에서 시킨 고위험 작업을 알림 후 진행할지는 '원격 요청의 고위험 허용'이 따로 정합니다."],
     "approvals.confirm_hash_chars": ["원격 확인 코드 자리수", "Telegram의 외부 행동 카드에서 해시 앞자리를 입력받을 길이입니다(0이면 버튼만). 이 컴퓨터에서만 바꿉니다."],
     "approvals.confirm_timeout_sec": ["확인 코드 입력 대기(초)", "해시 입력을 기다리는 시간입니다."],
-    "approvals.wait_counts_toward_run_limit": ["승인 대기를 실행 시간에 넣기", "켜면 승인을 기다린 시간도 한 번 실행의 25분 상한에 들어갑니다."],
+    "approvals.wait_counts_toward_run_limit": ["승인 대기를 실행 시간에 넣기", "켜면 승인을 기다린 시간도 한 번 실행의 시간 한도(기본 30분)에 들어갑니다."],
     "approvals.card.show_diff": ["카드에 변경 미리보기 보이기", "파일 수정 카드에 바뀌는 줄을 미리 보여 줍니다(비밀은 가림)."],
     "approvals.card.diff_max_lines": ["변경 미리보기 최대 줄 수", "이보다 길면 앞부분만 보이고 나머지는 '외 N줄'로 줄입니다."],
     "approvals.log.enabled": ["승인 기록 남기기", "무엇을 허용·거절했는지 ~/.ohbuba/approvals/log.jsonl에 남깁니다(비밀·개인정보는 남기지 않음)."],

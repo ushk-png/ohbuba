@@ -64,10 +64,10 @@ def test_limit_settings_can_be_changed_by_words_when_the_value_is_in_the_users_m
         return approver, text
 
     approver, text = ask("20", "실행 시간 한도를 20분으로 바꿔줘")
-    assert approver.cards == [] and "20" in text and "되돌리려면" in text and load_config().raw["limits"]["hard_max_minutes"] == 20
-    _, text = ask("30", "실행 시간 한도를 30분으로 바꿔줘")  # 25분 상한을 넘기는 값은 받지 않는다
+    assert approver.cards == [] and "20" in text and "되돌리려면" in text and load_config().raw["run_time_limit_min"] == 20
+    _, text = ask("91", "실행 시간 한도를 91분으로 바꿔줘")  # 연장 상한(90분)을 넘기는 값은 받지 않는다
     assert "올바르지 않" in text or "오류" in text
-    assert load_config().raw["limits"]["hard_max_minutes"] == 20
+    assert load_config().raw["run_time_limit_min"] == 20
 
 
 def test_word_setting_change_notice_carries_the_undo_line_for_the_button(tmp_path, monkeypatch):
