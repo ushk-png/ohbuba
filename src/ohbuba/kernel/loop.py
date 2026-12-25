@@ -70,7 +70,7 @@ from ohbuba.kernel.exit import (
     Sink,
     StatusInfo,
     finish,
-    format_receipt,
+    receipt_line,
 )
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
@@ -1667,7 +1667,7 @@ class Kernel:
         self._last_run_warnings = status.warnings
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
         limit_notes = (*run.command_notes, *run.limit_notes)
-        receipt = self._receipt_line(run)  # 말 명령 실행 줄, 연장·중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
+        receipt = self._receipt_line(run, stopped=ending.outcome != "answer")  # 말 명령 실행 줄, 연장·중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
         stop_report = contract_hooks.build_stop_report(self, run, ending)
         return dict(
             outcome=ending.outcome,
@@ -1703,13 +1703,13 @@ class Kernel:
             status = StatusInfo(run_id=run.run_id, calls=run.calls, run_seconds=0.0, last_input_tokens=None, slow_call=False)
         return dict(outcome="error", status=status, error=_internal_error(exc))
 
-    def _receipt_line(self, run: _RunState) -> str | None:
-        """영수증 한 줄(D1). 도구를 하나도 쓰지 않은 일반 답과 예약 실행에는 붙이지 않는다."""
+    def _receipt_line(self, run: _RunState, *, stopped: bool = False) -> str | None:
+        """영수증 한 줄(D1). 도구를 하나도 쓰지 않은 일반 답, 예약 실행, 읽기만 한 깨끗한 턴에는 붙이지 않는다(exit.receipt_line)."""
         if self._unattended is not None or self._session.kind == "scheduled":
             return None
         if not run.tools_used and not run.receipt.promised_only and run.receipt == Receipt():
             return None
-        return format_receipt(run.receipt)
+        return receipt_line(run.receipt, stopped=stopped)
 
     def _learned_notes(self, run: _RunState | None = None) -> tuple[str, ...]:
         """실행 끝에 모은 자동 처리 요약(A2 6.5), 카드 학습 제안(A2 6.4)과 게이트 안내."""
@@ -2429,6 +2429,8 @@ class Kernel:
                                   detail="인자 검사에서 도구 오류: " + exc.what)
             else:
                 result = self._gated_run(run, prepared, verdict)
+        if not result.ok:
+            run.receipt.failed_calls += 1  # 영수증 꼬리표를 읽기만 한 턴에서도 유지할지 정한다(실패·거절·인자 오류)
         if name == "files_delete" and result.ok and prepared is not None \
                 and action_hash(name, prepared.args) in self._gate.auto_deletes:
             found = _RESTORE.search(result.text)  # A2 6.5: 자동 처리 요약의 복구 명령

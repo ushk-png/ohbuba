@@ -167,6 +167,7 @@ class Receipt:
     others_ok: int = 0  # 그 밖의 도구(2F-8 R1): 읽기·내부·쓰기·명령이 아닌 모든 도구(기억, 예약, 밖으로 나가는 도구, 사용자 도구 등)
     others_failed: int = 0
     promised_only: bool = False  # 재촉 뒤에도 도구 없이 끝난 턴(D2)
+    failed_calls: int = 0  # 실패했거나 거절된 도구 호출(읽기·인자 오류·사용자가 거절한 카드 포함). 영수증 문장에는 세지 않고, 꼬리표를 유지할지만 정한다
 
 
 def format_receipt(receipt: Receipt) -> str:
@@ -188,6 +189,18 @@ def format_receipt(receipt: Receipt) -> str:
     if not parts:  # 읽기·내부 도구만 돌았을 때만. 셸도 파일을 바꿀 수 있어 명령이 돌았으면 "변경 없음"이라 하지 않는다
         parts.append("파일 변경 없음")
     return RECEIPT_LEAD + ", ".join(parts)
+
+
+def receipt_line(receipt: Receipt, *, stopped: bool = False) -> str | None:
+    """답 끝에 붙일 영수증 꼬리표. 읽기만 한 깨끗한 턴에는 None.
+
+    파일을 바꾸거나 명령을 실행했으면(그 밖의 도구 포함) 붙인다. 읽기만 했더라도 실패했거나 거절된 호출이 있었거나, 예산·시간 등으로
+    멈춘 턴(stopped)이거나, 약속만 하고 끝난 턴이면 정직하게 보이기 위해 유지한다. 위험 단계 read의 도구는 영수증에 세지 않는다."""
+    counted = (receipt.writes_ok + receipt.writes_failed + receipt.commands_ok + receipt.commands_failed
+               + receipt.others_ok + receipt.others_failed)
+    if counted or receipt.failed_calls or stopped or receipt.promised_only:
+        return format_receipt(receipt)
+    return None
 
 
 UNVERIFIED_NOTE = "(도구 없이 답함: 근거 미확인)"  # 이번 턴에 도구를 하나도 쓰지 않았을 때만
