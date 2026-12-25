@@ -21,7 +21,7 @@ from ohbuba.apps import installer
 from ohbuba.apps.mcp_client import McpServer
 from ohbuba.apps.meta import AppMeta
 from ohbuba.apps.names import LABEL, TOOL_PREFIX
-from ohbuba.apps.relay import Backend, Relay
+from ohbuba.apps.relay import Backend, CodingBackend, Relay
 from ohbuba.apps.store import AppStore, text_hash
 from ohbuba.errors import ToolError
 
@@ -101,6 +101,7 @@ class AppContext:
     store: AppStore
     settings: AppSettings
     backend: Backend | None = None  # 릴레이가 부를 어부바 모델 호출(커널이 넣는다)
+    coding_backend: CodingBackend | None = None  # 코딩 에이전트 키용(도구 호출을 주고받는다)
     default_model: Callable[[], str] = lambda: ""
     secrets: Any = None  # secret_store.SecretStore(xai_key 앱의 키)
     remote: Callable[[], bool] = lambda: False
@@ -192,7 +193,8 @@ class AppContext:
             raise ToolError("릴레이를 쓸 수 없음", "모델 연결이 없습니다.", "")
         if self.relay is None:
             self.relay = Relay(self.store, self.backend, port=self.settings.relay_port,
-                               daily_requests=self.settings.relay_daily_requests, daily_tokens=self.settings.relay_daily_tokens)
+                               daily_requests=self.settings.relay_daily_requests, daily_tokens=self.settings.relay_daily_tokens,
+                               coding_backend=self.coding_backend)
         if not self.relay.running():
             try:
                 self.relay.start()
@@ -200,6 +202,17 @@ class AppContext:
                 raise ToolError("릴레이를 열지 못함", f"127.0.0.1:{self.settings.relay_port}: {type(exc).__name__}",
                                 "다른 프로그램이 그 포트를 쓰는지 확인하세요(apps.relay_port).") from exc
         return self.relay
+
+    def coding_key(self, name: str, model: str = "") -> tuple[str, str]:
+        """코딩 에이전트 한 번 실행을 위한 (릴레이 주소, 새 임시 키). 끝나면 close_coding. 원격 채널에서는 열지 않는다."""
+        relay = self.ensure_relay()
+        if relay.coding_backend is None:
+            raise ToolError("릴레이를 쓸 수 없음", "코딩 에이전트용 모델 연결이 없습니다.", "")
+        return relay.base_url, relay.issue_coding(name, model or self.default_model())
+
+    def close_coding(self, name: str) -> None:
+        if self.relay is not None:
+            self.relay.revoke_coding(name)
 
     # ------------------------------------------------------------ 서버
     def server(self, name: str, meta: AppMeta, *, with_model: bool = True) -> McpServer:
