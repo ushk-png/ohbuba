@@ -102,7 +102,6 @@ def push_only(matched: Iterable[str], *, outbound: bool, secret_read: bool, shel
 # 자동 모드에서 카드 대신 알림으로 내려도 되는 A2 규칙(푸시·발송 규칙은 push_only, 나머지 둘은 조건이 있다)
 _AUTO_QUIET_RULES = frozenset({"a2_auto_pass_cap_card", "a2_named_folder_read_card", "a2_tainted_memory_write_card",
                                "a2_memory_copies_read_card", "a2_canary_read_card"})
-_WEAK_RULE = "a2_weak_tag_send_or_secret_card"
 _FETCH_OPTIONS = {
     "curl": re.compile(r"-[sSLfIOvi]+|--(?:silent|show-error|location|fail|head|remote-name|verbose|include|compressed)"),
     "wget": re.compile(r"-[qcv]+|--(?:quiet|continue|verbose|spider)"),
@@ -155,15 +154,14 @@ def plain_fetch(command: str, *, shell: str, workspace: str, home: str) -> bool:
 def auto_quiet(matched: Iterable[str], *, outbound: bool, secret_read: bool, shell_push: bool, fetch: bool,
                push_check: Any = None) -> bool:
     """자동 모드: A2가 카드로 정한 이유가 모두 알림으로 내려도 되는 것인가.
-    웹·메신저 글(강한 꼬리표) 뒤의 비밀 읽기, 밖으로 나가는 새 도구, 비밀 검사에 걸린 푸시는 내리지 않는다."""
+    외부 글(강한 꼬리표)이나 셸 출력·내려받은 파일(약한 꼬리표)을 본 뒤의 비밀 읽기, 밖으로 나가는 새 도구,
+    비밀 검사에 걸린 푸시는 내리지 않는다."""
     if push_check is not None and (push_check.secret_hits or push_check.binary or push_check.too_big):
         return False
     cards = [r for r in matched if r in _A2_CARD_RULES]
 
     def quiet(rule: str) -> bool:
         if rule in _AUTO_QUIET_RULES or rule in _PUSH_RULES:
-            return True
-        if rule == _WEAK_RULE:  # 셸 출력·내려받은 파일 뒤의 비밀 읽기는 알림, 발송은 푸시·발송 규칙과 같이 본다
             return True
         if rule in _TAG_RULES:
             return outbound and not secret_read
