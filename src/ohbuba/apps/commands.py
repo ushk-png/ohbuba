@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,21 @@ SUBS = ("목록", "보기", "설치", "업데이트", "검토", "켜기", "끄�
 REMOTE_REFUSED = f"{LABEL} 설치·검토·켜기·끄기·삭제는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
 MODEL_REFUSED = f"{LABEL} 명령은 사용자가 직접 입력해야 합니다. 모델은 말 명령 '{LABEL} 설치'로 설치만 시작할 수 있습니다."
 MODEL_MARK = "@모델"  # 말 명령으로 시작한 설치(카드에 표시만 바꾼다. 승인 규칙은 같다)
+
+
+CARD_WHY = {"rejected": "카드를 거절했습니다", "pending": "카드에 답이 없어 만료됐습니다(기본 15분)",
+            "changes": "카드에서 수정을 요청했습니다"}
+RETRY_INSTALL = "이 컴퓨터에서 다시 시도하려면 대화창에 설치 요청을 다시 쓰거나 `/외부앱 설치 <app.yaml 경로>`를 입력하세요."
+UNEXPECTED_TODO = "어부바를 다시 시작한 뒤 한 번 더 시도하고, 같은 일이 반복되면 이 글을 알려 주세요."
+
+
+def blocked(stage: str, why: str, todo: str) -> str:
+    """설치·검토가 어느 단계에서든 멈추면 대화창에 보일 글: 어디서, 왜, 사용자가 다음에 할 일."""
+    return f"{LABEL} {stage}이(가) 막혔습니다: {why}\n할 일: {todo}"
+
+
+def _tool_error(stage: str, exc: ToolError, todo: str) -> str:
+    return blocked(stage, f"{exc.what}" + (f" ({exc.why})" if exc.why else ""), exc.next_step or todo)
 
 
 def _state(item: dict[str, Any]) -> str:
@@ -102,15 +118,18 @@ def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
     if old is not None and old.get("package") != meta.package:
         return f"이미 다른 패키지({old.get('package')})로 설치된 이름입니다. 먼저 `{COMMAND} 삭제 {meta.name} 확인`을 하세요."
     facts = installer.pypi_facts(meta.package, meta.version)
+    facts = replace(facts, warnings=facts.warnings + installer.advisories(meta.extras, facts))
+    py = installer.choose_python(facts.requires_python)  # 카드보다 먼저. 맞는 파이썬이 없으면 카드를 열지 않는다.
     card = install_card(meta, facts, text, update_from=str(old.get("version")) if old else "", by_model=by_model,
-                        resolved=bool(resolved))
+                        resolved=bool(resolved), python=py)
     outcome, checks = kernel.ask_review_card(card)
     if outcome != "approved":
-        return f"{LABEL} {meta.name} 설치를 하지 않았습니다."
+        return blocked(f"{meta.name} 설치", CARD_WHY.get(outcome, "카드가 승인되지 않았습니다") + ". 설치하지 않았습니다.", RETRY_INSTALL)
     if "code" not in checks:
-        return f"'출처를 확인했습니다'를 체크하지 않아 {LABEL} {meta.name}을(를) 설치하지 않았습니다."
+        return blocked(f"{meta.name} 설치", "'출처를 확인했습니다'를 체크하지 않아 설치하지 않았습니다.",
+                       RETRY_INSTALL + " 카드에서 출처 확인 칸을 체크해야 승인됩니다.")
     ctx.stop(meta.name)
-    done = installer.install(ctx.store, meta, facts)
+    done = installer.install(ctx.store, meta, facts, python=py)
     item = {"name": meta.name, "package": meta.package, "version": meta.version, "file": facts.filename,
             "file_sha256": facts.sha256, "installed_hash": done["installed_hash"], "lock_hash": text_hash(done["lock"]),
             "meta_text": text, "meta_hash": text_hash(text), "enabled": False, "status": "installed", "tools": [],
@@ -129,19 +148,27 @@ def review(kernel: Any, name: str) -> str:
         return f"`{name}`이라는 {LABEL}이 없습니다."
     if item.get("status") == "mismatch":
         return f"{LABEL} {name}은(는) 승인 때와 달라 꺼져 있습니다({item.get('mismatch_reason')}). 다시 설치해 주세요."
+    redo = f"고친 뒤 `{COMMAND} 검토 {name}`로 다시 여세요."
     try:
         srv = ctx.server(name, meta, with_model=False)  # 목록만 받는다: 모델 연결(릴레이 키 등)은 넘기지 않는다
         raw_tools = srv.list_tools()
+    except ToolError as exc:
+        return _tool_error(f"{name} 도구 검토", exc, "앱이 설치됐는지 확인하세요. 패키지에 PyPI 추가 기능(extras)이 필요한 앱이면 "
+                           f"app.yaml에 extras를 넣어 다시 설치하세요. {redo}")
+    except Exception as exc:  # noqa: BLE001 - 어떤 오류든 대화창에 사유와 할 일을 남긴다(글은 옮기지 않고 종류만)
+        return blocked(f"{name} 도구 검토", f"예상하지 못한 오류({type(exc).__name__})", UNEXPECTED_TODO + " " + redo)
     finally:
         ctx.stop(name)
     digest = tools_hash(raw_tools)
     summaries = [summarize_tool(name, t) for t in raw_tools]
     if not summaries:
-        return f"{LABEL} {name}의 MCP 서버가 도구를 하나도 알려 주지 않았습니다."
+        return blocked(f"{name} 도구 검토", "MCP 서버가 도구를 하나도 알려 주지 않았습니다.",
+                       f"앱의 안내에서 MCP 서버 실행 명령(mcp.command)과 추가 기능(extras)이 맞는지 확인하고 다시 설치하세요. {redo}")
     outcome, checks = kernel.ask_review_card(tools_card(meta, summaries, digest))
     if outcome != "approved" or "code" not in checks:
-        why = "체크하지 않아" if outcome == "approved" else "거절해"
-        return f"도구 목록을 {why} 켜지 않았습니다. 나중에 `{COMMAND} 검토 {name}`으로 다시 열 수 있습니다."
+        why = "'도구 목록을 확인했습니다'를 체크하지 않았습니다" if outcome == "approved" else CARD_WHY.get(outcome, "카드가 승인되지 않았습니다")
+        return blocked(f"{name} 도구 검토", f"{why}. 앱을 켜지 않았습니다.",
+                       f"켜려면 이 컴퓨터에서 `{COMMAND} 검토 {name}`으로 카드를 다시 열고 확인 칸을 체크해 승인하세요.")
     for t in summaries:
         t["enabled"] = not t["unusable"]
 
@@ -206,5 +233,11 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, tele
                 ctx.secret_store().delete(secret_name(name))
             return f"{LABEL} {name}을(를) 지웠습니다."
     except ToolError as exc:
+        if sub in ("설치", "업데이트", "검토"):
+            return _tool_error(f"{LABEL} {sub}", exc, RETRY_INSTALL)
         return f"{exc.what}: {exc.why}" + (f" {exc.next_step}" if exc.next_step else "")
+    except Exception as exc:  # noqa: BLE001 - 예상 못 한 오류도 대화창에 알린다(글은 옮기지 않고 종류만)
+        if sub in ("설치", "업데이트", "검토"):
+            return blocked(f"{LABEL} {sub}", f"예상하지 못한 오류({type(exc).__name__})", UNEXPECTED_TODO)
+        raise
     return USAGE

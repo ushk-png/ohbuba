@@ -47,7 +47,7 @@ def fake_pypi(monkeypatch) -> dict[str, list]:
 
     monkeypatch.setattr(installer, "pypi_facts", facts)
 
-    def fake_install(store, meta, f):
+    def fake_install(store, meta, f, **_extra):
         seen["installs"].append((meta.name, meta.version))
         venv.EnvBuilder(with_pip=False).create(store.venv_dir(meta.name))
         return {"lock": "fake-mcp==1.2.3\n", "installed_hash": installer.installed_hash(store.venv_dir(meta.name))}

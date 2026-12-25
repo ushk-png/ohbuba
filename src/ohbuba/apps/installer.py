@@ -2,10 +2,12 @@
 
 1. PyPI에서 그 버전의 정보만 읽는다(읽기만): 배포일, 라이선스, 요구 파이썬, 저장소 주소, 받을 파일과 sha256.
 2. 전용 가상환경 `~/.ohbuba/apps/<앱>/venv`를 만든다. 전역에는 설치하지 않는다.
-3. 본 패키지 파일을 직접 받아 PyPI가 알려 준 sha256과 맞는지 확인한 뒤 그 파일을 설치한다(의존 패키지는 pip가 고른다).
+   요구 파이썬을 지금 프로세스가 만족하면 그 파이썬으로, 아니면 python3.12·python3.13·python3.14 순으로 고른다.
+3. 본 패키지 파일을 직접 받아 PyPI가 알려 준 sha256과 맞는지 확인한 뒤 그 파일을 설치한다.
+   app.yaml에 extras가 있으면 그 추가 기능도 설치한다. 의존 패키지는 pip가 고른다.
 4. 설치된 패키지 목록(`pip freeze`)을 lock.txt로 남기고, 설치 해시(패키지들의 RECORD 파일 해시)를 기록한다.
    실행할 때마다 이 해시를 대조해 달라졌으면 그 앱을 끈다. 이전 가상환경은 한 세대(venv.prev) 남긴다.
-남는 한계: 의존 패키지는 설치 때 해시로 고정하지 않는다(설치 뒤 목록과 해시만 기록한다)."""
+남는 한계: 의존 패키지(추가 기능의 의존 포함)는 설치 때 해시로 고정하지 않는다(설치 뒤 목록과 해시만 기록한다)."""
 
 from __future__ import annotations
 
@@ -51,6 +53,7 @@ class Facts:
     repository: str
     dependencies: int
     warnings: tuple[str, ...] = ()
+    provides_extra: tuple[str, ...] = ()  # PyPI가 알려 준 추가 기능 이름(카드 안내에만 쓴다. 저장하지 않는다)
 
 
 def default_fetch(url: str) -> bytes:
@@ -130,7 +133,11 @@ def pypi_facts(package: str, version: str, *, fetch: Fetch = default_fetch, now:
     return Facts(package=package, version=version, filename=str(chosen.get("filename") or ""), url=url, sha256=digest,
                  size=int(chosen.get("size") or 0), uploaded=uploaded, license=str(info.get("license") or "")[:80] or "적혀 있지 않음",
                  requires_python=str(info.get("requires_python") or "적혀 있지 않음"), repository=repo,
-                 dependencies=len(deps), warnings=tuple(warnings))
+                 dependencies=len(deps), warnings=tuple(warnings), provides_extra=_extra_names(info.get("provides_extra")))
+
+
+def _extra_names(raw: Any) -> tuple[str, ...]:
+    return tuple(item for item in raw if isinstance(item, str)) if isinstance(raw, list) else ()
 
 
 def _clean_env() -> dict[str, str]:
@@ -170,9 +177,145 @@ def _tail(text: str, n: int = 800) -> str:
     return text[-n:].strip()
 
 
+_OPS = ("~=", "==", "!=", "<=", ">=", "<", ">")
+_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
+_CANDIDATES = ("python3.12", "python3.13", "python3.14")
+_PROBE = "import sys; print('%d.%d.%d' % sys.version_info[:3])"
+_ANY_PYTHON = "적혀 있지 않음"
+_PROBE_TIMEOUT = 30
+
+
+def _parse_version(text: str) -> tuple[int, ...]:
+    core = text.strip().split("+", 1)[0]
+    if not _VERSION_RE.fullmatch(core):
+        raise ValueError(text)
+    return tuple(int(part) for part in core.split("."))
+
+
+def _cmp_version(left: tuple[int, ...], right: tuple[int, ...]) -> int:
+    width = max(len(left), len(right))
+    a = left + (0,) * (width - len(left))
+    b = right + (0,) * (width - len(right))
+    return (a > b) - (a < b)
+
+
+def _split_clause(clause: str) -> tuple[str, str]:
+    for op in _OPS:
+        if clause.startswith(op):
+            return op, clause[len(op):].strip()
+    raise ValueError(clause)
+
+
+def _clause_holds(version: tuple[int, ...], clause: str) -> bool:
+    op, raw = _split_clause(clause)
+    wild = raw.endswith(".*")
+    base_text = raw[:-2] if wild else raw
+    if wild and (op not in ("==", "!=") or not base_text):
+        raise ValueError(clause)
+    base = _parse_version(base_text)
+    if wild:
+        matched = version[:len(base)] == base
+        return matched if op == "==" else not matched
+    if op == "~=":
+        if len(base) < 2:
+            raise ValueError(clause)
+        prefix = base[:-1]
+        return _cmp_version(version, base) >= 0 and version[:len(prefix)] == prefix
+    order = _cmp_version(version, base)
+    return {">=": order >= 0, "<=": order <= 0, ">": order > 0, "<": order < 0, "==": order == 0, "!=": order != 0}[op]
+
+
+def _specifier_holds(version: tuple[int, ...], spec: str) -> bool:
+    """Requires-Python 부분집합(비교, ~=, ==3.12.*, 쉼표는 모두 만족). 틀린 문장은 ValueError.
+    앞 조건이 틀려도 뒤 문장까지 읽어, 조건 문장 자체가 깨진 경우를 빠뜨리지 않는다."""
+    text = spec.strip()
+    if not text or text == _ANY_PYTHON:
+        return True
+    matched = True
+    for clause in text.split(","):
+        clause = clause.strip()
+        if clause and not _clause_holds(version, clause):
+            matched = False
+    return matched
+
+
+def specifier_readable(spec: str) -> bool:
+    """어부바가 요구 파이썬 조건을 읽을 수 있나. 못 읽으면 막지 않고 지금 파이썬으로 진행해 pip가 판단하게 한다."""
+    try:
+        _specifier_holds((3, 12), spec)
+    except ValueError:
+        return False
+    return True
+
+
+def advisories(extras: tuple[str, ...], facts: Facts) -> tuple[str, ...]:
+    """설치 카드에 덧붙일 안내: 못 읽은 요구 파이썬, PyPI에는 있는데 app.yaml에 없는 mcp 추가 기능."""
+    notes: list[str] = []
+    if not specifier_readable(facts.requires_python):
+        notes.append(f"요구 파이썬({facts.requires_python})을 어부바가 해석하지 못했습니다. 지금 파이썬으로 진행하고 pip가 판단합니다")
+    if "mcp" in facts.provides_extra and "mcp" not in extras:
+        notes.append("PyPI에 추가 기능 mcp가 있는데 app.yaml에 extras가 없습니다. MCP 서버가 그 추가 기능에 들어 있으면 "
+                     "설치 뒤 서버가 뜨지 않습니다. 그렇다면 거절하고 app.yaml에 `extras: [mcp]`를 넣어 다시 설치하세요")
+    return tuple(notes)
+
+
+def _python_lookup(name: str) -> str | None:
+    """PATH와 잘 알려진 위치에서만 python3.12·3.13·3.14를 찾는다. app.yaml 경로는 받지 않는다."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for root in ("/opt/homebrew/bin", "/usr/local/bin"):
+        path = Path(root) / name
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+def _probe_version(path: str, runner: Runner) -> tuple[int, ...] | None:
+    code, out = runner([path, "-c", _PROBE], _PROBE_TIMEOUT)
+    if code != 0:
+        return None
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    if not lines:
+        return None
+    try:
+        return _parse_version(lines[-1])
+    except ValueError:
+        return None
+
+
+def choose_python(requires: str, *, runner: Runner = default_runner,
+                  lookup: Callable[[str], str | None] | None = None) -> str:
+    """요구 파이썬을 만족하는 인터프리터. 지금 프로세스가 맞으면 그것을, 아니면 3.12·3.13·3.14 순."""
+    current = tuple(sys.version_info[:3])
+    if not specifier_readable(requires):
+        return sys.executable  # 읽지 못한 조건은 pip가 판단한다(카드에 안내가 붙는다)
+    if _specifier_holds(current, requires):
+        return sys.executable
+    find = lookup or _python_lookup
+    tried: list[str] = []
+    for name in _CANDIDATES:
+        path = find(name)
+        if not path:
+            tried.append(f"{name}=없음")
+            continue
+        found = _probe_version(path, runner)
+        if found is None:
+            tried.append(f"{name}=확인 못 함")
+            continue
+        if _specifier_holds(found, requires):
+            return path
+        tried.append(name + "=" + ".".join(str(part) for part in found))
+    now = ".".join(str(part) for part in current)
+    raise ToolError("요구 파이썬을 만족하는 인터프리터가 없음", f"{requires} · 지금 {now} · {', '.join(tried)}",
+                    "python3.12, python3.13, python3.14 중 조건에 맞는 것을 설치하세요.")
+
+
 def install(store: AppStore, meta: AppMeta, facts: Facts, *, runner: Runner = default_runner,
-            fetch: Fetch = default_fetch) -> dict[str, str]:
-    """전용 가상환경에 설치한다. 실패하면 새 가상환경을 지우고 이전 것을 되살린다. 돌려주는 값: lock, installed_hash."""
+            fetch: Fetch = default_fetch, python: str | None = None) -> dict[str, str]:
+    """전용 가상환경에 설치한다. python은 choose_python이 고른 경로이고, 없으면 여기서 고른다.
+    실패하면 새 가상환경을 지우고 이전 것을 되살린다. 돌려주는 값: lock, installed_hash."""
+    base = python or choose_python(facts.requires_python, runner=runner)
     app_dir = store.app_dir(meta.name)
     venv = store.venv_dir(meta.name)
     prev = app_dir / "venv.prev"
@@ -183,7 +326,7 @@ def install(store: AppStore, meta: AppMeta, facts: Facts, *, runner: Runner = de
         venv.rename(prev)
     dl = app_dir / "download"
     try:
-        code, out = runner([sys.executable, "-m", "venv", str(venv)], INSTALL_TIMEOUT)
+        code, out = runner([base, "-m", "venv", str(venv)], INSTALL_TIMEOUT)
         if code != 0:
             raise ToolError("전용 가상환경을 만들지 못함", _tail(out) or f"종료 코드 {code}", "")
         data = fetch(facts.url)
@@ -192,12 +335,13 @@ def install(store: AppStore, meta: AppMeta, facts: Facts, *, runner: Runner = de
         dl.mkdir(parents=True, exist_ok=True)
         file = dl / Path(facts.filename).name
         file.write_bytes(data)
-        python = str(store.program(meta.name, "python"))
-        code, out = runner([python, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", str(file)],
+        venv_python = str(store.program(meta.name, "python"))
+        target = str(file) + (("[" + ",".join(meta.extras) + "]") if meta.extras else "")
+        code, out = runner([venv_python, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", target],
                            INSTALL_TIMEOUT)
         if code != 0:
             raise ToolError("설치에 실패함", _tail(out) or f"종료 코드 {code}", "")
-        code, freeze = runner([python, "-m", "pip", "freeze", "--all"], 120)
+        code, freeze = runner([venv_python, "-m", "pip", "freeze", "--all"], 120)
         if code != 0:
             raise ToolError("설치 목록을 남기지 못함", _tail(freeze) or f"종료 코드 {code}", "")
     except BaseException:

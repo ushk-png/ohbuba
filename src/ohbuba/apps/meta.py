@@ -5,6 +5,7 @@
     description: 여러 출처를 찾아 읽고 보고서를 쓰는 딥 리서치
     package: local-deep-research
     version: 2.0.8
+    extras: [mcp]
     mcp:
       command: [ldr-mcp]
       timeout_sec: 900
@@ -28,13 +29,14 @@ from ohbuba.skills.toolmeta import DEFAULT_ENV, ENV_RE, PROGRAM_RE, SECRET_ENV, 
 NAME_LEN = 24  # app_<앱>_<도구>가 공급자 도구 이름 한도(64자) 안에 들어가게
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+!-]{0,40}$")  # 정확한 버전만(==, >= 같은 범위는 받지 않는다)
+EXTRA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")  # pip 추가 기능 이름. 경로·옵션은 받지 않는다
 LATEST = "latest"  # 설치할 때 PyPI의 최신 버전으로 바꿔 적고, 카드에는 정한 버전을 보인다
 MODELS = ("none", "ollama", "relay", "xai_key")
 MODEL_LABELS = {"none": "쓰지 않음", "ollama": "이 컴퓨터의 Ollama", "relay": "어부바 릴레이(어부바 구독 로그인)",
                 "xai_key": "xAI API 키(별도 요금)"}
 RISKS = ("medium", "high")
 TIMEOUT_DEFAULT = 600
-KEYS = ("name", "description", "package", "version", "mcp", "env", "set_env", "model", "model_name", "model_env", "risk")
+KEYS = ("name", "description", "package", "version", "extras", "mcp", "env", "set_env", "model", "model_name", "model_env", "risk")
 MCP_KEYS = ("command", "timeout_sec")
 MODEL_ENV_KEYS = ("base_url", "api_key", "model")
 
@@ -52,6 +54,7 @@ class AppMeta:
     model: str = "none"
     model_name: str = ""
     model_env: tuple[tuple[str, str], ...] = ()  # (역할, 환경변수 이름): base_url, api_key, model
+    extras: tuple[str, ...] = ()
     risk: str = "medium"
     raw: dict[str, Any] = field(default_factory=dict, compare=False)
 
@@ -61,6 +64,21 @@ class AppMeta:
 
 def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
+
+
+def _extra_names(raw: Any, problems: list[str]) -> tuple[str, ...]:
+    """extras 목록. 이름은 추가 기능 하나이고, 없거나 null이면 빈 목록. 잘못되면 문제를 보태고 빈 튜플."""
+    if raw is None:
+        raw = []
+    if (not isinstance(raw, list) or len(raw) > 8
+            or not all(isinstance(item, str) and EXTRA_RE.fullmatch(item) for item in raw)):
+        problems.append("extras는 추가 기능 이름 목록이어야 합니다(예: [mcp], 8개 이하)")
+        return ()
+    names: list[str] = []
+    for item in raw:
+        if item not in names:
+            names.append(item)
+    return tuple(names)
 
 
 def parse(text: str) -> tuple[AppMeta | None, list[str]]:
@@ -87,6 +105,7 @@ def parse(text: str) -> tuple[AppMeta | None, list[str]]:
     version = str(data.get("version") if data.get("version") is not None else "").strip()
     if not VERSION_RE.match(version) and version != LATEST:
         problems.append("version은 정확한 버전 하나(예: 2.0.8)나 latest여야 합니다. 범위(>=, ~=)는 받지 않습니다")
+    extras = _extra_names(data.get("extras", []), problems)
     mcp = data.get("mcp")
     command: tuple[str, ...] = ()
     timeout = TIMEOUT_DEFAULT
@@ -157,4 +176,4 @@ def parse(text: str) -> tuple[AppMeta | None, list[str]]:
         return None, problems
     return AppMeta(name=name, description=desc, package=package, version=version, command=command, timeout_sec=timeout,
                    env=tuple(env_raw), set_env=tuple(set_env), model=model, model_name=model_name,
-                   model_env=tuple(model_env), risk=risk, raw=data), []
+                   model_env=tuple(model_env), extras=extras, risk=risk, raw=data), []

@@ -7,6 +7,7 @@ import http.client
 import json
 import sys
 import venv
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -164,6 +165,71 @@ def test_install_checks_the_file_hash_pins_into_a_private_venv_and_records_a_loc
     with pytest.raises(ToolError):  # pip 실패도 같다
         installer.install(store, meta, _facts(b"wheel"), runner=fake_runner([], pip_code=1), fetch=lambda u: b"wheel")
     assert installer.installed_hash(venv_dir) == before
+
+
+def test_python_requirement_table():
+    holds = installer._specifier_holds
+    assert holds((3, 12), ">=3.12,<3.15") and holds((3, 14), ">=3.12,<3.15")
+    assert not holds((3, 11), ">=3.12,<3.15") and not holds((3, 15), ">=3.12,<3.15")
+    assert holds((3, 14), ">=3.12") and not holds((3, 11), ">=3.12")
+    assert holds((3, 14), "<3.15") and not holds((3, 15), "<3.15")
+    assert holds((3, 12), "==3.12.*") and not holds((3, 13), "==3.12.*")
+    assert holds((3, 12), "!=3.13.*") and not holds((3, 13), "!=3.13.*")
+    assert holds((3, 12), "~=3.12.0") and not holds((3, 13), "~=3.12.0")
+    assert holds((3, 11), "") and holds((3, 11), installer._ANY_PYTHON)
+
+
+def test_meta_keeps_extras_and_rejects_a_path():
+    text = good_yaml().replace("version: 1.2.3\n", "version: 1.2.3\nextras: [mcp, mcp]\n")
+    meta, problems = parse(text)
+    assert problems == [] and meta is not None and meta.extras == ("mcp",)
+    meta, problems = parse(text.replace("extras: [mcp, mcp]", "extras: [../x]"))
+    assert meta is None and any("extras" in item for item in problems)
+
+
+def test_choose_python_prefers_current_then_three_twelve(monkeypatch):
+    monkeypatch.setattr(installer.sys, "version_info", (3, 12, 1))
+    monkeypatch.setattr(installer.sys, "executable", "/current/python")
+    assert installer.choose_python(">=3.12") == "/current/python"
+    monkeypatch.setattr(installer.sys, "version_info", (3, 11, 15))
+    seen: list[str] = []
+
+    def lookup(name: str) -> str | None:
+        seen.append(name)
+        return f"/opt/{name}" if name in ("python3.12", "python3.14") else None
+
+    def runner(args, timeout):
+        path = args[0]
+        if path.endswith("python3.12"):
+            return 0, "3.12.16\n"
+        if path.endswith("python3.14"):
+            return 0, "3.14.6\n"
+        return 1, ""
+
+    chosen = installer.choose_python(">=3.12,<3.15", runner=runner, lookup=lookup)
+    assert chosen == "/opt/python3.12" and seen[0] == "python3.12"  # 3.14보다 먼저
+    with pytest.raises(ToolError) as err:
+        installer.choose_python(">=3.15", runner=runner, lookup=lookup)
+    assert "파이썬" in err.value.what
+
+
+def test_install_uses_chosen_python_and_extras():
+    store = AppStore(ohbuba_home())
+    meta = replace(parse(good_yaml())[0], extras=("mcp",))
+    calls: list[list[str]] = []
+    installer.install(store, meta, _facts(b"wheel"), runner=fake_runner(calls), fetch=lambda u: b"wheel",
+                      python="/opt/homebrew/bin/python3.12")
+    assert calls[0][0] == "/opt/homebrew/bin/python3.12"
+    assert calls[1][-1].endswith(".whl[mcp]")
+
+
+def test_install_card_shows_python_and_extras():
+    meta = replace(parse(good_yaml())[0], extras=("mcp",))
+    card = install_card(meta, _facts(b"x"), "name: fake\n", python="/opt/homebrew/bin/python3.12")
+    rows = card.skill_review["rows"]
+    assert ["가상환경 파이썬", "/opt/homebrew/bin/python3.12"] in rows
+    assert any(row[0] == "추가 기능" and row[1].startswith("mcp") for row in rows)
+
 
 
 def test_default_runner_runs_without_a_shell_and_stops_at_the_time_limit():
@@ -453,7 +519,7 @@ def test_command_installs_only_after_checked_local_cards_and_refuses_model_and_r
     monkeypatch.setattr(installer, "pypi_facts", lambda p, v: facts)
     installs = []
 
-    def fake_install(store, meta, f):
+    def fake_install(store, meta, f, **_extra):
         installs.append(meta.name)
         venv.EnvBuilder(with_pip=False).create(store.venv_dir(meta.name))
         return {"lock": "fake-mcp==1.2.3\n", "installed_hash": installer.installed_hash(store.venv_dir(meta.name))}
@@ -480,6 +546,21 @@ def test_command_installs_only_after_checked_local_cards_and_refuses_model_and_r
         assert ctx.store.entry("fake") is None and not ctx.store.app_dir("fake").exists()
     finally:
         ctx.close_all()
+
+
+def test_install_command_stops_before_the_card_when_python_is_missing(tmp_path, monkeypatch):
+    path = tmp_path / "app.yaml"
+    path.write_text(good_yaml(), encoding="utf-8")
+    monkeypatch.setattr(installer, "pypi_facts", lambda p, v: _facts(b"wheel"))
+
+    def boom(requires, **kwargs):
+        raise ToolError("요구 파이썬을 만족하는 인터프리터가 없음", requires, "python3.12를 설치하세요.")
+
+    monkeypatch.setattr(installer, "choose_python", boom)
+    ctx = AppContext(AppStore(ohbuba_home()), AppSettings())
+    kernel = FakeKernel(ctx)
+    out = app_commands.handle(f"설치 {path}", kernel, remote=False)
+    assert kernel.cards == [] and "인터프리터" in out
 
 
 # ------------------------------------------------------------------ 설정·비밀·이름표
@@ -536,3 +617,91 @@ def test_kernel_lists_approved_app_tools_next_to_built_in_ones(tmp_path):
     finally:
         ctx.close_all()
         rig.kernel.apps().close_all()
+
+
+# ------------------------------------------------------------------ #242 후속: extras 안내·읽지 못한 요구 파이썬·막히면 대화창에 알림
+def test_unreadable_python_requirement_goes_on_with_current_python_and_says_so(monkeypatch):
+    monkeypatch.setattr(installer.sys, "version_info", (3, 11, 15))
+    monkeypatch.setattr(installer.sys, "executable", "/current/python")
+    for odd in (">=3.7.*", ">=3.9.0rc1"):
+        assert not installer.specifier_readable(odd)
+        assert installer.choose_python(odd) == "/current/python"  # 막지 않고 pip가 판단한다
+    assert installer.specifier_readable(">=3.12,<3.15") and installer.specifier_readable("적혀 있지 않음")
+    assert "해석하지 못" in "".join(installer.advisories((), replace(_facts(b"x"), requires_python=">=3.7.*")))
+    assert installer.advisories((), _facts(b"x")) == ()
+
+
+def test_pypi_facts_read_provides_extra_and_card_warns_when_app_yaml_lacks_it(tmp_path, monkeypatch):
+    facts = installer.pypi_facts("fake-mcp", "1.2.3", fetch=lambda u: pypi_json(info={"provides_extra": ["mcp", "dev"]}),
+                                 now=1_800_000_000)
+    assert facts.provides_extra == ("mcp", "dev")
+    path = tmp_path / "app.yaml"
+    path.write_text(good_yaml(), encoding="utf-8")  # extras 없음
+    monkeypatch.setattr(installer, "pypi_facts", lambda p, v: facts)
+    monkeypatch.setattr(installer, "choose_python", lambda requires, **kw: sys.executable)
+    ctx = AppContext(AppStore(ohbuba_home()), AppSettings())
+    kernel = FakeKernel(ctx, ("rejected", set()))
+    app_commands.handle(f"설치 {path}", kernel, remote=False)
+    assert any("extras가 없" in w and "mcp" in w for w in kernel.cards[0].skill_review["warnings"])
+    path.write_text(good_yaml().replace("version: 1.2.3\n", "version: 1.2.3\nextras: [mcp]\n"), encoding="utf-8")
+    kernel = FakeKernel(ctx, ("rejected", set()))
+    app_commands.handle(f"설치 {path}", kernel, remote=False)
+    assert not any("extras가 없" in w for w in kernel.cards[0].skill_review["warnings"])
+
+
+def test_drafting_guidance_names_extras_and_tells_the_model_to_answer_when_blocked():
+    root = Path(__file__).resolve().parent.parent
+    guide = (root / "src/ohbuba/tools/descriptions/app_draft_write.md").read_text(encoding="utf-8")
+    assert "extras" in guide and "mcp" in guide  # MCP 서버가 추가 기능에 들어 있는 패키지는 적는다
+    assert "작업카드" in guide and "답" in guide  # 막히면 작업카드에만 적지 않고 답에 사유와 할 일을 쓴다
+    assert "extras" in (root / "docs/apps.md").read_text(encoding="utf-8")
+
+
+def _install_with(tmp_path, monkeypatch, *, answers=("approved", {"code"}), install_error=None, python_error=None):
+    path = tmp_path / "app.yaml"
+    path.write_text(good_yaml(), encoding="utf-8")
+    monkeypatch.setattr(installer, "pypi_facts", lambda p, v: _facts(b"wheel"))
+    if python_error:
+        monkeypatch.setattr(installer, "choose_python", lambda requires, **kw: (_ for _ in ()).throw(python_error))
+    else:
+        monkeypatch.setattr(installer, "choose_python", lambda requires, **kw: sys.executable)
+    if install_error:
+        monkeypatch.setattr(installer, "install", lambda *a, **k: (_ for _ in ()).throw(install_error))
+    ctx = AppContext(AppStore(ohbuba_home()), AppSettings())
+    kernel = FakeKernel(ctx, answers)
+    return app_commands.handle(f"설치 {path}", kernel, remote=False), kernel, ctx
+
+
+@pytest.mark.parametrize("answers, word", [(("rejected", set()), "거절"), (("pending", set()), "만료"),
+                                          (("changes", set()), "수정")])
+def test_blocked_install_card_says_why_and_what_to_do(tmp_path, monkeypatch, answers, word):
+    out, _, _ = _install_with(tmp_path, monkeypatch, answers=answers)
+    assert "막혔습니다" in out and word in out and "할 일" in out
+
+
+@pytest.mark.parametrize("error", [
+    ToolError("요구 파이썬을 만족하는 인터프리터가 없음", "x", ""),
+    ToolError("설치에 실패함", "ERROR: no matching distribution", ""),
+    RuntimeError("secret-looking-detail"),
+])
+def test_blocked_install_always_prints_reason_and_next_step(tmp_path, monkeypatch, error):
+    kw = {"python_error": error} if "인터프리터" in str(getattr(error, "what", "")) else {"install_error": error}
+    out, _, _ = _install_with(tmp_path, monkeypatch, **kw)
+    assert "막혔습니다" in out and "할 일" in out
+    assert "secret-looking-detail" not in out  # 예외 안의 글은 옮기지 않고 종류만 알린다
+
+
+def test_blocked_review_says_why_and_what_to_do(tmp_path, monkeypatch):
+    ctx = installed_ctx()
+    kernel = FakeKernel(ctx, ("rejected", set()))
+    out = app_commands.review(kernel, "fake")
+    assert "막혔습니다" in out and "할 일" in out and "거절" in out
+    monkeypatch.setattr(ctx, "server", lambda *a, **k: (_ for _ in ()).throw(ToolError("MCP 서버를 시작하지 못함", "FileNotFoundError", "")))
+    out = app_commands.handle("검토 fake", FakeKernel(ctx), remote=False)
+    assert "막혔습니다" in out and "시작하지 못함" in out and "할 일" in out
+    monkeypatch.setattr(ctx, "server", lambda *a, **k: type("S", (), {"list_tools": lambda self: []})())
+    out = app_commands.handle("검토 fake", FakeKernel(ctx), remote=False)
+    assert "막혔습니다" in out and "도구를 하나도" in out and "할 일" in out
+    monkeypatch.setattr(ctx, "server", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    out = app_commands.handle("검토 fake", FakeKernel(ctx), remote=False)
+    assert "막혔습니다" in out and "RuntimeError" in out and "할 일" in out and "boom" not in out
