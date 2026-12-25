@@ -25,6 +25,8 @@ def higher(a: str, b: str) -> str:
 
 def definition_tier(meta: ToolMeta, *, read_confirmed: bool) -> str:
     """정의 단계의 실효 위험. 선언보다 낮아지지 않는다."""
+    if meta.runner:  # 코딩 에이전트 실행기는 읽기로 내려갈 수 없다
+        return higher(meta.risk, "medium")
     if meta.risk == "read" and read_confirmed:
         return "read"
     return higher(meta.risk if meta.risk != "read" else "medium", "medium")

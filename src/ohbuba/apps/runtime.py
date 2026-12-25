@@ -214,6 +214,12 @@ class AppContext:
         if self.relay is not None:
             self.relay.revoke_coding(name)
 
+    def release_coding(self, name: str) -> None:
+        """코딩 에이전트 실행이 끝났다: 키를 폐기하고, 다른 키가 없으면 릴레이도 닫는다(실행 중에만 연다)."""
+        self.close_coding(name)
+        if self.relay is not None and self.relay.running() and not self.relay.has_keys():
+            self.relay.stop()
+
     # ------------------------------------------------------------ 서버
     def server(self, name: str, meta: AppMeta, *, with_model: bool = True) -> McpServer:
         idle = self.settings.idle_minutes * 60
