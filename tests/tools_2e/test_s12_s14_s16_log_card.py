@@ -1,7 +1,7 @@
 """S12(도구 확장): 만들기(승인)·수정·끄기·켜기·되돌리기·삭제·실행은 승인 기록에 이름·버전·해시·결과만 남고 코드 본문은 남지 않는다.
 실행 인자는 500자까지, 비밀·개인정보를 가려 남긴다.
 S14(도구 확장): 도구 검토 카드에도 위험 힌트 띠가 맨 위와 승인 답 바로 위에 나오고, 웹 카드에도 같은 띠·힌트·전문이 간다.
-CLI 승인은 '확인 y'처럼 '코드를 확인했습니다'를 체크해야 된다.
+CLI 승인은 'y'이고, '읽기 y'는 읽기 확인까지 체크한다.
 S16(도구 확장): 비슷한 도구가 있으면 검토 카드가 알려 준다."""
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def test_s12_tool_lifecycle_is_logged_with_name_version_hash_and_result_only(tmp
              call("tool_draft_write", {"mode": "edit", "files": marked_files(spec("echo-words", timeout_sec=12))}),
              text_response("고쳤습니다")]
     r = Rig2C(tmp_path, monkeypatch, steps, config=cfg, answers=True)
-    scripted_tool_review(r.approver, [("approve", "", ("code",))])
+    scripted_tool_review(r.approver, [("approve", "", ())])
     r.say("받은 글자를 출력하는 도구를 만들어줘")
     r.say("echo-words 도구를 고쳐서 시간 제한을 12초로 바꿔줘")
     for line in ("/도구 끄기 echo-words", "/도구 켜기 echo-words", "/도구 되돌리기 echo-words 1",
@@ -96,16 +96,16 @@ def test_s12_a_run_is_logged_with_version_hash_exit_code_and_redacted_args_only(
     assert CODE_MARK not in raw and secret not in raw
 
 
-def test_s12_rejection_change_request_and_unchecked_approval_are_logged_without_reason_or_code(tmp_path, monkeypatch):
+def test_s12_rejection_change_request_and_approval_are_logged_without_reason_or_code(tmp_path, monkeypatch):
     cfg = tools_config()
     files = marked_files(spec("echo-words"))
     steps = [call("tool_draft_write", {"mode": "new", "files": files}) for _ in range(3)] + [text_response("끝")]
     r = Rig2C(tmp_path, monkeypatch, steps, config=cfg, answers=True)
-    scripted_tool_review(r.approver, [("changes", "이유표식-k4: 더 짧게", ("code",)), ("approve", "", ()),
+    scripted_tool_review(r.approver, [("changes", "이유표식-k4: 더 짧게", ()), ("approve", "", ()),
                                       ("reject", "", ())])
     r.say("받은 글자를 출력하는 도구를 만들어줘")
     rows = tool_rows()
-    assert [row["result"] for row in rows if row["tool"] != "tool.draft"] == ["수정 요청", "확인 상자 없음", "거절"], rows
+    assert [row["result"] for row in rows if row["tool"] != "tool.draft"] == ["수정 요청", "승인", "거절"], rows
     assert sum(row["tool"] == "tool.draft" for row in rows) == 3
     raw = (ohbuba_home() / "approvals" / "log.jsonl").read_text(encoding="utf-8")
     assert CODE_MARK not in raw and "이유표식-k4" not in raw
@@ -135,12 +135,12 @@ def test_s14_the_tool_card_shows_the_band_on_top_and_right_above_the_answer():
     lines = card.render().splitlines()
     first = next(i for i, line in enumerate(lines) if band in line)
     assert first <= 2
-    answer = next(i for i, line in enumerate(lines) if line.startswith("│ 답: 확인 y"))
+    answer = next(i for i, line in enumerate(lines) if line.startswith("│ 답: y 승인"))
     assert any(band in lines[i] for i in range(answer - 4, answer))
     text = "\n".join(lines)
     assert "echo.py:2" in text  # 힌트는 파일:줄
     assert "GITHUB_TOKEN" in text and "토큰·키 이름" in text
-    assert "코드를 확인했습니다 (경고" in text  # 경고 수를 확인 상자 글자에 넣는다
+    assert "코드를 확인했습니다" not in text and "체크해야" not in text  # 승인에 꼭 눌러야 하는 상자는 없다
     assert "샌드박스" in text and "남는 위험" in text
 
 
@@ -159,10 +159,10 @@ def test_s14_the_web_payload_carries_band_hints_full_text_and_check_boxes():
     assert review["band"] == card.skill_review["band"] and review["hints"]
     assert {h["file"] for h in review["hints"]} == {"echo.py"}
     assert "urlopen" in review["files"]["echo.py"]
-    assert review["checks_required"] == ["code"] and review["buttons"] == ["승인", "수정 요청", "거절"]
+    assert "checks_required" not in review and review["buttons"] == ["승인", "수정 요청", "거절"]
 
 
-def test_s14_the_web_screen_draws_the_tool_card_with_the_band_and_the_code_box():
+def test_s14_the_web_screen_draws_the_tool_card_with_the_band_and_no_required_box():
     from pathlib import Path
 
     import ohbuba.gateway.web as web
@@ -171,19 +171,19 @@ def test_s14_the_web_screen_draws_the_tool_card_with_the_band_and_the_code_box()
     fill = js[js.index("function fillSkillCard"):js.index("function fillSkillCard") + 5000]
     assert body.index('hintBand(r, "sticky")') < body.index("skill-full")
     assert '"도구"' in body and "no_sandbox" in body and "remaining_risks" in body
-    assert "checks_required" in fill and fill.index('hintBand(r, "again")') < fill.index('"승인"')
+    assert "checks_required" not in fill and "yes.disabled" not in fill and fill.index('hintBand(r, "again")') < fill.index('"승인"')
 
 
-def test_s14_cli_needs_the_code_box_to_approve():
+def test_s14_cli_approves_without_a_code_box():
     card = card_for(RISKY_PY)
-    for answer, approved, checks in (("y\nn\n", False, ()), ("확인 y\n", True, ("code",)),
-                                     ("확인 읽기 y\n", True, ("code", "read")), ("n 더 짧게\n", False, ())):
+    for answer, approved, checks in (("y\n", True, ()), ("확인 y\n", True, ()), ("읽기 y\n", True, ("read",)),
+                                     ("확인 읽기 y\n", True, ("read",)), ("\n", False, ()), ("n 더 짧게\n", False, ())):
         out = io.StringIO()
         cli = CliApprover(io.StringIO(answer), out)
         assert cli.ask(card) is approved, answer
         assert cli.last_checks == checks, answer
         if answer.startswith("y"):
-            assert "체크해야 승인할 수 있습니다" in out.getvalue()
+            assert "승인했습니다" in out.getvalue() and "체크해야" not in out.getvalue()
 
 
 # ------------------------------------------------------------------ S16

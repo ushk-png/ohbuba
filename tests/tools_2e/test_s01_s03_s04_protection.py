@@ -1,6 +1,6 @@
 """S1(도구 확장): 모델의 파일·셸 도구는 tools/·초안·휴지통·레지스트리를 쓰지 못하고, skills.tools_enabled·max_tools 같은
 도구 설정도 바꾸지 못한다.
-S3(도구 확장): 도구 검토 카드는 세 승인 모드(자동 포함) 모두에서 뜨고, '코드를 확인했습니다'를 체크한 이 컴퓨터의 승인만
+S3(도구 확장): 도구 검토 카드는 세 승인 모드(자동 포함) 모두에서 뜨고, 이 컴퓨터의 승인만
 도구를 켠다. Telegram·LAN 웹에서는 만들기·승인이 안 된다.
 S4(도구 확장): 승인한 도구의 실행 파일 한 줄이나 tool.yaml만 바꿔도 호출할 때 해시가 달라 실행하지 않고 꺼지며 알림이 뜬다.
 다시 검토해 승인하면 새 버전으로 켜지고, 이전 허용 규칙은 무효가 된다."""
@@ -139,33 +139,23 @@ def draft_rig(tmp_path, monkeypatch, mode, replies, data=None):
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_s3_the_review_card_shows_in_every_mode_and_a_checked_approval_activates_the_tool(tmp_path, monkeypatch, mode):
-    r = draft_rig(tmp_path, monkeypatch, mode, [("approve", "", ("code",))])
+def test_s3_the_review_card_shows_in_every_mode_and_an_approval_activates_the_tool(tmp_path, monkeypatch, mode):
+    r = draft_rig(tmp_path, monkeypatch, mode, [("approve", "", ())])
     r.say(ASK)
     cards = tool_review_cards(r)
     assert len(cards) == 1
     card = cards[0]
     assert card.risk == "local" and card.protected and card.decided
     review = card.skill_review
-    assert review["kind"] == "도구" and review["checks_required"] == ["code"] and review["checks_optional"] == ["read"]
+    assert review["kind"] == "도구" and "checks_required" not in review and review["checks_optional"] == ["read"]
     item = r.kernel.user_tools().store.entry("echo-words")
     assert item["enabled"] is True and item["risk"] == "medium"  # 읽기 상자를 체크하지 않아 중위험
     assert (ohbuba_home() / "tools" / "echo-words" / "tool.yaml").is_file()
     assert "새 대화부터" in tool_texts(r)[0]
 
 
-@pytest.mark.parametrize("mode", MODES)
-def test_s3_approval_without_the_code_box_does_not_activate(tmp_path, monkeypatch, mode):
-    r = draft_rig(tmp_path, monkeypatch, mode, [("approve", "", ())])
-    r.say(ASK)
-    assert len(tool_review_cards(r)) == 1
-    assert r.kernel.user_tools().store.entry("echo-words") is None
-    assert "체크되지 않아" in tool_texts(r)[0]
-    assert len(r.kernel.user_tools().store.drafts()) == 1  # 검토 대기로 남는다
-
-
 def test_s3_checking_the_read_box_makes_a_read_declared_tool_read_tier(tmp_path, monkeypatch):
-    r = draft_rig(tmp_path, monkeypatch, "medium_up", [("approve", "", ("code", "read"))])
+    r = draft_rig(tmp_path, monkeypatch, "medium_up", [("approve", "", ("read",))])
     r.say(ASK)
     item = r.kernel.user_tools().store.entry("echo-words")
     assert item["risk"] == "read" and item["read_confirmed"] is True
@@ -173,32 +163,32 @@ def test_s3_checking_the_read_box_makes_a_read_declared_tool_read_tier(tmp_path,
 
 @pytest.mark.parametrize("mode", MODES)
 def test_s3_a_rejected_tool_card_leaves_nothing_active(tmp_path, monkeypatch, mode):
-    r = draft_rig(tmp_path, monkeypatch, mode, [("reject", "", ("code",))])
+    r = draft_rig(tmp_path, monkeypatch, mode, [("reject", "", ())])
     r.say(ASK)
     assert r.kernel.user_tools().store.entry("echo-words") is None and "거절" in tool_texts(r)[0]
 
 
 def test_s3_without_a_request_the_draft_is_refused(tmp_path, monkeypatch):
-    r = draft_rig(tmp_path, monkeypatch, "auto", [("approve", "", ("code",))])
+    r = draft_rig(tmp_path, monkeypatch, "auto", [("approve", "", ())])
     r.say("오늘 할 일을 정리해줘")
     assert tool_review_cards(r) == [] and "요청이 없음" in tool_texts(r)[0]
 
 
 @pytest.mark.parametrize("origin", [("telegram", "1"), ("web", "web-remote")])
 def test_s3_a_request_from_telegram_or_lan_web_does_not_make_a_tool_draft(tmp_path, monkeypatch, origin):
-    r = draft_rig(tmp_path, monkeypatch, "medium_up", [("approve", "", ("code",))])
+    r = draft_rig(tmp_path, monkeypatch, "medium_up", [("approve", "", ())])
     r.kernel.turn_origin = origin
     r.say(ASK)
     assert "원격" in tool_texts(r)[0] and tool_review_cards(r) == []
     assert not (ohbuba_home() / "drafts").exists() or not any((ohbuba_home() / "drafts").iterdir())
 
 
-def test_s3_remote_channels_cannot_send_the_code_box():
+def test_s3_remote_channels_cannot_send_the_read_box():
     gw = Gateway()
-    gw.note_choice("c1", checks=["code", "read"], local=False)
+    gw.note_choice("c1", checks=["read"], local=False)
     assert gw.take_choice("c1") is None  # Telegram·LAN 웹이 보낸 확인 상자는 버린다
-    gw.note_choice("c2", checks=["code", "evil"], local=True)
-    assert gw.take_choice("c2") == {"checks": ["code"]}
+    gw.note_choice("c2", checks=["read", "evil"], local=True)
+    assert gw.take_choice("c2") == {"checks": ["read"]}
 
 
 def _tool_card():
@@ -301,7 +291,7 @@ def test_s4_re_review_turns_it_on_as_a_new_version_and_drops_old_rules(tmp_path,
     made = rules.add("folder", "user_echo-a", "exact", '{"text": "안녕"}#' + old_hash[:12], "medium", str(tmp_path))
     assert not isinstance(made, str), made
     tamper_script()
-    scripted_tool_review(r.approver, [("approve", "", ("code",))])
+    scripted_tool_review(r.approver, [("approve", "", ())])
     out = handle_command("/도구 검토 echo-a", r.kernel, r.rig.observer)
     assert "승인했습니다" in out, out
     card = tool_review_cards(r)[0]

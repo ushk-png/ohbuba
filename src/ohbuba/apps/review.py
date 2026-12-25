@@ -1,5 +1,5 @@
 """외부 앱 카드: 설치 카드와 도구 검토 카드. 둘 다 이 컴퓨터에서만 승인되고 자동 모드도 대신하지 못한다(스킬·도구 검토 카드와 같은 방식).
-설치 카드는 '출처를 확인했습니다', 도구 카드는 '도구 목록을 확인했습니다'를 체크해야 승인 버튼이 눌린다."""
+두 카드 모두 [승인]을 눌러야 승인된다(확인 상자는 없다)."""
 
 from __future__ import annotations
 
@@ -63,8 +63,8 @@ def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: st
     warns = ([MODEL_STARTED] if by_model else []) + list(facts.warnings)
     review = {"kind": LABEL, "name": meta.name, "mode_label": rows[3][1], "rows": rows, "warnings": warns,
               "files": {"app.yaml": meta_text}, "hash": facts.sha256, "requested": not by_model, "band": " · ".join(warns) or "경고 없음",
-              "hints": [], "hint_lines": [f"⚠ {w}" for w in warns], "checks_required": ["code"], "checks_optional": [],
-              "code_check_text": "출처(패키지·버전·저장소·라이선스)를 확인했습니다", "no_sandbox": REMAINING_RISKS[0],
+              "hints": [], "hint_lines": [f"⚠ {w}" for w in warns], "checks_optional": [],
+              "no_sandbox": REMAINING_RISKS[0],
               "remaining_risks": list(REMAINING_RISKS), "buttons": ["승인", "거절"]}
     args = {"app": meta.name, "package": facts.package, "version": facts.version, "sha256": facts.sha256}
     return _card(f"{LABEL} 설치: {meta.name} ({facts.package} {facts.version})", "app_install",
@@ -83,8 +83,8 @@ def tools_card(meta: AppMeta, tools: list[dict[str, Any]], digest: str) -> Card:
     usable = [t for t in tools if not t.get("unusable")]
     review = {"kind": LABEL, "name": meta.name, "mode_label": "도구 검토", "rows": rows, "warnings": [],
               "files": {}, "hash": digest, "requested": True, "band": f"도구 {len(tools)}개 중 {len(usable)}개 사용 가능",
-              "hints": [], "hint_lines": [], "checks_required": ["code"], "checks_optional": [],
-              "code_check_text": "도구 목록과 설명을 확인했습니다", "no_sandbox": REMAINING_RISKS[0],
+              "hints": [], "hint_lines": [], "checks_optional": [],
+              "no_sandbox": REMAINING_RISKS[0],
               "remaining_risks": list(REMAINING_RISKS),
               "new_conversation": "모델의 도구 목록에는 다음 새 대화부터 보입니다.", "buttons": ["승인", "거절"]}
     args = {"app": meta.name, "tools_hash": digest}

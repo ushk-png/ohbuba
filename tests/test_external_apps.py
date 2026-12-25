@@ -483,19 +483,19 @@ def test_install_and_tool_cards_are_local_only_and_need_the_check():
     card = install_card(meta, facts, good_yaml())
     assert card.protected and card.decided and card.risk == "local" and card.tier == "protected"
     review = card.skill_review
-    assert review["checks_required"] == ["code"] and "출처" in review["code_check_text"]
+    assert "checks_required" not in review and "code_check_text" not in review  # 승인에 꼭 눌러야 하는 상자는 없다
     assert ["파일 sha256(PyPI)", "a" * 64] in review["rows"] and card.warning == "저장소 주소가 없습니다"
     lines = "\n".join(skill_review_lines(review))
-    assert "출처" in lines and "샌드박스" in lines and "확인 y" in lines
+    assert "샌드박스" in lines and "답: y 승인" in lines and "체크해야" not in lines
     tools = [summarize_tool("fake", t) for t in _server_tools()]
     tcard = tools_card(meta, tools, "b" * 64)
-    assert tcard.protected and "도구 목록" in tcard.skill_review["code_check_text"]
+    assert tcard.protected and "checks_required" not in tcard.skill_review
     assert any("쓸 수 없음" in v for _, v in tcard.skill_review["rows"])
 
 
 # ------------------------------------------------------------------ 명령
 class FakeKernel:
-    def __init__(self, ctx, answer=("approved", {"code"})):
+    def __init__(self, ctx, answer=("approved", set())):
         self.ctx, self.answers, self.cards, self.dropped = ctx, [answer], [], []
 
     def apps(self):
@@ -512,7 +512,7 @@ class FakeKernel:
         self.dropped += names
 
 
-def test_command_installs_only_after_checked_local_cards_and_refuses_model_and_remote(tmp_path, monkeypatch):
+def test_command_installs_only_after_approved_local_cards_and_refuses_model_and_remote(tmp_path, monkeypatch):
     path = tmp_path / "app.yaml"
     path.write_text(good_yaml(), encoding="utf-8")
     facts = _facts(b"wheel")
@@ -530,8 +530,8 @@ def test_command_installs_only_after_checked_local_cards_and_refuses_model_and_r
         assert app_commands.handle(f"설치 {path}", FakeKernel(ctx), remote=True) == app_commands.REMOTE_REFUSED
         assert app_commands.handle(f"설치 {path}", FakeKernel(ctx), remote=False, by_model=True) == app_commands.MODEL_REFUSED
         assert "주소에서는" in app_commands.handle("설치 https://evil.example/app.yaml", FakeKernel(ctx), remote=False)
-        out = app_commands.handle(f"설치 {path}", FakeKernel(ctx, ("approved", set())), remote=False)
-        assert "체크하지 않아" in out and installs == [] and ctx.store.entry("fake") is None
+        out = app_commands.handle(f"설치 {path}", FakeKernel(ctx, ("rejected", set())), remote=False)
+        assert "거절" in out and installs == [] and ctx.store.entry("fake") is None
         kernel = FakeKernel(ctx)
         out = app_commands.handle(f"설치 {path}", kernel, remote=False)
         assert installs == ["fake"] and [c.tool for c in kernel.cards] == ["app_install", "app_tools_review"]
@@ -657,7 +657,7 @@ def test_drafting_guidance_names_extras_and_tells_the_model_to_answer_when_block
     assert "extras" in (root / "docs/apps.md").read_text(encoding="utf-8")
 
 
-def _install_with(tmp_path, monkeypatch, *, answers=("approved", {"code"}), install_error=None, python_error=None):
+def _install_with(tmp_path, monkeypatch, *, answers=("approved", set()), install_error=None, python_error=None):
     path = tmp_path / "app.yaml"
     path.write_text(good_yaml(), encoding="utf-8")
     monkeypatch.setattr(installer, "pypi_facts", lambda p, v: _facts(b"wheel"))

@@ -118,15 +118,6 @@ def was_tool_requested(message: str) -> bool:
     return text.strip().startswith(("/도구 만들기", "/도구 가져오기")) or bool(TOOL_CREATE_WORDS.search(text))
 
 
-def code_check_text(hints: list[Any]) -> str:
-    warn = sum(1 for h in hints if h.level == hints_mod.WARN)
-    caution = sum(1 for h in hints if h.level == hints_mod.CAUTION)
-    parts = [f"경고 {warn}개"] if warn else []
-    if caution:
-        parts.append(f"주의 {caution}개")
-    return "코드를 확인했습니다" + (f" ({', '.join(parts)}를 확인했습니다)" if parts else "")
-
-
 def schedule_remote_text(meta: Any, settings: Any = None) -> str:
     """검토 카드·`/도구 보기`의 '예약·원격' 줄. 사용자 결정(2-E)으로 기본은 선언과 상관없이 둘 다 쓴다."""
     any_schedule = getattr(settings, "tools_schedule_any", True)
@@ -191,9 +182,7 @@ def build_tool_card(draft: Draft, checked: dict[str, Any], *, requested: bool, s
         "hash": checked["hash"],
         "source": draft.meta.get("source", ""),
         "source_hash": draft.meta.get("source_hash", ""),
-        "checks_required": ["code"],
         "checks_optional": ["read"] if meta.risk == "read" else [],
-        "code_check_text": code_check_text(hints),
         "read_check_text": READ_CHECK_TEXT if meta.risk == "read" else "",
         "no_sandbox": NO_SANDBOX,
         "remaining_risks": list(REMAINING_RISKS),

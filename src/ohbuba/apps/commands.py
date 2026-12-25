@@ -6,7 +6,7 @@
   설치 카드에 "모델이 시작함"이 보인다. 카드 승인은 여전히 사용자만 한다.
   사용자 결정으로 Telegram에서도 설치(·업데이트)를 시작할 수 있다. 카드는 이 컴퓨터(CLI·이 컴퓨터의 웹 화면)에 뜨고
   거기서만 승인된다(Telegram에는 "이 컴퓨터에서 승인" 안내만). LAN 웹과 예약 실행에서는 시작할 수 없다.
-  설치는 설치 카드('출처를 확인했습니다' 체크)와 도구 검토 카드('도구 목록을 확인했습니다' 체크)를 거친다.
+  설치는 설치 카드와 도구 검토 카드를 거친다.
   예약·원격·자동 모드에서는 설치할 수 없다(카드가 이 컴퓨터에서만 승인되고 자동 모드도 대신하지 못한다)."""
 
 from __future__ import annotations
@@ -122,12 +122,9 @@ def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
     py = installer.choose_python(facts.requires_python)  # 카드보다 먼저. 맞는 파이썬이 없으면 카드를 열지 않는다.
     card = install_card(meta, facts, text, update_from=str(old.get("version")) if old else "", by_model=by_model,
                         resolved=bool(resolved), python=py)
-    outcome, checks = kernel.ask_review_card(card)
+    outcome, _ = kernel.ask_review_card(card)
     if outcome != "approved":
         return blocked(f"{meta.name} 설치", CARD_WHY.get(outcome, "카드가 승인되지 않았습니다") + ". 설치하지 않았습니다.", RETRY_INSTALL)
-    if "code" not in checks:
-        return blocked(f"{meta.name} 설치", "'출처를 확인했습니다'를 체크하지 않아 설치하지 않았습니다.",
-                       RETRY_INSTALL + " 카드에서 출처 확인 칸을 체크해야 승인됩니다.")
     ctx.stop(meta.name)
     done = installer.install(ctx.store, meta, facts, python=py)
     item = {"name": meta.name, "package": meta.package, "version": meta.version, "file": facts.filename,
@@ -164,11 +161,10 @@ def review(kernel: Any, name: str) -> str:
     if not summaries:
         return blocked(f"{name} 도구 검토", "MCP 서버가 도구를 하나도 알려 주지 않았습니다.",
                        f"앱의 안내에서 MCP 서버 실행 명령(mcp.command)과 추가 기능(extras)이 맞는지 확인하고 다시 설치하세요. {redo}")
-    outcome, checks = kernel.ask_review_card(tools_card(meta, summaries, digest))
-    if outcome != "approved" or "code" not in checks:
-        why = "'도구 목록을 확인했습니다'를 체크하지 않았습니다" if outcome == "approved" else CARD_WHY.get(outcome, "카드가 승인되지 않았습니다")
-        return blocked(f"{name} 도구 검토", f"{why}. 앱을 켜지 않았습니다.",
-                       f"켜려면 이 컴퓨터에서 `{COMMAND} 검토 {name}`으로 카드를 다시 열고 확인 칸을 체크해 승인하세요.")
+    outcome, _ = kernel.ask_review_card(tools_card(meta, summaries, digest))
+    if outcome != "approved":
+        return blocked(f"{name} 도구 검토", CARD_WHY.get(outcome, "카드가 승인되지 않았습니다") + ". 앱을 켜지 않았습니다.",
+                       f"켜려면 이 컴퓨터에서 `{COMMAND} 검토 {name}`으로 카드를 다시 열고 승인하세요.")
     for t in summaries:
         t["enabled"] = not t["unusable"]
 
