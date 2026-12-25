@@ -193,23 +193,24 @@
     id = typeof id === "string" ? id : state.viewId; if (!id) return;
     messages = messages || state.viewMessages || [];
     var startedAt = Date.now();
-    post({ op: "continue", id: id }).then(function (r) {
+    return post({ op: "continue", id: id }).then(function (r) {
       note(r.error || "");
       if (!r.error) { closeView(); closePanels(); if (window.OhbubaChat) window.OhbubaChat.showPast(messages, startedAt); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); }
       refresh();
+      return r.error || "";
     });
   }
   function selectRow(id) {  // 목록에서 고르면 그 대화창으로 바로 간다(읽기 보기 없이). 휴지통 대화만 읽기 보기에서 복구한다
-    get({ op: "open", id: id }).then(function (r) {
-      if (r.error) { note(r.error); return; }
-      if (r.conversation.deleted_ts) { openView(id); return; }
+    return get({ op: "open", id: id }).then(function (r) {  // 돌려주는 값: 못 옮겼으면 이유(작업창이 알린다)
+      if (r.error) { note(r.error); return r.error; }
+      if (r.conversation.deleted_ts) { openView(id); return ""; }
       if (r.current) {  // 이미 지금 대화: 화면에 대화가 있으면 그대로 두고, 비어 있으면(다시 열었을 때) 지난 메시지를 다시 그린다
         closeView(); closePanels(); closeDrawer();
         if (window.OhbubaChat) window.OhbubaChat.showIfEmpty(r.messages);
-        return;
+        return "";
       }
-      if (r.busy) { note("작업이 실행 중입니다. 먼저 중지하면 다른 대화로 바꿀 수 있습니다."); return; }
-      continueChat(id, r.messages);
+      if (r.busy) { var why = "작업이 실행 중입니다. 먼저 중지하면 다른 대화로 바꿀 수 있습니다."; note(why); return why; }
+      return continueChat(id, r.messages);
     });
   }
 
@@ -345,6 +346,6 @@
   }
 
   function closeDrawer() { if (window.matchMedia("(max-width:700px)").matches) $("sidebar").hidden = true; }
-  window.OhbubaHistory = { closeView: closeView, closeDrawer: closeDrawer, refresh: refresh, appendSettingsTools: appendSettingsTools, init: init };
+  window.OhbubaHistory = { open: selectRow, closeView: closeView, closeDrawer: closeDrawer, refresh: refresh, appendSettingsTools: appendSettingsTools, init: init };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();

@@ -102,6 +102,7 @@ class ToolEnv:
     apps: Any = None  # 외부 앱 실행 상태(apps.runtime.AppContext). 외부 앱 초안 도구가 쓴다
     workbench_external: bool = False  # 작업대 붙여넣기 요약(외부 글)을 본 턴인가(커널이 강제로 표시)
     conversation_id: str = ""  # 지금 대화 번호(작업카드를 대화에 연결할 때 쓴다. 커널이 턴마다 채운다)
+    user_request: str = ""  # 이번 턴에 사용자가 직접 쓴 글(작업카드 "내가 요청한 것". 커널만 채우고 도구 인자로는 못 받는다)
 
 
 class Tool(Protocol):

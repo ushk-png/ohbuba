@@ -90,7 +90,7 @@ from ohbuba.models.recovery import (
 from ohbuba.models.repeat import was_cut
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
-from ohbuba.safety import canary, shellrisk, source_tag
+from ohbuba.safety import canary, origin, shellrisk, source_tag
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
@@ -1824,6 +1824,9 @@ class Kernel:
         self._env.workbench_external = False  # 작업대 2단계: 붙여넣기 외부 요약 여부도 턴마다 초기화
         self._env.conversation_id = session.conversation_id  # 작업카드 단계 1: 만든 카드를 이 대화에 연결한다
         pasted = workbench.extract_pasted_summary(user_message)
+        # 작업카드 "내가 요청한 것": 사용자가 직접 쓴 글만. 붙여 넣기·전달 글과 예약 실행의 글은 넣지 않는다
+        own = pasted is None and self._unattended is None and session.kind != "scheduled"
+        self._env.user_request = origin.user_text(user_message, exclude_code_blocks=False).strip() if own else ""
         if pasted is not None:
             safe_prefix, paste_body = pasted
             safe_msg = safe_prefix or workbench.PASTE_USER_PROMPT

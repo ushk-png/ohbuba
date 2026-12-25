@@ -28,7 +28,8 @@ function boot(staticDir, opts) {
 
   class El {
     constructor(tag) {
-      this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {}; this.style = {};
+      this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {};
+      this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
       this.hidden = false; this._text = ""; this.value = ""; this.dataset = {}; this.parentNode = null;
       this.disabled = false; this.checked = false; this.open = false;
       const cls = new Set();
@@ -82,6 +83,7 @@ function boot(staticDir, opts) {
   }
 
   doc.createElement = (t) => new El(t);
+  doc.createElementNS = (ns, t) => new El(t);
   doc.createTextNode = (t) => { const e = new El("#text"); e._text = String(t); return e; };
   doc.getElementById = (id) => ids[id] || null;
   doc.addEventListener = (ev, fn) => { (doc.listeners[ev] = doc.listeners[ev] || []).push(fn); };
@@ -122,7 +124,7 @@ function boot(staticDir, opts) {
     return out;
   }
   return {
-    ids, doc, posts, store, state,
+    ids, doc, posts, store, state, win,
     poll: () => poll && poll(),
     find: (pred, root) => find(root || doc.body, pred),
     byClass: (c, root) => find(root || doc.body, (n) => n.classList.contains(c)),

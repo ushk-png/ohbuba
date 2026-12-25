@@ -495,12 +495,35 @@ def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> t
         "drafts": state.get("drafts", []), "paste_limit": workbench.MAX_PASTE_CHARS,
         "busy": bool(is_busy(kernel, gateway)), "conversation_id": str(getattr(kernel, "conversation_id", "")),
         "recent": _workbench_recent(kernel, state),
+        "conversations": _workbench_conversations(kernel, state),
     }
     if message is not None:
         payload["message"] = message
     if state.get("notice"):
         payload["notice"] = state["notice"]  # 되돌리기 결과 한 줄(그대로 둔 칸 알림 포함)
     return 200, payload
+
+
+def _workbench_conversations(kernel: Any, state: dict[str, Any]) -> dict[str, dict[str, Any] | None] | None:
+    """카드에 연결된 대화의 화면용 이름: 첫 질문 앞 20자와 날짜. 지워진 대화는 None, 기록을 못 읽으면 전체가 None."""
+    log = getattr(kernel, "_session_log", None)
+    if log is None:
+        return None
+    ids = list(dict.fromkeys(str(e.get("value", "")) for t in state["tasks"]
+                             for e in (t.get("links") or {}).get("conversations", [])))
+    try:
+        found = log.first_questions(ids)
+    except Exception:  # noqa: BLE001 - 기록을 못 읽어도 카드는 보인다
+        return None
+    from ohbuba.sessionlog import make_title
+
+    labels: dict[str, dict[str, Any] | None] = {
+        cid: {"title": make_title(found[cid][0], 20) or "(제목 없음)", "ts": found[cid][1]} if cid in found else None
+        for cid in ids}
+    current = str(getattr(kernel, "conversation_id", "") or "")
+    if current in labels and log.conversation(current) is None:  # 아직 한 줄도 기록되지 않은 지금 대화
+        labels[current] = {"title": "지금 대화", "ts": None}
+    return labels
 
 
 def _workbench_recent(kernel: Any, state: dict[str, Any]) -> list[dict[str, str]]:

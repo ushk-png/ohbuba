@@ -86,6 +86,7 @@ class WorkbenchCreate:
                 title=str(args.get("title", "")), goal=str(args.get("goal") or ""), done=args.get("log"),
                 todo=args.get("todo"), blocked=args.get("blocked"), next_index=_index(args.get("next")),
                 external=bool(env.workbench_external), conversation_id=env.conversation_id,
+                request=env.user_request,
             )
         except workbench.WorkbenchError as exc:
             raise ToolError("작업카드 만들기 실패", str(exc), "인자를 확인하거나 사용자에게 이유를 알리세요.") from exc

@@ -250,7 +250,7 @@ def _vars(block: str) -> dict[str, str]:
 
 def test_panel_size_collapse_sheet_touch_and_motion_rules():
     css = _text("app.css")
-    assert "width:min(720px,60vw)" in css  # 너비는 지금(360px)의 2배, 창이 좁으면 작업창이 먼저 준다
+    assert "width:var(--wb-w,min(720px,60vw))" in css  # 기본은 그대로, 손잡이로 바꾼 폭(--wb-w)이 있으면 그 값
     assert ".stage{min-width:360px}" in css
     assert ".workbench.collapsed{" in css and ".workbench.sheet{" in css and ".workbench.expanded{" in css
     assert "min-height:44px" in css and "min-width:44px" in css
