@@ -558,7 +558,7 @@
     row.appendChild(input);
     row.appendChild(btn(null, "추가", "기준 추가", add));
     s.appendChild(row);
-    s.appendChild(el("p", "wc-help", "내가 끝났는지 볼 때 쓰는 기준이에요. 화면에만 보이고 AI에게는 전달하지 않아요."));
+    s.appendChild(el("p", "wc-help", "끝났는지 볼 때 쓰는 기준이에요. AI가 보는 카드 요약에도 '사용자가 정한 기준'으로 들어가요(길면 일부만). 완료는 내가 눌러야 해요."));
     return s;
   }
   function goConversation(cid) {  // 누르면 그 대화로 간다. 가려지는 화면(폰 시트·확대)은 거둔다
