@@ -50,7 +50,7 @@ def _done(texts: list[str]) -> list[str]:
         pytest.skip("node가 없어 화면 문구 시험을 건너뜁니다")
     code = ("const S=require(process.argv[1]);let d='';process.stdin.on('data',c=>d+=c);"
             "process.stdin.on('end',()=>process.stdout.write(JSON.stringify(JSON.parse(d).map(S.done))));")
-    run = subprocess.run([node, "-e", code, str(LOGIC)], input=json.dumps(texts), capture_output=True, text=True, check=True)
+    run = subprocess.run([node, "-e", code, str(LOGIC)], input=json.dumps(texts), capture_output=True, text=True, encoding="utf-8", check=True)
     return json.loads(run.stdout)
 
 
@@ -89,7 +89,7 @@ def test_the_old_wrong_implementation_is_caught():
         pytest.skip("node가 없어 화면 문구 시험을 건너뜁니다")
     code = ("let d='';process.stdin.on('data',c=>d+=c);"
             "process.stdin.on('end',()=>process.stdout.write(JSON.stringify(JSON.parse(d).map(t=>t.replace(/ 중(:|$)/, ' 함$1')))));")
-    run = subprocess.run([node, "-e", code], input=json.dumps([r for _, _, r, _ in KINDS]), capture_output=True, text=True, check=True)
+    run = subprocess.run([node, "-e", code], input=json.dumps([r for _, _, r, _ in KINDS]), capture_output=True, text=True, encoding="utf-8", check=True)
     old = json.loads(run.stdout)
     assert old[0] == "파일 읽는 함: a.py"  # 보고된 증상 그대로
     assert old != [d for _, _, _, d in KINDS]
