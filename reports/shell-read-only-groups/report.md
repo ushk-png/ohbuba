@@ -9,16 +9,17 @@
 | 묶음 안이 전부 안전 목록이면 통과 | 통과(시험 14개 예시) |
 | 묶음 안에 `$(…)`·백틱·목록 밖 명령·파일 쓰기 리다이렉트가 있으면 카드 | 통과 |
 | `command -v <단순 낱말>`만 통과(변수·경로·따옴표 속 기호·여러 이름·`-p`는 카드) | 통과 |
+| unittest·npm test·make test는 카드 유지(사용자 결정, 묶음·`command -v`로 감싸도) | 통과(시험 11개) |
 | find -exec, python -c, sh -c, unittest, npm test, make test는 그대로 카드 | 통과(시험으로 확인) |
 | 실제 모델 호출 0 | 0회 |
 
 ## 바꾼 것
 - `src/ohbuba/safety/shellrisk.py`: `_ungroup()`(명령이 놓일 자리의 `(`와 짝 `)`를 떼어 안쪽을 보통 조각으로 판정), `unvetted()`에서 사용, `_Vetter.safe()`에 `command -v` 한 줄.
-- `tests/test_shell_read_only_groups.py`(새 시험 49개). 기존 시험은 바꾸지 않았다.
+- `tests/test_shell_read_only_groups.py`(새 시험 55개: 사용자 결정 "unittest·npm test·make test는 카드 유지"를 묶음 안팎에서 지키는 되돌림 방지 시험 11개 포함). 기존 시험은 바꾸지 않았다.
 
 ## 시험 결과
 - 새 시험 + `test_shellrisk`·`test_shell_pass_pip_git`·`test_shell_run`: 통과. `ruff check .` 통과.
-- 전체 `pytest -q -n auto` 1회: 4,827 통과, 3 건너뜀, 1 예상 실패(기존 xfail).
+- 전체 `pytest -q -n auto` 1회(보완 시험을 더하기 전): 4,827 통과, 3 건너뜀, 1 예상 실패(기존 xfail). 보완 뒤에는 셸 관련 시험 4개 파일 433개 통과, 되돌림 방지 시험은 `npm`·`make`·`unittest`를 안전 목록에 넣는 변형으로 14개 실패해 적발됨(원복).
 - 일부러 틀린 구현 5개를 시험 파일만 돌려 확인:
   1. 파일 쓰기 리다이렉트 검사 제거 → 적발(5개 실패)
   2. `command -v` 이름 제한 제거 → 적발(3개 실패)

@@ -78,3 +78,13 @@ def test_powershell_groups_are_unchanged(tmp_path):
 @pytest.mark.parametrize("command", ["find . -exec ls {} \\;", "python3 -c 'print(1)'", "sh -c 'ls'", "python3 -m unittest", "npm test", "make test"])
 def test_the_other_cards_stay(tmp_path, command):
     assert asked(command, tmp_path)
+
+
+@pytest.mark.parametrize("command", [
+    "python3 -m unittest", "python3 -m unittest discover -v -s . -t .; echo done", "npm test", "make test",
+    "(python3 -m unittest)", "(npm test)", "(make test)",                       # 괄호 묶음으로 감싸도 카드가 남는다
+    "(ls; npm test)", "ls && (make test; pwd)", "command -v npm && npm test", "(command -v make && make test)",
+])
+def test_unittest_npm_test_and_make_test_keep_their_card_even_inside_groups(tmp_path, command):
+    """사용자 결정: pytest처럼 통과시키지 않는다(경고를 지우지 않는다). 괄호 묶음과 command -v 수정이 이 셋에 번지면 안 된다."""
+    assert asked(command, tmp_path)
