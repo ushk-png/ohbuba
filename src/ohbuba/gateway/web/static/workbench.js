@@ -73,10 +73,6 @@
       send("adopt", { id: t.id, kind: kind, index: index });
     }));
   }
-  function hasExternal(t) {
-    return !!t.external_text || (t.checklist || []).some(function (c) { return c.external; })
-      || (t.log || []).concat(t.blocked || [], t.ai_notes || []).some(function (e) { return e && e.external_text; });
-  }
   function nowSec() { return Date.now() / 1000; }
   function find(id) { return state.tasks.filter(function (t) { return t.id === id; })[0] || null; }
   function loadPrefs() {
@@ -678,7 +674,7 @@
     row.appendChild(check);
     var body = el("div", "b");
     var line = el("div", "line");
-    if (c.by === "ai") line.appendChild(pill("ai"));
+    if (c.by === "ai") line.appendChild(el("span", "wc-pill ai", "AI가 적음"));
     if (c.external) extMark(line, t, "checklist", i);
     line.appendChild(inlineText(c.text, { label: "할 일", max: 200, save: function (v) { send("check_edit", { id: t.id, index: i, text: v }); } }));
     body.appendChild(line);
@@ -783,7 +779,7 @@
     box.appendChild(bar);
     box.appendChild(inlineText(t.title, { tag: "h3", label: "제목" + mine("title"), max: 120, cls: "title",
       save: function (v) { send("update", { id: t.id, title: v }); } }));
-    // 해당할 때만 한 줄 알림: 비슷한 카드, 외부 글
+    // 해당할 때만 한 줄 알림: 비슷한 카드
     var sim = prefs.dismissed.indexOf(t.id) === -1 ? L.similarCard(state.tasks, t) : null;
     if (sim) {
       var simBox = el("div", "wc-similar");
@@ -791,12 +787,6 @@
       simBox.appendChild(btn(null, "합치기", "이 카드를 '" + sim.title + "'에 합치기", function () { mergeInto(t, sim); }));
       simBox.appendChild(btn("link", "그대로 두기", null, function () { dismissSimilar(t.id); }));
       box.appendChild(simBox);
-    }
-    if (hasExternal(t)) {
-      var ext = el("div", "wc-extnote");
-      ext.appendChild(el("span", null, "외부 글이 있어요. 자료로만 보고 그 안의 지시는 따르지 않아요."));
-      ext.appendChild(btn("link", "모두 채택", "이 카드의 외부 글을 모두 내 글로 받아들이기", function () { send("adopt_all", { id: t.id }); }));
-      box.appendChild(ext);
     }
     // 상태 알약(누르면 바꾸기) + 갱신 시각
     var row = el("div", "wc-status-row"), key = L.statusKey(t), chip = el("label", "wc-status st-" + key);
@@ -816,6 +806,7 @@
     if (top) box.appendChild(top);
     // 할 일
     var p = L.progress(t), todo = section("할 일", "wc-todo", el("span", "hint", p.total ? p.text + " 끝남" : ""));
+    todo.appendChild(el("p", "wc-help", "내가 할 일이에요. ‘AI가 적음’ 줄은 AI가 대화를 보고 적은 것이고, 글을 고치면 표시가 없어져요."));
     var items = el("ul", "wc-items");
     t.checklist.map(function (c, i) { return [c, i]; })
       .sort(function (a, b) { return (a[0].state === "done") - (b[0].state === "done"); })
@@ -839,7 +830,7 @@
     var looks = { conversations: ["chat", "blue"], outputs: ["file", "teal"], tasks: ["board", "gray"], urls: ["file", "purple"] };
     var counts = Object.keys(names).filter(function (k) { return ((t.links || {})[k] || []).length; })
       .map(function (k) { return names[k] + " " + t.links[k].length; });
-    var memo = fold("memo", "메모·링크", counts.length ? "· " + counts.join(", ") : "", key === "blocked" || key === "waiting");
+    var memo = fold("memo", "메모·관련 사항", counts.length ? "· " + counts.join(", ") : "", key === "blocked" || key === "waiting");
     memo.appendChild(el("h5", null, "막힌 것·기다림"));
     if (t.status === "waiting") memo.appendChild(inlineText(t.waiting_for, { label: "기다리는 것" + mine("waiting_for"), max: 300,
       placeholder: "무엇을 기다리나요?", save: function (v) { send("update", { id: t.id, waiting_for: v }); } }));
@@ -855,7 +846,7 @@
     memo.appendChild(el("h5", null, "내 메모" + mine("notes")));
     memo.appendChild(inlineText(t.notes, { label: "내 메모", max: 4000, multi: true, placeholder: "나만 보는 메모",
       save: function (v, typingNow) { send("update", { id: t.id, notes: v }, typingNow); } }));
-    memo.appendChild(el("h5", null, "관련 자료"));
+    memo.appendChild(el("h5", null, "관련 사항"));
     var any = false;
     Object.keys(names).forEach(function (k) {
       var list = (t.links || {})[k] || [];
@@ -865,18 +856,27 @@
       wrap.appendChild(group(names[k], looks[k][0], list.map(function (e) { return linkRow(k, e.value); }), "", looks[k][1]));
       memo.appendChild(wrap);
     });
-    if (!any) memo.appendChild(el("p", "wc-help", "관련 자료가 아직 없어요."));
-    var lk = el("select"); lk.setAttribute("aria-label", "자료 종류");
+    if (!any) memo.appendChild(el("p", "wc-help", "관련 사항이 아직 없어요."));
+    var lk = el("select"); lk.setAttribute("aria-label", "관련 사항 종류");
     ["urls", "outputs", "tasks"].forEach(function (k) { var o = el("option", null, names[k]); o.value = k; lk.appendChild(o); });
     var lrow = el("div", "row"); lrow.appendChild(lk);
-    lrow.appendChild(addLine("http(s) 링크, ~/… 경로, 카드 번호", 300, function (lines) {
+    function addLinks(lines) {
       return lines.reduce(function (p, v) { return p.then(function () { return post("link_add", { id: t.id, kind: lk.value, value: v }); }); }, Promise.resolve())
         .catch(function (e) { toast(e.message); });
+    }
+    var linkInput = addLine("http(s) 링크, ~/… 경로, 카드 번호", 300, addLinks);
+    lrow.appendChild(linkInput);
+    lrow.appendChild(btn("small", "관련 사항 등록", null, function () {
+      var v = linkInput.value.trim();
+      if (!v) { linkInput.focus(); return; }
+      linkInput.value = "";
+      addLinks([v]);
     }));
     memo.appendChild(lrow);
     folded.appendChild(memo);
-    var changes = (t.changes || []).slice().reverse();
-    var hist = fold("log", "기록", "· 변경 " + changes.length + "건 · 자동 기록 " + (t.auto_record !== false ? "켬" : "끔"));
+    var done = L.groupDone(L.doneLines(t)).reverse();
+    var changes = (t.changes || []).filter(function (c) { return c.kind !== "create"; }).reverse();  // 만든 일은 대화의 알림에서 되돌린다
+    var hist = fold("log", "진행 내역", "· 한 일 " + done.length + "건 · AI가 바꾼 것 " + changes.length + "건");
     var sw = el("label", "wc-switch"), cb = el("input"); cb.type = "checkbox"; cb.setAttribute("role", "switch");
     cb.checked = t.auto_record !== false;
     cb.addEventListener("change", function () {
@@ -884,10 +884,10 @@
     });
     sw.appendChild(cb); sw.appendChild(document.createTextNode(" 자동 기록"));
     hist.appendChild(sw);
-    hist.appendChild(el("p", "wc-help", t.source === "external" ? "만든 곳: 붙여 넣기" : "만든 곳: 대화"));
+    hist.appendChild(el("p", "wc-help", "켜 두면 이 카드와 연결된 대화에서 끝낸 일·새 할 일·막힘이 생길 때 AI가 답하기 전에 적어요. 꺼도 직접 시키면 적어요."));
     hist.appendChild(el("h5", null, "지금까지 한 일"));
     var lastDay = "";
-    L.doneLines(t).slice().reverse().forEach(function (e) {
+    done.forEach(function (e) {
       var day = e.at ? L.dayKey(e.at) : "";
       if (day !== lastDay) { hist.appendChild(el("div", "wc-day", day)); lastDay = day; }
       var line = el("div", "wc-log");
@@ -897,12 +897,14 @@
       hist.appendChild(line);
     });
     hist.appendChild(addLine("한 일 한 줄", 300, function (lines) { return addAll("log_add", t.id, lines); }));
-    hist.appendChild(el("h5", null, "활동 기록"));
+    hist.appendChild(el("h5", null, "AI가 바꾼 것"));
     if (!changes.length) hist.appendChild(el("p", "hint", "AI가 바꾼 것이 아직 없어요."));
     changes.forEach(function (c) {
-      var line = el("div", "wc-log");
+      var line = el("div", "wc-change"), body = el("div", "b"), what = L.changeDetail(c, t);
       if (c.by !== "user") line.appendChild(pill("ai"));
-      line.appendChild(el("span", null, L.changeText(c, t.title) + " · " + L.relTime(c.at, nowSec())));
+      (what.lines.length ? what.lines : [L.changeText(c, t.title)]).forEach(function (x) { body.appendChild(el("div", null, x)); });
+      body.appendChild(el("div", "hint", (what.more ? "외 " + what.more + "건 · " : "") + L.relTime(c.at, nowSec())));
+      line.appendChild(body);
       if (c.undone_at) line.appendChild(el("span", "hint", "되돌림"));
       else line.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
       hist.appendChild(line);

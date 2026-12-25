@@ -232,7 +232,7 @@ def test_panel_parts_are_in_the_page():
         assert hook in html, hook
     assert 'aria-controls="wc-body"' in html and 'role="dialog"' in html
     js = _text("workbench.js")
-    for word in ("지금 내가 볼 일", "오늘 브리핑", "다음 한 걸음", "지금까지 한 일", "막힌 것", "활동 기록", "AI 제안 모두 확정",
+    for word in ("지금 내가 볼 일", "오늘 브리핑", "다음 한 걸음", "지금까지 한 일", "막힌 것", "AI가 바꾼 것", "AI 제안 모두 확정",
                  "되돌리기", "이전 초안"):
         assert word in js or word in html, word
     assert "localStorage" in js and "/api/workbench/ui" not in js  # 접힘·확대는 이 브라우저의 화면 설정에만
@@ -424,7 +424,7 @@ def test_detail_check_add_paste_and_next_step_go_to_the_server():
       await S.tick();
       r.posts = S.posts.map(p => [p.op, p.id || null, p.index === undefined ? null : p.index, p.text || null, p.csrf]);
       return r;""", free)
-    for word in ("다음 한 걸음", "지금까지 한 일", "옛 AI 메모", "막힌 것", "활동 기록", "되돌리기", "완료로 보임: 끝난 듯"):
+    for word in ("다음 한 걸음", "지금까지 한 일", "옛 AI 메모", "막힌 것", "AI가 바꾼 것", "되돌리기", "완료로 보임: 끝난 듯"):
         assert word in out["text"], word
     assert out["posts"] == [["check_toggle", "t1", 2, None, "csrf-1"],
                             ["check_confirm_all", "t1", None, None, "csrf-1"],

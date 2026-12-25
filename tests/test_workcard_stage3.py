@@ -259,7 +259,7 @@ def test_screen_offers_merge_adopt_and_continue_only_on_press():
       r.ext = S.byClass('wc-extnote', d).length;
       r.adopt = S.buttons('채택', d).length;
       S.buttons('채택', d)[0].fire('click'); await S.tick();
-      S.buttons('모두 채택', S.ids['wc-detail'])[0].fire('click'); await S.tick();
+      r.adoptAll = S.buttons('모두 채택', S.ids['wc-detail']).length;
       S.buttons('이어서 작업하기', S.ids['wc-detail'])[0].fire('click'); await S.tick();
       S.buttons('합치기', S.ids['wc-detail'])[0].fire('click'); await S.tick();
       r.posts = S.posts.map(p => [p.op, p.id, p.kind || p.into || null, p.index === undefined ? null : p.index]);
@@ -271,7 +271,8 @@ def test_screen_offers_merge_adopt_and_continue_only_on_press():
     assert out["posts0"] == 0  # 화면을 여는 것만으로는 아무것도 보내지 않는다(자동 시작 없음)
     assert any("작업카드를 만들었어요: 보고서 요약" in n and "비슷한 카드: 보고서" in n for n in out["notice"])
     assert out["similar"] and "보고서" in out["similar"][0]
-    assert out["ext"] == 1 and out["adopt"] == 2  # 외부 할 일 한 줄과 한 일 한 줄에 [채택]
-    assert out["posts"] == [["adopt", "p1", "checklist", 0], ["adopt_all", "p1", None, None],
+    assert out["ext"] == 0 and out["adoptAll"] == 0  # 위쪽 "외부 글" 띠와 [모두 채택]은 없다
+    assert out["adopt"] == 2  # 외부 할 일 한 줄과 한 일 한 줄에 [채택]
+    assert out["posts"] == [["adopt", "p1", "checklist", 0],
                             ["continue", "p1", None, None], ["merge", "p1", "t1", None]]
     assert out["dismissed"] == ["p1"] and out["similarAfter"] == 0

@@ -1856,6 +1856,20 @@ class Kernel:
         )
 
     # ------------------------------------------------------------ 접수와 미리 붙이기
+    def _earlier_user_texts(self) -> list[str]:
+        """이 대화에서 앞서 사용자가 직접 보낸 글(오래된 것부터). 붙여 넣기·전달 글 자리에 남는 어부바의 고정 문장은 뺀다."""
+        from ohbuba.gateway.telegram.adapter import FORWARD_PROMPT
+
+        texts = list(self._session.user_texts)
+        if self._session_log is not None and self.history_settings.enabled:  # 이어 연 대화는 기록에만 앞 글이 있다
+            try:
+                rows = self._session_log.messages_of(self._session.conversation_id, limit=-1)  # 기본 상한은 오래된 쪽부터라 뺀다
+                texts = [m["text"] for m in rows if m["role"] == "user"]
+            except Exception:  # noqa: BLE001 - 기록을 못 읽으면 이번 실행에서 받은 글만 쓴다
+                pass
+        fixed = {workbench.PASTE_USER_PROMPT, FORWARD_PROMPT}
+        return [origin.user_text(t, exclude_code_blocks=False).strip() for t in texts if t.strip() not in fixed]
+
     def _accept(self, user_message: str, run: _RunState, images: tuple[str, ...] = ()) -> None:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
@@ -1867,7 +1881,10 @@ class Kernel:
         pasted = workbench.extract_pasted_summary(user_message)
         # 작업카드 "내가 요청한 것": 사용자가 직접 쓴 글만. 붙여 넣기·전달 글과 예약 실행의 글은 넣지 않는다
         own = pasted is None and self._unattended is None and session.kind != "scheduled"
-        self._env.user_request = origin.user_text(user_message, exclude_code_blocks=False).strip() if own else ""
+        asked = origin.user_text(user_message, exclude_code_blocks=False).strip() if own else ""
+        if asked and workbench.register_only(asked):  # "작업카드로 등록해줘"뿐이면 앞의 사용자 글을 그대로 가져온다
+            asked = workbench.request_from(asked, self._earlier_user_texts())
+        self._env.user_request = asked
         if pasted is not None:
             safe_prefix, paste_body = pasted
             safe_msg = safe_prefix or workbench.PASTE_USER_PROMPT

@@ -131,6 +131,30 @@
     var parts = COUNT_LABELS.filter(function (p) { return c[p[0]]; }).map(function (p) { return p[1] + " " + c[p[0]]; });
     return "카드 갱신: " + (parts.join(", ") || title);
   }
+  function groupDone(lines) {  // 같은 때(한 번의 기록)에 AI가 적은 줄은 한 줄로 묶는다. 외부 글은 [채택]이 줄마다라 그대로 둔다
+    var out = [];
+    lines.forEach(function (e) {
+      var last = out[out.length - 1];
+      if (last && e.by === "ai" && last.by === "ai" && e.at && e.at === last.at && e.kind === last.kind
+          && !e.external_text && !last.external_text) last.text += " · " + e.text;
+      else out.push(Object.assign({}, e));
+    });
+    return out;
+  }
+  var CHANGE_MAX = 3, CHANGE_TEXT = 30;
+  function cut(text) { text = String(text || ""); return text.length > CHANGE_TEXT ? text.slice(0, CHANGE_TEXT - 1) + "…" : text; }
+  function changeDetail(change, task) {  // 무엇을 바꿨는지: 변경 묶음이 가진 줄 번호로 지금 카드의 글을 찾는다(저장 형식 그대로)
+    var out = [], added = change.added || {};
+    function find(key, id) { return (task[key] || []).filter(function (x) { return x.id === id; })[0]; }
+    function push(label, e) { out.push(label + " “" + cut(e.text) + "”" + (e.external || e.external_text ? " (외부)" : "")); }
+    [["checklist", "할 일 추가"], ["log", "한 일 추가"], ["blocked", "막힘 추가"]].forEach(function (p) {
+      (added[p[0]] || []).forEach(function (id) { var e = find(p[0], id); if (e) push(p[1], e); });
+    });
+    (change.suggested || []).forEach(function (s) { var e = find("checklist", s.id); if (e) push("완료로 보임", e); });
+    if (change.next_step) out.push("다음 한 걸음을 바꿈");
+    if (change.kind === "merge") out.unshift("카드를 합침 “" + cut(change.from_title) + "”");
+    return { lines: out.slice(0, CHANGE_MAX), more: Math.max(0, out.length - CHANGE_MAX) };
+  }
   function newChanges(tasks, seenAt) {  // 아직 알리지 않은 AI 변경 묶음(되돌린 것·사용자의 합치기는 빼고 시간순)
     var out = [];
     tasks.forEach(function (t) {
@@ -170,7 +194,7 @@
   var L = {
     NOW_MAX: NOW_MAX, active: active, progress: progress, allChecked: allChecked, nextIndex: nextIndex,
     isBlocked: isBlocked, statusKey: statusKey, sortCards: sortCards, filterCards: filterCards, nowList: nowList,
-    doneLines: doneLines, dayKey: dayKey, todayBriefing: todayBriefing, relTime: relTime, splitLines: splitLines,
+    doneLines: doneLines, groupDone: groupDone, changeDetail: changeDetail, dayKey: dayKey, todayBriefing: todayBriefing, relTime: relTime, splitLines: splitLines,
     linkedCard: linkedCard, changeText: changeText, newChanges: newChanges, latestChangeAt: latestChangeAt,
     similarCard: similarCard, SIMILAR_MIN: SIMILAR_MIN,
     GROUPS: GROUPS, groupKey: groupKey, groupCards: groupCards, cardLine: cardLine,
