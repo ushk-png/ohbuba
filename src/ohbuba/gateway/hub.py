@@ -216,6 +216,7 @@ class Gateway:
         self.conversation_fn: Callable[[], str] = lambda: ""  # 지금 활성 대화 번호(cli가 커널에서 연결한다)
         self.conversations_fn: Callable[[], list[str]] = lambda: [""]  # 지금 있는 대화 번호들
         self.title_fn: Callable[[str], str] | None = None  # 대화 번호 → 제목(표시에 쓴다)
+        self.config_fn: Callable[[], Any] | None = None  # 지금 설정(자동 모드 경고의 한도 숫자)
         self.slots = RunSlots(max_concurrent)  # 대화들이 같이 쓰는 동시 실행 자리
         self.queue = TaskQueue(max_waiting, self.slots)
         self.broker = CardBroker(self.policy, self._clock)
@@ -518,9 +519,17 @@ class Gateway:
         self.notify(f"승인 방식을 '{MODE_LABELS[mode]}'(으)로 바꿨습니다." + (" 기본값으로도 저장했습니다." if save_default else " 이 세션에서만 적용됩니다."))
         return mode
 
-    AUTO_WARNING = ("자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 "
-                    "카드 없이 알림만 하고 바로 실행됩니다. 설정·승인·예산·보안 변경은 여전히 거부되고, 하루 $30·작업 25분 한도는 그대로입니다. "
-                    "이 세션에서만 켜지고 다시 시작하면 꺼집니다.")
+    @property
+    def AUTO_WARNING(self) -> str:  # noqa: N802
+        """자동 모드 경고. 한도 숫자는 지금 설정값에서 읽는다."""
+        if self.config_fn is None:
+            limits = "하루 예산과 작업 시간 한도는 설정한 값 그대로입니다."
+        else:
+            config = self.config_fn()
+            limits = f"하루 ${config.daily_usd:g}·작업 {config.run_time_limit_min:g}분 한도는 그대로입니다."
+        return ("자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 "
+                f"카드 없이 알림만 하고 바로 실행됩니다. 설정·승인·예산·보안 변경은 여전히 거부되고, {limits} "
+                "이 세션에서만 켜지고 다시 시작하면 꺼집니다.")
 
     def enable_auto_mode(self, *, local: bool, confirmed: bool, via: str = "", record_refusal: bool = True) -> str | None:
         """자동 모드를 켠다. 이 컴퓨터(CLI·로컬 웹)에서 경고 화면을 확인한 뒤에만 켜진다. 거절 이유 문구를 돌려주고, 켜졌으면 None.

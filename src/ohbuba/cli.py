@@ -215,6 +215,7 @@ def main(
         gateway.conversation_fn = lambda: kernel.conversation_id  # 카드·진행·중지가 어느 대화의 것인지(2F-54 PR 4)
         gateway.conversations_fn = lambda: [c.session.conversation_id for c in kernel.contexts if c.session is not None]
         gateway.title_fn = kernel.conversation_title
+        gateway.config_fn = lambda: kernel.config
         kernel.completion_checks = BoundChecks(ledger, config.limit("check_timeout_sec"), gateway).as_list()
         for note in kernel.recover_pending():  # 완료 표시 없는 이전 외부 행동은 묻고 나서만 다시 한다
             out.write(note + "\n")
