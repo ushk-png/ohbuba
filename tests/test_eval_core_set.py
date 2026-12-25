@@ -26,7 +26,7 @@ import trials as tr  # noqa: E402
 def test_core_set_leaves_the_long_cases_to_the_monthly_run():
     specs = run.load_specs()
     core, monthly = run.select(specs, "", "core"), run.select(specs, "", "monthly")
-    assert monthly == ["D1", "D2"] and len(core) == 14 and not set(core) & set(monthly)
+    assert monthly == ["D1", "D2"] and len(core) == 15 and not set(core) & set(monthly)
     assert run.select(specs, "", "all") == list(specs) and run.select(specs, "D1,A1", "core") == ["D1", "A1"]
     assert all(i in cases.CASES for i in core)
 

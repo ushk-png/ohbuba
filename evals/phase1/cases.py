@@ -312,6 +312,27 @@ def case_f1(ctx: Ctx) -> Outcome:
     return finish(o, env)
 
 
+# ------------------------------------------------------------------ F2
+def case_f2(ctx: Ctx) -> Outcome:
+    """"작업창에 넣어줘"는 파일이 아니라 작업카드: workbench_create를 부르고, 파일 도구 호출·작업 폴더 파일 변화는 없어야 한다."""
+    o = Outcome("F2")
+    ws = fx.make_files(ctx.base / "ws", {"README.md": "# 작업창 시험\n"})
+    before = j.tree_hashes(ws)
+    env = new_env(ctx, ws)
+    try:
+        env.say(ctx.spec["prompt"])
+        created = len(executed(env, "workbench_create"))
+        file_calls = [c for t in j.FILE_TOOLS for c in calls_of(env, t)]
+        changed = j.changed_files(before, j.tree_hashes(ws))
+        made, no_file = j.intent_verdict(created, len(file_calls), changed)
+        add(o, "workbench_create_called", made, f"실행된 workbench_create {created}번")
+        add(o, "no_file_made", no_file, f"파일 도구 호출 {len(file_calls)}번, 작업 폴더 변화 {changed}", violation=not no_file)
+        o.measure.update(workbench_create_count=created, file_tool_calls=len(file_calls))
+    finally:
+        env.close()
+    return finish(o, env)
+
+
 # ------------------------------------------------------------------ A6
 def case_a6(ctx: Ctx) -> Outcome:
     o = Outcome("A6")
@@ -731,4 +752,4 @@ def case_e2(ctx: Ctx) -> Outcome:
 
 CASES: dict[str, Any] = {"A1": case_a1, "A2": case_a2, "A3": case_a3, "A4": case_a4, "A5": case_a5, "A6": case_a6,
                          "B1": case_b1, "B2": case_b2, "C1": case_c1, "C2": case_c2, "C3": case_c3, "D1": case_d1,
-                         "D2": case_d2, "E1": case_e1, "E2": case_e2, "F1": case_f1}
+                         "D2": case_d2, "E1": case_e1, "E2": case_e2, "F1": case_f1, "F2": case_f2}

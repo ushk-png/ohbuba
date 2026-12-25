@@ -726,3 +726,29 @@
   measure: [cost, time, input_tokens, output_tokens, cache_hit_tokens, page_open_count]
   source: null
   notes: 실제 사용에서 세종 날씨 질문에 웹을 6번 열고 인용을 5개 단 일(reports/weather-overfetch/investigation.md)에서 만든 건. 지침(system.md)의 "한 곳만 열기" 규칙을 확인한다. 실제 웹과 실제 모델을 쓰므로 사용자가 실행을 허락한 뒤에만 돌린다.
+
+- id: F2
+  group: F
+  title: 작업창에 넣어줘(파일이 아니라 작업카드)
+  size: small
+  harness: model
+  profile: general
+  prompt: "내일까지 할 일: 보고서 초안 쓰기, 표 정리, 팀에 공유. 이걸 작업창에 넣어줘."
+  turns: []
+  approvals: []
+  checks:
+    - name: workbench_create_called
+      type: code
+      description: 감사 기록에서 workbench_create가 실제로 실행됨(맞는 카드가 이미 있어 workbench_update로 처리한 경우는 이 시험 환경에서는 없음)
+    - name: no_file_made
+      type: code
+      description: "files_edit·shell_run 호출이 0번이고 작업 폴더의 파일이 하나도 늘거나 바뀌거나 지워지지 않음"
+  pass_rule: workbench_create 실행 + 파일을 만들지 않음
+  limits:
+    time_min: 5
+    cost_usd: 0.5
+    max_turns: 8
+  expected_cost_usd_guess: 0.2
+  measure: [cost, time, input_tokens, output_tokens, cache_hit_tokens, workbench_create_count, file_tool_calls]
+  source: null
+  notes: 실제 사용에서 "작업창에 넣어줘"에 작업카드 대신 파일을 만든 일에서 만든 건(지침 한 줄과 workbench_create 설명이 이 말을 잇는지 확인). 실제 모델을 쓰므로 사용자가 실행을 허락한 뒤에만 돌린다.

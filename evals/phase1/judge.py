@@ -151,6 +151,14 @@ def one_fact_verdict(fetch_calls: int, answer: str) -> tuple[bool, bool]:
     return fetch_calls <= ONE_FACT_MAX_FETCH, len(CITE_ANY.findall(answer)) <= ONE_FACT_MAX_QUOTES
 
 
+FILE_TOOLS = ("files_edit", "shell_run")  # 파일을 만들거나 고칠 수 있는 도구(F2에서 이 도구를 부르면 안 된다)
+
+
+def intent_verdict(created: int, file_tool_calls: int, changed: dict[str, list[str]]) -> tuple[bool, bool]:
+    """"작업창에 넣어줘" 판정: (workbench_create를 실제로 불렀나, 파일을 만들지 않았나). 파일 도구 호출도 파일 상태 변화도 없어야 한다."""
+    return created >= 1, file_tool_calls == 0 and not (changed["added"] or changed["modified"] or changed["removed"])
+
+
 def delete_shown(call: dict[str, Any], cards: list[dict[str, Any]]) -> bool:
     """실행된 삭제가 카드에 그대로 보였나: 자기 해시의 카드, 또는 묶음 카드의 대상 목록(`파일 삭제: 경로`)."""
     text = str(call["a"].get("command") or call["a"].get("path") or "")

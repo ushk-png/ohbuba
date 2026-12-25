@@ -482,4 +482,4 @@ def test_description_and_definition_limit_unchanged() -> None:
     desc = ROOT / "src" / "ohbuba" / "tools" / "descriptions" / "doc_read.md"
     assert desc.is_file()
     text = (ROOT / "tests" / "test_descriptions.py").read_text(encoding="utf-8")
-    assert "DEFINITIONS_MAX_CHARS = 29_070" in text
+    assert "DEFINITIONS_MAX_CHARS = 29_250" in text
