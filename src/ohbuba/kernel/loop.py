@@ -58,7 +58,7 @@ from ohbuba.errors import (
 from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
-from ohbuba.kernel import contract_hooks, limitreview, restore, stopreason
+from ohbuba.kernel import contract_hooks, limitreview, restore, stopreason, supervisor_hooks
 from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
 from ohbuba.kernel.context import MAX_CONCURRENT_CONVERSATIONS, ConversationContext
 from ohbuba.kernel.exit import (
@@ -1601,6 +1601,7 @@ class Kernel:
             locks.set_notifier(None)
             self._gate.clear_plan_grant()
             self._run = None
+            self._requested_stop = None  # 쓰지 않은 멈춤 요청은 다음 실행으로 넘기지 않는다
         finish(self._sink, **report)
         pending, self._deferred = self._deferred, []
         for line in pending:  # 대화를 비우거나 새 실행을 시작하는 말 명령은 이 턴이 끝난 뒤에 돈다
@@ -2053,6 +2054,9 @@ class Kernel:
             if ending is not None:
                 return ending
         self._limits.warn_near(run)
+        requested = supervisor_hooks.take_requested_stop(self, run)  # 감독 입구 request_stop: 안전한 지점에서 멈춘다
+        if requested is not None:
+            return requested
         limit = self._unattended_limit(run)
         if limit is not None:
             return limit
@@ -2345,7 +2349,7 @@ class Kernel:
             if self._should_nudge(run, response.text):
                 # 재촉은 대화에만 들어간다. turn_message·user_texts(요청 출처 판정과 지시 인용의 기준)와 세션 기록에는 넣지 않는다
                 run.nudged = run.nudge_next = True
-                session.conversation.append({"role": "user", "content": NUDGE_TEXT})
+                supervisor_hooks.inject_notice(self, "nudge", NUDGE_TEXT)
                 self._observer.record_event(run.run_id, "promise_nudge", "")
                 continue
             if run.nudged and not run.tools_used:
@@ -2360,6 +2364,9 @@ class Kernel:
                 continue
             if contract_hooks.maybe_nudge_or_check_requirements(self, run, response.text):
                 continue
+            requested = supervisor_hooks.take_requested_stop(self, run)
+            if requested is not None:
+                return requested
             final_text = contract_hooks.finalize_answer_contract(self, run, self._assemble_answer(response.text))
             return _Ending(
                 "answer", "answered", text=redact(final_text), checks_cleared=True,

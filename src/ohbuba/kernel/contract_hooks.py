@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
+from ohbuba.kernel import supervisor_hooks
 from ohbuba.kernel.work_contract import (
     SCOPE_NUDGE_TEXT,
     extract_deliverables,
@@ -96,7 +97,7 @@ def seed_requirements(kernel: Any, run: Any, message: str) -> None:
     session.requirements = seeded_requirements(items)
     session.requirements_user_turns = len(session.user_texts)  # 2F-29: 목록을 만든 시점의 사용자 메시지 수
     session.plan_status = "open"
-    session.conversation.append({"role": "user", "content": seeded_notice(items)})
+    supervisor_hooks.inject_notice(kernel, "seed", seeded_notice(items))
     kernel._observer.record_event(run.run_id, "requirements_seeded", f"n={len(items)}")
 
 
@@ -129,7 +130,7 @@ def maybe_nudge_or_check_requirements(kernel: Any, run: Any, text: str) -> bool:
     open_n = open_requirements_count(reqs)
     if open_n > 0 and not run.req_check_nudged and not stopped_or_limited:
         run.req_check_nudged = True
-        session.conversation.append({"role": "user", "content": open_requirements_notice(open_n)})
+        supervisor_hooks.inject_notice(kernel, "open_notice", open_requirements_notice(open_n))
         kernel._observer.record_event(run.run_id, "requirements_open_notice", f"open={open_n}")
         return True
     return False
