@@ -466,15 +466,17 @@ def truncating_overwrites(command: str, root: Path) -> OverwriteScan:
         else:
             stages[-1].append(tok)
         i += 1
-    moved_dir = False
+    # 폴더를 옮길 수 있는 낱말(cd·pushd·popd)이 어디에든 있으면(앞붙이·묶음·제어문 안 포함) 상대 경로가 어느 폴더 기준인지 알 수 없다
+    moved_dir = any(t in _CD_CMDS for t in tokens)
     copies_or_moves = False
     for words in stages:
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
             words = words[1:]
         base = words[0].replace("\\", "/").rsplit("/", 1)[-1] if words else ""
-        if base in _CD_CMDS:
-            moved_dir = True
-        elif base in ("cp", "mv") and any(not w.startswith(("-", "/")) for w in words[1:]):
+        if any(w in ("-C", "-D") or w.startswith(("--directory", "--chdir")) for w in words) and any(
+                w.replace("\\", "/").rsplit("/", 1)[-1] in ("cp", "mv", "tee") for w in words):
+            return OverwriteScan([], True)  # `env -C 폴더 tee …`처럼 도구가 폴더를 옮겨 실행한다
+        if base in ("cp", "mv") and any(not w.startswith(("-", "/")) for w in words[1:]):
             copies_or_moves = True  # 상대 경로 인자가 있는 복사·이동
         elif base == "tee" and _tee_truncates(words):
             raw += [w for w in words[1:] if not w.startswith("-")]

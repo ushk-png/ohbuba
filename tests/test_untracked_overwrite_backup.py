@@ -237,3 +237,30 @@ def test_redirect_both_streams_to_a_file_is_backed_up(tmp_path, monkeypatch):
     repo = _repo(tmp_path, monkeypatch, untracked={"notes.txt": "원본 글\n"})
     rig, approver = _run(tmp_path, repo, ["echo hi >& notes.txt"])
     assert approver.cards == [] and _saved(rig, "notes.txt") == "원본 글\n"
+
+
+# ------------------------------------------------------------ 보완 2: 폴더를 옮기는 낱말이 어디에 있든
+@pytest.mark.parametrize("command", [
+    "builtin cd sub && echo x > a.txt", "command cd sub && echo x > a.txt", "time cd sub; echo x > a.txt",
+    "{ cd sub; echo x > a.txt; }", "! cd sub; echo x > a.txt", "if true; then cd sub; fi; echo x > a.txt",
+    "popd; echo x > a.txt", "pushd sub >/dev/null && echo x | tee a.txt", "cd sub || exit 1; cp b.txt a.txt",
+    "env -C sub tee a.txt", "env -C sub cp b.txt a.txt", "env --chdir=sub tee a.txt",
+])
+def test_any_folder_changing_word_makes_relative_writes_ambiguous(tmp_path, command):
+    ws = _ws(tmp_path)
+    (ws / "sub").mkdir()
+    scan = truncating_overwrites(command, ws)
+    assert scan.ambiguous and scan.targets == []
+
+
+@pytest.mark.parametrize("command", ["git -C sub log > a.txt", "make -C sub > a.txt", "echo x > a.txt", "ls sub > a.txt"])
+def test_a_folder_option_of_another_tool_does_not_move_the_shell(tmp_path, command):
+    ws = _ws(tmp_path)
+    (ws / "sub").mkdir()
+    scan = truncating_overwrites(command, ws)
+    assert (ws / "a.txt").resolve() in scan.targets and not scan.ambiguous  # 리다이렉트는 셸의 폴더에서 열린다
+
+
+def test_the_word_cd_as_plain_text_may_ask_once_more_but_never_backs_up_the_wrong_file(tmp_path):
+    scan = truncating_overwrites("echo cd > a.txt", _ws(tmp_path))
+    assert scan.ambiguous and scan.targets == []  # 과하게 묻는 쪽(알려진 한계)
