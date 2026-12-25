@@ -14,7 +14,7 @@ from typing import Any
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass, ActionPreview
 from ohbuba.safety.scope import Scope
-from ohbuba.skills import executor, toolrisk
+from ohbuba.skills import executor, opencode_runner, toolrisk
 from ohbuba.skills.toolmeta import ACCESS_LABELS, RISK_LABELS, TOOL_PREFIX, ToolMeta
 from ohbuba.skills.toolstore import NO_SANDBOX, ToolStore
 from ohbuba.tools.base import ToolEnv, ToolResult
@@ -99,6 +99,10 @@ class UserTool:
         """카드 없이 거부할 것: 원격·예약에서 쓸 수 없는 도구, 쓸 수 없는 인자 값."""
         ctx = self.ctx
         executor.check_values(self.meta, args)
+        if self.meta.runner and (remote or ctx.remote() or ctx.unattended or allowed_scopes is not None):
+            raise ToolError(f"{self.name}은(는) 이 컴퓨터에서 직접 요청할 때만 실행함",
+                            "코딩 에이전트 실행기는 원격 채널과 예약 실행에서는 쓰지 않습니다(도구 정의나 설정으로 풀 수 없음).",
+                            "이 컴퓨터에서 요청해 달라고 안내하세요. 재시도하지 마세요.")
         tier = self._tier(args, env)[0]
         settings = ctx.store.settings
         if (remote or ctx.remote()) and not settings.tools_remote_any:  # 사용자 결정: 기본은 원격에서도 모든 도구
@@ -121,6 +125,9 @@ class UserTool:
         lines = [f"user_{self.tool_name} v{self.version} · 실효 위험 {RISK_LABELS[tier]}"
                  f"(선언 {RISK_LABELS[self.meta.risk]}{', 읽기 확인함' if self.read_confirmed else ''})"]
         lines += [f"- {j.why}" + (" · 작업 공간 밖" if j.outside else "") for j in judged]
+        if self.meta.runner:
+            lines.append("- OpenCode 코딩 에이전트: 작업 폴더에서 새 브랜치를 만들어 실행합니다. 모델 요청은 어부바 릴레이로만 나가며 "
+                         "비용은 어부바 합계에 들어갑니다. 작업 폴더 제한은 검사일 뿐 차단이 아닙니다(샌드박스 없음).")
         warning = None
         if any(j.outside for j in judged):
             warning = "작업 공간 밖의 경로를 다룹니다."
@@ -153,8 +160,12 @@ class UserTool:
         tier = self._tier(args, env)[0]
         cwd = env.workspace.primary
         try:
-            outcome = executor.run(self.meta, args, tool_dir=store.active_dir(self.tool_name), cwd=cwd,
-                                   tmp_dir=cwd / ".ohbuba" / "tmp", output_max_kb=store.settings.tool_output_max_kb)
+            if self.meta.runner:
+                outcome = opencode_runner.run(self.meta, args, tool_dir=store.active_dir(self.tool_name), apps=env.apps,
+                                              output_max_kb=store.settings.tool_output_max_kb)
+            else:
+                outcome = executor.run(self.meta, args, tool_dir=store.active_dir(self.tool_name), cwd=cwd,
+                                       tmp_dir=cwd / ".ohbuba" / "tmp", output_max_kb=store.settings.tool_output_max_kb)
         except ToolError:
             store.note_fail(self.tool_name)
             self._log(args, tier, None, 0.0, "실패", False)
