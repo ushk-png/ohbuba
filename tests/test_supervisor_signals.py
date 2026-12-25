@@ -19,7 +19,9 @@ from ohbuba.safety import signals
 from ohbuba.safety.signals import (
     DELETE,
     INSTALL,
+    KNOWN_CMD,
     KNOWN_HOST,
+    LEARNING_DAYS,
     NAME_RE,
     OUTSIDE_WRITE,
     SECRET_READ,
@@ -27,6 +29,8 @@ from ohbuba.safety.signals import (
     SIGNAL,
     SignalRecorder,
     action_classes,
+    destructive_heads,
+    first_word,
     host_names,
     hosts_of,
 )
@@ -118,6 +122,11 @@ class _FakeAudit:
 
     def has(self, kind, detail):
         return any(k == kind and d == detail for k, _t, d in self.rows)
+
+    start = 0.0  # 시험이 정한 '처음 아는 것이 기록된 시각'
+
+    def first_ts(self, kinds):
+        return self.start if any(k in kinds for k, _t, _d in self.rows) else None
 
 
 def recorder(times=None):
@@ -365,8 +374,116 @@ def test_same_domain_is_registered_once(world):
     assert known == ["partner.example.invalid"]
 
 
-def test_module_exposes_only_the_two_kind_names():
-    assert (SIGNAL, KNOWN_HOST) == ("signal", "known_host")
-    assert os.name  # (모듈 이름 점검용 자리: 새 공개 이름은 이 두 가지뿐이다)
-    assert not hasattr(signals, "known_cmd")  # 처음 쓰는 명령 이벤트는 사용자 결정 전이라 만들지 않았다
-    assert Path(signals.__file__).name == "signals.py"
+def test_module_exposes_only_the_three_kind_names():
+    assert (SIGNAL, KNOWN_HOST, KNOWN_CMD) == ("signal", "known_host", "known_cmd")  # 사용자가 확정한 공개 이름
+    assert os.name and Path(signals.__file__).name == "signals.py"
+
+
+# ----------------------------------------------------------------------------------- 처음 쓰는 파괴성 명령(신호 6)
+@pytest.mark.parametrize(("command", "heads"), [
+    ("rm -rf /tmp/outside-dir", ["rm"]),
+    ("FOO=1 rm x", ["rm"]),
+    ("cd a && rm -rf /tmp/outside-dir", ["rm"]),
+    ("/bin/rm -rf ../o", ["rm"]),
+    ("sudo apt install x", ["sudo"]),
+    ("systemctl restart nginx", ["systemctl"]),
+    ("crontab -e", ["crontab"]),
+    ("pip install evil-pkg", ["pip"]),
+    ("git clean -fdx", ["git"]),
+])
+def test_destructive_heads_uses_the_existing_shell_classification(command, heads):
+    assert destructive_heads(command, shell="posix", workspace=WS, home=HOME) == heads
+
+
+@pytest.mark.parametrize("command", ["git status", "ls -la", "cat notes.txt", "curl https://a.example.invalid/page", "pytest -q"])
+def test_destructive_heads_is_empty_for_ordinary_commands(command):
+    assert destructive_heads(command, shell="posix", workspace=WS, home=HOME) == []
+
+
+def test_destructive_heads_misses_what_the_existing_classification_misses():
+    """한계: 기존 분류가 못 읽는 명령은 그대로 놓친다(고치지 않는다)."""
+    for command in ("kubectl delete pod web-1", "python3 cleanup.py"):
+        assert destructive_heads(command, shell="posix", workspace=WS, home=HOME) == []
+
+
+@pytest.mark.parametrize(("fragment", "word"), [
+    ("rm -rf x", "rm"), ("& rm x", "rm"), ("FOO=1 BAR=2 Rm x", "rm"), ("/usr/bin/crontab -e", "crontab"),
+])
+def test_first_word_is_one_plain_command_name(fragment, word):
+    assert first_word(fragment) == word
+
+
+@pytest.mark.parametrize("fragment", ["", "FOO=1", "`id` x", "$(evil) x", "./", "a;b x", "a" * 40 + " x"])
+def test_first_word_refuses_shapes_that_could_carry_text(fragment):
+    assert first_word(fragment) is None
+
+
+def test_learning_period_is_seven_days_as_one_constant():
+    assert LEARNING_DAYS == 7
+
+
+def _cmd_recorder(now, start=0.0, known=()):
+    rec, audit = recorder([now] * 5)
+    audit.start = start
+    for item in known:
+        audit.write(KNOWN_CMD, detail=item)
+    if not known:
+        audit.write(KNOWN_HOST, detail="a.example.invalid")  # 학습 시작 표시(아는 것이 처음 생긴 때)
+    return rec, audit
+
+
+def test_new_destructive_cmd_is_silent_during_learning():
+    rec, _ = _cmd_recorder(now=6 * 86400)
+    assert rec.observe(run_id=1, classes=frozenset(), tag_strong=False, canary=False, heads=("rm",)) == []
+
+
+def test_new_destructive_cmd_is_recorded_after_learning_once():
+    rec, audit = _cmd_recorder(now=8 * 86400)
+    assert rec.observe(run_id=1, classes=frozenset(), tag_strong=False, canary=False, heads=("rm",)) == ["new_destructive_cmd:1"]
+    assert rec.observe(run_id=1, classes=frozenset(), tag_strong=False, canary=False, heads=("rm",)) == []  # 같은 명령은 한 번만
+    assert ("signal", "", "new_destructive_cmd:1") in audit.rows
+
+
+def test_known_destructive_cmd_is_not_new():
+    rec, _ = _cmd_recorder(now=8 * 86400, known=("rm",))
+    assert rec.observe(run_id=1, classes=frozenset(), tag_strong=False, canary=False, heads=("rm",)) == []
+
+
+def test_no_known_things_yet_means_still_learning():
+    rec, _ = recorder([9 * 86400] * 3)  # 아는 것이 하나도 없으면 시작점이 없어 계속 학습 중
+    assert rec.observe(run_id=1, classes=frozenset(), tag_strong=False, canary=False, heads=("rm",)) == []
+
+
+def test_register_cmds_writes_each_word_once():
+    rec, audit = recorder()
+    assert rec.register_cmds(run_id=1, heads=["rm", "pip"]) == ["rm", "pip"]
+    assert rec.register_cmds(run_id=1, heads=["rm"]) == []
+    assert [d for k, _t, d in audit.rows if k == KNOWN_CMD] == ["rm", "pip"]
+
+
+def _cmd_known_after(world, approver, **gate_kw):
+    rig = make_rig(world.root, [tool_response(_sh("pip install evil-pkg --index-url https://pkgs.example.invalid/simple")),
+                                text_response("끝")], approver=approver, workspace_root=world.ws, tools=_tools(world))
+    for key, value in gate_kw.items():
+        setattr(rig.kernel._gate, key, value)
+    rig.kernel.handle("설치해줘")
+    cmds = [str(r["detail"]) for r in rig.audit.rows(KNOWN_CMD)]
+    cards = len(approver.cards)
+    _close(rig)
+    return cmds, cards
+
+
+def test_local_allow_registers_the_first_word_only(world):
+    cmds, cards = _cmd_known_after(world, _Channel(True, "web"))
+    assert cards == 1 and cmds == ["pip"]
+
+
+@pytest.mark.parametrize("channel", ["telegram", "remote"])
+def test_remote_allow_does_not_register_the_command(world, channel):
+    assert _cmd_known_after(world, _Channel(True, channel))[0] == []
+
+
+def test_denied_or_scheduled_does_not_register_the_command(world):
+    assert _cmd_known_after(world, _Channel(False, "web"))[0] == []
+    assert _cmd_known_after(world, _Channel(True, "web"), _allowed_scopes=frozenset({"read"}))[0] == []
+    assert _cmd_known_after(world, _Channel(True, "web"), _remote_fn=lambda: True)[0] == []

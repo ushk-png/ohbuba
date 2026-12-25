@@ -1677,7 +1677,9 @@ class SafetyGate:
         classes = signals.action_classes(
             tool.name, args, shell=self._shell, workspace=ws_root, home=home,
             outside=lambda raw: self._inside_workspace(raw, env, home=home) is False)
-        self._signals.observe(run_id=run_id, classes=classes,
+        heads = tuple(signals.destructive_heads(str(args.get("command", "")), shell=self._shell, workspace=ws_root, home=home)
+                      ) if tool.name == "shell_run" else ()
+        self._signals.observe(run_id=run_id, classes=classes, heads=heads,
                               tag_strong=self.run_tag == source_tag.STRONG, canary=self.canary_rung)
 
     def _register_known(self, tool: Any, args: dict[str, Any], approved: bool) -> None:
@@ -1686,6 +1688,10 @@ class SafetyGate:
         remote = bool(self._remote_fn()) if self._remote_fn is not None else False
         if approved and channel in ("web", "cli") and not remote and self._allowed_scopes is None:
             self._signals.register_hosts(run_id=None, tool=tool.name, args=args)
+            if tool.name == "shell_run":
+                home = os.path.expanduser("~")
+                self._signals.register_cmds(run_id=None, heads=signals.destructive_heads(
+                    str(args.get("command", "")), shell=self._shell, workspace=os.getcwd(), home=home))
 
     def _log_decision(self, card: Card, tool: Any, args: dict[str, Any], approved: bool, *, count: int = 1,
                       source: str = "판정 안 함", basis: str = "") -> None:
