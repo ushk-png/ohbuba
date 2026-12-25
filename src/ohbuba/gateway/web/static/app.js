@@ -589,7 +589,11 @@
     var note = el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."); noticeIcon(note); chat.appendChild(note);
     messages.forEach(function (m) {
       if (m.role === "user") chat.appendChild(el("div", "msg me", m.text));
-      else { var n = el("div", "msg bot"); n.appendChild(el("div", "body", m.text)); chat.appendChild(n); }
+      else {
+        var n = el("div", "msg bot"), body = el("div", "body", m.text);
+        if (m.html) body.innerHTML = m.html;  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
+        n.appendChild(body); chat.appendChild(n);
+      }
     });
     scrollDown();
   }

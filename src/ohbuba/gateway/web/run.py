@@ -16,6 +16,7 @@ from ohbuba.channel_commands import attach_telegram, register_channel_commands
 from ohbuba.commands import handle_command
 from ohbuba.config import ohbuba_home
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
+from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
@@ -548,7 +549,10 @@ def history_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], local:
 
     if not local and not kernel.history_settings.allow_lan:
         return 403, {"error": history.LAN_REFUSAL}
-    return history.api(kernel, gateway, op, data, local=local)
+    status, body = history.api(kernel, gateway, op, data, local=local)
+    if op == "open" and status == 200:  # 지난 답변도 새 답변처럼 보이게. to_html은 전체를 이스케이프한 뒤 변환한다
+        body["messages"] = [{**m, "html": to_html(m["text"])} if m["role"] == "assistant" else m for m in body["messages"]]
+    return status, body
 
 
 def _open_browser(url: str) -> None:
