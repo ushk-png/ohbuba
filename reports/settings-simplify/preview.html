@@ -294,18 +294,18 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 .warn-box{border:1px solid var(--warn);border-radius:.6rem;padding:.4rem;color:var(--warn)}
 
 /* 스킬·도구 검토 카드와 목록 */
-.skill-card .hint-band{display:flex;gap:.5rem;align-items:center;padding:.5rem .6rem;border-radius:.4rem;font-weight:600;border:2px solid currentColor}
+.skill-card .hint-band{display:flex;gap:.5rem;align-items:center;margin:.6rem 0;padding:.6rem .75rem;border-radius:.4rem;font-weight:600;border:2px solid currentColor}
 .skill-card .hint-band.sticky{position:sticky;top:0;z-index:2;background:var(--card)}
-.skill-card .hint-band.again{margin:.5rem 0}
+.skill-card .hint-band.again{margin:.6rem 0}
 .skill-card .lvl-warn{color:var(--danger)}
 .skill-card .lvl-caution{color:var(--warn)}
 .skill-card .lvl-none{color:var(--muted);border-style:dashed;font-weight:400}
 .skill-card .hb-icon{font-size:1.2em}
-.skill-card .warn.strong{color:var(--danger);font-weight:600;margin:.3rem 0}
-.skill-card .skill-meta{display:grid;grid-template-columns:max-content 1fr;gap:.2rem .6rem;margin:.4rem 0;font-size:.9em}
-.skill-card .skill-meta dt{color:var(--muted)}
+.skill-card .warn.strong{color:var(--danger);font-weight:600;margin:.6rem 0}
+.skill-card .skill-meta{display:grid;grid-template-columns:max-content 1fr;gap:.55rem 1rem;margin:.8rem 0;font-size:.94em;line-height:1.6}
+.skill-card .skill-meta dt{color:var(--muted);white-space:nowrap}
 .skill-card .skill-meta dd{margin:0;overflow-wrap:anywhere}
-.skill-card .hint-list{margin:.3rem 0;padding-left:1rem}
+.skill-card .hint-list{margin:.6rem 0;padding-left:1rem}
 .skill-card pre.numbered .ln{display:block}
 .skill-card pre.numbered .no{display:inline-block;min-width:2.5em;color:var(--muted);user-select:none}
 .skill-card pre.numbered .ln.flash{background:rgba(255,200,0,.35)}
@@ -859,6 +859,23 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 .foot-menu button{min-height:44px;white-space:nowrap;border:0;background:transparent}
 .state-pill.s-ready{background:var(--idle-bg);color:var(--idle-fg)}.state-pill.s-ready .dot{background:var(--idle-fg)}
 .answer-foot .mem-note{display:flex;flex-wrap:wrap;align-items:center;gap:0 .3em;min-height:44px}
+/* 카드 안 줄 간격: 덩어리 사이 .6rem 이상 */
+.skill-card h3{margin:.8rem 0 .6rem}
+.skill-card h3+.skill-meta{margin-top:.6rem}
+.skill-card .skill-full{margin-top:.4rem}
+.skill-card .skill-full>summary{line-height:44px;cursor:pointer}
+.skill-card>.meta:has(+.slot){margin-top:.6rem}
+.skill-card .slot>.done{margin-top:.8rem}
+@media (max-width:700px){  /* 폰: 항목 이름을 위에, 값을 아래에 쌓아 값이 카드 폭을 다 쓴다 */
+  .skill-card .skill-meta{grid-template-columns:minmax(0,1fr);gap:.15rem}
+  .skill-card .skill-meta dt{white-space:normal;font-size:.9em}
+  .skill-card .skill-meta dd+dt{margin-top:.55rem}
+}
+#chat>.card h3{margin-bottom:.6rem}
+#chat>.card>.warn{margin-bottom:.6rem}
+#chat>.card:not(.skill-card)>pre{margin:.6rem 0}
+#chat>.card>.card-ask,#chat>.card>.card-more,#chat>.card>.pg-groups,#chat>.card .slot>.card-left,#chat>.card .slot>.row{margin-top:.6rem}
+#chat>.card .slot>label.meta{display:block;margin:.6rem 0 .8rem}
 
 .pv{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:1rem;max-width:44rem;background:var(--bg);color:var(--fg)}
 .pv.narrow{max-width:22rem}body{display:block;height:auto;overflow:auto}
