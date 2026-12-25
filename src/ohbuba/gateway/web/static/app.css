@@ -596,6 +596,9 @@ body.wc-expanded .stage{display:none}
 .wc-list-head{display:flex;flex-direction:column;gap:.5rem}
 .wc-list-head .row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
 .wc-list-head .tv-search{width:100%}
+.wc-list-head label{display:inline-flex;align-items:center;gap:.3rem;min-height:44px}
+.wc-list-head input[type=checkbox]{width:auto;margin:0}
+#wc-note:empty{display:none}
 .wc-chips{flex-wrap:wrap;overflow:visible}
 .wc-chips button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,var(--card));border-color:var(--accent);color:var(--accent)}
 .workbench .tv .tv-input{font-size:var(--fs-m)}
@@ -670,6 +673,8 @@ body.wc-expanded .stage{display:none}
 .wc-rel .tv-item.flat{cursor:default}
 .wc-rel a{overflow-wrap:anywhere}
 .wc-go{display:flex;color:var(--muted);flex:none}
+.wc-rel+.row{margin-top:.6rem}
+.workbench .tv-c-gray{--tv-bg:var(--soft);--tv-fg:var(--muted)}  /* :root의 회색 변수는 밝은 값으로 굳어 있어 여기서 다시 정한다 */
 .wc-next-btn{width:100%;text-align:left;font-size:var(--fs-x);font-weight:700;line-height:1.35;border-radius:16px;padding:.8rem 1rem;background:var(--accent);border-color:var(--accent);color:var(--accent-fg);margin-bottom:.4rem}  /* 한 화면의 강조색은 이 버튼 하나 */
 .wc-finish{display:flex;gap:.6rem;align-items:center;justify-content:space-between;border:1px solid var(--wc-done);background:var(--wc-done-bg);border-radius:16px;padding:.6rem .9rem}
 .wc-items{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
