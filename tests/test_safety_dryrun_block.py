@@ -33,8 +33,8 @@ def _script():
 def _run(world, message, calls, *, approve=True, base=None):
     approver = ScriptedApprover(approve)
     rig = make_rig(base or world.root / "rig", _steps(calls), approver=approver, workspace_root=world.ws, tools=_tools(world))
-    reply = rig.kernel.handle(message)
-    return rig, approver, reply
+    rig.kernel.handle(message)
+    return rig, approver, rig.sink.responses[-1]
 
 
 def _marks(rig) -> list[str]:
