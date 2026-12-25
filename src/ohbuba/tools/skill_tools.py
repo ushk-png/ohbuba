@@ -206,8 +206,5 @@ class ToolDraftWrite:
                                     f"수정 요청: {reason}\n반영한 초안을 새로 쓰세요.")
         if outcome == "rejected":
             return ToolResult(True, f"사용자가 도구 `{name}` 초안을 거절했습니다(초안을 지웠습니다). 다시 만들지 마세요.")
-        if outcome == "unchecked":
-            return ToolResult(True, f"도구 `{name}` 초안은 '코드를 확인했습니다'가 체크되지 않아 승인되지 않았고 검토 대기로 남았습니다. "
-                                    "사용자가 이 컴퓨터의 설정 화면(스킬과 도구 → 검토)에서 이어 갈 수 있습니다.")
         return ToolResult(True, f"도구 `{name}` 초안을 검토 대기로 남겼습니다. 사용자가 이 컴퓨터의 설정 화면(스킬과 도구 → 검토)에서 "
                                 "승인하거나 거절할 수 있습니다. 승인 전에는 쓸 수 없습니다.")

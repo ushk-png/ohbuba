@@ -339,7 +339,7 @@ class ScheduleWeb:
         sched, editing = self._build(data)
         sched, needs, _ = settle(sched, ack=data.get("nongit_ack") is True)
         if needs:
-            raise WebScheduleError(NONGIT_WARNING + ". 미리보기의 확인란을 켜야 저장됩니다(또는 '읽기만'으로 바꾸세요)")
+            raise WebScheduleError(NONGIT_WARNING + ". 미리보기를 다시 보고 저장하세요(또는 '읽기만'으로 바꾸세요)")
         if str(data.get("hash") or "") != self._hash(sched):
             raise WebScheduleError("미리보기 뒤에 내용이 바뀌었습니다. 미리보기를 다시 보고 저장하세요")
         if not editing:
@@ -386,7 +386,7 @@ class ScheduleWeb:
         sched, _ = self._current_for_confirm(data)
         sched, needs, _ = settle(sched, ack=data.get("nongit_ack") is True)
         if needs:
-            raise WebScheduleError(NONGIT_WARNING + ". 확인란을 켜야 저장됩니다")
+            raise WebScheduleError(NONGIT_WARNING + ". 미리보기를 다시 보고 저장하세요")
         if str(data.get("hash") or "") != self._hash(sched):
             raise WebScheduleError("확인한 뒤에 파일이 또 바뀌었습니다. 다시 확인하세요")
         self.store().save(sched)

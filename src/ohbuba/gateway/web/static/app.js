@@ -402,15 +402,13 @@
     slot.appendChild(hintBand(r, "again"));
     var actions = el("div", "actions");
     var rej = el("button", "", "거절"), chg = el("button", "", "수정 요청"), yes = el("button", "ok", "승인");
-    // 도구: '코드를 확인했습니다'를 체크해야 승인 버튼이 눌린다. 읽기 확인은 선택(실효 위험을 읽기로 낮춘다)
+    // 도구의 읽기 확인 상자는 선택이다(체크하면 실효 위험을 읽기로 낮춘다). 승인에 꼭 눌러야 하는 상자는 없다
     var boxes = {};
-    (r.checks_required || []).concat(r.checks_optional || []).forEach(function (key) {
+    (r.checks_optional || []).forEach(function (key) {
       var row = el("label", "row small"), cb = el("input"); cb.type = "checkbox"; boxes[key] = cb;
-      row.appendChild(cb); row.appendChild(el("span", "", key === "code" ? r.code_check_text : r.read_check_text));
+      row.appendChild(cb); row.appendChild(el("span", "", r.read_check_text));
       slot.insertBefore(row, slot.querySelector(".hint-band.again"));
     });
-    function gate() { yes.disabled = (r.checks_required || []).some(function (k) { return !boxes[k].checked; }); }
-    Object.keys(boxes).forEach(function (k) { boxes[k].onchange = gate; }); gate();
     function picked() { return Object.keys(boxes).filter(function (k) { return boxes[k].checked; }); }
     if (r.kind === "스킬") {  // F3 [모델 의견 보기]: 누를 때만 모델 1번. 의견은 일반 글자로만 보이고 판정·해시·승인 버튼과 무관
       var opBox = el("div", "opinion-box"), opBtn = el("button", "small", "모델 의견 보기"), opBusy = false;
@@ -432,7 +430,7 @@
     }
     rej.onclick = function () { decide(c, false, "", false, "alt"); };
     chg.onclick = function () { if (!reasonIn.value.trim()) { reasonIn.focus(); reasonIn.placeholder = "이유를 적어 주세요"; return; } decide(c, false, "", false, "", reasonIn.value); };
-    yes.onclick = function () { if (yes.disabled) return; decide(c, true, "", "", "", "", [], picked()); };
+    yes.onclick = function () { decide(c, true, "", "", "", "", [], picked()); };
     actions.appendChild(rej); actions.appendChild(chg); actions.appendChild(yes); slot.appendChild(actions);
   }
 
@@ -1692,7 +1690,7 @@
   }
   function appendUserTools(body) {  // 2-E 도구: 이름·설명·버전·상태·실효 위험·마지막 사용·사용/실패 횟수·승인 시각
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "승인된 도구"));
-    box.appendChild(el("div", "hint", "도구는 이 컴퓨터의 검토 카드에서 '코드를 확인했습니다'를 체크하고 승인한 것만 쓰입니다. " +
+    box.appendChild(el("div", "hint", "도구는 이 컴퓨터의 검토 카드에서 승인한 것만 쓰입니다. " +
       "목록은 새 대화부터 바뀝니다. 샌드박스가 없어 승인한 도구는 사용자 권한으로 실행됩니다."));
     var list = el("div", "skill-list", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
     function act(data) { settingsAct(list, "/api/tools", data, load); }
@@ -2097,14 +2095,13 @@
   function showPreview(r, save) {
     if (r.error) { formNote(r.error); return; }
     formNote("");
-    sch.preview = { hash: r.hash, id: r.id, save: save, nongit: !!r.needs_nongit_ack };
+    sch.preview = { hash: r.hash, id: r.id, save: save, nongit: !!r.needs_nongit_ack };  // 비git 폴더: 저장 버튼이 곧 동의
     $("sp-title").textContent = r.title;
     $("sp-body").textContent = r.card;
     $("sch-preview").hidden = false;
     $("sp-nongit-row").hidden = !r.needs_nongit_ack;
-    $("sp-nongit").checked = false;
     $("sp-nongit-text").textContent = r.nongit_warning || "";
-    $("sp-save").disabled = !!r.needs_nongit_ack;  // 비git 폴더 경고는 확인란을 켜야 저장
+    $("sp-save").disabled = false;
     $("sch-preview").scrollIntoView({ block: "nearest" });
   }
   $("sf-preview").onclick = function () {
@@ -2114,14 +2111,13 @@
   };
   $("sch-form").addEventListener("input", function () { sch.preview = null; $("sp-save").disabled = true; });
   $("sf-cancel").onclick = function () { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; formNote(""); };
-  $("sp-nongit").onchange = function () { if (sch.preview) $("sp-save").disabled = !$("sp-nongit").checked; };
   $("sp-cancel").onclick = function () { $("sch-preview").hidden = true; sch.preview = null; };
   $("sp-save").onclick = function () {
     var p = sch.preview; if (!p) return;
     var body = p.save === "confirm_save" ? { op: "confirm_save", id: p.id, hash: p.hash }
       : { op: "save", fields: formFields(), hash: p.hash };
     if (p.save === "save") { if (sch.editing) body.id = sch.editing; else body.new_id = p.id; }
-    if (p.nongit) body.nongit_ack = $("sp-nongit").checked;
+    if (p.nongit) body.nongit_ack = true;
     $("sp-save").disabled = true;
     schCall(body).then(function (r) {
       if (r.ok) { $("sch-form").hidden = true; $("sch-preview").hidden = true; sch.editing = null; sch.preview = null; formNote(""); }

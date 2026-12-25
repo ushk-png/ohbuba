@@ -110,8 +110,7 @@ def skill_review_lines(review: dict[str, Any]) -> list[str]:
         for rel, text in (review.get("files") or {}).items():
             out.append(f"--- {rel} ---")
             out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
-        out.append(f"[ ] {review.get('code_check_text', '')} ← 체크해야 승인할 수 있습니다")
-        out.append("답: 확인 y 승인(확인 상자 체크) / n → 거절")
+        out.append("답: y 승인 / n → 거절")
         return out
     tool = review.get("kind") == "도구"
     fields = (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("summary", "목록 한 줄"),
@@ -141,10 +140,10 @@ def skill_review_lines(review: dict[str, Any]) -> list[str]:
         out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
     out.append(f"[위험 힌트: {review.get('band', '')}]")
     if tool:
-        out.append(f"[ ] {review.get('code_check_text', '코드를 확인했습니다')} ← 체크해야 승인할 수 있습니다")
         if review.get("read_check_text"):
             out.append(f"[ ] {review['read_check_text']} ← 체크하지 않으면 읽기 선언은 중위험으로 다룹니다")
-        out.append("답: 확인 y 승인(코드 확인 체크) / 확인 읽기 y 승인(읽기 확인도 체크) / n 이유 → 수정 요청 / n → 거절(초안 삭제)")
+        read = " / 읽기 y 승인(읽기 확인 체크)" if review.get("read_check_text") else ""
+        out.append(f"답: y 승인{read} / n 이유 → 수정 요청 / n → 거절(초안 삭제)")
     else:
         out.append("답: y 승인 / n 이유 → 수정 요청(이유는 모델에게 데이터로 전달) / n → 거절(초안 삭제)")
     return out
@@ -172,29 +171,18 @@ class CliApprover:
         self.last_local = True  # 터미널에서 답한 것은 이 컴퓨터의 승인이다
 
     def ask(self, card: Card) -> bool:
-        review = getattr(card, "skill_review", None) or {}
-        need = tuple(review.get("checks_required") or ())
         self.last_checks = ()
         self._out.write(card.render() + "\n승인할까요? [y/N] ")
         self._out.flush()
         answer = self._readline().strip()
-        for _ in range(3):  # 도구 검토 카드: "확인 y"(코드를 확인했습니다 체크 + 승인), "확인 읽기 y"(읽기 확인도 체크)
-            if not need:
-                break
+        if getattr(card, "skill_review", None):  # "읽기 y": 읽기 확인 체크 + 승인. 예전 "확인 y"도 승인으로 받는다(거절로 새지 않게)
             tokens = answer.split()
             checks: set[str] = set()
             while tokens and tokens[0] in ("확인", "읽기"):
-                checks.add("code" if tokens.pop(0) == "확인" else "read")
-            rest = " ".join(tokens)
-            if rest.lower() in ("y", "yes", "예", "네", "ㅇ") and "code" not in checks:
-                self._out.write("'코드를 확인했습니다'에 체크해야 승인할 수 있습니다. 확인했으면 '확인 y'로 답하세요"
-                                "(읽기 선언도 확인하면 '확인 읽기 y'). 거절은 n: ")
-                self._out.flush()
-                answer = self._readline().strip()
-                continue
+                if tokens.pop(0) == "읽기":
+                    checks.add("read")
             self.last_checks = tuple(sorted(checks))
-            answer = rest
-            break
+            answer = " ".join(tokens)
         approved = answer.lower() in ("y", "yes", "예", "네", "ㅇ")
         head, _, rest = answer.partition(" ")
         # 거절 이유: "n 이유 한 줄"처럼 거절 낱말 뒤에 적는다. 이유는 모델에게 데이터로만 전달된다

@@ -1150,7 +1150,6 @@ class Kernel:
         name = checked["meta"].name
         return {
             "approved": f"도구 `{name}`을(를) 승인했습니다. 모델의 도구 목록에는 다음 새 대화부터 보입니다.",
-            "unchecked": f"'코드를 확인했습니다'를 체크하지 않아 도구 `{name}`을(를) 켜지 않았습니다. 초안은 검토 대기로 남아 있습니다.",
             "changes": f"수정 요청을 남기고 초안을 지웠습니다. 이유: {reason}",
             "rejected": f"도구 `{name}` 초안을 거절해 지웠습니다.",
         }.get(outcome, f"도구 `{name}` 초안은 검토 대기로 남아 있습니다.")
@@ -1160,7 +1159,7 @@ class Kernel:
         self._rules.drop_tool(f"user_{name}")
 
     def _review_tool(self, card: Card, draft: Any) -> tuple[str, str]:
-        """도구 검토 카드를 이 컴퓨터에 띄운다. '코드를 확인했습니다'가 체크된 승인만 활성화한다(자동 모드도 대신 못 한다)."""
+        """도구 검토 카드를 이 컴퓨터에 띄운다. 이 컴퓨터에서 사용자가 승인해야 활성화한다(자동 모드도 대신 못 한다)."""
         store = self._user_tools.store
         approved = bool(self._approver.ask(card))
         outcome, reason = skill_outcome(self._approver, approved)
@@ -1169,9 +1168,6 @@ class Kernel:
         choice = take(getattr(self._approver, "last_card_id", "")) if callable(take) else None
         checks = set((choice or {}).get("checks") or ()) | set(getattr(self._approver, "last_checks", ()) or ())
         if outcome == "approved":
-            if "code" not in checks:
-                store._log("approve", draft.meta.get("name", "?"), "-", card.args.get("hash", ""), "확인 상자 없음", channel)
-                return "unchecked", ""
             try:
                 store.approve(draft.id, channel=channel, read_confirmed="read" in checks)
             except ToolError as exc:
