@@ -54,10 +54,11 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
           "/workbench.js": ("workbench.js", "text/javascript; charset=utf-8"),
-          "/workcard_logic.js": ("workcard_logic.js", "text/javascript; charset=utf-8")}
+          "/workcard_logic.js": ("workcard_logic.js", "text/javascript; charset=utf-8"),
+          "/fonts/PretendardVariable.woff2": ("fonts/PretendardVariable.woff2", "font/woff2")}
 KNOWN_PATHS = frozenset(STATIC) | {"/events"}  # 거부 기록에 경로를 그대로 남기는 곳(그 밖은 "기타 경로")
 FORWARD_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")  # 있으면 이 컴퓨터가 아니라 다른 기기로 본다(점검 A S4)
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
@@ -800,7 +801,12 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             path = split.path
             if path in STATIC:
                 name, ctype = STATIC[path]
-                self._send(HTTPStatus.OK, _static(name), ctype)
+                try:
+                    body = _static(name)
+                except FileNotFoundError:  # 글꼴 파일이 없어도 화면은 대체 글꼴로 보인다
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "없는 파일입니다"})
+                    return
+                self._send(HTTPStatus.OK, body, ctype)
             elif path == "/events":
                 self._events(query)
             elif path == "/api/history":

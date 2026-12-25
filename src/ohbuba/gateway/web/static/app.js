@@ -50,24 +50,79 @@
     if (row) row.scrollIntoView({ block: "nearest" });
   });
 
-  // 답마다 복사, 파일로 저장, 다시 만들기(바로 앞 사용자 메시지를 입력창에 채워 다시 보냄)
-  function messageActions(node, body) {
-    var bar = el("div", "msg-actions");
-    function act(label, fn) { var b = el("button", "link", label); b.type = "button"; b.onclick = function () { fn(b); }; bar.appendChild(b); }
-    act("복사", function (b) {
-      if (navigator.clipboard) navigator.clipboard.writeText(answerText(body)).then(function () { b.textContent = "복사됨"; setTimeout(function () { b.textContent = "복사"; }, 1500); });
+  function svgIcon(name) {  // 선 아이콘(SVG)은 index.html의 틀을 복사해 쓴다
+    return $("chat-icons").content.querySelector('[data-i="' + name + '"]').cloneNode(true);
+  }
+  function noticeIcon(node) { node.insertBefore(svgIcon("info"), node.firstChild); }
+  function cardIcon(node) {  // 승인·알림 카드 제목 앞의 아이콘 원(종류는 띠 색과 아이콘으로만 구분)
+    var h = node.querySelector("h3"); if (!h) return;
+    var dot = el("span", "card-ic");
+    dot.appendChild(svgIcon(node.classList.contains("auto-card") ? "auto" : node.classList.contains("high") ? "high" : "ask"));
+    h.insertBefore(dot, h.firstChild);
+  }
+
+  // 작업 줄의 글에서 알약 글자를 만든다: "작업 3개 · 파일 읽음, 수정"
+  function stepsLabel(texts) {
+    function has(re) { return texts.some(function (t) { return re.test(t); }); }
+    var files = [], others = [];
+    if (has(/파일 읽/)) files.push("읽음");
+    if (has(/파일 찾/)) files.push("찾기");
+    if (has(/파일 (고치|수정)/)) files.push("수정");
+    if (has(/파일 지우|삭제/)) files.push("삭제");
+    if (files.length) others.push("파일 " + files.join(", "));
+    if (has(/명령/)) others.push("명령 실행");
+    if (has(/웹 페이지/)) others.push("웹 열기");
+    return "작업 " + texts.length + "개" + (others.length ? " · " + others.join(", ") : "");
+  }
+  // 이번 답에 앞선 작업 줄 묶음(마지막 말 이후)을 답 아래 한 줄로 옮긴다
+  function takeSteps() {
+    var found = [], n = chat.lastElementChild;
+    while (n && !n.classList.contains("msg")) { if (n.classList.contains("steps-group")) found.unshift(n); n = n.previousElementSibling; }
+    if (!found.length) return null;
+    var group = found[0], list = group.querySelector(".steps-list");
+    found.slice(1).forEach(function (g) {
+      Array.prototype.slice.call(g.querySelector(".steps-list").children).forEach(function (w) { list.appendChild(w); });
+      g.remove();
     });
-    act("파일로 저장", function () {
-      var url = URL.createObjectURL(new Blob([answerText(body)], { type: "text/markdown" }));
-      var a = document.createElement("a"); a.href = url; a.download = "ohbuba-answer.md"; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    var summary = group.querySelector("summary");
+    summary.textContent = stepsLabel(Array.prototype.map.call(list.querySelectorAll(".work"), function (w) { return w.textContent; }));
+    summary.insertBefore(svgIcon("steps"), summary.firstChild);
+    group.open = false;
+    return group;
+  }
+
+  // 답 아래 한 줄: 작업 알약 · 복사 · 다시 만들기 · ⋯(파일로 저장) · 기억 저장됨
+  function messageActions(node, body, steps) {
+    var foot = el("div", "answer-foot"), bar = el("div", "msg-actions");
+    if (steps) bar.appendChild(steps);
+    function iconAct(name, label, fn) {
+      var b = el("button", "icon-act"); b.type = "button"; b.setAttribute("aria-label", label); b.title = label;
+      b.appendChild(svgIcon(name)); b.onclick = function () { fn(b); }; bar.appendChild(b);
+    }
+    iconAct("copy", "복사", function (b) {
+      if (navigator.clipboard) navigator.clipboard.writeText(answerText(body)).then(function () {
+        function show(name, label) { b.textContent = ""; b.appendChild(svgIcon(name)); b.setAttribute("aria-label", label); b.title = label; }
+        show("auto", "복사됨"); setTimeout(function () { show("copy", "복사"); }, 1500);
+      });
     });
-    act("다시 만들기", function () {
+    iconAct("again", "다시 만들기", function () {
       var prev = node.previousElementSibling;
       while (prev && !(prev.classList && prev.classList.contains("me"))) prev = prev.previousElementSibling;
       if (!prev) return;
       input.value = prev.textContent; autosize(); input.focus();  // 보내기는 직접 누른다
     });
-    return bar;
+    var more = el("details", "foot-more"), sum = el("summary", "icon-act"); sum.setAttribute("aria-label", "더 보기"); sum.title = "더 보기";
+    sum.appendChild(svgIcon("more")); more.appendChild(sum);
+    var menu = el("div", "foot-menu"), save = el("button", "", "파일로 저장"); save.type = "button";
+    save.onclick = function () {
+      var url = URL.createObjectURL(new Blob([answerText(body)], { type: "text/markdown" }));
+      var a = document.createElement("a"); a.href = url; a.download = "ohbuba-answer.md"; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      more.open = false;
+    };
+    menu.appendChild(save); more.appendChild(menu);
+    more.addEventListener("keydown", function (e) { if (e.key === "Escape" && more.open) { e.stopPropagation(); more.open = false; sum.focus(); } });
+    bar.appendChild(more); foot.appendChild(bar);
+    return foot;
   }
 
   // A2 6.5: 카드 없이 한 일의 요약. 기본은 접혀 있고 약한 꼬리표 푸시와 건너뛴 일은 접혀 있어도 보인다.
@@ -112,7 +167,8 @@
       node.appendChild(body);
       if (item.auto_summary && item.auto_summary.length) node.appendChild(renderAutoSummary(item.auto_summary));
       if (item.outcome === "paused") node.appendChild(resumeButton());
-      node.appendChild(messageActions(node, body));
+      var foot = messageActions(node, body, takeSteps());
+      node.appendChild(foot);
       (item.memory_notes || []).forEach(function (n) {
         var line = el("div", "mem-note");
         line.appendChild(el("span", "", n.label));
@@ -124,7 +180,7 @@
         }
         var d = el("details", "mem-detail"); d.appendChild(el("summary", "", " 내용")); d.appendChild(el("div", "hint", n.detail));
         line.appendChild(d);
-        node.appendChild(line);
+        foot.appendChild(line);
       });
     } else if (item.type === "work") {  // 주요 진행 한 줄(파일 수정, 명령 실행 등). 호출 수·시간·금액은 보여 주지 않는다
       node = el("div", "work", item.text);
@@ -132,6 +188,7 @@
       node = renderAutoCard(item.text);  // 자동 모드: 묻지 않고 넘어간 작업은 카드 모양의 기록으로만 보인다
     } else if (item.type === "notice") {
       node = el("div", "notice " + (item.level || "info"), item.text);
+      if (item.level !== "error") noticeIcon(node);
       if (item.undo) {  // 말로 바꾼 설정: 이전 값으로 되돌리는 한 번 클릭 버튼
         var undo = el("button", "small", "되돌리기"); undo.type = "button";
         undo.onclick = function () { undo.disabled = true; api("/command", { text: item.undo }); };
@@ -141,6 +198,7 @@
     else if (item.type === "stopcard") { node = renderStopCard(item); }
     else if (item.type === "card") { node = renderCard(item); }
     else return;
+    if (node.classList.contains("card")) cardIcon(node);
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
     if (item.type === "work") {
       var list = workList(), prev = list.lastElementChild, base = function (t) { return t.replace(/ \(\d+번째\)$/, ""); };
@@ -176,7 +234,7 @@
   function renderAutoCard(text) {  // 서버가 보낸 알림 글("…진행합니다: 제목\n  명령\n  위험: …\n  요청 출처: …")을 카드 모양으로 바꾼다(글자만 쓴다)
     var lines = String(text).split("\n").map(function (l) { return l.trim(); }), head = lines[0] || "";
     var auto = head.indexOf("자동 모드로") === 0, node = el("div", "card auto-card");
-    node.appendChild(el("h3", "", (auto ? "자동 승인됨 · " : "알림 후 진행 · ") + head.replace(/^[^:]*: /, "")));
+    node.appendChild(el("h3", "", (auto ? "자동 승인됨 · " : "요청하신 대로 진행했어요 · ") + head.replace(/^[^:]*: /, "")));
     if (lines[1]) node.appendChild(el("pre", "", lines[1]));
     lines.slice(2).forEach(function (l) { if (l) node.appendChild(el("div", "meta", l)); });
     return node;
@@ -410,7 +468,7 @@
     var reasonLab = el("label", "meta", "거절하는 이유(선택, 모델에게 참고로만 전달됩니다) "); var reasonIn = el("input");
     reasonIn.maxLength = 300; reasonIn.autocomplete = "off"; reasonLab.appendChild(reasonIn); slot.appendChild(reasonLab);
     var actions = el("div", "actions");
-    var no = el("button", "", "거절"), yes = el("button", "ok", "승인");
+    var no = el("button", "", "거절"), yes = el("button", "ok", "허용");
     no.onclick = function () { decide(c, false, "", false, "", reasonIn.value); };
     yes.onclick = function () { decide(c, true, confirmInput ? confirmInput.value : "", "", "", "", excludedOf(checks)); };
     actions.appendChild(no);
@@ -528,7 +586,7 @@
   }
   var lastResetAt = 0, pastPending = null;
   function drawPast(messages) {  // 지난 대화를 읽기용으로 다시 그린다(저장된 기록이 그대로. 새 항목이 아니라서 번호를 두지 않는다)
-    chat.appendChild(el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."));
+    var note = el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."); noticeIcon(note); chat.appendChild(note);
     messages.forEach(function (m) {
       if (m.role === "user") chat.appendChild(el("div", "msg me", m.text));
       else { var n = el("div", "msg bot"); n.appendChild(el("div", "body", m.text)); chat.appendChild(n); }
@@ -542,7 +600,7 @@
   var progressNode = null;
   function setProgress(text) {
     if (!progressNode) { progressNode = el("div", "notice"); chat.appendChild(progressNode); }
-    progressNode.textContent = text; chat.appendChild(progressNode); scrollDown();
+    progressNode.textContent = text; noticeIcon(progressNode); chat.appendChild(progressNode); scrollDown();
     setTimeout(function () { if (progressNode && progressNode.textContent === text) { progressNode.remove(); progressNode = null; } }, 6000);
   }
 
