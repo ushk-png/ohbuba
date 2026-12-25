@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS audit (
     ts REAL NOT NULL,
     session_id TEXT NOT NULL,
     run_id INTEGER,
-    kind TEXT NOT NULL,       -- call | warning | approval | denial | tool_error | result | read_outside | commit | recovery | web_search | check_failed
+    kind TEXT NOT NULL,       -- call | warning | approval | denial | tool_error | result | read_outside | commit | recovery | web_search | check_failed | signal | known_host | known_cmd
     tool TEXT NOT NULL DEFAULT '',
     args TEXT NOT NULL DEFAULT '',   -- 도구 인자(JSON): 비밀 가림, 500자 초과 문자열은 잘림, 파일 쓰기 본문은 해시만
     action_hash TEXT NOT NULL DEFAULT '',
@@ -137,6 +137,17 @@ class AuditLog:
         except Exception:  # 가리기가 실패해도 기록은 남기되 원문은 쓰지 않는다
             return MASK_FAILED if text else text
         return text
+
+    def now(self) -> float:
+        return self._clock.time()
+
+    def first_ts(self, kinds: tuple[str, ...]) -> float | None:
+        marks = ",".join("?" for _ in kinds)
+        row = self._db.execute(f"SELECT MIN(ts) FROM audit WHERE kind IN ({marks})", kinds).fetchone()
+        return None if row is None or row[0] is None else float(row[0])
+
+    def has(self, kind: str, detail: str) -> bool:
+        return self._db.execute("SELECT 1 FROM audit WHERE kind = ? AND detail = ? LIMIT 1", (kind, detail)).fetchone() is not None
 
     def rows(self, kind: str | None = None) -> list[sqlite3.Row]:
         if kind:
