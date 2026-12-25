@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ohbuba.safety import shellrisk
+from ohbuba.safety import shellrisk, source_tag
 from ohbuba.safety.audit import AuditLog
 
 SIGNAL = "signal"
@@ -86,6 +86,13 @@ def destructive_heads(command: str, *, shell: str, workspace: str, home: str) ->
     return heads
 
 
+def _fetch_and_run(command: str, *, shell: str, workspace: str, home: str) -> bool:
+    """내려받은 글을 바로 셸·해석기로 실행하는가(`curl 주소 | sh`). 설치와 같은 위험이라 설치로 센다.
+    네트워크 명령이 없는 `cat 파일 | sh`는 세지 않는다."""
+    return (any(r.category == "pipe_shell" for r in shellrisk.unvetted(command, shell=shell, workspace=workspace, home=home))
+            and source_tag.is_network_shell(command, shell=shell))
+
+
 def action_classes(tool: str, args: dict[str, Any], *, shell: str, workspace: str, home: str,
                    outside: Callable[[str], bool | None]) -> frozenset[str]:
     """호출 하나가 어떤 종류의 행동인가(보내기·설치·삭제·밖 쓰기·비밀 읽기). 판정이 아니라 분류 이름이다.
@@ -99,7 +106,7 @@ def action_classes(tool: str, args: dict[str, Any], *, shell: str, workspace: st
                 out.add(_SHELL_RISK_CLASS[risk.category])
             if risk.category in _OUTSIDE_RISK:
                 out.add(OUTSIDE_WRITE)
-        if shellrisk.package_installs(command, shell=shell):
+        if shellrisk.package_installs(command, shell=shell) or _fetch_and_run(command, shell=shell, workspace=workspace, home=home):
             out.add(INSTALL)
     elif tool in ("git_push", "mail_send"):
         out.add(SEND)
