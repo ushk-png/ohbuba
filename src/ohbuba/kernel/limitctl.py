@@ -15,6 +15,7 @@ from ohbuba.context import estimate_messages_tokens
 from ohbuba.errors import ModelError
 from ohbuba.fileio import append_jsonl
 from ohbuba.kernel import limitreview as lr
+from ohbuba.kernel import stall_notice
 from ohbuba.models.base import ModelRequest
 from ohbuba.models.recovery import ProviderPause
 from ohbuba.pricing import call_cost_usd
@@ -309,7 +310,8 @@ class LimitControl:
         started = k._clock.monotonic()
         wall = k._clock.time()
         try:
-            response = k._model.complete(request)
+            with stall_notice.watch_model_call(k, run):  # 감독 4단계: 180초 무응답 알림
+                response = k._model.complete(request)
         except (ModelError, ProviderPause) as exc:
             return None, f"재검토 호출 실패({type(exc).__name__})"
         latency = k._clock.monotonic() - started

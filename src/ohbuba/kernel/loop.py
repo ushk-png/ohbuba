@@ -58,7 +58,14 @@ from ohbuba.errors import (
 from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
-from ohbuba.kernel import contract_hooks, limitreview, restore, stopreason, supervisor_hooks
+from ohbuba.kernel import (
+    contract_hooks,
+    limitreview,
+    restore,
+    stall_notice,
+    stopreason,
+    supervisor_hooks,
+)
 from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
 from ohbuba.kernel.context import MAX_CONCURRENT_CONVERSATIONS, ConversationContext
 from ohbuba.kernel.exit import (
@@ -1586,6 +1593,7 @@ class Kernel:
             wait_base=self._approval_wait(),
             nudge_allowed=nudge and resume is None,
         )
+        stall_notice.begin_run(self, run)  # 감독 4단계: 실행 시작 때의 감사 줄 위치를 기억한다
         if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
             run.granted, run.history = resume.granted, list(resume.history)
         if resume is not None and resume.receipt is not None:  # 영수증은 /재개·/계속으로 이어 간 실행 전체를 센다
@@ -2240,7 +2248,8 @@ class Kernel:
             mono_start = self._clock.monotonic()
             try:
                 _progress(self._approver, "model", "생각하는 중")
-                response = self._model.complete(request)
+                with stall_notice.watch_model_call(self, run):  # 감독 4단계: 180초 무응답 알림(호출이 끝나면 해제)
+                    response = self._model.complete(request)
                 if not response.tool_calls:
                     _progress(self._approver, "writing", "답변 쓰는 중")
             except ProviderPause as exc:
@@ -2257,6 +2266,8 @@ class Kernel:
 
             slow = latency >= self._config.slow_call_sec
             run.calls += 1
+            if not response.tool_calls:
+                stall_notice.check_signals(self, run)  # 감독 4단계: 진척 신호(기록만). 도구가 있으면 도구 처리 뒤에 본다
             run.last_input_tokens = response.usage.input_tokens
             if response.usage.input_tokens is not None:
                 session.last_input_tokens = response.usage.input_tokens
@@ -2316,6 +2327,7 @@ class Kernel:
 
             if response.tool_calls:
                 wait0 = self._approval_wait()
+                stall_batch_approvals = stall_notice.approvals_mark(self)
                 batched = self._batch_verdicts(run, response.tool_calls)
                 self._batch_wait = max(0.0, self._approval_wait() - wait0)
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
@@ -2332,6 +2344,8 @@ class Kernel:
                         return self._time_limit(run)
                     session.conversation.append(
                         self._run_tool(run, call.id, call.name, call.arguments, batched.get(call.id)))
+                    if call.id in batched:  # 묶음 카드의 거부 줄은 도구 처리 전에 생기지만, 지난번 확인 뒤의 줄이라 함께 본다
+                        stall_notice.after_tool(self, run, call.name, stall_batch_approvals)
                 self._attach_capture_images(session)  # 도구 결과를 모두 붙인 뒤에 이미지 메시지를 붙인다(호출·결과 짝 유지)
                 continue
 
@@ -2430,6 +2444,7 @@ class Kernel:
                   verdict: Verdict | None = None) -> dict[str, Any]:
         started = self._clock.monotonic()
         wait0 = self._approval_wait()
+        stall_approvals = stall_notice.approvals_mark(self)
         self._exec_sec = 0.0
         run.tools_used = True
         prepared: Prepared | None = None
@@ -2533,6 +2548,7 @@ class Kernel:
             exec_sec=self._exec_sec,
             fail_reason=result.meta.get("fail_reason") if not result.ok else None,
         )
+        stall_notice.after_tool(self, run, name, stall_approvals)  # 감독 4단계: 거부 알림과 진척 신호
         return {"role": "tool", "tool_call_id": call_id, "content": text}
 
     def _attach_capture_images(self, session: Any) -> None:

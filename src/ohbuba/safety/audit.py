@@ -149,6 +149,16 @@ class AuditLog:
     def has(self, kind: str, detail: str) -> bool:
         return self._db.execute("SELECT 1 FROM audit WHERE kind = ? AND detail = ? LIMIT 1", (kind, detail)).fetchone() is not None
 
+    def last_id(self) -> int:
+        """감사 표의 마지막 줄 번호(비어 있으면 0)."""
+        row = self._db.execute("SELECT MAX(id) FROM audit").fetchone()
+        return int(row[0]) if row is not None and row[0] is not None else 0
+
+    def denials_after(self, last_id: int) -> list[sqlite3.Row]:
+        """last_id보다 뒤에 생긴 거부 줄만 읽는다(표 전체를 읽지 않는다)."""
+        return self._db.execute("SELECT * FROM audit WHERE id > ? AND kind = 'denial' ORDER BY id",
+                                (int(last_id),)).fetchall()
+
     def rows(self, kind: str | None = None) -> list[sqlite3.Row]:
         if kind:
             return self._db.execute("SELECT * FROM audit WHERE kind = ? ORDER BY id", (kind,)).fetchall()
