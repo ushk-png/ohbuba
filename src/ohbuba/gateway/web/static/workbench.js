@@ -8,11 +8,18 @@
   if (!root || !L) return;
   var $ = function (id) { return document.getElementById(id); };
   var PREF_KEY = "ohbuba.workcard";  // 화면 설정(작업 데이터와 분리)
-  var STATUS = { doing: "진행 중", waiting: "기다림", todo: "할 일", done: "완료", blocked: "막힘" };
-  var STATUS_ICON = { doing: "▶", waiting: "⏸", todo: "○", done: "✓", blocked: "!" };  // 색만으로 구분하지 않게 글자도 쓴다
+  var STATUS = { doing: "진행 중", waiting: "기다리는 중", todo: "할 일", done: "끝남", blocked: "막힘" };  // 색만으로 구분하지 않게 글자를 쓴다
+  var ORDER = ["doing", "blocked", "waiting", "todo", "done"];
+  var ICONS = {  // 선 아이콘(24×24)
+    board: ["M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M4 10h16M10 10v10"],
+    chat: ["M4 5h16v11H9l-5 4z"], file: ["M7 3h7l5 5v13H7z", "M14 3v5h5"], go: ["M9 6l6 6-6 6"], back: ["M15 5l-7 7 7 7"],
+    lock: ["M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z", "M8 11V8a4 4 0 0 1 8 0v3"],
+    pencil: ["M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"],
+  };
   var csrf = "", state = { tasks: [], drafts: [], conversation_id: "" }, loaded = false;
   var prefs = loadPrefs(), filter = "", openId = null, seenAt = null, timer = null, toastTimer = null;
   var narrow = window.matchMedia("(max-width:700px)");
+  var MIN_W = 300, STAGE_MIN = 360;  // 폭 조절: 작업창 최소, 대화창에 남길 최소
 
   // ------------------------------------------------------------ 작은 도구
   function el(tag, cls, text) {
@@ -26,6 +33,30 @@
     if (label) b.setAttribute("aria-label", label);
     if (onClick) b.addEventListener("click", onClick);
     return b;
+  }
+  function icon(name, size) {
+    var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+    [["viewBox", "0 0 24 24"], ["width", size || 16], ["height", size || 16], ["fill", "none"], ["stroke", "currentColor"],
+      ["stroke-width", "1.8"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"],
+      ["focusable", "false"]].forEach(function (a) { svg.setAttribute(a[0], a[1]); });
+    ICONS[name].forEach(function (d) { var path = document.createElementNS(ns, "path"); path.setAttribute("d", d); svg.appendChild(path); });
+    return svg;
+  }
+  function iconBox(cls, name, size, color) {  // 도구 화면의 아이콘 칸. color가 없으면 상태색(.st-*)을 물려받는다
+    var box = el("span", cls + (color ? " tv-c-" + color : ""));
+    box.appendChild(icon(name, size));
+    return box;
+  }
+  function group(title, iconName, items, cls, color) {  // 도구 화면의 묶음: 머리(아이콘·이름·개수)와 줄 목록
+    var g = el("div", "tv-group " + (cls || "")), head = el("div", "tv-ghead");
+    head.appendChild(iconBox("tv-gic", iconName, 14, color));
+    head.appendChild(el("span", "tv-gname", title));
+    head.appendChild(el("span", "tv-gcount", items.length + "개"));
+    g.appendChild(head);
+    var list = el("ul", "tv-list");
+    items.forEach(function (li) { list.appendChild(li); });
+    g.appendChild(list);
+    return g;
   }
   function pill(kind) {  // AI 표시: 작은 반짝임과 "AI" 알약, 외부 글: "외부" 알약
     if (kind === "ai") { var p = el("span", "wc-pill ai"); p.appendChild(el("span", "spark", "✦")).setAttribute("aria-hidden", "true"); p.appendChild(document.createTextNode("AI")); return p; }
@@ -44,10 +75,11 @@
   function nowSec() { return Date.now() / 1000; }
   function find(id) { return state.tasks.filter(function (t) { return t.id === id; })[0] || null; }
   function loadPrefs() {
-    var base = { open: false, expanded: false, dismissed: [] };
+    var base = { open: false, expanded: false, dismissed: [] };  // width는 사용자가 폭을 바꿨을 때만 생긴다
     try {
       var p = Object.assign(base, JSON.parse(localStorage.getItem(PREF_KEY) || "{}"));
       if (!Array.isArray(p.dismissed)) p.dismissed = [];
+      if (typeof p.width !== "number" || !isFinite(p.width)) delete p.width;
       return p;
     } catch (e) { return base; }
   }
@@ -76,7 +108,8 @@
     }).then(function (r) { return r.json(); }).then(function (r) {
       if (r.error) { $("wc-note").textContent = r.error; return r; }
       if (poll && (typing() || JSON.stringify(r.tasks) === JSON.stringify(state.tasks)
-          && JSON.stringify(r.drafts || []) === JSON.stringify(state.drafts || []) && r.conversation_id === state.conversation_id)) return r;
+          && JSON.stringify(r.drafts || []) === JSON.stringify(state.drafts || []) && r.conversation_id === state.conversation_id
+          && JSON.stringify(r.conversations) === JSON.stringify(state.conversations))) return r;
       take(r, false);
       return r;
     });
@@ -133,6 +166,51 @@
   $("wc-collapse").addEventListener("click", function () { setOpen(false); });
   $("wc-expand").addEventListener("click", function () { prefs.expanded = !prefs.expanded; savePrefs(); applyPanel(); });
   narrow.addEventListener("change", applyPanel);
+
+  // ------------------------------------------------------------ 폭 조절 손잡이(넓은 화면만, 폭은 이 브라우저에만 저장)
+  var grip = $("wc-resize"), stage = $("stage");
+  function currentWidth() { return root.getBoundingClientRect().width; }
+  function maxWidth() { return Math.max(MIN_W, Math.floor(currentWidth() + stage.getBoundingClientRect().width - STAGE_MIN)); }
+  function ariaWidth(w) {
+    grip.setAttribute("aria-valuenow", String(Math.round(w)));
+    grip.setAttribute("aria-valuemax", String(maxWidth()));
+  }
+  function applyWidth() {
+    if (prefs.width) root.style.setProperty("--wb-w", prefs.width + "px");
+    else root.style.removeProperty("--wb-w");
+  }
+  function setWidth(w) {
+    var max = maxWidth();
+    prefs.width = Math.round(Math.max(MIN_W, Math.min(max, w)));
+    applyWidth();
+    grip.setAttribute("aria-valuenow", String(prefs.width));
+    grip.setAttribute("aria-valuemax", String(max));
+  }
+  grip.addEventListener("focus", function () { ariaWidth(currentWidth()); });
+  grip.addEventListener("keydown", function (e) {
+    var step = e.shiftKey ? 64 : 16;
+    if (e.key === "ArrowLeft") setWidth(currentWidth() + step);  // 왼쪽 가장자리라 ←가 넓히기
+    else if (e.key === "ArrowRight") setWidth(currentWidth() - step);
+    else if (e.key === "Home") setWidth(MIN_W);
+    else if (e.key === "End") setWidth(maxWidth());
+    else return;
+    e.preventDefault();
+    savePrefs();
+  });
+  var dragging = false;
+  grip.addEventListener("pointerdown", function (e) {
+    dragging = true; grip.classList.add("drag"); e.preventDefault();
+    if (grip.setPointerCapture) grip.setPointerCapture(e.pointerId);
+  });
+  grip.addEventListener("pointermove", function (e) { if (dragging) setWidth(root.getBoundingClientRect().right - e.clientX); });
+  ["pointerup", "pointercancel"].forEach(function (name) {
+    grip.addEventListener(name, function () {
+      if (!dragging) return;
+      dragging = false; grip.classList.remove("drag"); savePrefs();
+    });
+  });
+  grip.addEventListener("dblclick", function () { delete prefs.width; savePrefs(); applyWidth(); ariaWidth(currentWidth()); });
+  applyWidth();
 
   // ------------------------------------------------------------ 새 카드·붙여 넣기
   $("wc-new-btn").addEventListener("click", function () { $("wc-new").hidden = !$("wc-new").hidden; if (!$("wc-new").hidden) $("wc-new-title").focus(); });
@@ -204,9 +282,9 @@
     box.textContent = "";
     box.hidden = !rows.length;
     $("wc-count").textContent = String(rows.length);
-    box.appendChild(el("h3", null, "지금 할 일"));
+    var items = [];
     rows.forEach(function (r) {
-      var row = el("div", "wc-now-row");
+      var row = el("li", "wc-now-row");
       row.appendChild(btn("wc-check", "", "체크: " + r.text, function () { checkItem(r.id, r.index); }));
       var text = btn("wc-now-text", null, null, function () { openDetail(r.id); });
       if (r.external) text.appendChild(pill("ext"));
@@ -214,12 +292,16 @@
       text.appendChild(el("span", "c", r.title));
       row.appendChild(text);
       swipe(row, function () { checkItem(r.id, r.index); });
-      box.appendChild(row);
+      items.push(row);
     });
+    if (!rows.length) return;
+    var groups = el("div", "tv-groups");
+    groups.appendChild(group("지금 할 일", "board", items, "", "gray"));
+    box.appendChild(groups);
   }
   function statusChip(t) {
-    var k = L.statusKey(t), chip = el("span", "wc-status st-" + k);
-    chip.appendChild(el("span", "ic", STATUS_ICON[k])).setAttribute("aria-hidden", "true");
+    var k = L.statusKey(t), chip = el("span", "wc-pill st-" + k);
+    chip.appendChild(el("span", "tv-dot")).setAttribute("aria-hidden", "true");
     chip.appendChild(document.createTextNode(STATUS[k]));
     return chip;
   }
@@ -244,20 +326,23 @@
     menu.querySelector("button").focus();
   }
   function card(t) {
-    var cell = el("div", "wc-cell"); cell.setAttribute("role", "listitem");
-    var b = btn("wc-card st-" + L.statusKey(t), null, null, function () { openDetail(t.id); });
-    var head = el("div", "h");
-    head.appendChild(el("span", "t", t.title));
-    head.appendChild(statusChip(t));
-    b.appendChild(head);
-    b.appendChild(progressBar(t));
+    var cell = el("li", "tv-li wc-cell");
+    var b = btn("tv-item wc-card st-" + L.statusKey(t), null, null, function () { openDetail(t.id); });
+    b.appendChild(iconBox("tv-ic", "board"));
+    var main = el("span", "tv-main");
+    main.appendChild(el("span", "tv-name", t.title));
     var i = L.nextIndex(t);
-    if (i !== null) b.appendChild(el("div", "next", "다음: " + t.checklist[i].text));
-    var meta = el("div", "m");
+    if (i !== null) main.appendChild(el("span", "tv-desc", "다음: " + t.checklist[i].text));
+    var meta = el("span", "m");
     if (L.isBlocked(t)) meta.appendChild(el("span", "wc-pill blocked", "막힘 " + t.blocked.length));
     if (t.external_text) meta.appendChild(pill("ext"));
     meta.appendChild(el("span", null, L.relTime(t.updated_at, nowSec())));
-    b.appendChild(meta);
+    main.appendChild(meta);
+    b.appendChild(main);
+    var side = el("span", "tv-side");
+    side.appendChild(statusChip(t));
+    side.appendChild(progressBar(t));
+    b.appendChild(side);
     longPress(b, function () { cardMenu(t, cell); });
     cell.appendChild(b);
     return cell;
@@ -266,14 +351,20 @@
     var grid = $("wc-grid"), trash = $("wc-trash").checked;
     var list = L.filterCards(state.tasks, { status: filter, query: $("wc-q").value.trim(), trash: trash });
     grid.textContent = "";
-    if ($("wc-bytopic").checked && !trash) {
-      var topics = {};
-      list.forEach(function (t) { var k = t.topic || "(주제 없음)"; (topics[k] = topics[k] || []).push(t); });
-      Object.keys(topics).sort().forEach(function (k) {
-        grid.appendChild(el("h3", "wc-topic", k + " (" + topics[k].length + ")"));
-        topics[k].forEach(function (t) { grid.appendChild(card(t)); });
+    var byTopic = $("wc-bytopic").checked && !trash, names = {}, keys = [];
+    list.forEach(function (t) {
+      var k = byTopic ? t.topic || "(주제 없음)" : L.statusKey(t);
+      if (!names[k]) { names[k] = []; keys.push(k); }
+      names[k].push(t);
+    });
+    if (byTopic) keys.sort(); else keys.sort(function (a, b) { return ORDER.indexOf(a) - ORDER.indexOf(b); });
+    if (keys.length) {
+      var groups = el("div", "tv-groups");
+      keys.forEach(function (k) {
+        groups.appendChild(group(byTopic ? k : STATUS[k], "board", names[k].map(card), byTopic ? "" : "st-" + k, byTopic ? "gray" : ""));
       });
-    } else list.forEach(function (t) { grid.appendChild(card(t)); });
+      grid.appendChild(groups);
+    }
     var none = !state.tasks.some(function (t) { return !t.trashed_at; });
     $("wc-empty").hidden = !(loaded && none && !trash);
     if (loaded && !list.length && !none) grid.appendChild(el("p", "hint", trash ? "휴지통이 비었습니다." : "맞는 카드가 없습니다."));
@@ -427,7 +518,96 @@
     return lines.reduce(function (p, text) { return p.then(function () { return post(op, { id: id, text: text }); }); }, Promise.resolve())
       .catch(function (e) { toast(e.message); });
   }
-  function section(title, cls) { var s = el("section", "wc-sec " + (cls || "")); s.appendChild(el("h4", null, title)); return s; }
+  function section(title, cls, iconName, tag, tagCls) {
+    var s = el("section", "wc-sec " + (cls || "")), h = el("h4");
+    if (iconName) h.appendChild(icon(iconName, 14));
+    h.appendChild(document.createTextNode(title));
+    if (tag) h.appendChild(el("span", "wc-tag " + (tagCls || ""), tag));
+    s.appendChild(h);
+    return s;
+  }
+  function askedSection(t) {  // 코드가 사용자 메시지에서 채운 처음 요청: 보기만 한다
+    var s = section("내가 요청한 것", "", "lock", "읽기 전용 · 처음 요청 그대로");
+    s.appendChild(el("blockquote", "wc-ask", t.request));
+    return s;
+  }
+  function criteriaSection(t) {  // 끝났다고 볼 기준: 사용자만 고친다
+    var s = section("끝났다고 볼 기준", "", "pencil", "고칠 수 있어요", "edit"), list = el("ul", "wc-crit");
+    (t.done_when || []).forEach(function (text, i) {
+      var li = el("li");
+      li.appendChild(inlineText(text, { label: "기준", max: 200, save: function (v) {
+        if (v.trim()) send("done_edit", { id: t.id, index: i, text: v }); else renderDetail();
+      } }));
+      li.appendChild(btn("wc-x rm", "×", "기준 지우기: " + text, function () { send("done_delete", { id: t.id, index: i }); }));
+      list.appendChild(li);
+    });
+    s.appendChild(list);
+    var row = el("div", "wc-crit-add"), input = el("input");
+    input.type = "text"; input.maxLength = 200; input.placeholder = "기준 한 줄 추가";
+    input.setAttribute("aria-label", "기준 한 줄 추가");
+    input.setAttribute("data-add", "기준 한 줄 추가");
+    function add() {
+      var v = input.value.trim();
+      if (!v) return;
+      input.value = "";
+      post("done_add", { id: t.id, text: v }).then(function () {
+        var again = $("wc-detail").querySelector("[data-add='기준 한 줄 추가']"); if (again) again.focus();
+      }).catch(function (e) { input.value = v; toast(e.message); });
+    }
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    row.appendChild(input);
+    row.appendChild(btn(null, "추가", "기준 추가", add));
+    s.appendChild(row);
+    s.appendChild(el("p", "wc-help", "끝났는지 볼 때 쓰는 기준이에요. AI가 보는 카드 요약에도 '사용자가 정한 기준'으로 들어가요(길면 일부만). 완료는 내가 눌러야 해요."));
+    return s;
+  }
+  function goConversation(cid) {  // 누르면 그 대화로 간다. 가려지는 화면(폰 시트·확대)은 거둔다
+    var history = window.OhbubaHistory;
+    if (!history || !history.open) { toast("대화 목록을 불러오지 못했어요."); return; }
+    history.open(cid).then(function (why) {
+      if (why) { toast(why); return; }
+      if (narrow.matches) setOpen(false);
+      else if (prefs.expanded) { prefs.expanded = false; savePrefs(); applyPanel(); }
+      read(false).catch(function () {});
+    });
+  }
+  function relRow(iconName, color, name, desc, cls) {  // 누를 수 없는 줄
+    var li = el("li", "tv-li"), item = el("div", "tv-item " + cls);
+    item.appendChild(iconBox("tv-ic", iconName, 16, color));
+    var main = el("span", "tv-main");
+    main.appendChild(el("span", "tv-name", name));
+    if (desc) main.appendChild(el("span", "tv-desc", desc));
+    item.appendChild(main);
+    li.appendChild(item);
+    return li;
+  }
+  function conversationRow(cid) {  // 대화 번호는 화면에 쓰지 않는다: 첫 질문 앞부분과 날짜로 보인다
+    var known = state.conversations, info = known ? known[cid] : null;
+    if (!info) return known
+      ? relRow("chat", "gray", "(지워진 대화)", "대화가 지워져 열 수 없어요", "gone")
+      : relRow("chat", "gray", "대화", "대화 기록을 읽을 수 없어요", "gone");
+    var day = "";
+    if (info.ts) { var d = new Date(info.ts * 1000); day = (d.getMonth() + 1) + "월 " + d.getDate() + "일"; }
+    var li = el("li", "tv-li");
+    var b = btn("tv-item", null, "대화 열기: " + info.title + (day ? ", " + day : ""), function () { goConversation(cid); });
+    b.appendChild(iconBox("tv-ic", "chat", 16, "blue"));
+    var main = el("span", "tv-main");
+    main.appendChild(el("span", "tv-name", info.title));
+    if (day) main.appendChild(el("span", "tv-desc", day));
+    b.appendChild(main);
+    b.appendChild(iconBox("wc-go", "go"));
+    li.appendChild(b);
+    return li;
+  }
+  function linkRow(kind, value) {
+    if (kind === "conversations") return conversationRow(value);
+    if (kind === "tasks") return relRow("board", "gray", (find(value) || { title: "(없는 카드)" }).title, "", "flat");
+    var li = relRow("file", "teal", "", "", "flat"), name = li.querySelector(".tv-name");
+    if (kind === "urls" && /^https?:\/\//i.test(value)) {
+      var a = el("a", null, value); a.href = value; a.target = "_blank"; a.rel = "noopener noreferrer"; name.appendChild(a);
+    } else name.textContent = value;
+    return li;
+  }
   function itemRow(t, c, i) {
     var row = el("li", "wc-item " + c.state);
     var check = btn("wc-check" + (c.state === "suggested_done" ? " dashed" : c.state === "done" ? " on" : ""), c.state === "done" ? "✓" : "",
@@ -459,12 +639,14 @@
     var grip = el("div", "wc-grip"); grip.setAttribute("aria-hidden", "true"); box.appendChild(grip);
     sheetDrag(grip);
     var head = el("div", "wc-dhead");
-    head.appendChild(btn("icon-btn wc-back", "←", "상세 닫기", closeDetail));
+    var back = btn("icon-btn wc-back", null, "목록으로", closeDetail);
+    back.appendChild(icon("back", 18));
+    head.appendChild(back);
     head.appendChild(inlineText(t.title, { tag: "h3", label: "제목" + mine("title"), max: 120, cls: "title",
       save: function (v) { send("update", { id: t.id, title: v }); } }));
+    head.appendChild(statusChip(t));
     box.appendChild(head);
     var chips = el("div", "row wc-dchips");
-    chips.appendChild(statusChip(t));
     var sel = el("select"); sel.setAttribute("aria-label", "상태");
     ["doing", "waiting", "todo"].forEach(function (s) { var o = el("option", null, STATUS[s]); o.value = s; sel.appendChild(o); });
     if (t.status === "done") { var od = el("option", null, STATUS.done); od.value = "done"; od.disabled = true; sel.appendChild(od); }
@@ -497,6 +679,8 @@
       ext.appendChild(btn("link", "모두 채택", "이 카드의 외부 글을 모두 내 글로 받아들이기", function () { send("adopt_all", { id: t.id }); }));
       box.appendChild(ext);
     }
+    if (t.request) box.appendChild(askedSection(t));
+    box.appendChild(criteriaSection(t));
     // 브리핑(코드가 필드에서 조립)
     var done = L.doneLines(t), ni = L.nextIndex(t), brief = el("div", "wc-dbrief");
     if (done.length) brief.appendChild(el("div", null, "한 일: " + done[done.length - 1].text));
@@ -568,17 +752,18 @@
     blk.appendChild(addLine("막힌 것 한 줄", 300, function (lines) { return addAll("blocked_add", t.id, lines); }));
     box.appendChild(blk);
     // 관련 자료(링크는 사용자가 누를 때만 열린다)
-    var links = section("관련 자료"), names = { conversations: "대화", outputs: "산출물", tasks: "관련 카드", urls: "링크" };
+    var links = section("관련 자료"), names = { conversations: "대화", outputs: "파일", tasks: "관련 카드", urls: "링크" };
+    var looks = { conversations: ["chat", "blue"], outputs: ["file", "teal"], tasks: ["board", "gray"], urls: ["file", "purple"] };
+    var any = false;
     Object.keys(names).forEach(function (k) {
-      ((t.links || {})[k] || []).forEach(function (e) {
-        var row = el("div", "wc-log");
-        row.appendChild(el("span", "wc-pill", names[k]));
-        if (k === "urls" && /^https?:\/\//i.test(e.value)) {
-          var a = el("a", null, e.value); a.href = e.value; a.target = "_blank"; a.rel = "noopener noreferrer"; row.appendChild(a);
-        } else row.appendChild(el("span", null, k === "tasks" ? (find(e.value) || { title: "(없는 카드)" }).title : e.value));
-        links.appendChild(row);
-      });
+      var list = (t.links || {})[k] || [];
+      if (!list.length) return;
+      any = true;
+      var wrap = el("div", "tv-groups wc-rel");
+      wrap.appendChild(group(names[k], looks[k][0], list.map(function (e) { return linkRow(k, e.value); }), "", looks[k][1]));
+      links.appendChild(wrap);
     });
+    if (!any) links.appendChild(el("p", "wc-help", "관련 자료가 아직 없어요."));
     var lk = el("select"); lk.setAttribute("aria-label", "자료 종류");
     ["urls", "outputs", "tasks"].forEach(function (k) { var o = el("option", null, names[k]); o.value = k; lk.appendChild(o); });
     var lrow = el("div", "row"); lrow.appendChild(lk);
