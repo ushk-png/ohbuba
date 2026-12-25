@@ -388,7 +388,7 @@ class SafetyGate:
         protected_read: list[str] = []  # 토큰·인증 파일 읽기(항상 카드)
         sensitive: list[str] = []  # 이 호출이 읽는 민감 경로(2F-2 B3)
         shell_why: list[str] | None = None  # 셸 명령이 안전 목록 밖이면 카드에 붙일 이유(점검 A S1). None이면 셸이 아니거나 안전
-        external = False  # 외부 글의 문장이 인자에 그대로 들어 있다(점검 A S2: 모든 모드에서 카드)
+        external = False  # 외부 글의 문장이 인자에 그대로 들어 있다, 또는 읽은 내용이 주소에 실렸다(점검 A S2: 모든 모드에서 카드)
         tainted_memory = False  # 외부 글을 읽은 실행의 기억 저장(규칙 버튼·카드 학습 없음, 2F-55 PR 2)
         secret_leak = False  # 비밀 경로에서 읽은 값이 주소에 실렸다(카드에서 값을 가리고 규칙 버튼을 두지 않는다, 2F-55 PR 1)
         push_check = None  # A2: 푸시 전용 도구의 사전 검사 결과
@@ -629,6 +629,7 @@ class SafetyGate:
                             f"{name}의 주소에 그대로 들어 있습니다."
                         )
                         tags.add("url_leak")
+                        external = True  # 2F-58: 일반 파일에서 읽은 내용도 자동 모드를 포함한 모든 모드에서 카드
                         self._audit.write("warning", run_id=run_id, tool=name, args=canonical,
                                           action_hash=digest, detail=f"url_leak: {hit.source}: {hit.snippet}")
                 for hit in self._secrets.check(raw, user_texts):  # 2F-55 PR 1: 비밀 경로에서 읽은 짧은 값도 (값 원문은 쓰지 않는다)
@@ -649,6 +650,7 @@ class SafetyGate:
                             self._audit.write("warning", run_id=run_id, tool=name, args=redact(canonical),
                                               action_hash=digest, detail=f"url_leak: 인코딩: {hit.source}: {redact(hit.snippet)}")
                         tags.add("url_leak")
+                        external = True
                     if redact(text) != text:
                         why = f"비밀 값 유출 경고: {name}의 주소에 든 값을 풀면 키·토큰·비밀번호 모양의 문자열이 나옵니다."
                         if why not in reasons:
