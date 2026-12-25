@@ -607,9 +607,8 @@ body.wc-expanded .stage{display:none}
 @keyframes wc-slide{from{transform:translateX(2rem);opacity:0}to{transform:none;opacity:1}}
 .wc-grip{display:none}
 .wc-switch{display:inline-flex;gap:.3rem;align-items:center;font-size:var(--fs-s)}
-.wc-similar,.wc-extnote{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;border:1px dashed var(--line);border-radius:12px;padding:.5rem .8rem;font-size:var(--fs-m)}
-.wc-similar span:first-child,.wc-extnote span:first-child{flex:1;min-width:10rem}
-.wc-extnote{border-color:var(--wc-waiting);color:var(--fg)}
+.wc-similar{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;border:1px dashed var(--line);border-radius:12px;padding:.5rem .8rem;font-size:var(--fs-m)}
+.wc-similar span:first-child{flex:1;min-width:10rem}
 .wc-adopt{margin-right:.3rem}
 .wc-sec h4{margin:0 0 .4rem;font-size:var(--fs-s);color:var(--muted);font-weight:600;display:flex;align-items:center;gap:.4rem}
 /* 내가 요청한 것(읽기 전용)과 끝났다고 볼 기준(사용자가 고치는 칸) */
@@ -652,6 +651,8 @@ body.wc-expanded .stage{display:none}
 .wc-closed summary{cursor:pointer;color:var(--muted);font-size:var(--fs-s);min-height:44px;display:flex;align-items:center}
 .wc-day{font-size:var(--fs-s);color:var(--muted);margin-top:.4rem}
 .wc-log{display:flex;gap:.3rem;align-items:center;flex-wrap:wrap;font-size:var(--fs-m)}
+.wc-change{display:flex;gap:.4rem;align-items:flex-start;font-size:var(--fs-m);margin-top:.6rem}
+.wc-change .b{flex:1;min-width:0;overflow-wrap:anywhere}
 .wc-dfoot{display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap}
 /* 대화창: 카드 바와 알림 칩 */
 .wc-bar{display:flex;gap:.7rem;align-items:center;margin:.6rem auto 0;width:calc(100% - 2rem);max-width:48rem;border:1px solid var(--line);border-radius:16px;background:var(--card);padding:.45rem .9rem;text-align:left;font-size:var(--fs-s)}
