@@ -54,6 +54,7 @@ class AppMeta:
     model: str = "none"
     model_name: str = ""
     model_env: tuple[tuple[str, str], ...] = ()  # (역할, 환경변수 이름): base_url, api_key, model
+    extras: tuple[str, ...] = ()
     risk: str = "medium"
     raw: dict[str, Any] = field(default_factory=dict, compare=False)
 
