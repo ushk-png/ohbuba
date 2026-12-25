@@ -229,9 +229,6 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 .panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem}
 .panel label{display:block;margin:.7rem 0}.panel label.row{display:flex}
 .panel dl{margin:0}.panel dt{color:var(--muted);font-size:.85em;margin-top:.6rem}.panel dd{margin:.1rem 0}
-#mem-list{padding-left:0;list-style:none}
-#mem-list li{border-top:1px solid var(--line);padding:.6rem 0;display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
-.mem-body{flex:1 1 16rem;min-width:0}.mem-text{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
 .mem-edit{flex:1 1 100%}.mem-edit textarea{width:100%;box-sizing:border-box;font:inherit}
 
 /* 설정: 전체 화면, 왼쪽 분류와 오른쪽 항목 */
@@ -288,18 +285,11 @@ footer{position:relative;width:100%;max-width:48rem;margin:0 auto;padding:.25rem
 
 /* 예약 작업 */
 .sch-list,.sch-runs{list-style:none;padding:0;margin-top:.6rem;margin-bottom:.6rem}
-.sch-item,.sch-run{border:1px solid var(--line);border-radius:1rem;padding:.8rem .9rem;margin:.5rem 0}
-.sch-item.off{opacity:.75}
-.sch-head{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
-.sch-pill{font-size:.8em;border:1px solid var(--line);border-radius:1rem;padding:0 .5rem}
-.sch-pill.on{border-color:var(--accent)}.sch-pill.bad{border-color:var(--danger)}
-.sch-badge{font-size:.8em;background:var(--accent);color:var(--accent-fg);border-radius:1rem;padding:0 .5rem}
-.sch-actions{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.4rem}
+.sch-run{border:1px solid var(--line);border-radius:1rem;padding:.8rem .9rem;margin:.5rem 0}
 .sch-form input,.sch-form textarea,.sch-form select{width:100%;margin-top:.2rem}
 .sch-form input[type=radio],.sch-form input[type=checkbox]{width:auto}
 .sch-form fieldset{border:1px solid var(--line);border-radius:.8rem;margin-top:.7rem;margin-bottom:.7rem}
 .sch-card pre,.sch-run pre{white-space:pre-wrap;word-break:break-word;font-size:.85em}
-.sch-search{width:100%;margin-top:.5rem;margin-bottom:.5rem}
 .warn-box{border:1px solid var(--warn);border-radius:.6rem;padding:.4rem;color:var(--warn)}
 
 /* 스킬·도구 검토 카드와 목록 */
@@ -379,6 +369,13 @@ body.theme-dark{--tv-blue-bg:#0C447C;--tv-blue-fg:#B5D4F4;--tv-purple-bg:#3C3489
 .tv-dstate{display:inline-flex;align-items:center;gap:.5rem;flex-wrap:wrap}.tv-dreason{font-size:.85em;color:var(--muted)}
 @media (max-width:700px){.tv-detail{top:auto;left:0;width:auto;max-height:80vh;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;animation:tv-up .22s ease}@keyframes tv-up{from{transform:translateY(2rem);opacity:0}to{transform:none;opacity:1}}.tv-side{max-width:50%}}
 @media (prefers-reduced-motion:reduce){.tv-list,.tv-detail,.tv-chev{animation:none!important;transition:none!important}}
+/* 기억·예약작업 화면(연결된 도구 화면과 같은 부품 위에 줄 단추만 더한다) */
+.tv.pnl .row{margin:0;flex-wrap:wrap}
+.tv.pnl .tv-input::placeholder{font-size:inherit;color:var(--muted)}
+.pv-li{background:var(--card);display:flex;flex-wrap:wrap;align-items:center}.pv-li .tv-item{flex:1;width:auto;min-width:0}
+.pv-acts{display:flex;gap:.3rem;padding:0 .6rem;flex:none}.pv-warn{color:var(--tv-warn-fg)}
+.pv-dacts{margin-top:1rem;flex-wrap:wrap}.pv-detail .tv-dl dd{white-space:pre-line}
+@media (max-width:700px){.pv-li .tv-item{flex-basis:100%}.pv-acts{flex-basis:100%;justify-content:flex-end;padding:0 .6rem .45rem;flex-wrap:wrap}}
 
 /* 공용 부품(2F-5 E7): 칩, 옵션 카드, 페이지 머리말 */
 .ui-chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:var(--card);cursor:pointer;font:inherit;color:inherit}
@@ -512,8 +509,6 @@ body.theme-dark #btn-stop-now{background:#ececea;color:#111}
 #chat>.card{--warn:#2457d6;--warn-bg:#e8efff;--warn-fg:#173a8f}
 body.theme-dark #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}
 @media (prefers-color-scheme:dark){body.theme-system #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}}
-/* 예약작업 찾기 칸은 버튼 줄의 오른쪽 끝에 둔다 */
-#panel-schedule .row .sch-search{width:auto;flex:0 1 18rem;min-width:9rem;margin:0 0 0 auto}
 /* 가운데에 뜨는 확인 창(대화 삭제) */
 .oh-confirm-back{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(0,0,0,.4);padding:1rem}
 .oh-confirm{max-width:26rem;width:100%;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1.2rem 1.3rem}

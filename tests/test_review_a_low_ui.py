@@ -136,10 +136,12 @@ def test_mode_change_notice_uses_the_same_name():
 # ------------------------------------------------------------------ 4-19 기억 패널
 def test_memory_rows_show_text_first_and_edit_inline():
     code = js()
-    body = code[code.index("function loadMemory"):code.index("// ---", code.index("function loadMemory"))]
+    body = code[code.index("function memEditor"):code.index("// ---", code.index("function loadMemory"))]
     assert "window.prompt" not in body  # 한 줄 입력창 대신 줄 안의 여러 줄 칸
-    assert 'el("textarea")' in body and 'el("strong", "mem-text", it.text)' in body
+    assert 'el("textarea")' in body  # 고치는 칸은 memEditor 하나(줄과 자세히 보기가 같이 씀)
     assert 'memCall({ op: "delete", id: it.id })' in body  # 지운 뒤 서버 답이 되돌리는 방법을 알린다(아래 시험)
+    view = (STATIC / "panelview.js").read_text(encoding="utf-8")
+    assert "title: it.text" in view  # 줄의 첫 줄이 기억 내용(굵게)
 
 
 def test_memory_delete_reply_tells_how_to_undo(tmp_path):
@@ -164,7 +166,7 @@ def test_keyboard_closes_panels_and_controls_have_names():
     assert "$(OPENERS[id]).focus()" in code  # 닫으면 연 단추로 돌아간다
     assert 'ctl.setAttribute("aria-labelledby", name.id)' in code
     page = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert 'id="mem-q" placeholder="검색" aria-label="기억 검색"' in page and 'id="mem-kind" aria-label="기억 종류"' in page
+    assert 'id="mem-q" placeholder="검색" aria-label="기억 검색"' in page and 'id="mem-kind"' not in page  # 종류 고르기 상자는 칩으로 바뀜
 
 
 # ------------------------------------------------------------------ 5-19 도구 횟수의 뜻
