@@ -39,12 +39,12 @@
     var hay = [t.title, t.topic, t.summary].concat(items(t).map(function (c) { return c.text; })).join(" ").toLowerCase();
     return hay.indexOf(q) !== -1;
   }
-  function filterCards(tasks, opts) {  // opts: {status: ""|doing|waiting|todo|done, query, trash}
+  function filterCards(tasks, opts) {  // opts: {status: ""|doing|blocked|waiting|todo|done, query, trash}
     opts = opts || {};
     return sortCards(tasks.filter(function (t) {
       if (!!t.trashed_at !== !!opts.trash) return false;
       if (!opts.trash && opts.status) {
-        if (opts.status === "done" ? t.status !== "done" : t.status !== opts.status) return false;
+        if (statusKey(t) !== opts.status) return false;  // 화면에 보이는 상태(묶음 제목)와 같은 기준
       } else if (!opts.trash && t.status === "done") return false;  // 기본 목록에서 완료 카드는 보관함(완료 필터)으로
       return matches(t, opts.query || "");
     }));

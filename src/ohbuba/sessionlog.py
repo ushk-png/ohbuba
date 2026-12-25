@@ -318,6 +318,18 @@ class SessionLog:
                                 [*params, limit + 1, offset]).fetchall()
         return [self._conv_dict(r) for r in rows[:limit]], len(rows) > limit
 
+    def first_questions(self, ids: list[str]) -> dict[str, tuple[str, float]]:
+        """지워지지 않은 대화의 (첫 사용자 메시지 또는 제목, 만든 시각). 없거나 휴지통인 번호는 빠진다(작업창 관련 자료)."""
+        found: dict[str, tuple[str, float]] = {}
+        for cid in ids:
+            row = self._db.execute(
+                "SELECT c.created_ts, COALESCE((SELECT m.text FROM messages m WHERE m.conversation_id = c.id"
+                " AND m.role = 'user' ORDER BY m.id LIMIT 1), c.title) FROM conversations c"
+                " WHERE c.id = ? AND c.deleted_ts IS NULL", (cid,)).fetchone()
+            if row is not None:
+                found[cid] = (row[1], row[0])
+        return found
+
     def messages_of(self, cid: str, *, limit: int = 2000) -> list[dict[str, Any]]:
         rows = self._db.execute(
             "SELECT id, ts, role, text, channel FROM messages WHERE conversation_id = ? ORDER BY id LIMIT ?",
