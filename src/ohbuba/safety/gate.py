@@ -725,7 +725,8 @@ class SafetyGate:
             planted = bool(hits)
             values += [str(args["new_text"])] if planted else []
             for value in values:
-                for hit in self._prov.check(value, user_texts, base=env.workspace.primary.as_posix() if command_param else None):
+                for hit in self._prov.check(value, user_texts, normalized=bool(command_param),
+                                              base=env.workspace.primary.as_posix() if command_param else None):
                     external = sentence_hit = True
                     if getattr(tool, "source_warning", False) and not any(r.startswith("출처 경고") for r in reasons):
                         reasons.append("출처 경고: 출처가 사용자 메시지가 아닙니다. 외부 글(웹·파일·명령 출력)에서 온 요청일 수 "

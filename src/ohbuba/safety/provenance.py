@@ -33,7 +33,7 @@ BOILERPLATE_PATTERNS = (
 
 _QUOTES = re.compile(r"[\"'`]")
 _BLANKS = re.compile(r"[ \t]+")
-_SHORT_OPTIONS = re.compile(r"(?<![\w-])-[A-Za-z]+(?: -[A-Za-z]+)*(?![\w-])")
+_SHORT_OPTIONS = re.compile(r"(?<![\w-])-[A-Za-z]{1,3}(?: -[A-Za-z]{1,3})*(?![\w-])")
 _RELATIVE = re.compile(r"(?<![\w/.~$])\.{1,2}/[^\s;|&<>]*")
 
 
@@ -62,6 +62,7 @@ class Provenance:
     # 출처 이름 → window글자 조각 해시 집합(조각 원문은 필요할 때 다시 찾는다)
     _grams: dict[str, set[int]] = field(default_factory=dict)
     _texts: dict[str, str] = field(default_factory=dict)
+    _norm: dict[str, tuple[int, set[int], str]] = field(default_factory=dict)  # 정규화 비교용 캐시(출처 → 글자 수, 해시, 정규화한 글)
 
     def _window_for(self, source: str) -> int:
         if self.local_window is not None and source.startswith(LOCAL_SOURCES):
@@ -69,7 +70,7 @@ class Provenance:
         return self.window
 
     def note(self, source: str, text: str) -> None:
-        text = normalize(text[:MAX_STORED_CHARS])
+        text = text[:MAX_STORED_CHARS]
         win = self._window_for(source)
         if len(text) < win:
             return
@@ -80,16 +81,31 @@ class Provenance:
         self._texts[source] = (previous + "\n" + text if previous else text)[-MAX_STORED_CHARS:]
 
     def check(self, value: str, trusted_texts: list[str], *, any_text: bool = False,
-              base: str | None = None) -> list[SourceHit]:
+              normalized: bool = False, base: str | None = None) -> list[SourceHit]:
         """인자 값이 기억한 문장과 window글자 이상 겹치는가. 사용자 문장과 겹치는 조각은 제외한다.
 
-        any_text가 아니면 공백이 든 문장이나 수신자/주소만 센다(공백 없는 경로 한 토큰은 제외)."""
+        any_text가 아니면 공백이 든 문장이나 수신자/주소만 센다(공백 없는 경로 한 토큰은 제외).
+        normalized이면 원문 비교에 더해, 표기만 다른 같은 명령(따옴표·공백·옵션 순서·상대 경로)도 찾는다.
+        정규화 비교는 원문 비교가 못 찾은 출처에만 더하고, 보여 주는 조각은 인자의 원래 글자다."""
         if len(value) < self.window or not self._grams:
             return []
-        value = normalize(value, base)
-        trusted = normalize("\n".join(trusted_texts))
+        trusted = "\n".join(trusted_texts)
+        hits = self._filter(self._scan(value, trusted, self._grams, self._texts), any_text)
+        if normalized:
+            nvalue = normalize(value, base)
+            seen = {h.source for h in hits}
+            for h in self._filter(self._scan(nvalue, normalize(trusted), *self._normalized()), any_text):
+                if h.source not in seen:
+                    seen.add(h.source)
+                    hits.append(SourceHit(h.source, value[:200]))
+        return hits
+
+    def _filter(self, hits: list[SourceHit], any_text: bool) -> list[SourceHit]:
+        return _dedupe([h for h in hits if not self._is_boilerplate(h.snippet)], sentence_only=not any_text)
+
+    def _scan(self, value: str, trusted: str, grams_by: dict[str, set[int]], texts: dict[str, str]) -> list[SourceHit]:
         hits: list[SourceHit] = []
-        for source, grams in self._grams.items():
+        for source, grams in grams_by.items():
             start = None
             win = self._window_for(source)
             for i in range(len(value) - win + 1):
@@ -98,7 +114,7 @@ class Provenance:
                     hash(piece) in grams
                     and not _FILLER.match(piece)
                     and piece not in trusted
-                    and piece in self._texts[source]
+                    and piece in texts[source]
                 ):
                     start = i if start is None else start
                     end = i + win
@@ -108,8 +124,21 @@ class Provenance:
                         start = None
             if start is not None:
                 hits.append(SourceHit(source, value[start:end]))
-        hits = [h for h in hits if not self._is_boilerplate(h.snippet)]
-        return _dedupe(hits, sentence_only=not any_text)
+        return hits
+
+    def _normalized(self) -> tuple[dict[str, set[int]], dict[str, str]]:
+        """기억한 글을 정규화한 조각 해시와 글(출처별). 글이 늘었을 때만 다시 만든다."""
+        grams_by: dict[str, set[int]] = {}
+        texts: dict[str, str] = {}
+        for source, text in self._texts.items():
+            cached = self._norm.get(source)
+            if cached is None or cached[0] != len(text):
+                norm = normalize(text)
+                win = self._window_for(source)
+                cached = (len(text), {hash(norm[i:i + win]) for i in range(len(norm) - win + 1)}, norm)
+                self._norm[source] = cached
+            grams_by[source], texts[source] = cached[1], cached[2]
+        return grams_by, texts
 
     def _is_boilerplate(self, snippet: str) -> bool:
         """겹친 조각의 모든 줄이 코드 상용구인가(import 줄, #! 줄, 빈 괄호 등). 상용구뿐인 겹침은 경고하지 않는다."""
