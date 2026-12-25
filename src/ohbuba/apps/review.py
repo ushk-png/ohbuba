@@ -38,14 +38,22 @@ MODEL_STARTED = ("이 설치는 대화 중에 모델이 시작했고 app.yaml도
 
 
 def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: str = "", by_model: bool = False,
-                 resolved: bool = False) -> Card:
+                 resolved: bool = False, python: str = "") -> Card:
     env = ", ".join(meta.env) + ("" if not meta.set_env else " · 정해 둔 값: " + ", ".join(k for k, _ in meta.set_env))
     rows = [
         ["앱 이름", meta.name], ["설명", meta.description], ["패키지", f"{facts.package} {facts.version}" + (" (latest를 PyPI 최신 버전으로 정함)" if resolved else "")],
         ["설치·업데이트", f"업데이트({update_from} → {facts.version})" if update_from else "새로 설치"],
         ["배포일", facts.uploaded or "알 수 없음"], ["라이선스", facts.license], ["요구 파이썬", facts.requires_python],
+    ]
+    if python:
+        rows.append(["가상환경 파이썬", python])
+    rows += [
         ["저장소", facts.repository or "없음"], ["받을 파일", f"{facts.filename} ({facts.size:,}바이트)"],
         ["파일 sha256(PyPI)", facts.sha256], ["의존 패키지", f"{facts.dependencies}개(pip가 고름)"],
+    ]
+    if meta.extras:
+        rows.append(["추가 기능", ", ".join(meta.extras) + "(의존은 pip가 고름, 해시는 본 파일만 확인)"])
+    rows += [
         ["설치 위치", f"~/.ohbuba/apps/{meta.name}/venv (전용 가상환경, 이전 것은 한 세대 보관)"],
         ["MCP 실행 명령", " ".join(meta.command) + f" · 호출 시간 상한 {meta.timeout_sec}초"],
         ["넘기는 환경 변수", env], ["모델", MODEL_LABELS[meta.model] + (f" · {meta.model_name}" if meta.model_name else "")],
