@@ -847,6 +847,8 @@ class _Vetter:
             return True
         cmd, args = _base(words[i]), words[i + 1:]
         low = [a.lower() for a in args]
+        if words[:2] == ["command", "-v"] and len(words) == 3 and _SIMPLE_NAME.fullmatch(words[2]):
+            return True  # 이름이 단순 낱말일 때만(변수·경로·여러 이름은 목록 밖)
         if args in (["--version"], ["-V"], ["-v"], ["version"], ["-version"]) and (cmd in _VERSION_TOOLS or _PYTHON.fullmatch(cmd)):
             return True
         if i == 0 and _pip_query(words):  # 앞에 환경변수 대입이나 감싸는 명령이 있으면 목록 밖
@@ -950,6 +952,53 @@ def _opaque(command: str, shell: str) -> bool:
     return any(m in command for m in marks)
 
 
+_SIMPLE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+-]*")
+_NO_FILE = frozenset({"/dev/null", "nul", "$null"})
+
+
+def _ungroup(command: str) -> str | None:
+    """`( … )` 묶음의 괄호를 떼어 안쪽 명령을 보통 조각처럼 판정하게 한다(셸 전용). 묶음이 없거나 읽을 수 없으면 None.
+
+    명령이 놓일 자리의 `(`만 묶음으로 본다. `((`(산술), 짝이 안 맞는 괄호는 읽지 않는다(그대로 목록 밖).
+    `$(…)`·백틱은 따로 `_opaque`가 막는다."""
+    out: list[str] = []
+    depth, grouped, at_cmd = 0, False, True
+    i, n = 0, len(command)
+    while i < n:
+        ch = command[i]
+        if ch in "'\"":
+            j = i + 1
+            while j < n and command[j] != ch:
+                j += 2 if ch == '"' and command[j] == "\\" else 1
+            out.append(command[i:j + 1])
+            i, at_cmd = j + 1, False
+            continue
+        if ch == "\\":
+            out.append(command[i:i + 2])
+            i, at_cmd = i + 2, False
+            continue
+        if ch == "(" and at_cmd:
+            if command[i + 1:i + 2] == "(":
+                return None
+            depth, grouped = depth + 1, True
+            out.append(" ")
+            i += 1
+            continue
+        if ch == ")" and depth > 0:
+            depth -= 1
+            out.append(" ")
+            i += 1
+            at_cmd = False
+            continue
+        if ch in "\n;&|":
+            at_cmd = True
+        elif ch not in " \t\r":
+            at_cmd = False
+        out.append(ch)
+        i += 1
+    return "".join(out) if grouped and depth == 0 else None
+
+
 def unvetted(command: str, *, shell: str, workspace: str, home: str | None = None,
              created: frozenset[str] = frozenset()) -> list[Risk]:
     """안전 목록에 없는 부분과 그 이유. 비어 있으면 조각 하나하나가 안전 목록(읽기·점검·테스트)에 있다.
@@ -957,6 +1006,10 @@ def unvetted(command: str, *, shell: str, workspace: str, home: str | None = Non
     assess()와 달리 위험을 찾았다는 뜻이 아니다. 기본 모드에서 에이전트가 만든 셸 명령을 카드 없이 진행할지 정하는 데 쓴다.
     created: 이번 세션에서 에이전트가 만든 파일(assess와 같음). 이것만 지우는 rm은 목록 안으로 본다."""
     home = home if home is not None else os.path.expanduser("~")
+    original = command
+    ungrouped = None if shell == "powershell" else _ungroup(command)
+    if ungrouped is not None:
+        command = ungrouped
     moved = any(_first_cmd(s.words) < len(s.words) and _base(s.words[_first_cmd(s.words)]) in ("cd", "pushd", "set-location")
                 for s in _split(command, shell))
     vetter = _Vetter(shell, workspace, home, created, moved=moved)
@@ -980,8 +1033,11 @@ def unvetted(command: str, *, shell: str, workspace: str, home: str | None = Non
                 continue
         if not vetter.safe(seg):
             add("unvetted", seg.raw)
-    if _opaque(command, shell):
-        add("unvetted", command)
+    if _opaque(original, shell):
+        add("unvetted", original)
+    if ungrouped is not None and any(op.startswith((">", "&>")) and t.lower() not in _NO_FILE
+                                      for seg in _split(command, shell) for op, t in seg.redirects):
+        add("unvetted", original)  # 묶음이 있는 명령의 파일 쓰기는 지금처럼 카드
     return found
 
 
