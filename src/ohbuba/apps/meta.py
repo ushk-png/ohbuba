@@ -105,6 +105,7 @@ def parse(text: str) -> tuple[AppMeta | None, list[str]]:
     version = str(data.get("version") if data.get("version") is not None else "").strip()
     if not VERSION_RE.match(version) and version != LATEST:
         problems.append("version은 정확한 버전 하나(예: 2.0.8)나 latest여야 합니다. 범위(>=, ~=)는 받지 않습니다")
+    extras = _extra_names(data.get("extras", []), problems)
     mcp = data.get("mcp")
     command: tuple[str, ...] = ()
     timeout = TIMEOUT_DEFAULT
