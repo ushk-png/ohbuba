@@ -22,4 +22,4 @@ def test_the_system_prompt_no_longer_says_that_deleting_takes_a_card():
 
 def test_the_documents_state_the_exception():
     assert "파일 삭제는 카드 없이 휴지통으로" in (ROOT / "docs/approvals.md").read_text(encoding="utf-8")
-    assert "휴지통으로 옮기는 경우에는 카드 없이 진행" in (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "파일 삭제는 어부바 휴지통으로 옮기는 경우와 어부바가 만든 파일을 지우는 경우에는 카드 없이 진행한다" in (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
