@@ -74,3 +74,10 @@ def test_through_the_gate_git_add_has_no_card_and_amend_does(tmp_path):
     assert len(approver.cards) == 1 and "--amend" in str(approver.cards[0])
     staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=root, capture_output=True, text=True, check=True)
     assert staged.stdout.split() == ["a.txt"]
+
+
+@pytest.mark.parametrize("sub", ["install", "uninstall", "download", "config"])
+def test_the_pip_judge_itself_accepts_only_queries(sub):
+    """설치는 앞 단계(패키지 설치 판정)에서도 걸리므로, 이 판정 함수만 따로 본다."""
+    assert not shellrisk._pip_query(["pip", sub, "requests"])
+    assert shellrisk._pip_query(["pip", "show", "requests"])
