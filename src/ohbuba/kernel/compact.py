@@ -14,6 +14,7 @@ from typing import Any
 
 from ohbuba.context import assemble, estimate_messages_tokens
 from ohbuba.errors import ModelError
+from ohbuba.kernel import stall_notice
 from ohbuba.models.base import ModelRequest
 from ohbuba.pricing import PriceTable, call_cost_usd
 from ohbuba.safety.secrets import redact
@@ -187,9 +188,10 @@ class Compactor:
         messages = [*assembled.messages, {"role": "user", "content": SUMMARY_ASK}]
         wall, mono = kernel._clock.time(), kernel._clock.monotonic()
         try:  # 같은 대화 식별자와 같은 도구 목록으로 보내 앞부분 캐시를 그대로 쓴다
-            response = kernel._model.complete(ModelRequest(
-                messages=messages, tools=assembled.tools, conv_id=session.conv_id, model=kernel._model_name,
-                reasoning_effort=kernel._reasoning, purpose="compact", timeout_sec=kernel._call_timeout(run)))
+            with stall_notice.watch_model_call(kernel, run):  # 감독 4단계: 180초 무응답 알림
+                response = kernel._model.complete(ModelRequest(
+                    messages=messages, tools=assembled.tools, conv_id=session.conv_id, model=kernel._model_name,
+                    reasoning_effort=kernel._reasoning, purpose="compact", timeout_sec=kernel._call_timeout(run)))
         except ModelError as exc:
             kernel._observer.note_event(run.run_id, "auto_compact_failed", type(exc).__name__)
             return None
