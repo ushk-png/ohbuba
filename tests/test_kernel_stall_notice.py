@@ -220,11 +220,13 @@ def test_user_rejection_does_not_notify(tmp_path, sched):
 def test_denial_without_run_id_is_ignored(tmp_path, sched):
     approver = RecordingApprover(True)
     rig = make_rig(tmp_path, [text_response("끝")], approver=approver)
+    run = type("R", (), {"run_id": 3, "calls": 0, "wait_base": 0.0, "warnings": []})()
+    run.warn = run.warnings.append
+    sn.begin_run(rig.kernel, run)
     rig.audit.write("denial", tool="web", ok=False, detail="웹 요청 거부")
-    before = sn.audit_mark(rig.kernel) - 1
-    run = type("R", (), {"run_id": 3, "calls": 0, "wait_base": 0.0})()
     rig.kernel._run = run
-    sn.after_tool(rig.kernel, run, "web", before, 0)
+    sn.after_tool(rig.kernel, run, "web", 0)
+    assert run.warnings == []
     assert _notices(approver) == []
 
 
@@ -410,3 +412,122 @@ def test_denial_notice_is_once_per_run_across_auto_and_timeout(tmp_path, sched):
     assert _notices(approver) == ["승인 시간이 지나 동작 하나를 실행하지 않았어요(files_edit)."]
     assert not any("막았어요" in str(m.get("content")) or "승인 시간이 지나" in str(m.get("content"))
                    for m in rig.session.conversation)
+
+
+# ---------------------------------------------------------------- 검토 수정: 답 끝 상태 줄의 "주의"에 남김
+def test_unresponsive_notice_stays_in_final_status_after_later_steps(tmp_path, sched):
+    clock, approver = FakeClock(), RecordingApprover()
+    rig = make_rig(tmp_path, [], clock=clock, approver=approver)
+    model = TimedModel([tool_response(("files_list", {"path": "."})), tool_response(("files_list", {"path": "."})),
+                        text_response("끝")], clock, sched, [200.0, 1.0, 1.0], approver)
+    rig.kernel._model = model
+    rig.kernel.handle("계속")
+    kinds = [k for k, _ in approver.progress]
+    assert kinds.index(sn.NOTICE_KIND) < len(kinds) - 1  # 알림 뒤에 다른 진행 줄이 와서 화면의 진행 줄은 덮인다
+    assert approver.progress[-1][1] != UNRESPONSIVE
+    status = rig.sink.responses[-1].status
+    assert "주의: " in status and status.count(UNRESPONSIVE) == 1
+    assert not any(UNRESPONSIVE in str(m.get("content")) for m in rig.session.conversation)
+
+
+def test_denial_notices_stay_in_final_status_after_later_steps(tmp_path, sched):
+    from ohbuba.config import ohbuba_home
+    approver = RecordingApprover(True)
+    rig = make_rig(tmp_path, [
+        tool_response(("files_read", {"path": str(ohbuba_home() / "state.db")})),
+        tool_response(("files_list", {"path": "."})),
+        text_response("끝"),
+    ], approver=approver)
+    rig.kernel.handle("읽어줘")
+    text = "자동 규칙이 동작 하나를 막았어요(files_read). 작업은 계속해요."
+    kinds = [k for k, _ in approver.progress]
+    assert sn.NOTICE_KIND in kinds and kinds.index(sn.NOTICE_KIND) < len(kinds) - 1
+    status = rig.sink.responses[-1].status
+    assert status.count(text) == 1 and "주의: " in status
+
+    approver2 = RecordingApprover(False)
+    approver2.last_outcome = "expired"
+    sub = tmp_path / "timeout"
+    sub.mkdir()
+    ws = _edit_ws(sub)
+    rig2 = make_rig(sub, [tool_response(EDIT), tool_response(("files_list", {"path": "."})), text_response("끝")],
+                    approver=approver2, workspace_root=ws)
+    rig2.kernel.handle("고쳐")
+    text2 = "승인 시간이 지나 동작 하나를 실행하지 않았어요(files_edit)."
+    assert rig2.sink.responses[-1].status.count(text2) == 1
+
+
+def test_user_rejection_leaves_no_warning_in_final_status(tmp_path, sched):
+    approver = RecordingApprover(False)
+    ws = _edit_ws(tmp_path)
+    rig = make_rig(tmp_path, [tool_response(EDIT), text_response("끝")], approver=approver, workspace_root=ws)
+    rig.kernel.handle("고쳐")
+    assert "막았어요" not in rig.sink.responses[-1].status
+    assert "승인 시간이 지나" not in rig.sink.responses[-1].status
+
+
+def test_warn_from_timer_thread_lands_on_the_run(tmp_path, sched):
+    approver = RecordingApprover()
+    rig = make_rig(tmp_path, [text_response("답")], approver=approver)
+
+    class Run:
+        run_id = 11
+
+        def __init__(self):
+            self.warnings = []
+
+        def warn(self, text):
+            if text not in self.warnings:
+                self.warnings.append(text)
+
+    run = Run()
+    with sn.watch_model_call(rig.kernel, run):
+        t = threading.Thread(target=sched.jobs[-1].fn)
+        t.start()
+        t.join(5)
+        assert run.warnings == [UNRESPONSIVE]
+    sched.jobs[-1].fn()  # 해제 뒤 늦게 불려도 더하지 않는다
+    assert run.warnings == [UNRESPONSIVE]
+
+
+# ---------------------------------------------------------------- 검토 수정: 감사 표 전체 대신 마지막 id 뒤의 거부 줄만
+def test_denial_scan_reads_only_rows_after_last_id(tmp_path, sched, monkeypatch):
+    from ohbuba.config import ohbuba_home
+    approver = RecordingApprover(True)
+    rig = make_rig(tmp_path, [
+        tool_response(("files_list", {"path": "."})),
+        tool_response(("files_read", {"path": str(ohbuba_home() / "state.db")})),
+        tool_response(("files_list", {"path": "."})),
+        text_response("끝"),
+    ], approver=approver)
+    # 이전 실행의 자동 규칙 거부: 이번 실행에서는 보지 않아야 한다
+    rig.audit.write("denial", run_id=0, tool="shell_run", ok=False, detail="에이전트가 만든 설정 변경이라 거부함")
+    start_id = rig.audit.last_id()
+    queried: list[int] = []
+    real_after = rig.audit.denials_after
+
+    def spy(last_id):
+        queried.append(last_id)
+        return real_after(last_id)
+
+    def no_full_scan(*a, **k):
+        raise AssertionError("감사 표 전체를 읽었다")
+
+    monkeypatch.setattr(rig.audit, "denials_after", spy)
+    monkeypatch.setattr(rig.audit, "rows", no_full_scan)
+    rig.kernel.handle("읽어줘")
+    assert len(queried) >= 3
+    assert queried[0] == start_id  # 실행 시작 때의 마지막 id부터
+    assert queried == sorted(queried) and queried[-1] > start_id  # 처리한 줄 뒤로 옮겨 간다
+    assert _notices(approver) == ["자동 규칙이 동작 하나를 막았어요(files_read). 작업은 계속해요."]
+
+
+def test_audit_denials_after_returns_only_later_denials(tmp_path):
+    rig = make_rig(tmp_path, [text_response("끝")], approver=RecordingApprover())
+    rig.audit.write("denial", run_id=1, tool="a", detail="앞")
+    mark = rig.audit.last_id()
+    rig.audit.write("call", run_id=1, tool="b", detail="호출")
+    rig.audit.write("denial", run_id=1, tool="c", detail="뒤")
+    rows = rig.audit.denials_after(mark)
+    assert [r["detail"] for r in rows] == ["뒤"]
+    assert rig.audit.denials_after(rig.audit.last_id()) == []

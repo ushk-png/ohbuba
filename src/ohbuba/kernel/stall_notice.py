@@ -1,7 +1,8 @@
 """감독 도입 4단계: 막힘 알림과 진척 신호(감독관 설계서 Rev 1.18 4절 신호표, 12절 4단계).
 
 - 사용자에게 보이는 알림(실행당 종류별 1회): 모델 호출 하나가 180초를 넘기면 "무응답", 이 실행의 동작이 자동 규칙이나
-  승인 시간 만료로 거부되면 "거부". 기존 진행 줄 통로(`progress_event`, 한도 80% 알림과 같은 길)로만 보내고,
+  승인 시간 만료로 거부되면 "거부". 기존 진행 줄 통로(`progress_event`)와 답 끝 상태 줄의 "주의"(`run.warn()`)에
+  함께 남긴다(한도 80% 알림과 같은 방식).
   모델 대화에는 넣지 않는다(`inject_notice`를 쓰지 않는다). 작업을 멈추거나 판정을 바꾸지 않는다.
 - 진척 신호(기록만, 화면 없음): 감사 표의 기존 `signal` 종류로 이름과 숫자만 남긴다. 진척 정체, 승인 대기 누적, 예산 지점.
 - 모델 호출은 더하지 않는다. 문턱 값은 코드 상수다.
@@ -57,7 +58,8 @@ class _Run:
     plan_mark: Any = None
     plan_seen: bool = False  # 이 실행에서 계획 상태를 처음 봤는가(처음 본 계획은 실행 전부터 있던 것이라 0회부터 센다)
     plan_calls_at_change: int = 0
-    audit_cursor: int = 0
+    audit_cursor: int = 0  # 마지막으로 본 감사 줄 번호(실행 시작 때 값부터)
+    audit_started: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -86,6 +88,33 @@ def _progress(approver: Any, text: str) -> None:
             pass
 
 
+_warn_lock = threading.Lock()  # run.warn()은 "있는지 보고 덧붙임"이라 두 스레드가 겹치면 같은 줄이 두 번 들어갈 수 있다
+
+
+def _warn(run: Any, text: str) -> None:
+    """답 끝 상태 줄의 "주의"에 남긴다(limit_near와 같다). 진행 줄이 다음 단계에 덮여도 답에 남는다."""
+    warn = getattr(run, "warn", None)
+    if callable(warn):
+        try:
+            with _warn_lock:
+                warn(text)
+        except Exception:
+            pass
+
+
+def begin_run(kernel: Any, run: Any) -> None:
+    """실행이 시작될 때 감사 줄 위치를 지금 마지막으로 둔다. 그 전의 거부 줄은 보지 않는다."""
+    run_id = _run_id(run)
+    if run_id is None:
+        return
+    state = _state(run_id)
+    try:
+        state.audit_cursor = int(kernel._audit.last_id())
+    except Exception:
+        state.audit_cursor = 0
+    state.audit_started = True
+
+
 def _conversation_id(kernel: Any) -> str | None:
     try:
         value = getattr(kernel._active_context().session, "conversation_id", None)
@@ -103,6 +132,7 @@ class _Watch:
         self.lock = threading.Lock()
         self.handle: Any = None
         self.conv_id = _conversation_id(kernel)
+        self.run: Any = None
 
     def fire(self) -> None:
         with self.lock:
@@ -121,6 +151,7 @@ class _Watch:
                     _progress(approver, UNRESPONSIVE_TEXT)
             else:
                 _progress(approver, UNRESPONSIVE_TEXT)
+            _warn(self.run, UNRESPONSIVE_TEXT)
 
     def cancel(self) -> None:
         with self.lock:  # 알리는 중이면 끝날 때까지 기다린 뒤 끝남으로 표시한다
@@ -139,6 +170,7 @@ def watch_model_call(kernel: Any, run: Any) -> Iterator[None]:
     watch: _Watch | None = None
     if run_id is not None and "unresponsive" not in _state(run_id).noticed:
         watch = _Watch(kernel, run_id)
+        watch.run = run
         try:
             watch.handle = schedule(UNRESPONSIVE_SEC, watch.fire)
         except Exception:
@@ -151,15 +183,6 @@ def watch_model_call(kernel: Any, run: Any) -> Iterator[None]:
 
 
 # ---------------------------------------------------------------- 거부
-def audit_mark(kernel: Any) -> int:
-    """지금 감사 표의 마지막 줄 번호. 도구 하나를 처리하기 전에 찍어 둔다."""
-    try:
-        rows = kernel._audit.rows()
-        return int(rows[-1]["id"]) if rows else 0
-    except Exception:
-        return 0
-
-
 def _denial_kind(kernel: Any, detail: str, approvals_before: int) -> str | None:
     """거부 줄 하나를 timeout / auto / None(알리지 않음)으로 가른다."""
     if detail.startswith(_TIMEOUT_PREFIX):
@@ -191,14 +214,18 @@ def approvals_mark(kernel: Any) -> int:
     return len(getattr(getattr(kernel, "_unattended", None), "approvals", []) or [])
 
 
-def after_tool(kernel: Any, run: Any, name: str, before: int, approvals_before: int) -> None:
-    """도구 하나를 처리한 뒤: 이번에 생긴 거부 줄을 보고 필요하면 알리고, 진척 신호를 살핀다."""
+def after_tool(kernel: Any, run: Any, name: str, approvals_before: int) -> None:
+    """도구 하나를 처리한 뒤: 지난번 확인 뒤에 생긴 거부 줄만 보고 필요하면 알리고, 진척 신호를 살핀다."""
     run_id = _run_id(run)
     if run_id is None:
         return
     try:
         state = _state(run_id)
-        rows = [r for r in kernel._audit.rows("denial") if int(r["id"]) > before]
+        if not state.audit_started:  # 실행 시작 표시가 없으면 지금부터 본다(그 전 줄은 보지 않는다)
+            state.audit_cursor = int(kernel._audit.last_id())
+            state.audit_started = True
+        rows = kernel._audit.denials_after(state.audit_cursor)
+        state.audit_cursor = max([state.audit_cursor, *[int(r["id"]) for r in rows]])
         for row in rows:
             if row["run_id"] is None or int(row["run_id"]) != run_id:
                 continue  # 실행 번호가 없는 거부(웹 요청 거부 등)는 세지 않는다
@@ -212,6 +239,7 @@ def after_tool(kernel: Any, run: Any, name: str, before: int, approvals_before: 
             tool = str(row["tool"] or name)
             text = APPROVAL_TIMEOUT_TEXT if kind == "timeout" else AUTO_RULE_TEXT
             _progress(kernel._approver, text.format(tool=tool))
+            _warn(run, text.format(tool=tool))
             break
     except Exception:
         pass

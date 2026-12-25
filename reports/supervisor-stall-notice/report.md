@@ -83,3 +83,25 @@
 ## 다음 단계
 - 사용자 검토와 병합 결정(병합은 사용자만 한다).
 - 거부 알림을 자동 규칙과 만료 각각 1회로 셀지, 예산 40%를 비용에만 적용할지는 사용자가 정하면 맞춘다.
+
+## 검토 수정 (PR #248)
+
+### 1. 무응답·거부 알림을 답 끝 상태 줄에도 남김
+- `limit_near`는 `run.warn(text)`와 `progress_event("limit_near", text)`를 함께 부른다(`kernel/limitctl.py`의 `warn_near`). `run.warnings`는 실행이 끝날 때 `status_info`의 `warnings`로 들어가고, `exit.finish`가 만드는 답의 상태 줄에 `주의: …`로 붙는다.
+- 같이 하도록 고쳤다. 무응답 알림은 타이머가 울릴 때 진행 줄을 보낸 뒤 그 호출의 `_RunState.warn()`을 부른다(`_Watch.run`에 호출을 감쌀 때의 실행 상태를 둔다). 거부 알림(자동 규칙·만료)은 진행 줄을 보낸 뒤 `run.warn()`을 부른다. 문구, 실행당 종류별 1회, 모델 대화에 넣지 않음(`inject_notice` 안 씀)은 그대로다.
+- 스레드 안전: 타이머 스레드의 `warn()`은 호출이 끝나기 전에 불리고, `cancel()`은 타이머 쪽 잠금을 잡아 알리는 중인 호출이 끝날 때까지 기다린 뒤 끝남으로 표시한다. 그래서 실행이 끝나 상태 줄을 만들 때는 이미 경고가 들어가 있다. `run.warn()`은 "목록에 있는지 보고 덧붙임"이라 다른 스레드의 경고와 겹칠 때를 대비해 모듈 잠금(`_warn_lock`) 안에서 부른다. 같은 글은 한 번만 들어간다.
+- 시험: `test_unresponsive_notice_stays_in_final_status_after_later_steps`, `test_denial_notices_stay_in_final_status_after_later_steps`(자동 규칙·만료), `test_user_rejection_leaves_no_warning_in_final_status`, `test_warn_from_timer_thread_lands_on_the_run`. 알림 뒤에 다른 진행 줄이 와서 화면 진행 줄이 덮이는 것을 확인한 뒤, 최종 응답의 상태 줄에 알림이 정확히 1회 있고 대화에는 없음을 본다.
+
+### 2. 감사 표 전체 읽기 대신 마지막 id 뒤의 거부 줄만 조회
+- `safety/audit.py`에 읽기 함수 두 개를 더했다: `last_id()`(`SELECT MAX(id) FROM audit`), `denials_after(last_id)`(`SELECT * FROM audit WHERE id > ? AND kind = 'denial' ORDER BY id`). 기존 함수는 바꾸지 않았다.
+- 실행이 시작될 때(`loop.py`에서 `_RunState`를 만든 직후) `stall_notice.begin_run()`이 그 실행의 마지막 감사 id를 기억한다. 도구 처리 뒤에는 `denials_after(마지막 id)`로 그 뒤의 거부 줄만 읽고, 읽은 마지막 거부 줄 id로 위치를 옮긴다. 도구마다 표 전체나 거부 줄 전체를 읽던 `audit_mark()`와 `rows("denial")` 사용은 없앴다. 도구마다 찍던 표시가 없어져 묶음 카드 앞의 표시도 필요 없어졌다(묶음 카드의 거부 줄도 지난 확인 뒤의 줄이라 함께 읽힌다).
+- 시험: `test_denial_scan_reads_only_rows_after_last_id`는 `rows()`가 불리면 실패하게 하고, `denials_after`에 넘어간 id가 실행 시작 때의 마지막 id에서 시작해 뒤로만 옮겨 가는지 본다. 이전 실행의 자동 규칙 거부는 알리지 않는다. `test_audit_denials_after_returns_only_later_denials`는 새 조회 함수가 기준 id 뒤의 거부 줄만 돌려주는지 본다.
+- 기존 `test_denial_without_run_id_is_ignored`는 없어진 `audit_mark()` 대신 `begin_run()`으로 시작 위치를 잡게 바꿨다. 확인 내용(run_id 없는 거부는 알림 없음)은 그대로이고, 상태 줄 경고가 없음도 함께 본다.
+
+### 확인 결과
+- `ruff check .` 통과.
+- 새 시험 파일 `tests/test_kernel_stall_notice.py` 28개 통과(기존 22개 + 새 6개).
+- 관련 시험(새 시험 + 감독 접점, 한도 재검토, 2F-13, 2F-14, 짧은 비밀 가림): `SHELL=/bin/bash` 141 통과, `SHELL=/bin/zsh` 141 통과.
+- 전체 `SHELL=/bin/bash PYTHONPATH=src pytest -q -p no:cacheprovider` 1회: 5551 통과, 4 건너뜀, 2 xfail, 291.32초.
+- `git diff --name-only origin/main`에 고치지 않는 파일(`safety/gate.py`, `safety/provenance.py`, `safety/signals.py`, `tests/test_supervisor_*.py`, `tests/supervisor_sim_cases.py`) 없음. `safety/audit.py`는 읽기 함수 추가만 있다.
+- 실행 횟수: 이번 수정에서 로컬 전체 시험 1회, 수동 전체 실행 0회, 실제 모델 호출 0회.
