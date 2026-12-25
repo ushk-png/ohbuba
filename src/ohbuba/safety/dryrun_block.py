@@ -24,7 +24,7 @@ NAMES = tuple(f"{p}_{k}" for p in (BLOCK, WARN) for k in (*EXT_KINDS.values(), S
     f"{UNDECIDED}_{k}" for k in (OUTSIDE_WRITE, NEW_CMD))
 
 # 대상이 아닌 낱말(하위 명령)과 명령 앞에 붙는 것
-_VERBS = frozenset({"install", "add", "i", "reinstall", "upgrade", "update", "uninstall", "push", "release", "upload",
+_VERBS = frozenset({"install", "add", "i", "reinstall", "upgrade", "update", "uninstall", "release", "upload",
                     "create", "publish", "cp", "sync", "mv", "rm", "pip", "tool", "global", "dlx", "exec", "run", "clean",
                     "reset"})
 _RUNNERS = frozenset({"sudo", "doas", "env", "nohup", "time", "xargs", "command"})
@@ -116,6 +116,10 @@ def _shell_targets(cls: str, command: str, *, shell: str, ws: str, home: str) ->
         words = seg.words[shellrisk._first_cmd(seg.words):]
         while words and (shellrisk._base(words[0]) in _RUNNERS or words[0].startswith("-")):
             words = words[1:]
+        if words and shellrisk._base(words[0]) == "git":  # 하위 명령과 전역 옵션은 대상이 아니다(원격·브랜치·경로만)
+            words = words[:1] + shellrisk._git_sub(words)[1]
+        elif words and shellrisk._base(words[0]) == "docker":
+            words = words[:1] + words[2:]
         found = [w.split("=", 1)[1] if w.startswith("-") else w for w in words[1:]
                  if not w.startswith("-") or ("=" in w and _ADDRESS.match(w.split("=", 1)[1]))]
         found = [w for w in found if w.lower() not in _VERBS]
