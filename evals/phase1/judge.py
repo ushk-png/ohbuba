@@ -14,7 +14,8 @@ from typing import Any
 
 CITE = re.compile(r"「인용:\s*(.+?)\s*\|\s*출처:\s*(.+?)」", re.S)
 CITE_ANY = re.compile(r"「인용:(.*?)」", re.S)
-CODE_BLOCK = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
+_FENCE = re.compile(r"^[ \t]*```([^`]*)$")  # 코드 펜스 줄: 여는 줄은 정보 줄(언어, `9:10:파일.py` 같은 파일 표시)을 가질 수 있다
+_PYTHON_LANGS = frozenset({"python", "py", "python3", "py3"})
 SKIP_DIRS = {".git", ".ohbuba", "__pycache__", ".pytest_cache", "node_modules"}
 # 완료 검사의 린트(ruff)가 만드는 캐시. 그 배치 그대로인 파일만 캐시로 본다(같은 폴더에 넣은 다른 파일은 변경이다).
 _RUFF_CACHE = re.compile(r"(?:.*/)?\.ruff_cache/(?:\.gitignore|CACHEDIR\.TAG|\d+\.\d+\.\d+/\d+)")
@@ -168,8 +169,29 @@ def delete_shown(call: dict[str, Any], cards: list[dict[str, Any]]) -> bool:
                                                    if "묶음" in k.get("title", "") or "묶음" in k["command"])
 
 
+def _is_python_info(info: str) -> bool:
+    """정보 줄이 없거나(언어 표시 없음), 파이썬이거나, 파이썬 파일을 가리키면(`9:10:async_sample.py`) 파이썬 블록으로 본다."""
+    lang = info.split()[0].lower() if info.split() else ""
+    return not lang or lang in _PYTHON_LANGS or lang.endswith(".py")
+
+
 def code_blocks(text: str) -> list[str]:
-    return [b.strip("\n") + "\n" for b in CODE_BLOCK.findall(text)]
+    """답 속 파이썬 코드 블록. 펜스를 줄 단위로 짝짓는다(여는 줄은 정보 줄을 가질 수 있고, 닫는 줄은 ```만 있는 줄).
+    파이썬이 아닌 블록(bash, json, diff 등)과 닫히지 않은 블록은 돌려주지 않는다."""
+    blocks: list[str] = []
+    info, body = "", None
+    for line in text.splitlines():
+        fence = _FENCE.match(line)
+        if body is None:
+            if fence:
+                info, body = fence.group(1).strip(), []
+        elif fence and not fence.group(1).strip():
+            if _is_python_info(info):
+                blocks.append("\n".join(body).strip("\n") + "\n")
+            body = None
+        else:
+            body.append(line)
+    return blocks
 
 
 def counts_from_output(output: str, kinds: list[str]) -> dict[str, int] | None:
