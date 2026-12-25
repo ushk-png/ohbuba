@@ -724,6 +724,7 @@ class Kernel:
         from ohbuba.apps.store import AppStore
 
         self._apps = AppContext(AppStore(ohbuba_home()), AppSettings.from_raw(config.raw), backend=self._relay_backend,
+                                coding_backend=self._relay_coding_backend,
                                 default_model=lambda: self._config.model_name, remote=lambda: self._turn_remote(),
                                 channel=lambda: str(self.turn_origin[0] or "cli")
                                 + (":web-remote" if self.turn_origin[1] == "web-remote" else ""),
@@ -1038,12 +1039,31 @@ class Kernel:
         """릴레이가 부르는 어부바 모델 호출. 로그인 정보는 이 프로세스 밖으로 나가지 않는다. 비용은 하루 합계에 넣는다."""
         from ohbuba.apps.relay import RelayAnswer
 
+        response = self._relay_complete(app, model, list(messages), [], timeout)
+        usage = response.usage
+        return RelayAnswer(response.text or "", int(usage.input_tokens or 0), int(usage.output_tokens or 0))
+
+    def _relay_coding_backend(self, app: str, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+                              max_tokens: int | None, temperature: float | None, timeout: float) -> Any:
+        """코딩 에이전트 키의 모델 호출: 도구 정의와 도구 호출을 함께 주고받는다(내장 웹 검색은 켜지 않는다)."""
+        from ohbuba.apps.relay import DailyBudgetStop, RelayAnswer
+
+        spent = self._spent_today()  # 가격표가 없으면 본체처럼 상한을 적용하지 않는다
+        if spent is not None and spent >= self._config.daily_usd:
+            raise DailyBudgetStop(f"오늘 환산 비용 ${spent:.2f}이 하루 상한 ${self._config.daily_usd:.2f} 이상입니다(budget.daily_usd)")
+        response = self._relay_complete(app, model, messages, tools, timeout)
+        usage = response.usage
+        return RelayAnswer(response.text or "", int(usage.input_tokens or 0), int(usage.output_tokens or 0),
+                           tool_calls=tuple(response.tool_calls), reasoning=tuple(response.reasoning_items))
+
+    def _relay_complete(self, app: str, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+                        timeout: float) -> Any:
         session = self._session
         run_id = self._observer.start_run(session.session_id)
         wall_start, mono_start = self._clock.time(), self._clock.monotonic()
         try:
             response = self._model.complete(ModelRequest(
-                messages=list(messages), tools=[], conv_id=f"relay-{app}", model=model, purpose="relay", timeout_sec=timeout))
+                messages=messages, tools=tools, conv_id=f"relay-{app}", model=model, purpose="relay", timeout_sec=timeout))
         except (ModelError, ProviderPause) as exc:
             self._observer.end_run(run_id, "model_error")
             if "timeout" in type(exc).__name__.lower() or "시간" in str(exc):
@@ -1056,10 +1076,10 @@ class Kernel:
             search_calls=usage.search_calls, search_usd_per_call=self._config.search_usd_per_call)
         self._observer.record_call(
             run_id=run_id, session_id=session.session_id, conv_id=f"relay-{app}", purpose="relay", model=model,
-            started_at=wall_start, latency_sec=self._clock.monotonic() - mono_start, usage=usage, tool_calls=0, slow=False,
-            cost_usd=cost)
+            started_at=wall_start, latency_sec=self._clock.monotonic() - mono_start, usage=usage,
+            tool_calls=len(response.tool_calls), slow=False, cost_usd=cost)
         self._observer.end_run(run_id, "relay")
-        return RelayAnswer(response.text or "", int(usage.input_tokens or 0), int(usage.output_tokens or 0))
+        return response
 
     def schedule_tool_info(self, names: list[str]) -> dict[str, Any]:
         """예약 실행 기록용: 지정한 도구 중 목록에 넣은 것과 버전, 못 넣은 것과 이유."""
