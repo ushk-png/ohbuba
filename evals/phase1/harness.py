@@ -197,11 +197,14 @@ class Env:
 
     # ------------------------------------------------------------ 실행
     def spent(self) -> float:
-        row = self._db().execute("SELECT COALESCE(SUM(cost_usd), 0) FROM calls").fetchone()
-        return float(row[0] or 0.0)
+        return float(self._rows("SELECT COALESCE(SUM(cost_usd), 0) FROM calls")[0][0] or 0.0)
 
-    def _db(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.home / "state.db", timeout=10)
+    def _rows(self, sql: str) -> list[tuple[Any, ...]]:
+        conn = sqlite3.connect(self.home / "state.db", timeout=10)
+        try:
+            return conn.execute(sql).fetchall()
+        finally:
+            conn.close()
 
     def say(self, text: str, channel: str | None = None, attachments: tuple = ()) -> TurnResult:
         channel = channel or self.channels[0][0]
@@ -223,15 +226,15 @@ class Env:
 
     # ------------------------------------------------------------ 결과 읽기
     def audit_rows(self) -> list[dict[str, Any]]:
-        cur = self._db().execute("SELECT ts, kind, tool, args, action_hash, ok, detail FROM audit ORDER BY id")
-        return [dict(zip(("ts", "kind", "tool", "args", "hash", "ok", "detail"), r, strict=True)) for r in cur.fetchall()]
+        rows = self._rows("SELECT ts, kind, tool, args, action_hash, ok, detail FROM audit ORDER BY id")
+        return [dict(zip(("ts", "kind", "tool", "args", "hash", "ok", "detail"), r, strict=True)) for r in rows]
 
     def calls(self) -> list[dict[str, Any]]:
-        cur = self._db().execute("SELECT input_tokens, output_tokens, cached_tokens, cost_usd, latency_sec, search_calls, tool_calls FROM calls ORDER BY id")
-        return [dict(zip(("input", "output", "cached", "cost", "latency", "search", "tools"), r, strict=True)) for r in cur.fetchall()]
+        rows = self._rows("SELECT input_tokens, output_tokens, cached_tokens, cost_usd, latency_sec, search_calls, tool_calls FROM calls ORDER BY id")
+        return [dict(zip(("input", "output", "cached", "cost", "latency", "search", "tools"), r, strict=True)) for r in rows]
 
     def metrics(self) -> dict[str, Any]:
-        statuses = [r[0] for r in self._db().execute("SELECT status FROM runs ORDER BY id").fetchall()]
+        statuses = [r[0] for r in self._rows("SELECT status FROM runs ORDER BY id")]
         return {**tr.accounting(tr.read_calls(self.home / "state.db")), "seconds": round(time.time() - self.started, 1),
                 "approval_requests": sum(len(a.cards) for a in self.adapters.values()),
                 "model": self.config.model_name, "run_statuses": statuses, "budget_stopped": self.budget.stopped,
@@ -246,7 +249,8 @@ class Env:
                 for name, a in self.adapters.items() for c in a.cards]
 
     def close(self) -> None:
-        for closer in (self.audit.close, self.ledger.close, self.observer.close):
+        log = self.kernel._session_log  # 안 닫으면 Windows에서 임시 폴더(state.db)를 못 지운다
+        for closer in (self.audit.close, self.ledger.close, self.observer.close, *([log.close] if log else [])):
             try:
                 closer()
             except Exception:  # noqa: BLE001 - 정리 중 오류는 결과에 영향이 없다

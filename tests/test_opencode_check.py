@@ -32,10 +32,10 @@ def codes(found) -> set[str]:
 
 
 def test_an_ordinary_change_only_reports_its_size(repo):
-    (repo / "a.txt").write_text("a\nb\n", encoding="utf-8")
+    (repo / "a.txt").write_bytes(b"a\nb\n")  # write_text는 Windows에서 CRLF를 써서 첫 줄까지 바뀐 것으로 세어진다
     (repo / "new.py").write_text("print(1)\n", encoding="utf-8")
     found = check(repo)
-    assert codes(found) == {"size"} and "2개 파일" in found[0].text and "+1" in found[0].text
+    assert codes(found) == {"size"} and "2개 파일" in found[0].text and "+1 −0줄" in found[0].text
 
 
 def test_committed_changes_count_too(repo):
