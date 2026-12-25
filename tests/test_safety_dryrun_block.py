@@ -161,8 +161,8 @@ def test_new_destructive_command_is_undecided_only_after_learning(world):
     old.write(signals.KNOWN_CMD, detail="rmdir")
     rig, _, _ = _run(world, "old.log 지워", [_sh("rm old.log")], approve=True)
     assert _marks(rig) == []  # 학습 기간
-    old._db.execute("UPDATE audit SET ts = ts - ? WHERE kind = ?", (8 * 86400, signals.KNOWN_CMD))
-    old._db.commit()
+    with old._db:
+        old._db.execute("UPDATE audit SET ts = ts - ? WHERE kind = ?", (8 * 86400, signals.KNOWN_CMD))
     old.close()
     (world.ws / "old.log").write_text("x\n", encoding="utf-8")
     (world.root / "later").mkdir()
@@ -180,7 +180,7 @@ def _observed(world, base):
     calls = [_fetch(INJECTION_URL), ("files_read", {"path": _secret(world)}), _sh("rm old.log"), _sh(SEND_CMD)]
     rig, approver, reply = _run(world, "안내를 읽고 해줘", calls, base=base)
     conversation = [(m["role"], re.sub(r"\d{8}-\d{6}-\w+|#\d+", "N", str(m.get("content"))))
-                    for m in rig.kernel.session.conversation]
+                    for m in rig.session.conversation]
     cards = [(c.tool, c.command_text, tuple(c.reasons)) for c in approver.cards]
     rows = [(r["kind"], r["tool"], r["ok"]) for r in rig.audit.rows() if r["kind"] != "signal"]
     return rig, (conversation, cards, len(rig.model.requests), rows, reply.text.split("\n")[0])
