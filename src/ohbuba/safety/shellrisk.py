@@ -733,6 +733,98 @@ def _pathish(word: str) -> bool:
     return w.startswith(("/", "~", "$")) or bool(re.match(r"^[A-Za-z]:/", w)) or ".." in w.split("/")
 
 
+# 권한 래퍼: 뒤의 명령을 관리자 권한으로 실행한다. `| sudo bash`처럼 파이프를 받는 쪽이 래퍼이면 그 뒤의 명령을 본다.
+_PRIV_WRAPPERS = frozenset({"sudo", "doas", "gsudo", "pkexec"})
+# 다음 낱말을 값으로 받는 옵션(붙여 쓴 `-uroot`, `--user=root`도 된다)
+_PRIV_VALUE_OPTS = {
+    "sudo": frozenset({"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-R", "-T",
+                        "--user", "--group", "--close-from", "--host", "--prompt", "--role", "--type", "--other-user",
+                        "--chdir", "--chroot", "--command-timeout"}),
+    "doas": frozenset({"-u", "-C"}),
+    "gsudo": frozenset({"-u", "--user", "--username", "--integrity", "--loglevel"}),
+    "pkexec": frozenset({"--user"}),
+}
+# 명령 없이 쓰면 셸을 띄우는 옵션(sudo -s, sudo -i, doas -s)
+_PRIV_SHELL_OPTS = {
+    "sudo": frozenset({"-s", "--shell", "-i", "--login"}),
+    "doas": frozenset({"-s"}),
+    "gsudo": frozenset(),
+    "pkexec": frozenset(),
+}
+
+
+def _after_priv_wrappers(words: list[str]) -> tuple[list[str], bool, bool] | None:
+    """파이프를 받는 조각이 권한 래퍼(sudo·doas·gsudo·pkexec)로 시작하면 래퍼와 그 옵션을 걷어 낸 나머지 낱말.
+
+    둘째 값은 명령 없이 셸을 띄우는 옵션(-s·-i)이 있었는가, 셋째 값은 래퍼 뒤에 낱말이 하나도 없었는가.
+    래퍼로 시작하지 않으면 None.
+    env 같은 앞 래퍼와 환경변수 대입은 기존 `_first_cmd`가 건너뛴다(`sudo env bash`, `env sudo bash`)."""
+    i = _first_cmd(words)
+    if i >= len(words) or _base(words[i]) not in _PRIV_WRAPPERS:
+        return None
+    shell_opt = False
+    while i < len(words) and _base(words[i]) in _PRIV_WRAPPERS:
+        wrapper = _base(words[i])
+        value_opts, shell_opts = _PRIV_VALUE_OPTS[wrapper], _PRIV_SHELL_OPTS[wrapper]
+        i += 1
+        while i < len(words):
+            w = words[i]
+            if w == "--":
+                i += 1
+                break
+            if _ASSIGN_WORD.match(w):
+                i += 1
+                continue
+            if len(w) < 2 or w[0] != "-" or w == "-":
+                break
+            if w in shell_opts:
+                shell_opt = True
+                i += 1
+                continue
+            if w in value_opts:
+                i += 2  # 값이 다음 낱말
+                continue
+            if w.startswith("--"):
+                i += 1  # `--user=root`처럼 값이 붙었거나 값이 없는 긴 옵션
+                continue
+            # 짧은 옵션 묶음(`-Eu root`): 값을 받는 글자가 나오면 그 뒤(없으면 다음 낱말)가 값이다
+            takes_next = False
+            for k, ch in enumerate(w[1:], start=1):
+                if f"-{ch}" in shell_opts:
+                    shell_opt = True
+                if f"-{ch}" in value_opts:
+                    takes_next = k == len(w) - 1
+                    break
+            i += 2 if takes_next else 1
+        tail = words[i:]
+        j = _first_cmd(tail)  # 래퍼 뒤의 env·nohup 같은 앞 래퍼
+        rest = tail[j:]
+        if rest and _base(rest[0]) in _PRIV_WRAPPERS:
+            i += j
+            continue
+        return rest, shell_opt, not tail
+    return words[i:], shell_opt, i >= len(words)
+
+
+def _priv_pipe_shell(seg: _Segment) -> bool:
+    """`| sudo bash`처럼 권한 래퍼 뒤에서 파이프로 받은 글을 셸·해석기가 실행하는가. 기존 pipe_shell 규칙(`_kind`)을 그대로 쓴다."""
+    if not seg.piped:
+        return False
+    got = _after_priv_wrappers(seg.words)
+    if got is None:
+        return False
+    rest, shell_opt, bare = got
+    if not rest:
+        # `sudo -s`: 셸이 파이프를 읽는다. `sudo -s env`처럼 뒤에 명령 아닌 낱말이 있으면 그 셸이 -c로 실행하므로 아니다
+        return shell_opt and bare
+    inner = _Segment(rest, [], seg.raw, True)
+    j = _first_cmd(rest)
+    if j >= len(rest):
+        return False
+    cmd, args = _base(rest[j]), rest[j + 1:]
+    return _kind(cmd, args, [a.lower() for a in args], inner) == "pipe_shell"
+
+
 def _kind(cmd: str, args: list[str], low: list[str], seg: _Segment) -> str | None:
     """조각이 카드에 이유로 보일 만한 종류(해석기 한 줄, 셸로 넣기, eval, 패키지 설치, 예약 등록)."""
     positional = [a for a in args if not _is_option(a) and a != "-"]
@@ -1033,6 +1125,8 @@ def unvetted(command: str, *, shell: str, workspace: str, home: str | None = Non
         if i < len(seg.words):
             cmd, args = _base(seg.words[i]), seg.words[i + 1:]
             kind = _kind(cmd, args, [a.lower() for a in args], seg)
+            if kind is None and _priv_pipe_shell(seg):
+                kind = "pipe_shell"  # `| sudo bash`: 권한 래퍼 뒤의 셸·해석기가 파이프를 받는다
             if kind:
                 add(kind, seg.raw)
                 continue
