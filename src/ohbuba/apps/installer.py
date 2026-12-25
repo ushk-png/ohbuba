@@ -318,7 +318,7 @@ def install(store: AppStore, meta: AppMeta, facts: Facts, *, runner: Runner = de
                            INSTALL_TIMEOUT)
         if code != 0:
             raise ToolError("설치에 실패함", _tail(out) or f"종료 코드 {code}", "")
-        code, freeze = runner([python, "-m", "pip", "freeze", "--all"], 120)
+        code, freeze = runner([venv_python, "-m", "pip", "freeze", "--all"], 120)
         if code != 0:
             raise ToolError("설치 목록을 남기지 못함", _tail(freeze) or f"종료 코드 {code}", "")
     except BaseException:
