@@ -22,7 +22,7 @@ from typing import Any
 import ohbuba
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
-from ohbuba.skills import executor
+from ohbuba.skills import executor, gitconfig_check
 from ohbuba.skills.toolmeta import RUNNER_MODEL, WINDOWS_ENV_NAMES, ToolMeta
 
 RELAY_PROVIDER = "ohbuba"
@@ -130,6 +130,11 @@ def prepare_workdir(raw: str, *, home: Path | None = None) -> tuple[Path, str, s
         if _related(workdir, root.resolve()):
             raise _fail("이 폴더는 작업 폴더로 쓸 수 없음", f"{label}와 겹칩니다.",
                         "어부바 소스의 별도 복사본(git worktree나 clone)을 주세요.")
+    unsafe = gitconfig_check.problems(workdir)  # git을 부르기 전에 저장소 설정을 읽기만 한다
+    if unsafe:
+        shown = ", ".join(unsafe[:6]) + (f" 외 {len(unsafe) - 6}개" if len(unsafe) > 6 else "")
+        raise _fail("저장소 설정에 허용하지 않는 항목이 있음", f"항목 이름: {shown}. 아무 git 작업도 하지 않았습니다.",
+                    "새로 clone하거나 git worktree로 만든 복사본을 주세요. 사용자에게 알리세요.")
     top = _git(["rev-parse", "--show-toplevel"], workdir)
     if top[0] != 0 or Path(top[1].strip()).resolve() != workdir:
         raise _fail("작업 폴더는 git 저장소의 최상위 폴더여야 함", "git 저장소가 아니거나 저장소 안쪽 폴더입니다.",
@@ -141,7 +146,7 @@ def prepare_workdir(raw: str, *, home: Path | None = None) -> tuple[Path, str, s
     if dirty[0] != 0 or dirty[1].strip():
         raise _fail("작업 폴더에 커밋하지 않은 변경이나 추적하지 않는 파일이 있음", "깨끗한 복사본(변경 없음)에서만 시작합니다.",
                     "사용자에게 알리세요. 변경을 되돌리거나 버리지 마세요.")
-    branch = "opencode/" + time.strftime("%Y%m%d-%H%M%S")
+    branch = "opencode/" + time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex()  # 같은 초의 실행과 겹치지 않게
     made = _git(["switch", "-c", branch], workdir)
     if made[0] != 0:
         raise _fail("작업 브랜치를 만들지 못함", (made[2].strip() or "git switch 실패")[:200])

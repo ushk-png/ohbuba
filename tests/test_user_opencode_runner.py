@@ -280,29 +280,123 @@ def test_untracked_files_block_but_ignored_files_do_not(tmp_path, repo):
     _nothing_ran(prog2)
 
 
-@posix_only
-def test_repo_hooks_and_exec_settings_do_not_run(tmp_path, repo):
-    """작업 폴더의 훅과 저장소 설정의 실행 항목은 어부바 쪽 git 호출에서 실행되지 않는다."""
-    from gitrepo import git
-    marker = tmp_path / "ran.txt"
-    script = tmp_path / "touch.sh"
-    script.write_text(f"#!/bin/sh\necho x >> {marker}\nexit 0\n", encoding="utf-8")
-    script.chmod(0o755)
+def _hook_files(repo: Path, marker: Path) -> None:
     hooks = repo / ".git" / "hooks"
     hooks.mkdir(exist_ok=True)
     for name in ("post-checkout", "pre-commit", "post-commit", "reference-transaction"):
         (hooks / name).write_text(f"#!/bin/sh\necho {name} >> {marker}\n", encoding="utf-8")
         (hooks / name).chmod(0o755)
-    other = tmp_path / "otherhooks"
-    other.mkdir()
-    (other / "post-checkout").write_text(f"#!/bin/sh\necho other >> {marker}\n", encoding="utf-8")
-    (other / "post-checkout").chmod(0o755)
-    git(repo, "config", "core.hooksPath", str(other))
-    git(repo, "config", "core.fsmonitor", str(script))
+
+
+@posix_only
+def test_repo_hooks_do_not_run(tmp_path, repo):
+    """작업 폴더 저장소의 훅 파일은 어부바 쪽 git 호출에서 실행되지 않는다."""
+    marker = tmp_path / "ran.txt"
+    _hook_files(repo, marker)
     out, _, _ = run_tool(tmp_path, repo)
     assert out.exit_code == 0
     assert any(b.startswith("opencode/") for b in branches(repo))  # 브랜치는 만들어졌다
     assert not marker.exists()
+
+
+def _script(tmp_path: Path, marker: Path) -> Path:
+    script = tmp_path / "touch.sh"
+    script.write_text(f"#!/bin/sh\necho x >> {marker}\nexit 0\n", encoding="utf-8")
+    script.chmod(0o755)
+    return script
+
+
+BAD_SETTINGS = [
+    ("core.fsmonitor", "{script}"), ("core.hooksPath", "{hooks}"), ("filter.x.clean", "{script}"),
+    ("filter.x.smudge", "{script}"), ("filter.x.process", "{script}"), ("diff.x.textconv", "{script}"),
+    ("alias.st", "!{script}"), ("credential.helper", "!{script}"), ("core.sshCommand", "{script}"),
+    ("core.editor", "{script}"), ("core.pager", "{script}"), ("merge.x.driver", "{script}"),
+    ("include.path", "extra.cfg"), ("CORE.FsMonitor", "{script}"), ("submodule.s.update", "!{script}"),
+    ("remote.origin.uploadpack", "{script}"), ("core.worktree", "/tmp"),
+]
+
+
+@posix_only
+@pytest.mark.parametrize("key,value", BAD_SETTINGS)
+def test_dangerous_repo_settings_are_refused_before_any_git_call(tmp_path, repo, monkeypatch, key, value):
+    from gitrepo import git
+    marker = tmp_path / "ran.txt"
+    script = _script(tmp_path, marker)
+    _hook_files(repo, marker)
+    hooks = tmp_path / "otherhooks"
+    hooks.mkdir()
+    (hooks / "post-checkout").write_text(f"#!/bin/sh\necho h >> {marker}\n", encoding="utf-8")
+    (hooks / "post-checkout").chmod(0o755)
+    git(repo, "config", key, value.format(script=script, hooks=hooks))
+    calls = []
+    real = opencode_runner._capture
+    monkeypatch.setattr(opencode_runner, "_capture", lambda *a: calls.append(a) or real(*a))
+    with pytest.raises(ToolError, match="저장소 설정에 허용하지 않는 항목") as err:
+        opencode_runner.prepare_workdir(str(repo))
+    assert calls == [] and not marker.exists()
+    assert not any(b.startswith("opencode/") for b in branches(repo))
+    assert str(script) not in str(err.value) and "extra.cfg" not in str(err.value)  # 값은 보이지 않는다
+
+
+@posix_only
+def test_worktree_specific_and_include_settings_are_refused(tmp_path, repo):
+    from gitrepo import git
+    marker = tmp_path / "ran.txt"
+    script = _script(tmp_path, marker)
+    git(repo, "config", "extensions.worktreeConfig", "true")
+    (repo / ".git" / "config.worktree").write_text(f"[core]\n\tfsmonitor = {script}\n", encoding="utf-8")
+    with pytest.raises(ToolError, match="core.fsmonitor"):
+        opencode_runner.prepare_workdir(str(repo))
+    assert not marker.exists()
+
+
+@posix_only
+def test_continuation_lines_and_header_line_keys_are_read_correctly(tmp_path, repo):
+    marker = tmp_path / "ran.txt"
+    script = _script(tmp_path, marker)
+    cfg = repo / ".git" / "config"
+    base = cfg.read_text(encoding="utf-8")
+    cfg.write_text(base + f'[core] fsmonitor = {script}\n', encoding="utf-8")  # 머리말과 같은 줄의 키
+    with pytest.raises(ToolError, match="core.fsmonitor"):
+        opencode_runner.prepare_workdir(str(repo))
+    cfg.write_text(base + '[user]\n\tname = a \\\n\tfsmonitor = still the value\n', encoding="utf-8")  # 값이 이어진 줄은 키가 아니다
+    opencode_runner.prepare_workdir(str(repo))
+    assert not marker.exists()
+
+
+@posix_only
+def test_normal_clone_and_linked_worktree_pass(tmp_path, repo):
+    from gitrepo import git
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(repo), str(clone))
+    git(clone, "config", "branch.main.vscode-merge-base", "origin/main")
+    git(repo, "worktree", "add", "-q", str(tmp_path / "linked"), "-b", "side")
+    for folder in (clone, tmp_path / "linked", repo):
+        workdir, branch, start = opencode_runner.prepare_workdir(str(folder))
+        assert branch.startswith("opencode/") and len(start) == 40
+
+
+@posix_only
+def test_a_linked_worktree_reads_the_shared_config_too(tmp_path, repo):
+    from gitrepo import git
+    marker = tmp_path / "ran.txt"
+    script = _script(tmp_path, marker)
+    git(repo, "worktree", "add", "-q", str(tmp_path / "linked"), "-b", "side")
+    git(repo, "config", "core.fsmonitor", str(script))  # 공통 설정에 넣으면 연결된 작업 트리에도 적용된다
+    with pytest.raises(ToolError, match="core.fsmonitor"):
+        opencode_runner.prepare_workdir(str(tmp_path / "linked"))
+    assert not marker.exists()
+
+
+@posix_only
+def test_attributes_without_a_config_definition_run_nothing(tmp_path, repo):
+    """속성 파일은 설정에 정의된 것만 가리킨다. 정의가 없으면 아무것도 실행되지 않는다."""
+    from gitrepo import git
+    (repo / ".gitattributes").write_text("* filter=x diff=x merge=x\n", encoding="utf-8")
+    git(repo, "add", ".gitattributes")
+    git(repo, "commit", "-q", "-m", "attrs")
+    out, _, _ = run_tool(tmp_path, repo)
+    assert out.exit_code == 0
 
 
 def test_git_gets_only_the_needed_environment(monkeypatch):
@@ -408,3 +502,15 @@ def test_every_git_call_uses_the_limited_environment_and_safe_options(tmp_path, 
     for argv, env in seen:
         assert env is not None and "FAKE_SECRET_TOKEN" not in env
         assert argv[0] == "git" and "core.hooksPath=" + os.devnull in argv and "core.fsmonitor=false" in argv
+
+
+@posix_only
+def test_names_are_matched_without_regard_to_case_in_a_hand_written_config(tmp_path, repo):
+    cfg = repo / ".git" / "config"
+    base = cfg.read_text(encoding="utf-8")
+    for text in ("[CORE]\n\tFsMonitor = x\n", '[Filter "X"]\n\tCLEAN = x\n', "[Remote.origin]\n\tUploadPack = x\n"):
+        cfg.write_text(base + text, encoding="utf-8")
+        with pytest.raises(ToolError, match="허용하지 않는 항목"):
+            opencode_runner.prepare_workdir(str(repo))
+    cfg.write_text(base + "[CORE]\n\tFileMode = false\n[Remote \"origin\"]\n\tURL = https://example.invalid/x.git\n", encoding="utf-8")
+    opencode_runner.prepare_workdir(str(repo))  # 허용 항목은 대소문자가 달라도 통과한다
