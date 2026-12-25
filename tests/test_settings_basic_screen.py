@@ -337,12 +337,14 @@ def test_search_of_200_items_is_fast_enough_in_the_script_engine():
     code = """
       var NAMES = {}; var items = [];
       for (var i = 0; i < 200; i++) items.push(["설정 이름 " + i, "한 줄 설명 " + i, "group.key_" + i]);
-      var t = Date.now(); var n = 0;
+      var c = process.cpuUsage(); var t = Date.now(); var n = 0;
       for (var r = 0; r < 50; r++) items.forEach(function (it) { if (window.OhbubaUI.matches("99", it)) n++; });
-      done({ ms: Date.now() - t, n: n });
+      var u = process.cpuUsage(c);
+      done({ ms: (u.user + u.system) / 1000, wall: Date.now() - t, n: n });
     """
     out, _ = run_ui(code)
-    assert out["ms"] < 1000 and out["n"] == 100  # "99"는 99번·199번 두 항목에 있다. 항목 200개 × 50번 검색이 1초 안
+    # 검색이 쓴 CPU 시간을 잰다. 벽시계는 병렬 시험이 CPU를 나눠 쓰는 시간까지 세어 Windows CI에서 흔들렸다(값은 실패 때 함께 보인다)
+    assert out["ms"] < 1000 and out["n"] == 100, out  # "99"는 99번·199번 두 항목에 있다. 항목 200개 × 50번 검색이 1초 안
 
 
 def test_config_endpoint_exception_unknown_config_error_is_not_raised_for_valid_setting(ohbuba_home):
