@@ -182,11 +182,14 @@ def _run_prop(name: str, doc: str) -> property:
     return property(get, put, doc=doc)
 
 
+PLAIN_READ = "plain_read"  # 평범한 읽기: 승인 기록에 줄을 남기지 않는다(기록이 읽기로만 커지지 않게)
+
+
 def _log_cardless(review: Callable[..., Verdict]) -> Callable[..., Verdict]:
     """카드 없이 진행한 모든 검토에 이유 이름을 승인 기록에 남긴다(분류 이름만, 대상·인자 없음)."""
     def run(self: SafetyGate, tool: Any, args: dict[str, Any], env: ToolEnv, **kwargs: Any) -> Verdict:
         verdict = review(self, tool, args, env, **kwargs)
-        if verdict.proceed and verdict.why not in ("card", "logged") and self._approval_log is not None:
+        if verdict.proceed and verdict.why not in ("card", "logged", PLAIN_READ) and self._approval_log is not None:
             self._approval_log.write(tool=tool.name, target="", tier=verdict.scope, source="", result=CARDLESS,
                                      channel="", extra={"why": verdict.why or "분류 통과"})
         return verdict
@@ -408,6 +411,7 @@ class SafetyGate:
         secret_leak = False  # 비밀 경로에서 읽은 값이 주소에 실렸다(카드에서 값을 가리고 규칙 버튼을 두지 않는다, 2F-55 PR 1)
         sentence_hit = False  # 외부 글의 문장이 인자에 그대로 들어 있다(external 가운데 유출이 아닌 것)
         push_check = None  # A2: 푸시 전용 도구의 사전 검사 결과
+        planted = False  # 외부 글의 문장을 git 훅·셸 시작 파일에 써 넣으려 한다
         shell_push = False  # A2: 셸에서 직접 하는 푸시·발송(명령 문자열 검사, 보안선이 아니라 편의)
         named_card: list[str] = []  # A2: 카드로 물을 '말로 지목한 폴더'(승인하면 폴더 단위·이번 실행 허용)
 
@@ -703,6 +707,9 @@ class SafetyGate:
             values = [str(args[p]) for p in getattr(tool, "sensitive_params", ()) if p in args]
             if command_param:
                 values.append(str(args.get(command_param, "")))
+            hits = self._planted(tool, args, env, user_texts)
+            planted = bool(hits)
+            values += [str(args["new_text"])] if planted else []
             for value in values:
                 for hit in self._prov.check(value, user_texts):
                     external = sentence_hit = True
@@ -829,7 +836,7 @@ class SafetyGate:
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
             shell_why=shell_why, external=external, a2_card=a2_card,
             keep_card=delete_keep_card, leak=leak, sentence=sentence_hit, install=install, schedule=schedule,
-            execution=bool(command_param) or bool(getattr(tool, "user_tool", False)),
+            execution=bool(command_param) or bool(getattr(tool, "user_tool", False)) or planted,
             push=card_cuts.push_only(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
                                      push_check=push_check))
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
@@ -847,7 +854,8 @@ class SafetyGate:
             return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value,
                            why="휴지통 이동·어부바 파일")
         if not reasons and origin is None:
-            return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=frozenset(tags))
+            return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=frozenset(tags),
+                           why=self._plain_read_why(tool, args, outside_read, ""))
         if not reasons and origin is not None:
             reasons.append("승인 모드가 '중위험까지 확인'이라 에이전트가 만든 되돌릴 수 있는 작업도 확인합니다.")
 
@@ -1189,6 +1197,21 @@ class SafetyGate:
         mode = getattr(self._approver, "approval_mode", None)
         return mode if mode in modes.MODES else self._default_mode
 
+    def _plain_read_why(self, tool: Any, args: dict[str, Any], outside: bool, why: str) -> str:
+        upload = any(_is_upload(str(args.get(p, ""))) for p in getattr(tool, "path_params", ()))
+        return PLAIN_READ if card_cuts.plain_read(tool, outside=outside, upload=upload) else why
+
+    def _planted(self, tool: Any, args: dict[str, Any], env: ToolEnv, user_texts: list[str]) -> list[Any]:
+        """git 훅·셸 시작 파일에 써 넣는 내용에 외부 글의 문장이 있으면 그 겹침. 다른 위치의 내용은 보지 않는다."""
+        raw, text = args.get("path"), args.get("new_text")
+        if tool.name != "files_edit" or not isinstance(raw, str) or not isinstance(text, str):
+            return []
+        ws = env.workspace
+        if not card_cuts.persists(raw, root=ws.original_root.as_posix(), primary=ws.primary.as_posix(),
+                                  home=os.path.expanduser("~")):
+            return []
+        return self._prov.check(text, user_texts)
+
     def _origin_of(self, tool: Any, args: dict[str, Any], env: ToolEnv, tier: modes.Tier, *,
                    strict: bool = False) -> origin_mod.Origin:
         """요청 출처를 코드가 글자 비교로 정한다(모델의 말은 보지 않는다).
@@ -1274,7 +1297,8 @@ class SafetyGate:
                 return origin, tier, False
             why = "사용자 요청" if origin.user else "자동모드 통과" if self._mode() == modes.AUTO else "분류 통과"
             if not reasons and not needs_grant:
-                return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=tags, why=why)
+                return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=tags,
+                               why=self._plain_read_why(tool, args, outside_read, why))
             if reasons:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"{origin.label}라 묻지 않고 진행: " + " | ".join(reasons))
@@ -1797,7 +1821,8 @@ class SafetyGate:
                 if not isinstance(raw, str) or inside(raw, ws_root, home=home) is not True or is_sensitive_path(raw, base=ws_root, home=home):
                     return None
                 full = raw if raw.startswith(("/", "~", "$")) else f"{ws_root}/{raw}"
-                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) or raw in paths or self._prov.check(raw, user_texts):
+                if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) or raw in paths or self._prov.check(raw, user_texts) \
+                        or self._planted(tool, args, env, user_texts):
                     return None
                 if self._origin_of(tool, args, env, modes.Tier.MEDIUM).user:
                     return None  # 사용자가 요청한 수정은 묻지 않고 진행한다: 묶음 대상이 아니다

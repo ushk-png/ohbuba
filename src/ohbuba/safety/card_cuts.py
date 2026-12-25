@@ -9,11 +9,13 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from typing import Any
 
 from ohbuba.safety import modes, shellrisk
 from ohbuba.safety.decision import A2_RULES, VerdictKind
+from ohbuba.safety.paths import resolve_home
 
 _INSTALL_OR_SCHEDULE = frozenset({"package_install", "global_install", "schedule"})
 _PUSH_RULES = frozenset({"a2_shell_push_or_send_card", "a2_push_precheck_failed_card", "a2_push_strong_tag_card",
@@ -30,6 +32,35 @@ def installs_or_schedules(command: str, *, shell: str, workspace: str, home: str
     found = [*shellrisk.assess(command, shell=shell, workspace=workspace, home=home),
              *shellrisk.unvetted(command, shell=shell, workspace=workspace, home=home)]
     return any(r.category in _INSTALL_OR_SCHEDULE for r in found)
+
+
+# 글을 써 두면 나중에 저절로 실행되는 곳: git 훅과 홈의 셸 시작 파일
+_STARTUP_FILES = (".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zshenv", ".zprofile",
+                  ".zlogin", ".zlogout", ".config/fish/config.fish",
+                  "Documents/PowerShell/Microsoft.PowerShell_profile.ps1",
+                  "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1")
+
+
+def persists(raw: str, *, root: str, primary: str, home: str) -> bool:
+    """파일 쓰기 대상이 git 훅이거나 홈의 셸 시작 파일인가. 작업 복사본(primary)의 경로는 원래 폴더(root)로 되돌려 본다."""
+    path = os.path.normpath(os.path.join(primary, resolve_home(raw, home=home)))
+    inside_copy = os.path.relpath(path, primary) if path.startswith(os.path.join(primary, "")) else ""
+    if inside_copy:
+        path = os.path.join(root, inside_copy)
+    real = os.path.realpath(path).replace("\\", "/").casefold()
+    for candidate in (path.replace("\\", "/").casefold(), real):
+        parts = candidate.split("/")
+        if any(parts[i:i + 2] == [".git", "hooks"] for i in range(len(parts) - 2)):
+            return True
+    return any(real == os.path.realpath(os.path.join(home, name)).replace("\\", "/").casefold()
+               for name in _STARTUP_FILES)
+
+
+def plain_read(tool: Any, *, outside: bool, upload: bool) -> bool:
+    """작업 폴더의 파일을 읽기만 하는 호출인가(승인 기록에 이유 줄을 남기지 않는다). 첨부·밖·주소·실행은 아니다."""
+    return tool.action_class.value == "read" and bool(getattr(tool, "path_params", ())) and not outside and not upload \
+        and not getattr(tool, "url_params", ()) and not getattr(tool, "shell_command_param", None) \
+        and not getattr(tool, "user_tool", False)
 
 
 def schedules(command: str, *, shell: str, _depth: int = 0) -> bool:
