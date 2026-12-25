@@ -44,7 +44,7 @@ def _related(a: Path, b: Path) -> bool:
 def _capture(argv: list[str], cwd: Path, env: Mapping[str, str] | None, timeout: int) -> tuple[int, str, str]:
     """(종료 코드, 표준 출력, 표준 오류). 시간이 지나면 프로세스를 끝낸다."""
     with subprocess.Popen(argv, cwd=str(cwd), env=None if env is None else dict(env), stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace") as proc:  # 옛 인코딩 파일이 있어도 죽지 않게
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -197,6 +197,7 @@ def run(meta: ToolMeta, args: dict[str, Any], *, tool_dir: Path, apps: Any, outp
         raise _fail("코딩 에이전트는 이 컴퓨터에서만 실행함", "원격 채널에서는 릴레이와 코딩 에이전트를 열지 않습니다.", "이 컴퓨터에서 해 주세요.")
     check_program(meta, base_env=base_env)
     workdir, branch, start = prepare_workdir(str(args["workdir"]), home=home)
+    began = time.time()  # 이보다 오래된 무시 파일은 실행 전부터 있던 것
     tmp = Path(tempfile.mkdtemp(prefix="ohbuba-opencode-"))
     url, key = apps.coding_key(meta.name)
     try:
@@ -205,6 +206,6 @@ def run(meta: ToolMeta, args: dict[str, Any], *, tool_dir: Path, apps: Any, outp
     finally:
         apps.release_coding(meta.name)
         shutil.rmtree(tmp, ignore_errors=True)
-    found = opencode_check.inspect(workdir, start, git=_git, capture=_capture, env=git_env())
+    found = opencode_check.inspect(workdir, start, branch=branch, since=began, git=_git, capture=_capture, env=git_env())
     outcome.output = opencode_check.render(found) + f"[작업 브랜치 {branch} · 시작 커밋 {start[:12]} · 결과는 이 브랜치의 변경으로만 받습니다]\n" + outcome.output
     return outcome
