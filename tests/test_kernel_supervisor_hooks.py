@@ -14,6 +14,7 @@ import pytest
 
 from fakes import ScriptedApprover, make_rig
 from ohbuba.config import DEFAULTS, Config
+from ohbuba.kernel import session as session_mod
 from ohbuba.kernel import supervisor_hooks as hooks
 from ohbuba.kernel.loop import NUDGE_TEXT, _RunState
 from ohbuba.kernel.work_contract import NOTICE_HEAD, Requirement
@@ -114,7 +115,11 @@ def test_budget_stop_message_is_unchanged(tmp_path):
     assert rig.sink.responses[-1].text == BUDGET_TEXT
 
 
-def test_context_stop_message_is_unchanged(tmp_path):
+def test_context_stop_message_is_unchanged(tmp_path, monkeypatch):
+    # 시스템 프롬프트에 OS 이름과 셸 이름(session.build_system_prompt)이 들어가 맥락 토큰 추정이 환경에 따라 달라진다.
+    # Linux·zsh로 고정해 어느 OS, 어느 SHELL에서도 같은 값이 나오게 한다(기대 문구는 이 조건에서 받은 것이다).
+    monkeypatch.setattr(session_mod.platform, "system", lambda: "Linux")
+    monkeypatch.setenv("SHELL", "/bin/zsh")
     raw = Config().raw
     raw["context"]["working_set_max_tokens"] = 200
     rig = make_rig(tmp_path, [text_response("오면 안 됨")], config=Config(raw=raw))

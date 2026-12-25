@@ -62,3 +62,9 @@
 ## 다음 단계
 - 사용자 검토와 병합 결정(병합은 사용자만 한다).
 - 감독이 실제로 멈출 때의 문구와, 범위 넛지를 같은 통로로 옮길지는 다음 지시서에서 정한다.
+
+## 후속 수정: 맥락 상한 정지 문구 시험의 환경 의존
+- 문제: `test_context_stop_message_is_unchanged`가 `SHELL=/bin/bash`에서 실패했다(기대 `4,589토큰`, 실제 `4,590토큰`).
+- 원인: 시스템 프롬프트(`kernel/session.py`의 `build_system_prompt`)에 OS 이름(`platform.system()`, Darwin은 macOS)과 셸 이름(`describe_shell`: Windows는 PowerShell, 그 밖에는 `SHELL`의 파일 이름)이 들어간다. 맥락 상한 검사는 첫 호출 전이라 보고값이 없어 보낸 메시지 전체의 추정 토큰(`estimate_tokens`: ASCII 4글자당 1토큰)을 쓴다. 그래서 `zsh`(3글자)와 `bash`(4글자), OS 이름 길이에 따라 숫자가 달라진다. 기대 문구는 `SHELL=/bin/zsh`인 Linux에서 받은 것이었다.
+- 수정: 그 시험 안에서 `platform.system()`을 `Linux`로, `SHELL`을 `/bin/zsh`로 고정했다. 문구 비교는 전체 글자 단위 비교 그대로다. 제품 코드는 바꾸지 않았다.
+- 확인: `SHELL=/bin/bash` 42 통과, `SHELL=/bin/zsh` 42 통과. OS를 Darwin·Windows·Linux로 흉내 낸 경우에도 두 SHELL 모두 42 통과(Linux에서 흉내 낸 것이며 macOS·Windows 실제 실행은 아님). `ruff check .` 통과, 관련 시험 99 통과. 이번 수정 뒤 전체 시험은 다시 돌리지 않았다.
