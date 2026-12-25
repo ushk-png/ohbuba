@@ -87,13 +87,13 @@ def test_r1_denied_git_push_is_not_counted(tmp_path, monkeypatch):
     assert _receipt_lines(rig) == [f"{RECEIPT} 파일 변경 1회(성공 1, 실패 0)"]  # 게이트가 막은 호출은 세지 않는다(기존 규칙)
 
 
-def test_r1_read_only_request_still_says_no_file_change(tmp_path):
+def test_r1_read_only_request_has_no_receipt_tail(tmp_path):  # 사용자 결정: 읽기 도구(공급자 검색 포함)만 쓴 깨끗한 턴은 꼬리표 없음
     rig = make_rig(tmp_path, [tool_response(("files_read", {"path": "a.txt"}), ("files_search", {"pattern": "x"})),
                               tool_response(("memory_search", {"query": "존댓말"})),
                               text_response("내용은 x입니다.")], approver=ScriptedApprover(True))
     (rig.session.workspace.primary / "a.txt").write_text("x\n", encoding="utf-8")
     rig.kernel.handle("a.txt 읽어줘")
-    assert _receipt_lines(rig) == [f"{RECEIPT} {NO_CHANGE}"]
+    assert _receipt_lines(rig) == []
 
 
 def test_r1_internal_tools_only_still_say_no_file_change(tmp_path):

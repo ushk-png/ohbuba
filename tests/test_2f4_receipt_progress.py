@@ -70,12 +70,12 @@ def test_d1_receipt_is_not_in_the_model_conversation_or_history(tmp_path):
     assert texts and all(RECEIPT not in t for t in texts)  # 다음 대화로 이어 갈 기록에도 없다
 
 
-def test_d1_read_only_request_says_no_file_change(tmp_path):
+def test_d1_read_only_request_has_no_receipt_tail(tmp_path):  # 사용자 결정: 읽기만 한 깨끗한 턴에는 꼬리표를 붙이지 않는다
     rig = make_rig(tmp_path, [tool_response(("files_read", {"path": "a.txt"})), text_response("내용은 x입니다.")],
                    approver=ScriptedApprover(True))
     (rig.session.workspace.primary / "a.txt").write_text("x\n", encoding="utf-8")
     rig.kernel.handle("a.txt 읽어줘")
-    assert _receipt_lines(rig) == [f"{RECEIPT} 파일 변경 없음"]
+    assert _receipt_lines(rig) == []
 
 
 def test_d1_plain_answer_has_no_receipt(tmp_path):
