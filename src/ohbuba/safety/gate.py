@@ -26,7 +26,7 @@ from ohbuba.safety.allow_ledger import ActionLog, AllowLedger, ProcessFileLedger
 from ohbuba.safety.approval import Approver, Card, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
-from ohbuba.safety.backup import BackupConfig, shell_writes
+from ohbuba.safety.backup import BackupConfig, shell_writes, truncating_overwrites
 from ohbuba.safety.conversation_memory import AllValuesMasker, ConversationMemory
 from ohbuba.safety.decision import (
     A2_RULES,
@@ -374,6 +374,7 @@ class SafetyGate:
         warning: str | None = None
         overwrite_backups: list[Path] = []
         nongit_new = False  # 비git 폴더에서 새 파일을 만든다(카드 없이 세션당 1회 경고)
+        unsaved_overwrite = False  # git 폴더의 미추적 파일을 덮어쓰는데 백업하지 못함: 카드(안전 쪽으로 실패)
         nongit_card = False  # 비git 폴더의 편집·덮어쓰기 카드: 승인 수준(모두 허용 포함)과 상관없이 띄운다(Rev 2.5 X1-5)
         ws = env.workspace
         ws_root = ws.primary.as_posix()
@@ -540,6 +541,18 @@ class SafetyGate:
                     if backups:
                         reasons.append("덮어쓰기 전에 원본을 세션 백업 폴더에 복사합니다.")
                     overwrite_backups = backups
+
+            if command_param and env.backup is not None and ws.worktree is None and ws.in_git():
+                saved, problems = self._backup_untracked_overwrites(str(args.get(command_param, "")), env)
+                if saved:
+                    self._notes.append(f"덮어쓰기 전에 git이 추적하지 않는 파일 {len(saved)}개의 원본을 백업했습니다({', '.join(saved[:5])}). "
+                                       f"되돌리려면 `/백업 복원 {env.backup.session_id}`를 쓰세요.")
+                    self._audit.write("backup", run_id=run_id, tool=name, action_hash=digest,
+                                      detail=f"덮어쓰기 전 미추적 파일 백업: {len(saved)}개")
+                if problems:
+                    unsaved_overwrite = True
+                    risk_level = "high"
+                    reasons.extend(problems)
 
             for param in getattr(tool, "path_params", ()):
                 raw = args.get(param)
@@ -790,7 +803,7 @@ class SafetyGate:
                 return Verdict(True, carded=False, tags=frozenset(tags), scope=scope.value)
         decided = self._decide_by_origin(
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
-            nongit_card=nongit_card, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
+            nongit_card=nongit_card or unsaved_overwrite, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
             overwrite_backups=overwrite_backups, run_id=run_id, digest=digest, canonical=canonical,
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
             shell_why=shell_why, external=external, a2_card=a2_card)
@@ -921,6 +934,33 @@ class SafetyGate:
             env.backup.prepare(target)
         return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags),
                        scope=scope.value, protected=bool(protected))
+
+    def _backup_untracked_overwrites(self, command: str, env: ToolEnv) -> tuple[list[str], list[str]]:
+        """git 폴더에서 셸 명령이 내용을 바꿀 미추적 파일을 실행 전에 세션 백업 폴더로 복사한다(카드 없음).
+        (백업한 파일, 카드로 물을 문제). 추적되는 파일은 git으로 되살리므로 건너뛴다. 확인·백업이 안 되면 문제로 돌려 카드를 띄운다."""
+        ws = env.workspace
+        saved: list[str] = []
+        problems: list[str] = []
+        for target in truncating_overwrites(command, ws.original_root):
+            rel = env.backup.rel(target)
+            tracked = ws.git.run(["ls-files", "--", f":(literal){rel}"], ws.original_root)
+            if tracked.rc != 0:
+                problems.append(f"`{rel}`이(가) git에 추적되는지 확인하지 못해 덮어쓰기 전 백업을 할 수 없습니다.")
+                continue
+            if tracked.out.strip():
+                continue
+            status, why = env.backup.plan(target)
+            if status not in ("backup", "done"):
+                problems.append(why or f"`{rel}`을(를) 덮어쓰기 전에 백업하지 못했습니다.")
+                continue
+            try:
+                env.backup.prepare(target)
+            except (OSError, ValueError):
+                problems.append(f"`{rel}`을(를) 덮어쓰기 전에 백업하지 못했습니다.")
+                continue
+            if status == "backup":
+                saved.append(rel)
+        return saved, problems
 
     def note_secret_read(self, name: str, args: dict[str, Any], text: str, env: ToolEnv, source: str) -> None:
         """방금 읽은 것이 비밀 경로(민감 파일·보호 항목)라면 그 값을 기억해 둔다. 일반 파일은 기억하지 않는다."""

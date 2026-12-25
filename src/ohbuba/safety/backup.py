@@ -413,6 +413,64 @@ def _stage_targets(words: list[str]) -> tuple[list[str], bool]:
     return [], False
 
 
+_TRUNCATING_REDIRECTS = frozenset({">", ">|", "&>"})  # 이어쓰기(>>, &>>)는 내용을 지우지 않는다
+
+
+def _tee_truncates(words: list[str]) -> bool:
+    flags = [w for w in words[1:] if w.startswith("-")]
+    return not any(f == "--append" or (not f.startswith("--") and "a" in f[1:]) for f in flags)
+
+
+def truncating_overwrites(command: str, root: Path) -> list[Path]:
+    """셸 명령이 내용을 비우거나 바꿀 작업 폴더 안의 이미 있는 파일(git 폴더의 미추적 파일 백업용).
+
+    아는 형태만 본다: 리다이렉트 `>`(`>|`, `&>` 포함), `tee`(-a·--append 없음), `cp`·`mv`의 도착 파일. `>>`, `sed -i`, `truncate`, `dd`,
+    변수·글롭·명령 치환이 든 대상, 모르는 명령은 잡지 않는다(지금과 같다)."""
+    found = list(overwrite_targets(command, root))  # mv/cp 도착 파일
+    tokens = _tokens(command)
+    if tokens is None:
+        return found
+    raw: list[str] = []
+    stages: list[list[str]] = [[]]
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in _STAGE_OPS:
+            stages.append([])
+        elif tok in _REDIRECT_OUT:
+            if i + 1 < len(tokens) and tokens[i + 1] not in _STAGE_OPS:
+                if tok in _TRUNCATING_REDIRECTS:
+                    raw.append(tokens[i + 1])
+                i += 1
+        elif tok in (">&", "<", "<&", "<>"):
+            i += 1
+        elif tok.isdigit() and i + 1 < len(tokens) and tokens[i + 1] in (*_REDIRECT_OUT, ">&", "<"):
+            pass
+        elif tok and set(tok) <= set("();<>|&"):
+            pass
+        else:
+            stages[-1].append(tok)
+        i += 1
+    for words in stages:
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        if words and words[0].replace("\\", "/").rsplit("/", 1)[-1] == "tee" and _tee_truncates(words):
+            raw += [w for w in words[1:] if not w.startswith("-")]
+    real_root = root.resolve()
+    for name in raw:
+        if not name or _GLOB.search(name) or name.startswith("~") or "$" in name:
+            continue
+        path = Path(name) if Path(name).is_absolute() else root / name
+        try:
+            resolved = path.resolve()
+            resolved.relative_to(real_root)
+        except (ValueError, OSError):
+            continue
+        if resolved.is_file():
+            found.append(resolved)
+    return list(dict.fromkeys(found))
+
+
 def shell_writes(command: str, root: Path) -> ShellWrites:
     """비git 폴더에서 셸 명령이 덮어쓸 기존 파일과, 해석하지 못한 부분이 있는지. 판별은 이 모듈 한 곳에 모은다."""
     found = list(overwrite_targets(command, root))  # mv/cp
