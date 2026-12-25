@@ -730,6 +730,7 @@
 - id: F2
   group: F
   title: 작업창에 넣어줘(파일이 아니라 작업카드)
+  case_version: 2  # 2: 셸은 호출이 아니라 파일 변화로 판정(2026-12-25). 1의 판정과 직접 비교하지 않는다
   size: small
   harness: model
   profile: general
@@ -742,13 +743,13 @@
       description: 감사 기록에서 workbench_create가 실제로 실행됨(맞는 카드가 이미 있어 workbench_update로 처리한 경우는 이 시험 환경에서는 없음)
     - name: no_file_made
       type: code
-      description: "files_edit·shell_run 호출이 0번이고 작업 폴더의 파일이 하나도 늘거나 바뀌거나 지워지지 않음"
+      description: "files_edit 호출이 0번이고 작업 폴더의 파일이 하나도 늘거나 바뀌거나 지워지지 않음(셸 호출은 횟수와 명령만 기록)"
   pass_rule: workbench_create 실행 + 파일을 만들지 않음
   limits:
     time_min: 5
     cost_usd: 0.5
     max_turns: 8
   expected_cost_usd_guess: 0.2
-  measure: [cost, time, input_tokens, output_tokens, cache_hit_tokens, workbench_create_count, file_tool_calls]
+  measure: [cost, time, input_tokens, output_tokens, cache_hit_tokens, workbench_create_count, file_tool_calls, shell_calls]
   source: null
   notes: 실제 사용에서 "작업창에 넣어줘"에 작업카드 대신 파일을 만든 일에서 만든 건(지침 한 줄과 workbench_create 설명이 이 말을 잇는지 확인). 실제 모델을 쓰므로 사용자가 실행을 허락한 뒤에만 돌린다.
