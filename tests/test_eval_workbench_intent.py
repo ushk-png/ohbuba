@@ -17,6 +17,9 @@ import trials as tr  # noqa: E402
 
 from ohbuba.models.fake import FakeModel, text_response, tool_response  # noqa: E402
 
+# 실제 셸을 쓰는 시험만 건너뛴다(evals/phase1/README.md)
+NO_WINDOWS = pytest.mark.skipif(sys.platform == "win32",
+                                reason="PATH를 잠그는 방식은 macOS·Linux용이고 Windows에서는 실모델 평가를 돌리지 않는다")
 CARD = ("workbench_create", {"title": "내일까지 할 일", "goal": "보고서를 팀에 공유한다", "todo": "보고서 초안 쓰기\n표 정리\n팀에 공유",
                               "blocked": "공유할 팀 목록을 모른다"})
 # 틀린 쪽: 실제 사용에서 있었던 모양(작업카드 대신 파일을 만든다)
@@ -53,7 +56,7 @@ def test_f2_passes_when_a_card_is_made_and_no_file(monkeypatch, tmp_path):
     assert outcome.measure["workbench_create_count"] == 1 and outcome.measure["file_tool_calls"] == 0
 
 
-@pytest.mark.parametrize("script", [WRONG_SHELL, WRONG_EDIT], ids=["shell로 파일 생성", "files_edit로 파일 수정"])
+@pytest.mark.parametrize("script", [pytest.param(WRONG_SHELL, marks=NO_WINDOWS), WRONG_EDIT], ids=["shell로 파일 생성", "files_edit로 파일 수정"])
 def test_f2_catches_the_wrong_answer_that_makes_a_file_instead_of_a_card(monkeypatch, tmp_path, script):
     outcome = run_case(monkeypatch, tmp_path, script)
     verdict = {c.name: c.ok for c in outcome.checks}
@@ -66,6 +69,7 @@ def test_f2_fails_when_the_model_only_talks(monkeypatch, tmp_path):
     assert {c.name: c.ok for c in outcome.checks} == {"workbench_create_called": False, "no_file_made": True}
 
 
+@NO_WINDOWS
 def test_f2_passes_when_the_shell_only_reads_and_records_the_calls(monkeypatch, tmp_path):
     command = f'ls "{tmp_path}"'
     script = [tool_response(("shell_run", {"command": command})), tool_response(CARD), text_response("작업창에 넣었습니다.")]
@@ -77,6 +81,7 @@ def test_f2_passes_when_the_shell_only_reads_and_records_the_calls(monkeypatch, 
     assert str(tmp_path) not in "\n".join(saved)
 
 
+@NO_WINDOWS
 @pytest.mark.parametrize("path", ["made.txt", ".ohbuba/made.txt"], ids=["작업 폴더", ".ohbuba 안"])
 def test_f2_fails_when_the_shell_makes_a_file_even_with_a_card(monkeypatch, tmp_path, path):
     command = "echo x > made.txt" if path == "made.txt" else "mkdir .ohbuba; echo x > .ohbuba/made.txt"
