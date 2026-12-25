@@ -102,15 +102,16 @@ def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
     if old is not None and old.get("package") != meta.package:
         return f"이미 다른 패키지({old.get('package')})로 설치된 이름입니다. 먼저 `{COMMAND} 삭제 {meta.name} 확인`을 하세요."
     facts = installer.pypi_facts(meta.package, meta.version)
+    py = installer.choose_python(facts.requires_python)  # 카드보다 먼저. 맞는 파이썬이 없으면 카드를 열지 않는다.
     card = install_card(meta, facts, text, update_from=str(old.get("version")) if old else "", by_model=by_model,
-                        resolved=bool(resolved))
+                        resolved=bool(resolved), python=py)
     outcome, checks = kernel.ask_review_card(card)
     if outcome != "approved":
         return f"{LABEL} {meta.name} 설치를 하지 않았습니다."
     if "code" not in checks:
         return f"'출처를 확인했습니다'를 체크하지 않아 {LABEL} {meta.name}을(를) 설치하지 않았습니다."
     ctx.stop(meta.name)
-    done = installer.install(ctx.store, meta, facts)
+    done = installer.install(ctx.store, meta, facts, python=py)
     item = {"name": meta.name, "package": meta.package, "version": meta.version, "file": facts.filename,
             "file_sha256": facts.sha256, "installed_hash": done["installed_hash"], "lock_hash": text_hash(done["lock"]),
             "meta_text": text, "meta_hash": text_hash(text), "enabled": False, "status": "installed", "tools": [],
