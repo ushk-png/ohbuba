@@ -5,7 +5,7 @@ OpenCode는 어부바 소스의 별도 복사본(git 저장소)에서만 일하�
 - 작업 폴더 검사: git 저장소 최상위 폴더, 커밋하지 않은 변경 없음, 실행 중인 어부바 설치 경로·`~/.ohbuba/`·OpenCode 설정·인증 폴더와
   겹치지 않음. 통과하면 새 브랜치를 만들고 시작 커밋을 기록한다.
 - 자식 환경: 허용 목록뿐(임시 HOME·XDG, 릴레이 주소·임시 키, 설정 덮어쓰기). 키는 환경 변수로만 넘기고 끝나면 폐기하며 릴레이를 닫는다.
-샌드박스가 없으므로 이 검사들은 실수를 줄일 뿐 차단이 아니다. 결과 확인 검사는 다음 단계(PR3)다."""
+샌드박스가 없으므로 이 검사들은 실수를 줄일 뿐 차단이 아니다. 끝난 뒤 변경은 `opencode_check`가 읽어 결과 글을 붙인다(PR3)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from typing import Any
 import ohbuba
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
-from ohbuba.skills import executor, gitconfig_check
+from ohbuba.skills import executor, gitconfig_check, opencode_check
 from ohbuba.skills.toolmeta import RUNNER_MODEL, WINDOWS_ENV_NAMES, ToolMeta
 
 RELAY_PROVIDER = "ohbuba"
@@ -205,5 +205,6 @@ def run(meta: ToolMeta, args: dict[str, Any], *, tool_dir: Path, apps: Any, outp
     finally:
         apps.release_coding(meta.name)
         shutil.rmtree(tmp, ignore_errors=True)
-    outcome.output = f"[작업 브랜치 {branch} · 시작 커밋 {start[:12]} · 결과는 이 브랜치의 변경으로만 받습니다]\n" + outcome.output
+    found = opencode_check.inspect(workdir, start, git=_git, capture=_capture, env=git_env())
+    outcome.output = opencode_check.render(found) + f"[작업 브랜치 {branch} · 시작 커밋 {start[:12]} · 결과는 이 브랜치의 변경으로만 받습니다]\n" + outcome.output
     return outcome

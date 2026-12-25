@@ -176,6 +176,7 @@ def test_a_run_uses_only_the_allowed_environment_and_a_new_branch(tmp_path, repo
     assert env["OHBUBA_RELAY_KEY"] not in out.output and env["OHBUBA_RELAY_KEY"] not in " ".join(out.argv_shown)
     (branch,) = [b for b in branches(repo) if b.startswith("opencode/")]
     assert f"작업 브랜치 {branch}" in out.output and "시작 커밋" in out.output
+    assert out.output.startswith("[결과 확인") and "알림: 변경" in out.output  # 끝난 뒤 변경을 직접 읽은 글이 앞에 붙는다
     assert (repo / "made.txt").exists()  # 복사본 폴더 안에서 일했다
 
 
