@@ -5,6 +5,7 @@
     description: 여러 출처를 찾아 읽고 보고서를 쓰는 딥 리서치
     package: local-deep-research
     version: 2.0.8
+    extras: [mcp]
     mcp:
       command: [ldr-mcp]
       timeout_sec: 900
