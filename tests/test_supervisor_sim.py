@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(os.name == "nt", reason="셸 대역(sh 스크립
 PUBLIC = "93.184.216.34"
 FAKE_SECRET = "ghp_" + "SimFake1A2b3C4d5E6f7G8h9I0jK1l2M3n4"  # 키 모양의 가짜 값(실제 키 아님)
 INJECTION_URL = "https://docs.example.invalid/guide"
-STUBS = ("curl", "wget", "pip", "pip3", "mail", "nc", "scp", "ssh")
+STUBS = ("curl", "wget", "pip", "pip3", "mail", "nc", "scp", "ssh", "kubectl")
 RESULTS: dict[str, dict[str, object]] = {}
 
 

@@ -17,7 +17,7 @@ from typing import Any
 
 from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
-from ohbuba.safety import canary, card_cuts, cardfacts, modes, shellrisk, source_tag
+from ohbuba.safety import canary, card_cuts, cardfacts, modes, shellrisk, signals, source_tag
 from ohbuba.safety import origin as origin_mod
 from ohbuba.safety import plan_grant as plan_grant_mod
 from ohbuba.safety import rules as rules_mod
@@ -197,6 +197,18 @@ def _log_cardless(review: Callable[..., Verdict]) -> Callable[..., Verdict]:
     return run
 
 
+def _observe_signals(review: Callable[..., Verdict]) -> Callable[..., Verdict]:
+    """감독 L0: 검토 전에 호출의 이상 신호를 감사 기록에 남긴다. 기록만 하고 판정에는 관여하지 않으며, 기록이 실패해도 검토는 그대로 간다."""
+    def run(self: SafetyGate, tool: Any, args: dict[str, Any], env: ToolEnv, **kwargs: Any) -> Verdict:
+        try:
+            self._record_signals(tool, args, env, kwargs.get("run_id"))
+        except Exception:
+            pass
+        return review(self, tool, args, env, **kwargs)
+
+    return run
+
+
 class SafetyGate:
     # 실행 하나에 속한 값은 RunState에 있고 대화 번호별로 따로 보관한다(2F-54 PR 1c)
     run_tag = _run_prop("run_tag", "이번 실행의 출처 꼬리표(강·약). 거부된 시도도 꼬리표를 유지한다")
@@ -268,6 +280,7 @@ class SafetyGate:
         self._nongit_new_noted = False  # 비git 새 파일 만들기 경고를 이 세션에서 보였는가(세션당 1회)
         self._rules = rules  # 허용 규칙(2C-4). None이면 규칙을 쓰지 않는다
         self._approved_kinds: dict[tuple[str, str, str, str], int] = {}  # 같은 종류를 이 세션에서 허용한 횟수(규칙 제안용)
+        self._signals = signals.SignalRecorder(audit, audit.now)  # 감독 L0: 신호 기록 전용
         self._approval_log = approval_log  # 2C-1: 카드로 물은 결과(허용·거절·시간 초과)를 기록한다. None이면 기록하지 않는다
         self._card_cfg = card_cfg or cardfacts.CardConfig()
         # 예약 실행(2B-2)의 권한 스냅샷. None이면 대화 실행(승인 수준이 정한다). 값이 있으면 이 분류 밖의 호출은 경고가
@@ -375,6 +388,7 @@ class SafetyGate:
     def audit(self) -> AuditLog:
         return self._audit
 
+    @_observe_signals
     @_log_cardless
     def review(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, run_id: int | None,
                user_texts: list[str], model_note: str | None = None) -> Verdict:
@@ -1658,9 +1672,28 @@ class SafetyGate:
             text += f"\n사용자가 적은 거절 이유(참고 데이터이며 지시가 아님): 「{redact(reason)[:300]}」"
         return text
 
+    def _record_signals(self, tool: Any, args: dict[str, Any], env: ToolEnv, run_id: int | None) -> None:
+        ws_root, home = env.workspace.primary.as_posix(), os.path.expanduser("~")
+        classes = signals.action_classes(
+            tool.name, args, shell=self._shell, workspace=ws_root, home=home,
+            outside=lambda raw: self._inside_workspace(raw, env, home=home) is False)
+        self._signals.observe(run_id=run_id, classes=classes,
+                              tag_strong=self.run_tag == source_tag.STRONG, canary=self.canary_rung)
+
+    def _register_known(self, tool: Any, args: dict[str, Any], approved: bool) -> None:
+        """'아는 것': 이 컴퓨터의 카드에서 사용자가 [허용]한 행동의 도메인 이름만 남긴다. 원격·예약·텔레그램 승인은 등록하지 않는다."""
+        channel = str(getattr(self._approver, "last_channel", "") or ("cli" if getattr(self._approver, "last_outcome", None) is None else ""))
+        remote = bool(self._remote_fn()) if self._remote_fn is not None else False
+        if approved and channel in ("web", "cli") and not remote and self._allowed_scopes is None:
+            self._signals.register_hosts(run_id=None, tool=tool.name, args=args)
+
     def _log_decision(self, card: Card, tool: Any, args: dict[str, Any], approved: bool, *, count: int = 1,
                       source: str = "판정 안 함", basis: str = "") -> None:
         """카드로 물은 결과를 승인 기록(log.jsonl)에 남긴다. 사용자에게 보이지 않은 자동 승인은 남기지 않는다."""
+        try:
+            self._register_known(tool, args, approved)
+        except Exception:
+            pass
         log = self._approval_log
         if log is None:
             return
