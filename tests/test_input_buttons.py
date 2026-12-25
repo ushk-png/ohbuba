@@ -46,12 +46,14 @@ def css_value(selector_pattern: str, prop: str) -> list[str]:
             for m in [re.search(prop + r":([^;]+)", rule.group(1))] if m]
 
 
-def test_send_button_is_blue_with_white_icon_in_every_theme_and_same_size_as_stop():
-    assert re.search(r"button\.send,button\.send:hover:not\(:disabled\)\{background:#2457d6;border-color:#2457d6;color:#fff\}", CSS)
-    assert "body.theme-dark button.send" not in CSS  # 어두운 화면에서도 같은 파랑과 흰 아이콘(밝은 파랑 배경에 흰 아이콘이 되지 않게)
+def test_send_button_uses_the_accent_color_and_is_the_same_44px_circle_as_stop():
+    # 대화창 화면 개선: 원색 파랑 대신 --accent(밝게 #5A6890, 어둡게 #A9B6E0), 크기는 44px
+    assert re.search(r"button\.send,button\.send:hover:not\(:disabled\)\{background:var\(--accent\);border-color:var\(--accent\);color:var\(--accent-fg\)\}", CSS)
+    assert "body.theme-dark button.send" not in CSS
+    assert "--accent:#5A6890;--accent-fg:#fff" in CSS and CSS.count("--accent:#A9B6E0;--accent-fg:#141828") >= 2
     # 크기: 마지막으로 적용되는 규칙끼리 같다(.send와 #btn-stop-now)
-    assert css_value(r"\.send", "width")[-1] == css_value(r"#btn-stop-now", "width")[-1] == "1.75rem"
-    assert css_value(r"\.send", "height")[-1] == css_value(r"#btn-stop-now", "height")[-1] == "1.75rem"
+    assert css_value(r"\.send", "width")[-1] == css_value(r"#btn-stop-now", "width")[-1] == "44px"
+    assert css_value(r"\.send", "height")[-1] == css_value(r"#btn-stop-now", "height")[-1] == "44px"
     assert css_value(r"\.send", "border-radius")[-1] == css_value(r"#btn-stop-now", "border-radius")[-1] == "50%"
 
 

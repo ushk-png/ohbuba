@@ -2,6 +2,7 @@
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>대화 목록 표시 미리보기(가짜 자료)</title>
 <style>/* 화면 색. 밝게/어둡게/기기 설정은 body의 theme-* 클래스가 고른다 */
+@font-face{font-family:"Pretendard Variable";font-weight:45 920;font-style:normal;font-display:swap;src:url("/fonts/PretendardVariable.woff2") format("woff2-variations")}
 :root{--bg:#FBFAF8;--side:#F6F4F0;--fg:#1D1F2A;--muted:#626674;--card:#FFFFFF;--line:#E7E3DC;--soft:#F1EEE8;--me:#F1EEE8;--accent:#5A6890;--accent-fg:#fff;--danger:#b91c1c;--danger-fg:#fff;--warn:#9a5b00;--warn-bg:#fff1df;--warn-fg:#7c3d00;--ok:#15803d;--shadow:0 8px 28px rgba(20,20,20,.08);--side-w:19.8rem;color-scheme:light}
 body.theme-dark{--bg:#16171B;--side:#1B1C21;--fg:#ECECF0;--muted:#A9ACB8;--card:#212228;--line:#33343C;--soft:#2A2A30;--me:#2A2A30;--accent:#A9B6E0;--accent-fg:#141828;--danger:#f28b82;--danger-fg:#2b0d0b;--warn:#f0a94a;--warn-bg:#2a2010;--warn-fg:#f6c177;--ok:#6fcf8a;--shadow:0 8px 28px rgba(0,0,0,.35);color-scheme:dark}
 @media (prefers-color-scheme:dark){body.theme-system{--bg:#16171B;--side:#1B1C21;--fg:#ECECF0;--muted:#A9ACB8;--card:#212228;--line:#33343C;--soft:#2A2A30;--me:#2A2A30;--accent:#A9B6E0;--accent-fg:#141828;--danger:#f28b82;--danger-fg:#2b0d0b;--warn:#f0a94a;--warn-bg:#2a2010;--warn-fg:#f6c177;--ok:#6fcf8a;--shadow:0 8px 28px rgba(0,0,0,.35);color-scheme:dark}}
@@ -100,15 +101,12 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}
 
 /* 승인 카드 */
 .card{border:1px solid var(--line);border-radius:1rem;background:var(--card);padding:.7rem .9rem;margin:.5rem 0}
-#chat>.card{margin:0;padding:1rem;border-color:var(--warn);background:var(--warn-bg)}
-#chat>.card.high{border-color:var(--danger)}
 .card h3{margin:0 0 .5rem;font-size:1rem}
 .card pre{white-space:pre-wrap;margin:.4rem 0;background:var(--bg);padding:.6rem .7rem;border-radius:.6rem;overflow-wrap:anywhere}
 .card .meta{color:var(--muted);font-size:.87em}
 .card .state{font-weight:600}
 .card .actions{display:flex;gap:.6rem;margin-top:.7rem;flex-wrap:wrap}
 .card .actions button{flex:1;padding:.65rem;font-weight:600}
-.card .actions .ok{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .card .done{font-weight:600;margin-top:.5rem}
 .card .blocked,.blocked{color:var(--danger);margin-top:.5rem}
 .card input:not([type=checkbox]){width:8rem;margin-left:.4rem}
@@ -445,21 +443,8 @@ sup,sub{font-size:.75em;line-height:0}
 
 /* ---- Rev 1.4 화면 다듬기: 승인 카드, 코드 창, 대화 목록 동작, 작업 과정, 멈추기 ---- */
 .msg.me{overflow-wrap:break-word;word-wrap:normal;min-width:min(8rem,100%);width:fit-content}  /* 첫 순간 글자가 세로로 쌓이지 않게 */
-#chat>.card{border:1px solid var(--line);border-left:4px solid var(--warn);background:var(--card);border-radius:14px;box-shadow:0 2px 14px rgba(20,20,20,.08);padding:1rem 1.1rem}
-#chat>.card.high{border-left-color:var(--danger)}
 .card h3{display:flex;align-items:center;gap:.55rem;font-size:1rem}
-.card h3::before{content:"!";flex:none;width:1.45rem;height:1.45rem;border-radius:50%;background:var(--warn);color:#fff;display:inline-grid;place-items:center;font-size:.85rem;font-weight:700}
-.card.high h3::before{background:var(--danger)}
-.card .risk{display:inline-block;padding:.1rem .65rem;border-radius:999px;background:var(--warn-bg);color:var(--warn-fg);font-weight:600;font-size:.8em;margin-bottom:.2rem}
-.card.high .risk{background:rgba(185,28,28,.12);color:var(--danger)}
-.card .warn{padding:.45rem .7rem;border-radius:10px;background:var(--warn-bg);color:var(--warn-fg);margin-bottom:.5rem}
-.card pre{background:#1e1f24;color:#e6e8ee;border-radius:10px;padding:.7rem .85rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em;line-height:1.5}
 .card .actions{gap:.5rem}
-.card .actions button{border-radius:10px;padding:.62rem 1rem;background:transparent;border:1px solid var(--line);transition:background .12s,transform .05s}
-.card .actions button:hover{background:var(--soft)}
-.card .actions button:active{transform:scale(.98)}
-.card .actions .ok{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
-.card .actions .ok:hover{filter:brightness(1.08);background:var(--accent)}
 .card-more summary{list-style:none}.card-more summary::before{content:"▸";display:inline-block;margin-right:.35rem;transition:transform .15s}
 .card-more[open] summary::before{transform:rotate(90deg)}
 
@@ -509,9 +494,6 @@ sup,sub{font-size:.75em;line-height:0}
 #btn-stop-now::before{width:.85rem;height:.85rem}
 body.theme-dark #btn-stop-now{background:#ececea;color:#111}
 @media (prefers-color-scheme:dark){body.theme-system #btn-stop-now{background:#ececea;color:#111}}
-#chat>.card{--warn:#2457d6;--warn-bg:#e8efff;--warn-fg:#173a8f}
-body.theme-dark #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}
-@media (prefers-color-scheme:dark){body.theme-system #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}}
 /* 가운데에 뜨는 확인 창(대화 삭제) */
 .oh-confirm-back{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(0,0,0,.4);padding:1rem}
 .oh-confirm{max-width:26rem;width:100%;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1.2rem 1.3rem}
@@ -519,32 +501,24 @@ body.theme-dark #chat>.card{--warn:#8fb0ff;--warn-bg:#16233f;--warn-fg:#b9ceff}
 .oh-confirm .oh-actions{display:flex;justify-content:flex-end;gap:.5rem}
 
 /* 카드 다듬기: 빨강 없음, 코드 칸은 다른 곳과 같은 바탕에 테두리만, 자동 모드 표시는 바탕 없이 */
-#chat>.card.high{border-color:var(--line);border-left-color:var(--card-high)}
 .skill-card .lvl-warn,.skill-card .warn.strong{color:var(--card-high)}
-.card.high h3::before{background:var(--card-high)}
-.card.high .risk{background:var(--warn-bg);color:var(--card-high)}
 .card .blocked,.blocked{color:var(--card-high)}
 .card pre,.card .code{background:transparent;color:inherit;border:1px solid var(--line);border-radius:10px}
 .card pre.diff{background:transparent}
 .card .code::before{background:transparent;color:var(--muted);border-bottom:1px solid var(--line)}
-.card.auto-card h3::before{content:"✓";background:var(--ok)}
-.card.auto-card{border-left-color:var(--ok)}
 .auto-banner,.chip-btn.auto-on,.auto-indicator{background:transparent}
-:root{--card-high:#1a2f6b}
-body.theme-dark{--card-high:#c4d4ff}
-@media (prefers-color-scheme:dark){body.theme-system{--card-high:#c4d4ff}}
 
 /* 입력창 아래 버튼(첨부·승인 방식·멈추기·보내기)을 30% 줄인다. 모델 칩은 그대로. 입력창 크기는 그대로 */
 #btn-attach{min-width:1.7rem;height:1.7rem;padding:0 .25rem}
 #btn-attach svg{width:14px;height:14px}
 #approval-chip{height:1.7rem;font-size:.7em;gap:.25rem;padding:0 .6rem}
 #approval-chip svg{width:11px;height:11px}
-#btn-stop-now{width:1.75rem;height:1.75rem}
+#btn-stop-now{width:44px;height:44px}
 #btn-stop-now::before{width:.6rem;height:.6rem}
-.send{width:1.75rem;height:1.75rem}
+.send{width:44px;height:44px}
 .send svg{width:14px;height:14px}
 /* 2F-45: 보내기는 파랑 배경(어두운 화면에서도 같은 파랑)에 흰 삼각형. 정지 버튼과 같은 크기·같은 동그라미라 서로 바뀔 때 흔들리지 않는다 */
-button.send,button.send:hover:not(:disabled){background:#2457d6;border-color:#2457d6;color:#fff}
+button.send,button.send:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 /* 작업대(Rev 2.39): 오른쪽 접이식 패널 */
 /* ---- 작업창(작업카드 단계 2, Rev 2.57 4.7) ---- */
 /* 작업카드 상태색: 앱 테마 변수에 없는 색만 여기 한 곳에 둔다. -fg는 글자·점·막대, -bg는 연한 면(밝은·어두운 값 쌍) */
@@ -821,6 +795,63 @@ body.wc-expanded .stage{display:none}
 .sb-chans{display:inline-flex;flex-wrap:wrap;gap:.3rem;margin-left:.4rem;vertical-align:middle}
 .sb-chan{display:inline-flex;align-items:center;gap:.2rem;font-size:.95em}
 .sb-chan svg{width:12px;height:12px;flex:none}
+/* 대화창 화면 개선(시안 5~7). 색은 띠와 아이콘에만 두고 카드 글자는 중립색 */
+:root{--card-shadow:0 1px 2px rgba(29,31,42,.04),0 6px 16px rgba(29,31,42,.03);--btn-line:#D9D5CC;--ask-band:#E6D096;--ask-dot:#F3E4BD;--ask-ink:#85611F;--card-high-band:#D39A91;--card-high-dot:#F6E1DD;--card-high:#A4443B;--card-high-fill:#A4443B;--auto-band:#8D96BA;--auto-dot:#E3E6F1;--auto-ink:#3F4A78;--idle-bg:#EEF4EF;--idle-fg:#2F6B4F}
+body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-dot:#342C18;--ask-ink:#E0BC6A;--card-high-band:#A8645B;--card-high-dot:#3A2422;--card-high:#F0A59C;--auto-band:#6B77A3;--auto-dot:#262B40;--auto-ink:#B4C0EA;--idle-bg:#1C3026;--idle-fg:#8FD0AF}
+@media (prefers-color-scheme:dark){body.theme-system{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-dot:#342C18;--ask-ink:#E0BC6A;--card-high-band:#A8645B;--card-high-dot:#3A2422;--card-high:#F0A59C;--auto-band:#6B77A3;--auto-dot:#262B40;--auto-ink:#B4C0EA;--idle-bg:#1C3026;--idle-fg:#8FD0AF}}
+
+#chat>.card{margin:0;padding:16px 18px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--ask-band);border-radius:16px;box-shadow:var(--card-shadow)}
+#chat>.card.high{border-left-color:var(--card-high-band)}
+#chat>.card.auto-card{border-left-color:var(--auto-band)}
+.card h3{display:flex;align-items:center;gap:10px;font-size:1.07em}
+.card .card-ic{flex:none;width:28px;height:28px;border-radius:14px;display:inline-flex;align-items:center;justify-content:center;background:var(--ask-dot);color:var(--ask-ink)}
+.card.high .card-ic{background:var(--card-high-dot);color:var(--card-high)}
+.card.auto-card .card-ic{background:var(--auto-dot);color:var(--auto-ink)}
+.card .risk,.card .warn,.skill-card .lvl-warn,.skill-card .warn.strong,.card .blocked{color:var(--fg);font-weight:600}
+.card .warn{padding:.45rem .7rem;border-radius:10px;background:var(--side);margin-bottom:.5rem}
+#chat>.card pre{background:var(--side);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em;line-height:1.5}
+.card .actions{gap:10px}
+.card .actions button,.card .slot .row button{min-height:48px;border-radius:14px;background:var(--card);color:var(--fg);border:1px solid var(--btn-line);font-weight:700}
+.card .actions button:hover:not(:disabled),.card .slot .row button:hover:not(:disabled){background:var(--soft)}
+.card .actions .ok,.card .slot .row button.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.card .actions .ok:hover:not(:disabled),.card .slot .row button.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
+.card.high .actions .ok,.card.high .actions .ok:hover:not(:disabled){background:var(--card-high-fill);border-color:var(--card-high-fill);color:#fff}
+@media (min-width:701px){.card .actions{justify-content:flex-end}.card .actions button,.card .slot .row button{min-height:44px;flex:0 1 auto;min-width:120px}}
+
+.msg.me{max-width:82%;background:var(--me);border-radius:20px 20px 6px 20px;padding:11px 16px;font-size:1.035em}
+.msg.bot .body{font-size:1.0667em;line-height:1.85;word-break:keep-all}
+.msg.bot .body :is(h3,h4,h5,h6){font-size:1.125em;font-weight:700;margin:24px 0 6px;line-height:1.5}
+@media (min-width:701px){.msg.bot .body{font-size:1.1em}.msg.bot .body :is(h3,h4,h5,h6){font-size:1.091em}}
+.msg.bot .table{border-radius:14px;background:var(--card)}
+.msg code:not(pre code){background:var(--me);padding:2px 6px;border-radius:6px}
+
+.notice:not(.error){align-self:flex-start;display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;text-align:left;background:var(--me);border-radius:16px;padding:6px 14px;font-size:.87em}
+.notice .notice-ic{flex:none}
+
+.answer-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}
+.answer-foot .steps-group{background:transparent;border:0;margin:0;padding:0}
+.answer-foot .steps-group[open]{flex-basis:100%}
+.answer-foot .steps-group>summary{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--muted);font-size:.87em;list-style:none;cursor:pointer}
+.answer-foot .steps-group>summary::-webkit-details-marker{display:none}
+.answer-foot .steps-group>summary::after{content:"";position:absolute;left:0;right:0;top:-4px;bottom:-4px}
+.answer-foot .icon-act{width:44px;height:44px;padding:0;border:0;border-radius:22px;background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center}
+.answer-foot .msg-actions{margin:0;opacity:1;align-items:center;gap:4px}
+.answer-foot .mem-note{margin:0;font-size:.83em;color:var(--muted)}
+.answer-foot .mem-note .link{color:var(--accent);font-weight:700;text-decoration:none;min-height:44px}
+
+.composer{border-radius:24px;background:var(--card);box-shadow:0 1px 2px rgba(29,31,42,.04),0 8px 24px rgba(29,31,42,.06)}
+.answer-foot .msg-actions{display:flex;flex-wrap:nowrap;max-width:100%;min-width:0}
+.answer-foot .msg-actions:has(.steps-group[open]){flex-wrap:wrap}
+.answer-foot .steps-group{min-width:0}
+.answer-foot .steps-group>summary{white-space:nowrap}
+.answer-foot .steps-group>summary::before{content:none}
+.foot-more{position:relative;flex:none}
+.foot-more>summary{list-style:none;cursor:pointer}
+.foot-more>summary::-webkit-details-marker{display:none}
+.foot-menu{position:absolute;left:0;bottom:100%;z-index:6;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:4px}
+.foot-menu button{min-height:44px;white-space:nowrap;border:0;background:transparent}
+.state-pill.s-ready{background:var(--idle-bg);color:var(--idle-fg)}.state-pill.s-ready .dot{background:var(--idle-fg)}
+.answer-foot .mem-note{display:flex;flex-wrap:wrap;align-items:center;gap:0 .3em;min-height:44px}
 
 .pv{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:1rem;max-width:22rem;background:var(--bg);color:var(--fg)}
 .pv.narrow{max-width:15rem}body{display:block;height:auto;overflow:auto}

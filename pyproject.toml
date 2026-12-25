@@ -53,7 +53,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 ohbuba = ["tools/descriptions/*.md", "prompts/*.md", "profiles/*.md",
-    "gateway/web/static/*"]
+    "gateway/web/static/*", "gateway/web/static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
