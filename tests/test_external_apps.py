@@ -166,6 +166,7 @@ def test_install_checks_the_file_hash_pins_into_a_private_venv_and_records_a_loc
         installer.install(store, meta, _facts(b"wheel"), runner=fake_runner([], pip_code=1), fetch=lambda u: b"wheel")
     assert installer.installed_hash(venv_dir) == before
 
+
 def test_python_requirement_table():
     holds = installer._specifier_holds
     assert holds((3, 12), ">=3.12,<3.15") and holds((3, 14), ">=3.12,<3.15")
