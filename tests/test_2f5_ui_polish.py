@@ -377,10 +377,12 @@ def test_e6_schedule_search_filters_by_name_and_schedule_text_on_the_client():
 
     html_page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert 'id="sch-search"' in html_page and 'type="search"' in html_page
-    block = APP_JS.split("function renderSchedules", 1)[1].split("\n  function ", 1)[0]
-    assert "OhbubaUI.matches" in block and "it.name" in block and "it.schedule_text" in block
-    assert "innerHTML" not in block  # 검색어와 항목 글은 textContent로만
-    assert '$("sch-search").oninput' in APP_JS
+    view = (STATIC_DIR / "panelview.js").read_text(encoding="utf-8")
+    block = view.split("function scheduleItems", 1)[1].split("\n  window.OhbubaPanel", 1)[0]
+    assert "fields: [it.name, it.schedule_text]" in block  # 검색은 이름과 일정 설명으로만
+    assert "UI.matches(st.q" in view and "input.oninput" in view  # 걸러 보기는 공용 목록 보기가 한다
+    assert "innerHTML" not in view  # 검색어와 항목 글은 textContent로만
+    assert 'input: $("sch-search")' in APP_JS
     server_src = (STATIC_DIR.parent / "server.py").read_text(encoding="utf-8")
     assert "search" not in server_src.lower()  # 서버에 새 검색 엔드포인트가 없다
 

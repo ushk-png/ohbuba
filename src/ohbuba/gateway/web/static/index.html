@@ -108,20 +108,24 @@
     <aside id="panel-memory" class="panel main-panel" aria-label="기억" hidden>
       <div class="panel-head"><h2>기억</h2><button type="button" class="close" data-close="panel-memory">닫기</button></div>
       <p class="hint">모델이 저장한 기억입니다. 참고 자료로만 쓰이며 언제든 지우거나 되돌릴 수 있습니다.</p>
-      <div class="row"><input id="mem-q" placeholder="검색" aria-label="기억 검색" autocomplete="off">
-        <select id="mem-kind" aria-label="기억 종류"><option value="">전체</option><option value="확인됨">확인됨</option><option value="관찰, 미확인">관찰, 미확인</option></select></div>
-      <div class="row"><label>저장 방식 <select id="mem-mode"><option value="auto">저장한 뒤 알림</option><option value="confirm">저장하기 전에 확인</option><option value="off">저장하지 않음</option></select></label>
-        <button type="button" id="mem-undo">마지막 변경 되돌리기</button></div>
-      <ul id="mem-list"></ul>
-      <p id="mem-note" class="hint"></p>
+      <div class="tv pnl">
+        <div class="row"><label>저장 방식 <select id="mem-mode"><option value="auto">저장한 뒤 알림</option><option value="confirm">저장하기 전에 확인</option><option value="off">저장하지 않음</option></select></label>
+          <button type="button" id="mem-undo">마지막 변경 되돌리기</button></div>
+        <div class="tv-search"><span class="tv-search-ic"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0"/><path d="M20 20l-3.5-3.5"/></svg></span><input id="mem-q" placeholder="검색" aria-label="기억 검색" class="tv-input" type="search" autocomplete="off" spellcheck="false"></div>
+        <div id="mem-list"></div>
+        <p id="mem-note" class="hint"></p>
+      </div>
     </aside>
     <aside id="panel-schedule" class="panel main-panel schedule" aria-label="예약작업" hidden>
       <div class="panel-head"><h2>예약작업</h2><button type="button" class="close" data-close="panel-schedule">닫기</button></div>
       <p class="hint">정한 시각마다 사용자가 없을 때 실행하는 작업입니다. 실행마다 저장한 지시문 그대로 실행하고, 상한(시간·비용·단계)에 닿으면 멈춥니다.</p>
       <div id="sch-status"></div>
       <p id="sch-note" class="hint" role="status"></p>
-      <div class="row"><button type="button" id="sch-new" class="primary">새 예약</button><button type="button" id="sch-refresh">새로 고침</button><input type="search" id="sch-search" class="sch-search" placeholder="이름이나 일정으로 찾기" aria-label="예약 작업 찾기" autocomplete="off"></div>
-      <ul id="sch-list" class="sch-list"></ul>
+      <div class="tv pnl">
+        <div class="row"><button type="button" id="sch-new" class="primary">새 예약</button><button type="button" id="sch-refresh">새로 고침</button></div>
+        <div class="tv-search"><span class="tv-search-ic"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0"/><path d="M20 20l-3.5-3.5"/></svg></span><input id="sch-search" placeholder="이름이나 일정으로 찾기" aria-label="예약 작업 찾기" class="tv-input" type="search" autocomplete="off" spellcheck="false"></div>
+        <div id="sch-list"></div>
+      </div>
       <form id="sch-form" class="sch-form" hidden>
         <h3 id="sch-form-title">새 예약</h3>
         <label>이름 <input id="sf-name" autocomplete="off" maxlength="80"></label>
@@ -285,6 +289,7 @@
 <script src="/ui.js"></script>
 <script src="/home.js"></script>
 <script src="/toolsview.js"></script>
+<script src="/panelview.js"></script>
 <script src="/guide.js"></script>
 <script src="/history.js"></script>
 <script src="/app.js"></script>

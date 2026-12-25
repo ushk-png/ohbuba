@@ -683,37 +683,28 @@
   function memCall(body) {
     return api("/api/memory", body).then(function (r) { if (r.message) $("mem-note").textContent = r.message; loadMemory(true); });
   }
-  function loadMemory(keepNote) {
-    var url = "/api/memory?q=" + encodeURIComponent($("mem-q").value) + "&kind=" + encodeURIComponent($("mem-kind").value);
-    fetch(url, { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (r) {
-      var ul = $("mem-list"); ul.textContent = "";
+  var memView = null;
+  function memEditor(it, ctx) {  // 줄 안에서도 자세히 보기 안에서도 같은 고치는 칸을 쓴다(여러 줄도 볼 수 있게)
+    var box = el("div", "mem-edit"), ta = el("textarea"); ta.value = it.text; ta.rows = 3; ta.setAttribute("aria-label", "새 내용");
+    var save = el("button", "small ok", "저장"), cancel = el("button", "small", "취소");
+    save.onclick = function () { var t = ta.value.trim(); if (t && t !== it.text) memCall({ op: "update", id: it.id, text: t }); else loadMemory(true); };
+    cancel.onclick = function () { loadMemory(true); };
+    box.appendChild(ta); var row = el("div", "row"); row.appendChild(save); row.appendChild(cancel); box.appendChild(row);
+    ctx.replace(box); ta.focus();
+  }
+  function loadMemory(keepNote) {  // 검색·종류 칩은 화면 쪽에서 거른다(전체를 한 번 받아 온다)
+    fetch("/api/memory", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (r) {
       if (!keepNote) $("mem-note").textContent = r.note || (r.problems || []).join(" / ");
       if (r.mode) $("mem-mode").value = r.mode;
-      (r.items || []).forEach(function (it) {  // 내용(굵게) 한 줄, 종류·날짜·범위·번호 한 줄(점검 A 낮음 4-19)
-        var li = el("li", "mem-item"), body = el("div", "mem-body");
-        body.appendChild(el("strong", "mem-text", it.text));
-        body.appendChild(el("div", "meta", [it.kind, String(it.ts || "").slice(0, 10), it.scope, "#" + it.id].filter(Boolean).join(" · ")));
-        li.appendChild(body);
-        var acts = el("div", "row");
-        var del = el("button", "small", "삭제");
-        del.onclick = function () { memCall({ op: "delete", id: it.id }); };  // 서버 답이 되돌리는 방법을 함께 알린다
-        acts.appendChild(del);
-        if (r.editable) {  // 줄 안에서 고친다(여러 줄도 볼 수 있게)
-          var ed = el("button", "small", "수정");
-          ed.onclick = function () {
-            var box = el("div", "mem-edit"), ta = el("textarea"); ta.value = it.text; ta.rows = 3; ta.setAttribute("aria-label", "새 내용");
-            var save = el("button", "small ok", "저장"), cancel = el("button", "small", "취소");
-            save.onclick = function () { var t = ta.value.trim(); if (t && t !== it.text) memCall({ op: "update", id: it.id, text: t }); else loadMemory(true); };
-            cancel.onclick = function () { loadMemory(true); };
-            box.appendChild(ta); var row = el("div", "row"); row.appendChild(save); row.appendChild(cancel); box.appendChild(row);
-            li.replaceChild(box, acts); ta.focus();
-          };
-          acts.appendChild(ed);
-        }
-        li.appendChild(acts);
-        ul.appendChild(li);
+      if (!memView) memView = window.OhbubaPanel.create({
+        box: $("mem-list"), input: $("mem-q"), chipsLabel: "종류", empty: "저장된 기억이 없습니다.", noMatch: "찾는 기억이 없습니다.",
+        chips: [["확인됨", "확인됨", "on"], ["관찰, 미확인", "관찰, 미확인", "warn"]],
+        groups: [["user", "사용자 기억", "blue", "book"], ["project", "프로젝트 기억", "teal", "folder"]]
       });
-      if (!(r.items || []).length) ul.appendChild(el("li", "", "저장된 기억이 없습니다."));
+      memView.set(window.OhbubaPanel.memoryItems(r, {
+        del: function (it) { memCall({ op: "delete", id: it.id }); },  // 서버 답이 되돌리는 방법을 함께 알린다
+        edit: memEditor
+      }));
     });
   }
 
@@ -829,8 +820,6 @@
     $("sb-memory").onclick = function () { toggle("panel-memory"); };
     $("sb-schedule").onclick = function () { toggle("panel-schedule"); };
     $("sb-tools").onclick = function () { toggle("panel-tools"); };
-    $("mem-q").addEventListener("input", function () { loadMemory(); });
-    $("mem-kind").onchange = function () { loadMemory(); };
     $("mem-mode").onchange = function () { memCall({ op: "mode", mode: $("mem-mode").value }); };
     $("mem-undo").onclick = function () { memCall({ op: "undo" }); };
     $("btn-settings").onclick = function () { toggle("panel-settings"); };
@@ -1951,6 +1940,7 @@
 
   // ---------------------------------------------------------------- 예약 탭(2B-5)
   var sch = { data: null, csrf: "", editing: null, preview: null };
+  var schView = null;
   var SCOPE_NAMES = { read: "읽기", reversible: "되돌릴 수 있는 수정", irreversible: "되돌릴 수 없는 작업", external: "외부 전송", system: "시스템 명령", config: "설정 변경" };
   function schCall(body) {
     body.csrf = sch.csrf;
@@ -1982,50 +1972,23 @@
     if (r.host_note) st.appendChild(el("p", "hint", r.host_note));
     if (r.remote) st.appendChild(el("p", "hint", "다른 기기에서는 목록, 기록(결과 한 줄), 지금 실행, 끄기만 됩니다. 만들기·수정·켜기·삭제는 이 컴퓨터에서 하세요."));
     $("sch-new").hidden = !!r.remote;
-    var ul = $("sch-list"); ul.textContent = "";
-    if (!r.items.length) ul.appendChild(el("li", "hint", "예약이 없습니다. [새 예약]으로 만들거나 채팅에서 /예약 만들기 <말>."));
-    var q = $("sch-search").value;  // E6: 이미 받아 온 목록을 이름과 일정 설명으로만 거른다(서버 요청 없음)
-    var shown = r.items.filter(function (it) { return window.OhbubaUI.matches(q, [it.name, it.schedule_text]); });
-    if (r.items.length && !shown.length) ul.appendChild(el("li", "hint", "찾는 예약이 없습니다."));
-    shown.forEach(function (it) {
-      var li = el("li", "sch-item" + (it.enabled ? "" : " off")); li.dataset.id = it.id;
-      var head = el("div", "sch-head");
-      head.appendChild(el("strong", "", it.name));
-      head.appendChild(el("span", "sch-pill " + (it.error ? "bad" : it.enabled ? "on" : "off"), it.error ? "오류" : it.enabled ? "켜짐" : "꺼짐"));
-      if (it.unread) head.appendChild(el("span", "sch-badge", "읽지 않은 결과 " + it.unread));
-      li.appendChild(head);
-      if (it.error) {
-        li.appendChild(el("div", "hint warn", it.error));
-      } else {
-        li.appendChild(el("div", "meta", it.schedule_text + " · " + it.timezone));
-        li.appendChild(el("div", "meta", "다음: " + (it.next || "없음") + (it.active ? " · 지금 " + it.active : "")));
-        li.appendChild(el("div", "meta", "마지막: " + (it.last ? it.last.icon + " " + it.last.label + " · " + it.last.at + " · " + it.last.line : "아직 없음")));
-        var lim = it.limits || {};
-        li.appendChild(el("div", "meta", "상한: " + (lim.max_minutes || "-") + "분 · $" + (lim.max_cost_usd || "-") + " · " + (lim.max_steps || "-") + "단계 · 범위: " + it.approval_scope.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ")));
-        if (it.never && it.never.length) li.appendChild(el("div", "hint warn", it.never.map(function (s) { return SCOPE_NAMES[s] || s; }).join(", ") + ": " + r.never_note));
-        if (it.nongit_edits) li.appendChild(el("div", "hint warn", "git이 아닌 폴더라 고친 파일을 git으로 되돌릴 수 없습니다(예약 실행 중 파일 수정은 승인이 필요해 멈춤. 파일 편집과 셸 덮어쓰기만 백업, /백업 복원)" + (it.nongit_edit_confirmed ? "(저장할 때 확인함)" : ". 확인 기록이 없어 실행 때 읽기만 합니다. [수정]에서 확인하세요")));
-        if (it.unverified) li.appendChild(el("div", "hint warn", it.unverified + ". 확인할 때까지 실행되지 않습니다."));
-        if (it.failures >= 2) li.appendChild(el("div", "hint warn", "연속 실패 " + it.failures + "회"));
-        if (it.limit_stops >= 1) li.appendChild(el("div", "hint warn", "연속 한도 중지 " + it.limit_stops + "회(자동으로 끄지 않음)"));
-      }
-      var row = el("div", "row sch-actions");
-      function btn(text, fn, cls) { var b = el("button", cls || "", text); b.type = "button"; b.onclick = fn; row.appendChild(b); return b; }
-      if (!it.error) {
-        btn("지금 실행", function () { schCall({ op: "run", id: it.id }).then(loadSchedules); }).disabled = !r.service;
-        if (it.enabled) btn("끄기", function () { schCall({ op: "pause", id: it.id }).then(loadSchedules); });
-        else if (!r.remote) btn("켜기", function () { schCall({ op: "resume", id: it.id }).then(loadSchedules); });
-        if (!r.remote) btn("수정", function () { openForm(it); });
-        if (!r.remote && it.unverified) btn("파일 확인", function () { confirmFile(it); }, "primary");
-      }
-      btn("기록", function () { openHistory(it.id); });
-      if (!r.remote) btn("삭제", function () {
-        if (window.confirm("예약 '" + it.name + "'을(를) 지울까요? 실행 기록은 남습니다.")) schCall({ op: "delete", id: it.id }).then(loadSchedules);
-      });
-      li.appendChild(row);
-      ul.appendChild(li);
+    if (!schView) schView = window.OhbubaPanel.create({  // 이미 받아 온 목록을 이름과 일정 설명으로만 거른다(서버 요청 없음)
+      box: $("sch-list"), input: $("sch-search"), chipsLabel: "상태", empty: "예약이 없습니다. [새 예약]으로 만들거나 채팅에서 /예약 만들기 <말>.",
+      noMatch: "찾는 예약이 없습니다.",
+      chips: [["on", "켜짐", "on"], ["off", "꺼짐", "off"], ["warn", "주의", "warn"]],
+      groups: [["warn", "확인이 필요한 예약", "coral", "alert"], ["on", "켜진 예약", "teal", "clock"], ["off", "꺼진 예약", "gray", "pause"]]
     });
+    schView.set(window.OhbubaPanel.scheduleItems(r, {
+      run: function (it) { schCall({ op: "run", id: it.id }).then(loadSchedules); },
+      toggle: function (it) { schCall({ op: it.enabled ? "pause" : "resume", id: it.id }).then(loadSchedules); },
+      edit: function (it) { schView.close(); openForm(it); },
+      history: function (it) { schView.close(); openHistory(it.id); },
+      confirmFile: function (it) { schView.close(); confirmFile(it); },
+      remove: function (it) {  // 기존 확인 절차 그대로
+        if (window.confirm("예약 '" + it.name + "'을(를) 지울까요? 실행 기록은 남습니다.")) schCall({ op: "delete", id: it.id }).then(loadSchedules);
+      }
+    }));
   }
-  $("sch-search").oninput = renderSchedules;
   function fillChoices(select, values, current, fmt) {
     select.textContent = "";
     var list = values.slice();

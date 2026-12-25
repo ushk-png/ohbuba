@@ -1,0 +1,86 @@
+{
+ "memory-light": {
+  "min": 11.7,
+  "who": "tv-pill-text",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "memory-dark": {
+  "min": 11.7,
+  "who": "tv-pill-text",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "memory-detail-light": {
+  "min": 11.7,
+  "who": "tv-pill-text",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "memory-phone": {
+  "min": 11.7,
+  "who": "tv-pill-text",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "memory-phone-dark-detail": {
+  "min": 11.7,
+  "who": "tv-pill-text",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "schedule-light": {
+  "min": 11.25,
+  "who": "tv-risk",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "schedule-dark": {
+  "min": 11.25,
+  "who": "tv-risk",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "schedule-detail-light": {
+  "min": 11.25,
+  "who": "tv-risk",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "schedule-detail-dark": {
+  "min": 11.25,
+  "who": "tv-risk",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "schedule-phone": {
+  "min": 11.25,
+  "who": "tv-risk",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "schedule-phone-dark-detail": {
+  "min": 11.25,
+  "who": "tv-risk",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ },
+ "schedule-small-font-dark": {
+  "min": 10.125,
+  "who": "tv-risk",
+  "inputPx": "15px",
+  "placeholderPx": "15px",
+  "overflowX": false
+ }
+}
