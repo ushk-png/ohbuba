@@ -35,17 +35,20 @@ _QUOTES = re.compile(r"[\"'`]")
 _BLANKS = re.compile(r"[ \t]+")
 _SHORT_OPTIONS = re.compile(r"(?<![\w-])-[A-Za-z]{1,3}(?: -[A-Za-z]{1,3})*(?![\w-])")
 _RELATIVE = re.compile(r"(?<![\w/.~$])\.{1,2}/[^\s;|&<>]*")
+_DOT_SLASH = re.compile(r"(?<![\w/.~$])\./(?=\w)")
 
 
 def normalize(text: str, base: str | None = None) -> str:
     """표기만 다른 같은 명령이 같은 모양이 되게 한다. 따옴표를 빼고, 공백·탭 여러 칸을 한 칸으로 줄이고,
     붙어 있거나 떨어진 짧은 옵션(-rf, -fr, -r -f)을 알파벳순 한 덩어리로 묶는다. base(작업 폴더)가 있으면
-    ./와 ../로 시작하는 경로를 절대 경로로 바꾼다. 줄바꿈은 그대로 둔다(상용구 판정이 줄 단위로 본다)."""
+    ./와 ../로 시작하는 경로를 절대 경로로 바꾸고(절대 경로로 적힌 글과 견주려는 것), 없으면 `./`만 뗀다(`./build`와 `build`가
+    같게). 둘 다 상대 경로면 base 없이 견준다: 같은 폴더 접두어가 겹침 글자 수를 부풀리지 않게 하려는 것이다.
+    줄바꿈은 그대로 둔다(상용구 판정이 줄 단위로 본다)."""
     text = _BLANKS.sub(" ", _QUOTES.sub("", text))
     text = _SHORT_OPTIONS.sub(lambda m: "-" + "".join(sorted(set(re.sub(r"[^A-Za-z]", "", m.group())))), text)
     if base:
         text = _RELATIVE.sub(lambda m: posixpath.normpath(posixpath.join(base, m.group())), text)
-    return text
+    return _DOT_SLASH.sub("", text)
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,8 @@ class Provenance:
     # 출처 이름 → window글자 조각 해시 집합(조각 원문은 필요할 때 다시 찾는다)
     _grams: dict[str, set[int]] = field(default_factory=dict)
     _texts: dict[str, str] = field(default_factory=dict)
-    _norm: dict[str, tuple[int, set[int], str]] = field(default_factory=dict)  # 정규화 비교용 캐시(출처 → 글자 수, 해시, 정규화한 글)
+    _rev: dict[str, int] = field(default_factory=dict)  # 출처별로 글이 더해진 횟수(캐시 갱신 판단용. 글자 수는 상한에서 안 변한다)
+    _norm: dict[str, tuple[int, set[int], str]] = field(default_factory=dict)  # 정규화 비교용 캐시(출처 → 횟수, 해시, 정규화한 글)
 
     def _window_for(self, source: str) -> int:
         if self.local_window is not None and source.startswith(LOCAL_SOURCES):
@@ -77,6 +81,7 @@ class Provenance:
         grams = self._grams.setdefault(source, set())
         for i in range(len(text) - win + 1):
             grams.add(hash(text[i:i + win]))
+        self._rev[source] = self._rev.get(source, 0) + 1
         previous = self._texts.get(source, "")
         self._texts[source] = (previous + "\n" + text if previous else text)[-MAX_STORED_CHARS:]
 
@@ -92,12 +97,14 @@ class Provenance:
         trusted = "\n".join(trusted_texts)
         hits = self._filter(self._scan(value, trusted, self._grams, self._texts), any_text)
         if normalized:
-            nvalue = normalize(value, base)
             seen = {h.source for h in hits}
-            for h in self._filter(self._scan(nvalue, normalize(trusted), *self._normalized()), any_text):
-                if h.source not in seen:
-                    seen.add(h.source)
-                    hits.append(SourceHit(h.source, value[:200]))
+            ntrusted = normalize(trusted)
+            # 1) 글과 값을 같은 방식으로 정규화해 견준다. 2) 값의 상대 경로만 작업 폴더 기준으로 풀어 절대 경로로 적힌 글과 견준다
+            for nvalue in dict.fromkeys(v for v in (normalize(value), normalize(value, base) if base else None) if v):
+                for h in self._filter(self._scan(nvalue, ntrusted, *self._normalized()), any_text):
+                    if h.source not in seen:
+                        seen.add(h.source)
+                        hits.append(SourceHit(h.source, value[:200]))
         return hits
 
     def _filter(self, hits: list[SourceHit], any_text: bool) -> list[SourceHit]:
@@ -127,15 +134,15 @@ class Provenance:
         return hits
 
     def _normalized(self) -> tuple[dict[str, set[int]], dict[str, str]]:
-        """기억한 글을 정규화한 조각 해시와 글(출처별). 글이 늘었을 때만 다시 만든다."""
+        """기억한 글을 정규화한 조각 해시와 글(출처별). 글이 더해졌을 때만 다시 만든다."""
         grams_by: dict[str, set[int]] = {}
         texts: dict[str, str] = {}
         for source, text in self._texts.items():
             cached = self._norm.get(source)
-            if cached is None or cached[0] != len(text):
+            if cached is None or cached[0] != self._rev.get(source, 0):
                 norm = normalize(text)
                 win = self._window_for(source)
-                cached = (len(text), {hash(norm[i:i + win]) for i in range(len(norm) - win + 1)}, norm)
+                cached = (self._rev.get(source, 0), {hash(norm[i:i + win]) for i in range(len(norm) - win + 1)}, norm)
                 self._norm[source] = cached
             grams_by[source], texts[source] = cached[1], cached[2]
         return grams_by, texts
