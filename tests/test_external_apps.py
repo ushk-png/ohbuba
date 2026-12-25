@@ -6,6 +6,7 @@ from __future__ import annotations
 import http.client
 import json
 import sys
+from dataclasses import replace
 import venv
 from pathlib import Path
 
