@@ -32,6 +32,7 @@ SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSPHRASE")
 SECRET_PARTS = frozenset({"CREDENTIAL", "CREDENTIALS", "AUTH", "PAT", "PASSWD"})
 # 비밀 표식에 걸려도 넘기는 이름: ssh-agent·gpg-agent 연결(빼면 ssh-agent로 하는 git push가 깨진다. 뺄지는 사용자 결정)
 KEEP_NAMES = frozenset({"SSH_AUTH_SOCK", "GPG_AGENT_INFO"})
+_GIT_CONFIG_GROUP = re.compile(r"GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)")
 _URL_PASSWORD = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s/@:]*:[^\s/@]+@")  # scheme://user:pass@host
 HARD_OUTPUT_CAP = 100_000  # 실패한 명령의 출력은 자르지 않지만, 메모리를 지키는 마지막 안전 한도
 READ_CAP_BYTES = 8 * 1024 * 1024  # 읽는 동안의 출력 상한(8MiB). 넘으면 프로세스 묶음을 끝낸다(결과는 위 글자 수로 자른다)
@@ -58,10 +59,16 @@ def clean_env(base: Mapping[str, str]) -> dict[str, str]:
     """어부바가 실행하는 명령에 넘길 깨끗한 환경(A2 4.1.4).
 
     빼는 것: 이름에 키·토큰·비밀번호·비밀을 뜻하는 낱말이 든 변수, 값에 비밀번호가 든 주소, 어부바 자신의 설정 변수(OHBUBA_*).
-    PATH, HOME 같은 변수는 넘긴다."""
-    return {k: v for k, v in base.items()
-            if not is_secret_name(k) and not has_url_password(v) and not k.upper().startswith(OWN_PREFIX)
-            and k not in (ENV_DEV, ENV_SERVICE)}
+    PATH, HOME 같은 변수는 넘긴다. git의 GIT_CONFIG_COUNT·KEY_n·VALUE_n은 한 묶음이라 하나라도 빠지면 모두 뺀다
+    (KEY_n만 빠지고 COUNT가 남으면 셸의 git이 전부 실패한다)."""
+    env = {k: v for k, v in base.items()
+           if not is_secret_name(k) and not has_url_password(v) and not k.upper().startswith(OWN_PREFIX)
+           and k not in (ENV_DEV, ENV_SERVICE)}
+    group = [k for k in base if _GIT_CONFIG_GROUP.fullmatch(k.upper())]
+    if any(k not in env for k in group):
+        for k in group:
+            env.pop(k, None)
+    return env
 
 
 def child_env(base: Mapping[str, str], tmp_dir: Path) -> dict[str, str]:

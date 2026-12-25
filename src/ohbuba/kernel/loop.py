@@ -467,6 +467,15 @@ class _Actions:
         )
 
 
+def _internal_error(exc: Exception) -> OhbubaError:
+    return OhbubaError(
+        "내부 오류로 실행이 멈춤",
+        _internal_reason(exc),
+        "같은 요청을 다시 보내기 전에 터미널에서 `ohbuba doctor`로 점검하세요. "
+        "서비스로 켰다면 `ohbuba service logs`에 자세한 기록이 있습니다.",
+    )
+
+
 def _internal_reason(exc: Exception) -> str:
     """잘 알려진 예외는 사용자가 알아듣는 이유로 바꾼다(점검 B D3). 나머지는 예외 이름."""
     if is_disk_full(exc):  # SQLite의 "disk is full"도 DatabaseError라 먼저 본다(점검 B S12)
@@ -1563,6 +1572,22 @@ class Kernel:
             run.receipt = dataclasses.replace(resume.receipt, promised_only=False)
         with self._run_lock:
             self._run = run
+        try:  # 준비·실행·보고 조립의 어느 길로 끝나도 "작업 중"을 푼다. 출구는 아래에서 한 번만 부른다
+            report = self._run_turn(run, user_message, images, resume)
+        except Exception as exc:
+            report = self._failed_report(run, exc)
+        finally:
+            locks.BUDGET.leave()
+            locks.set_notifier(None)
+            self._gate.clear_plan_grant()
+            self._run = None
+        finish(self._sink, **report)
+        pending, self._deferred = self._deferred, []
+        for line in pending:  # 대화를 비우거나 새 실행을 시작하는 말 명령은 이 턴이 끝난 뒤에 돈다
+            self._run_deferred(line)
+
+    def _run_turn(self, run: _RunState, user_message: str, images: tuple[str, ...], resume: _Paused | None) -> dict[str, Any]:
+        """한 턴을 돌리고 출구(finish)에 넘길 값을 만든다."""
         self.last_run_id = run.run_id
         self.last_stop = None
         if resume is None:
@@ -1596,20 +1621,10 @@ class Kernel:
         except KeyboardInterrupt:
             self._plan_check.finish(run)
             self._observer.end_run(run.run_id, "interrupted")
-            self._run = None
             raise
         except Exception as exc:  # 버그도 출구를 거쳐 알린다
             self._note_stop(run, "internal_error", cause=type(exc).__name__)
-            ending = _Ending(
-                "error",
-                "internal_error",
-                error=OhbubaError(
-                    "내부 오류로 실행이 멈춤",
-                    _internal_reason(exc),
-                    "같은 요청을 다시 보내기 전에 터미널에서 `ohbuba doctor`로 점검하세요. "
-                    "서비스로 켰다면 `ohbuba service logs`에 자세한 기록이 있습니다.",
-                ),
-            )
+            ending = _Ending("error", "internal_error", error=_internal_error(exc))
         finally:
             locks.BUDGET.leave()  # 예산 직렬화를 쥔 채 끝나는 길이 없게(어느 길로 끝나도 놓는다)
             locks.set_notifier(None)
@@ -1634,12 +1649,9 @@ class Kernel:
         limit_notes = (*run.command_notes, *run.limit_notes)
         receipt = self._receipt_line(run)  # 말 명령 실행 줄, 연장·중단 이유는 "자세히"에 숨기지 않고 답 끝에 붙인다
         stop_report = contract_hooks.build_stop_report(self, run, ending)
-        self._gate.clear_plan_grant()
-        self._run = None
-        finish(
-            self._sink,
-            ending.outcome,
-            status,
+        return dict(
+            outcome=ending.outcome,
+            status=status,
             text=ending.text,
             error=ending.error,
             limit_min=limit_min,
@@ -1658,9 +1670,18 @@ class Kernel:
             receipt=receipt,
             stop_report=stop_report,
         )
-        pending, self._deferred = self._deferred, []
-        for line in pending:  # 대화를 비우거나 새 실행을 시작하는 말 명령은 이 턴이 끝난 뒤에 돈다
-            self._run_deferred(line)
+
+    def _failed_report(self, run: _RunState, exc: Exception) -> dict[str, Any]:
+        """답을 만들기 전후의 준비·정리에서 난 오류. 기록이나 상태 줄이 같이 망가져도 알림은 나간다."""
+        self._note_stop(run, "internal_error", cause=type(exc).__name__)
+        with contextlib.suppress(Exception):
+            self._observer.end_run(run.run_id, "internal_error")
+        self.last_run_status = "internal_error"
+        try:
+            status = self.status_info(run)
+        except Exception:  # noqa: BLE001
+            status = StatusInfo(run_id=run.run_id, calls=run.calls, run_seconds=0.0, last_input_tokens=None, slow_call=False)
+        return dict(outcome="error", status=status, error=_internal_error(exc))
 
     def _receipt_line(self, run: _RunState) -> str | None:
         """영수증 한 줄(D1). 도구를 하나도 쓰지 않은 일반 답과 예약 실행에는 붙이지 않는다."""
@@ -2021,18 +2042,9 @@ class Kernel:
                 "시작할 때의 도구 목록 해시와 지금이 다릅니다(바뀌면 프롬프트 캐시가 깨집니다).",
                 "새 세션을 시작하세요.",
             )
-        spent = self._spent_today()
-        if spent is None:
-            if "no_price" not in session.notices:
-                session.notices.add("no_price")
-                run.warn("일일 상한 미적용: 설정의 budget.prices_usd_per_mtok 가격표가 비어 있거나 형식이 틀림")
-        elif spent >= config.daily_usd:
-            return self._stop(
-                run, "budget_limit", "하루 상한에 닿음",
-                f"오늘 환산 비용 ${spent:.2f}이 상한 ${config.daily_usd:.2f} 이상입니다(공개 가격표 환산값).",
-                "내일 다시 하거나 설정의 budget.daily_usd를 조정하세요.",
-                key="budget.daily_usd", used=spent, limit=config.daily_usd, unit="usd",
-            )
+        stop = self._daily_budget_stop(run)
+        if stop is not None:
+            return stop
         # 맥락 크기는 제공자가 보고한 직전 호출의 입력 토큰으로 잰다. 보고값이 없을 때(첫 호출)만 추정한다.
         size = session.last_input_tokens
         if size is None:
@@ -2055,6 +2067,22 @@ class Kernel:
             )
         if size >= cap * config.context_warn_at:
             run.warn(f"맥락 {size / cap:.0%}({size:,}/{cap:,}토큰): 새 세션이나 /정리를 권함")
+        return None
+
+    def _daily_budget_stop(self, run: _RunState) -> _Ending | None:
+        """하루 상한 확인. 일반 실행과 /검토가 같이 쓴다."""
+        spent = self._spent_today()
+        if spent is None:
+            if "no_price" not in self._session.notices:
+                self._session.notices.add("no_price")
+                run.warn("일일 상한 미적용: 설정의 budget.prices_usd_per_mtok 가격표가 비어 있거나 형식이 틀림")
+        elif spent >= self._config.daily_usd:
+            return self._stop(
+                run, "budget_limit", "하루 상한에 닿음",
+                f"오늘 환산 비용 ${spent:.2f}이 상한 ${self._config.daily_usd:.2f} 이상입니다(공개 가격표 환산값).",
+                "내일 다시 하거나 설정의 budget.daily_usd를 조정하세요.",
+                key="budget.daily_usd", used=spent, limit=self._config.daily_usd, unit="usd",
+            )
         return None
 
     def _unattended_limit(self, run: _RunState) -> _Ending | None:
@@ -2928,6 +2956,12 @@ class Kernel:
 
     def review(self) -> str | None:
         """사용자가 요청할 때만 같은 맥락에서 한 번 검토한다. 응답은 출구로만 나간다."""
+        try:
+            return self._review()
+        finally:
+            locks.BUDGET.leave()  # 어느 길로 끝나도 예산 직렬화를 놓는다
+
+    def _review(self) -> str | None:
         session = self._session
         limit = self._config.limit("review_per_session")
         if session.review_count >= limit:
@@ -2946,10 +2980,18 @@ class Kernel:
         messages = [*assembled.messages, {"role": "user", "content": ask}]
         if estimate_messages_tokens(messages) > self._config.limit("review_max_tokens"):
             return "검토를 시작하지 않았습니다. 토큰 상한을 넘습니다. /정리 또는 새 세션을 사용하세요."
-        session.review_count += 1
         run_id = self._observer.start_run(session.session_id)
         self.last_run_id = run_id
+        self.last_stop = None
         self._observer.mark_review(run_id)
+        self._hold_budget()
+        stop = self._daily_budget_stop(_RunState(run_id=run_id, started=self._clock.monotonic()))
+        if stop is not None:  # 검토 횟수는 쓰지 않는다
+            locks.BUDGET.leave()
+            self._observer.end_run(run_id, stop.run_status)
+            finish(self._sink, "error", self.status_info(), error=stop.error)
+            return None
+        session.review_count += 1
         timeout = float(self._config.limit("review_timeout_sec"))
         wall_start, mono_start = self._clock.time(), self._clock.monotonic()
         self._runless_call_id = run_id  # 재시도 중 실패한 시도도 이 기록에 남긴다(점검 A 낮음 5-15)
@@ -2975,6 +3017,7 @@ class Kernel:
             model=self._model_name, started_at=wall_start, latency_sec=self._clock.monotonic() - mono_start,
             usage=usage, tool_calls=0, slow=False, cost_usd=cost,
         )
+        locks.BUDGET.leave()
         text = response.text or ""
         revise = any(item.upper() == "REVISE" for item in re.findall(r"판정:\s*(PASS|REVISE)", text))
         recognized = bool(re.findall(r"판정:\s*(PASS|REVISE)", text))
