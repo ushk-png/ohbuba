@@ -63,6 +63,7 @@ LLM이 코딩할 때 흔히 하는 실수를 줄이기 위한 네 가지 원칙�
 - 검사·판정 함수는 시험을 붙인다(맞는 예시는 통과, 틀린 예시는 적발).
 - 로컬 확인: `ruff check .` 와 `pytest -q`(빨리 돌리려면 `pytest -q -n auto`).
 - CI: PR 검사는 ubuntu·Python 3.11 한 작업만 돈다. ubuntu·macOS·Windows × Python 3.11·3.13 전체는 main 병합 뒤, 매주 일요일 03:00 KST, 수동 실행(workflow_dispatch) 때 돈다. macOS 작업은 사용자의 맥 미니 실행기(self-hosted)에서 돈다. 같은 PR에 새 커밋을 올리면 앞의 검사는 취소된다. OS별 문제가 의심되면 PR에서 수동 실행으로 전체를 돌린다.
+- pytest 밖에서 돌리는 확인 스크립트도 OHBUBA_HOME을 임시 폴더로 정한다.
 
 ### 시험 실행 횟수
 시험을 되풀이해서 돌리는 일이 과해지지 않도록 다음을 지킨다.
