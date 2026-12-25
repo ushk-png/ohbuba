@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ohbuba import config_store
+from ohbuba import config_store, telegram_identity
 from ohbuba.config import load_config
 from ohbuba.gateway.telegram import BotApi, TelegramError
 from ohbuba.gateway.telegram.api import API_BASE, BOT_IN_USE_TEXT
@@ -177,5 +177,6 @@ class TelegramRuntime:
 
 
 def unlock(config_path: Path | None = None) -> None:
+    telegram_identity.set_lock("")
     config_store.update({"channels.telegram.locked": False}, path=config_path)
 

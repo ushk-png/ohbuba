@@ -1239,6 +1239,47 @@
     $("approval-desc").textContent = v === "auto" ? "자동 모드: 고위험 작업도 카드 없이 알림만 하고 실행합니다. 이 세션에서만 켜지고 다시 시작하면 꺼집니다." : (MODE_HINT[v] || "");
     renderApproval();
   }
+  var PHONE_WARNING = "텔레그램 자동 모드 허용 창을 2시간 동안 엽니다. 이 동안 텔레그램에서 /승인 자동을 치면, 폰에서 시킨 작업이 카드 없이 실행됩니다.\n\n텔레그램 계정을 빼앗기면 이 컴퓨터를 원격으로 조종당할 수 있습니다. 텔레그램 2단계 인증을 켜 두세요.\n\n열까요?";
+  var phoneLeft = 0;
+  function syncPhoneWindow(left, channels) {  // 텔레그램이 연결돼 있을 때만 보인다
+    if (left === undefined) return;
+    phoneLeft = left;
+    var b = $("btn-phone-window");
+    b.hidden = !(left > 0 || (channels && channels.telegram === "connected"));
+    b.textContent = left > 0 ? "텔레그램 자동 모드 창 닫기 (" + Math.ceil(left / 60) + "분 남음)" : "텔레그램 자동 모드 허용 창 열기";
+  }
+  $("btn-phone-window").onclick = function () {
+    var open = phoneLeft <= 0;
+    if (open && !window.confirm(PHONE_WARNING)) return;
+    connectPost("/api/phone-window", open ? { op: "open", confirm: true } : { op: "close" }).then(function (r) {
+      if (r.error) settingsNote("실패: " + r.error); else syncPhoneWindow(r.left_sec, { telegram: "connected" });
+    });
+  };
+  (function () {  // 본인 확인 질문 입력 칸 다섯 줄(저장한 값은 다시 채우지 않는다)
+    for (var i = 0; i < 5; i++) {
+      var row = el("div", "row");
+      var q = el("input", "phone-q"); q.type = "text"; q.placeholder = "질문 " + (i + 1); q.autocomplete = "off";
+      var a = el("input", "phone-a"); a.type = "password"; a.placeholder = "답 " + (i + 1); a.autocomplete = "new-password";
+      row.appendChild(q); row.appendChild(a); $("phone-q-rows").appendChild(row);
+    }
+  })();
+  $("btn-phone-q-save").onclick = function () {
+    var qs = document.querySelectorAll(".phone-q"), as = document.querySelectorAll(".phone-a");
+    var rows = Array.prototype.map.call(qs, function (q, i) { return { q: q.value, a: as[i].value }; });
+    connectPost("/api/phone-identity", { questions: rows }).then(function (r) {
+      if (r.error) { $("phone-q-note").textContent = "실패: " + r.error; return; }
+      Array.prototype.forEach.call(qs, function (q, i) { q.value = ""; as[i].value = ""; });
+      $("phone-q-note").textContent = "저장했습니다(" + r.count + "개).";
+    });
+  };
+  function syncPhoneLock(detail, count) {
+    $("phone-lock-banner").hidden = detail === undefined;
+    if (detail !== undefined) $("phone-lock-text").textContent = "텔레그램을 잠갔습니다. 신호: " + detail;
+    if (count !== undefined) $("phone-q-count").textContent = "저장된 질문: " + count + "개";
+  }
+  $("btn-phone-unlock").onclick = function () {
+    connectPost("/api/connect/telegram/unlock", {}).then(function () { $("phone-lock-banner").hidden = true; });
+  };
   $("btn-auto-off").onclick = function () {
     modeTouchedAt = Date.now();
     connectPost("/api/approvals/level", { mode: "off_auto" }).then(function () { loadSettings(); });
@@ -1420,6 +1461,9 @@
     "ui.font_size": ["글자 크기", "화면 글자 크기입니다. 이 브라우저에만 저장됩니다.", { small: "작게", normal: "보통", large: "크게" }],
     "ui.enter_to_send": ["Enter로 보내기", "PC에서 Enter 키로 메시지를 보냅니다. 이 브라우저에만 저장됩니다."],
     "approvals.approve_high_risk_remote": ["고위험 카드를 폰에서 눌러 승인하기", "켜면 폰(Telegram)에 뜬 고위험 승인 카드를 폰에서 눌러 승인할 수 있습니다. 폰에서 시킨 고위험 작업을 알림 후 진행할지는 '원격 요청의 고위험 허용'이 따로 정합니다."],
+    "channels.telegram.outbound": ["텔레그램에서 외부 행동", "deny면 텔레그램에서 시킨 일은 푸시·발송을 하지 않습니다. card면 승인 카드를 거쳐 합니다. 이 컴퓨터에서만 바꿉니다."],
+    "channels.telegram.read_all": ["텔레그램에서 작업 공간 밖 읽기", "켜면 이 컴퓨터처럼 읽습니다. 비밀 경로는 계속 거부합니다. 끄면 /폴더로 허용한 폴더만 읽습니다."],
+    "channels.telegram.send_files": ["텔레그램으로 파일 보내기", "외부 행동이 card일 때만 동작합니다. 보낼 때마다 승인 카드가 뜨고, 파일은 텔레그램 서버를 거칩니다(10MB 이하)."],
     "approvals.confirm_hash_chars": ["원격 확인 코드 자리수", "Telegram의 외부 행동 카드에서 해시 앞자리를 입력받을 길이입니다(0이면 버튼만). 이 컴퓨터에서만 바꿉니다."],
     "approvals.confirm_timeout_sec": ["확인 코드 입력 대기(초)", "해시 입력을 기다리는 시간입니다."],
     "approvals.wait_counts_toward_run_limit": ["승인 대기를 실행 시간에 넣기", "켜면 승인을 기다린 시간도 한 번 실행의 시간 한도(기본 30분)에 들어갑니다."],
@@ -2159,7 +2203,7 @@
   window.addEventListener("hashchange", openScheduleFromHash);
   setInterval(loadModel, 5000);
   refreshFiles();  // 화면을 다시 열어도 만든 파일이 보인다
-  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
+  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); syncPhoneWindow(s.phone_window_sec, s.channels); syncPhoneLock(s.phone_lock, s.phone_questions); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
   loadSettings();
   loadModel();
   init();

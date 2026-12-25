@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import threading
+from email.parser import BytesParser
+from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -42,7 +44,20 @@ class FakeBotApi:
             def do_POST(self) -> None:
                 prefix = f"/bot{server.token}/"
                 length = int(self.headers.get("Content-Length") or 0)
-                params = json.loads(self.rfile.read(length) or b"{}")
+                raw = self.rfile.read(length)
+                content_type = self.headers.get("Content-Type", "")
+                if content_type.startswith("multipart/"):  # sendDocument: 칸 값과 파일(이름, 내용)
+                    params = {}
+                    message = BytesParser(policy=default).parsebytes(f"Content-Type: {content_type}\r\n\r\n".encode() + raw)
+                    for part in message.iter_parts():
+                        name = part.get_param("name", header="content-disposition")
+                        data = part.get_payload(decode=True)
+                        if part.get_filename():
+                            params[name], params["filename"] = data, part.get_filename()
+                        else:
+                            params[name] = data.decode()
+                else:
+                    params = json.loads(raw or b"{}")
                 if not self.path.startswith(prefix):
                     self._reply(401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
                     return

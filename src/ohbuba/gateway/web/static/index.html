@@ -54,6 +54,10 @@
       <div id="slash" hidden></div>
       <div id="files-bar" class="files-bar" hidden></div>
       <div id="progress-line" hidden><span id="progress-toggle" class="progress-toggle" role="status"></span></div>
+      <div id="phone-lock-banner" class="auto-banner" hidden>
+        <span id="phone-lock-text"></span>
+        <button type="button" id="btn-phone-unlock" class="auto-indicator">잠금 풀기</button>
+      </div>
       <div id="auto-banner" class="auto-banner" hidden>
         <span>자동 모드입니다. 고위험 작업도 묻지 않고 실행합니다(이 세션만).</span>
         <button type="button" id="btn-auto-off" class="auto-indicator" hidden title="누르면 자동 모드를 끕니다">⚠ 자동 모드 켜짐 → 끄기</button>
@@ -76,6 +80,7 @@
               </select></label>
               <p id="approval-desc" class="hint approval-desc"></p>
               <label class="row small"><input type="checkbox" id="approval-save"> 기본값으로 저장</label>
+              <button type="button" id="btn-phone-window" class="small" hidden></button>
               <label class="scope-row">범위 <select id="scope-preset" aria-describedby="scope-help"><option value="">정하지 않음</option><option value="read">읽기만</option><option value="edit">이 폴더 수정까지</option><option value="edit_test">수정과 테스트까지</option></select></label>
               <span id="scope-help" class="hint">허용 범위(예: 이 폴더 수정까지는 묻지 않기)</span>
               <input id="scope-test" placeholder="허용할 테스트·빌드 명령 하나" hidden>
@@ -204,6 +209,12 @@
           <button type="button" id="tg-disconnect">연결 끊기</button>
         </div>
         <p id="tg-lock-note" class="hint" hidden></p>
+        <h3>본인 확인 질문</h3>
+        <p class="hint">텔레그램이 의심 때문에 잠겼을 때 폰에서 풀 수 있는 질문입니다. 3개 이상(권장 5개). 답은 해시로만 저장하고 다시 보여 주지 않습니다. 저장하면 전부 새로 바뀝니다.</p>
+        <p id="phone-q-count" class="hint"></p>
+        <div id="phone-q-rows"></div>
+        <button type="button" id="btn-phone-q-save">질문 저장</button>
+        <p id="phone-q-note" class="hint"></p>
       </div>
       <div id="web-block" hidden>
         <label class="row"><input type="checkbox" id="web-lan"> 같은 와이파이에서 접속</label>

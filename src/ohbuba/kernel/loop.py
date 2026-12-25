@@ -134,6 +134,7 @@ from ohbuba.tools.base import (
 )
 from ohbuba.tools.files_read import mark_prefetched_full
 from ohbuba.tools.screen_capture import prune_old
+from ohbuba.tools.telegram_send import TelegramSendFile
 from ohbuba.tools.user_tool import ToolContext, build_user_tools
 from ohbuba.tools.web_fetch import normalize_url
 
@@ -670,6 +671,7 @@ class Kernel:
         self.history_settings = HistorySettings.from_raw(config.raw)
         self._history_index: dict[str, list[str]] = {}  # 채널 → /기록 목록의 번호별 대화 id(그 채널에 목록을 보여 준 직후에만 유효, 2F-54 PR 8a-2)
         self.conversation_origin: str | None = None  # 새 대화를 시작한 채널(웹 화면 안내용, /정리 처리 중에만 값이 있다)
+        self.phone_sender: Callable[[str, bytes], None] | None = None  # 텔레그램으로 파일 보내기(웹 실행이 넣는다)
         self.conversation_listeners: list[Callable[[str, str], None]] = []  # (대화 id, 이유): 웹 화면이 비운다
         self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)
         self._reasoning = ""
@@ -1003,6 +1005,8 @@ class Kernel:
         `skills.tools_enabled`가 꺼져 있으면 사용자 도구와 도구 초안 도구를 넣지 않는다. 말 명령이 처음부터 꺼져 있으면
         ohbuba_command도 뺀다. 대화 중에 끄거나 해시가 바뀐 도구는 목록에 남아도 호출할 때 실행하지 않는다."""
         user = [*build_user_tools(self._user_tools), *build_app_tools(self._apps)]
+        if self._active_context() is self.channel_contexts.get("telegram"):
+            user.append(TelegramSendFile(lambda: self.phone_sender))  # 켜져 있는지는 게이트가 부를 때마다 본다
         self._tools = self._base_tools.with_extra(user) if user else self._base_tools
         hidden: set[str] = set()
         if not bool(self._config.raw.get("commands", {}).get("natural_language", True)):
@@ -1219,12 +1223,12 @@ class Kernel:
             ctx = self.channel_contexts.get(channel)
             if ctx is None:
                 ctx = self._new_context()
+                self.channel_contexts[channel] = ctx
                 with self.use_context(ctx):  # 도는 대화의 스킬 상태를 지우지 않게 `_reset_conversation`을 거치지 않는다
                     self._refresh_skill_block()
                     self._rebuild_tools()
                     self._load_memory_prefix()
                 self.__dict__["_contexts"].append(ctx)
-                self.channel_contexts[channel] = ctx
                 self._notify_new_id(None, ctx.session.conversation_id)
             return ctx
 

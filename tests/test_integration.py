@@ -77,6 +77,9 @@ class Stack:
         self.kernel = Kernel(config=self.config, model=self.model, tools=default_registry(), observer=self.observer,
                              ledger=self.ledger, audit=self.audit, approver=self.gateway, sink=self.gateway,
                              session=self.session)
+        self.gateway.conversation_fn = lambda: self.kernel.conversation_id  # 실제 실행(cli.py)과 같은 연결
+        self.gateway.conversations_fn = lambda: [c.session.conversation_id for c in self.kernel.contexts]
+        self.gateway.title_fn = self.kernel.conversation_title
         self.kernel.completion_checks = BoundChecks(self.ledger, 30).as_list()
         self.stop = threading.Event()
         factory = lambda value: BotApi(value, base_url=self.fake.base_url)  # noqa: E731

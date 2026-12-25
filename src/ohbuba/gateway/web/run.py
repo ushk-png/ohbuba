@@ -15,6 +15,8 @@ from ohbuba.attachments.store import cleanup
 from ohbuba.channel_commands import attach_telegram, register_channel_commands
 from ohbuba.commands import handle_command
 from ohbuba.config import ohbuba_home
+from ohbuba.errors import ToolError
+from ohbuba.gateway.telegram.api import TelegramError
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
@@ -632,6 +634,16 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     # 텔레그램 전용 대화: 폰 메시지·명령은 그 대화에서만 돈다(나중에 화면에서 연결해도 같게 여기서 넣는다)
     kernel.conversation_id_listeners.append(gateway.sync_conversation)
     gateway.channel_scopes["telegram"] = lambda: bind_conversation(gateway, kernel, kernel.channel_context("telegram"))
+    def send_to_phone(filename: str, data: bytes) -> None:
+        adapter_now = runtime.adapter
+        if adapter_now is None:
+            raise ToolError("파일을 보내지 않음", "Telegram이 연결되어 있지 않습니다.", "컴퓨터에서 확인하라고 알려 주세요.")
+        try:
+            adapter_now.send_file(filename, data)
+        except TelegramError as exc:
+            raise ToolError("파일을 보내지 못함", f"Telegram 오류({exc.code})", "컴퓨터에서 확인하라고 알려 주세요.") from None
+
+    kernel.phone_sender = send_to_phone
     telegram = attach_telegram(config, gateway, err, config_path=config_path)
     from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
     from ohbuba.telegram_runtime import TelegramRuntime
@@ -756,6 +768,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         workers = ConversationWorkers(gateway, kernel, handler)
     try:
         while until is None or not until.is_set():
+            gateway.phone_window_left()  # 시간이 지난 허용 창을 닫고 알린다
             if workers is not None:
                 try:
                     busy = workers.step()

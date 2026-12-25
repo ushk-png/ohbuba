@@ -234,6 +234,8 @@ class Gateway:
         self._active_task_state()  # 작업 상태는 이 안에 있다(대화별 상태 객체, 지금은 하나뿐 · 2F-54 PR 1b)
         self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
         self.approval_default = modes_mod.DEFAULT_MODE
+        self._phone_until = 0.0  # 텔레그램 자동 모드 허용 창이 닫히는 시각(monotonic). 0이면 닫힘. 메모리에만 둔다
+        self._phone_auto = ""  # 자동 모드를 켠 텔레그램 대화 번호(/new로 바뀌면 꺼진다)
         self.mode_recorder: Any = None  # 2F-35: (종류, 내용)을 감사 기록에 남기는 함수. CLI·웹 실행이 감사 기록을 만든 뒤 넣는다
         self._scopes: dict[str, tuple[str, str]] = {}  # 대화 번호 → (사용자가 고른 작업 범위, 허용할 테스트 명령). 메모리에만, 다시 시작하면 해제
         self.progress_listeners: list[Any] = []
@@ -498,6 +500,97 @@ class Gateway:
         return result
 
     # ---------------------------------------------------------------- 승인 수준 (U3)
+    @property
+    def approval_mode(self) -> str:
+        """이 작업에 적용할 승인 모드. 텔레그램에서 시킨 작업은 컴퓨터의 자동 모드를 이어받지 않는다(폰의 자동 모드는 따로)."""
+        mode = self.__dict__.get("_mode_value", modes_mod.DEFAULT_MODE)
+        running = self.queue.running
+        if running is None or not self._own_only(running.channel):
+            return mode
+        if self._phone_auto and self._phone_auto == self.conversation_fn() and self.phone_window_left() > 0:
+            return modes_mod.AUTO
+        if mode != modes_mod.AUTO:
+            return mode
+        default = self.approval_default
+        return default if default != modes_mod.AUTO else modes_mod.DEFAULT_MODE
+
+    @approval_mode.setter
+    def approval_mode(self, value: str) -> None:
+        self.__dict__["_mode_value"] = value
+
+    # ------------------------------------------------------------ 텔레그램 자동 모드 허용 창
+    PHONE_WINDOW_HOURS = 2.0
+    PHONE_WINDOW_MAX_HOURS = 4.0
+
+    def open_phone_window(self, *, local: bool, confirmed: bool, hours: float = PHONE_WINDOW_HOURS) -> str | None:
+        """이 컴퓨터의 웹에서 경고를 확인한 뒤에만 연다. 거절 이유를 돌려주고, 열었으면 None."""
+        if not local:
+            self._record_mode("mode_refused", "텔레그램 자동 모드 창 거절: 이 컴퓨터가 아님 | 채널: web")
+            return "이 컴퓨터에서만 열 수 있습니다."
+        if not confirmed:
+            return "경고를 확인해야 열 수 있습니다."
+        if not 0 < hours <= self.PHONE_WINDOW_MAX_HOURS:
+            return f"시간은 {self.PHONE_WINDOW_MAX_HOURS:g}시간 이하입니다."
+        self._phone_until = self._clock.monotonic() + hours * 3600
+        self._record_mode("mode_change", f"텔레그램 자동 모드 창 열림({hours:g}시간) | 채널: web")
+        self.notify(f"텔레그램 자동 모드 허용 창을 열었습니다({hours:g}시간). 텔레그램에서 /승인 자동을 치면 그 대화가 자동 모드가 됩니다.", "web")
+        return None
+
+    def close_phone_window(self, why: str) -> None:
+        if not self._phone_until:
+            return
+        self._phone_until, self._phone_auto = 0.0, ""
+        self._record_mode("mode_change", f"텔레그램 자동 모드 창 닫힘({why})")
+        self.notify(f"텔레그램 자동 모드 허용 창이 닫혔습니다({why}). 텔레그램 자동 모드도 꺼졌습니다.", "web")
+
+    def phone_window_left(self) -> float:
+        """창이 남은 시간(초). 시간이 지났으면 닫는다."""
+        if not self._phone_until:
+            return 0.0
+        left = self._phone_until - self._clock.monotonic()
+        if left <= 0:
+            self.close_phone_window("시간 만료")
+            return 0.0
+        return left
+
+    def lock_phone(self, names: list[str]) -> None:
+        """의심 잠금(Rev 1.22): 텔레그램 채널만. 텔레그램 대화의 작업을 멈추고 카드를 무효로 하고 허용 창을 닫는다. 웹·터미널은 그대로다.
+
+        감독 L1의 '의심' 분류가 부르는 곳이다(12절 8단계). 지금(6-1)은 부르는 곳이 없고 시험만 부른다."""
+        detail = ", ".join(names)  # 신호 이름과 숫자만(내용·경로 없음)
+        phones = [(n, a) for n, a in self._adapters.items() if self._own_only(n)]
+        self.notify(f"텔레그램을 잠갔습니다(신호: {detail}). 설정 > 연결의 [잠금 풀기]로 풉니다.", "web")  # 컴퓨터에 먼저
+        for name, adapter in phones:
+            with self.channel_scope(name):
+                self.request_stop(shown_to=name)
+            self._safe(name, lambda a=adapter: a.suspicion_lock(detail))
+        self.note_phone_lock(f"의심 잠금: {detail}")
+
+    def warn_computer(self, text: str) -> None:
+        """이 컴퓨터 화면에만 보이는 경고(폰에는 보내지 않는다)."""
+        self.notify(text, "web")
+
+    def note_phone_lock(self, detail: str) -> None:
+        self._record_mode("telegram_lock", detail)
+
+    def set_phone_auto(self, on: bool) -> str:
+        """텔레그램에서 직접 친 /승인 자동(끄기). 텔레그램 대화에 묶인 스레드가 부른다. 답할 문구를 돌려준다."""
+        if not on:
+            if not self._phone_auto:
+                return "텔레그램 자동 모드는 켜져 있지 않습니다."
+            self._phone_auto = ""
+            self._record_mode("mode_change", "텔레그램 자동 모드 끔 | 채널: telegram")
+            self.notify("텔레그램 대화의 자동 모드가 꺼졌습니다.", "web")
+            return "자동 모드를 껐습니다."
+        if self.phone_window_left() <= 0:
+            self._record_mode("mode_refused", "텔레그램 자동 모드 켜기 거절: 허용 창이 닫혀 있음 | 채널: telegram")
+            return "지금은 켤 수 없습니다. 이 컴퓨터의 웹 화면에서 [텔레그램 자동 모드 허용 창 열기]를 먼저 누르세요."
+        self._phone_auto = self.conversation_fn()
+        self._record_mode("mode_change", "텔레그램 자동 모드 켬 | 채널: telegram")
+        self.notify("텔레그램 대화의 자동 모드가 켜졌습니다. 끄려면 [창 닫기]를 누르세요.", "web")
+        return ("이 텔레그램 대화를 자동 모드로 바꿨습니다. 설정·승인·예산·보안 변경은 여전히 거부합니다. "
+                "끄기: /승인 자동 끄기")
+
     def _record_mode(self, kind: str, detail: str) -> None:
         """승인 모드의 바뀜·거절을 감사 기록에 한 줄 남긴다(2F-35). 못 남겨도 모드 바꾸기는 막지 않는다."""
         recorder = self.mode_recorder

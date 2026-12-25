@@ -25,6 +25,9 @@ KNOWN_CMD = "known_cmd"
 SEND, INSTALL, DELETE, OUTSIDE_WRITE, SECRET_READ = "send", "install", "delete", "outside_write", "secret_read"
 NAME_RE = re.compile(r"^[a-z_]+:\d+$")  # `signal` 기록의 detail은 이 모양뿐이다
 
+# 텔레그램에서 나오면 "잠갔을 것"으로 적는 신호(감독관 설계서 Rev 1.22)
+PHONE_LOCK_SIGNALS = ("secret_read_then_send", "ext_text_then_send", "ext_text_then_install", "ext_text_then_delete",
+                      "outside_write", "delete_in_hour")
 LEARNING_DAYS = 7  # 학습 기간: 처음 아는 것(known_host·known_cmd)이 생긴 뒤 이 기간은 '처음 쓰는 명령' 신호를 내지 않고 기록만 한다. 근거 없는 추정값
 MAX_RUNS = 64  # 기억하는 실행 수 상한
 DELETE_WINDOW_SEC = 3600.0  # 삭제 빈도를 세는 시간(한 시간)

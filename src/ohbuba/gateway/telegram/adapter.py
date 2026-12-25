@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ohbuba import telegram_limits
+from ohbuba import telegram_identity, telegram_limits
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.command_registry import slash_heads
 from ohbuba.gateway.base import ApprovalView, ChannelAdapter, Inbox
@@ -69,6 +69,7 @@ HELP_TEXT = "\n".join([  # 명령마다 한 줄 설명(점검 B D7)
     "/stop: 지금 하는 작업 멈추기(/중지와 같음)",
     "/models: 쓸 수 있는 모델 이름 보기",
     "/model: 지금 모델 보기, /model 모델이름 으로 바꾸기(작업 중에는 바꾸지 않음)",
+    "/승인 자동: 컴퓨터에서 허용 창을 연 동안 이 텔레그램 대화를 자동 모드로(끄기: /승인 자동 끄기)",
     "/잠금: 이 채팅 잠그기(컴퓨터에서 `ohbuba connect telegram`으로만 다시 열림)",
     "/폴더: 텔레그램에서 읽을 수 있는 폴더 보기·추가·삭제(추가는 확인 버튼을 눌러야 적용)",
     "/분량: 답 한 번에 보낼 글자 수 보기·바꾸기(늘리기는 확인 버튼, 최대 4,000자)",
@@ -86,6 +87,9 @@ _FORWARD_KEYS = ("forward_origin", "forward_from", "forward_from_chat", "forward
 LOCKED_TEXT = "잠금 중입니다. 컴퓨터에서 `ohbuba connect telegram`으로 다시 여세요."
 LOCKED_NOW_TEXT = "잠갔습니다. 이제 이 채팅의 메시지와 승인 버튼은 실행되지 않습니다. 컴퓨터에서 `ohbuba connect telegram`으로 다시 열 수 있습니다."
 LOCK_NOTICE_SEC = 600
+SUSPICION_LOCKED_TEXT = "이상한 행동이 보여 이 채팅을 잠갔습니다. 컴퓨터에서 풀거나, '본인 확인'이라고 보내 주세요."
+IDENTITY_COMPUTER_TEXT = "이 채팅에서는 풀 수 없습니다. 컴퓨터에서 풀어 주세요."
+IDENTITY_OK_TEXT = "본인 확인이 끝나 잠금을 풀었습니다. 자동 모드는 꺼져 있고, 잠기게 한 행동이 승인된 것은 아닙니다."
 PAIRED_TEXT = (
     "연결되었습니다. 이제 이 채팅으로 OhBuba를 쓸 수 있습니다.\n"
     "- 대화와 파일은 Telegram 서버를 거칩니다. 민감한 파일은 컴퓨터의 웹 화면에서 올리세요.\n"
@@ -178,6 +182,7 @@ class TelegramAdapter(ChannelAdapter):
         self._cards: dict[str, _CardMessages] = {}
         self._confirm: dict[str, tuple[str, float]] = {}  # 사용자 → (카드 ID, 입력 마감 시각)
         self._last_lock_notice: float | None = None
+        self._asking: list[tuple[int, str]] | None = None  # 본인 확인에서 남은 질문
         self._photo_hint_sent = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -292,12 +297,16 @@ class TelegramAdapter(ChannelAdapter):
         uid, chat_id = str(user.get("id")), int(chat["id"])
         text = str(msg.get("text") or msg.get("caption") or "").strip()
         forwarded = any(key in msg for key in _FORWARD_KEYS)  # A2 6.1: 전달 메시지는 요청이 아니라 외부 글
-        typed = "text" in msg and not forwarded and not msg.get("via_bot")
+        quoted = any(k in msg for k in ("quote", "external_reply")) \
+            or any("blockquote" in str(e.get("type", "")) for e in msg.get("entities") or () if isinstance(e, dict))
+        typed = "text" in msg and not forwarded and not msg.get("via_bot") and not quoted
         if uid not in self._allowed:
             if self.pairing is not None and text.startswith("/start"):
                 return self._try_pair(uid, chat_id, text)
             return self._ignore()
         if self.locked:
+            if telegram_identity.load()["kind"] == telegram_identity.SUSPICION:
+                return self._identity(chat_id, text, typed=typed)
             self._locked_notice(chat_id)
             return "locked"
         if text and not text.startswith("/") and self._pending_confirm(uid):
@@ -365,15 +374,75 @@ class TelegramAdapter(ChannelAdapter):
             self._last_lock_notice = now
             self._say(chat_id, LOCKED_TEXT, even_locked=True)
 
+    def send_file(self, filename: str, data: bytes) -> None:
+        """결과 파일 하나를 연결된 폰에 보낸다. 승인과 검사는 부른 쪽(도구와 게이트)이 이미 끝냈다."""
+        if self.locked:
+            raise TelegramError(0, "잠금 중")
+        for uid in self.allowed_user_ids:
+            self.api.send_document(int(uid), filename, data)
+
+    def suspicion_lock(self, detail: str) -> None:
+        """의심 잠금: /잠금과 같게 닫고, 본인 확인으로도 풀 수 있게 표시한다. 폰에는 한 줄만 보낸다."""
+        self.lock()
+        telegram_identity.set_lock(telegram_identity.SUSPICION, detail)
+        for uid in self.allowed_user_ids:
+            self._say(int(uid), SUSPICION_LOCKED_TEXT, even_locked=True)
+
+    def _identity(self, chat_id: int, text: str, *, typed: bool) -> str:
+        """의심 잠금 중: 직접 친 '본인 확인'과 그 답만 받는다. 전달·인용 글은 답으로 보지 않는다."""
+        now = self._clock.time()
+        data = telegram_identity.load()
+        if not typed or (self._asking is None and text != "본인 확인"):
+            self._locked_notice(chat_id)
+            return "locked"
+        if data["fails"] >= telegram_identity.MAX_FAILS or len(data["questions"]) < telegram_identity.ASKED:
+            self._asking = None
+            self._say(chat_id, IDENTITY_COMPUTER_TEXT, even_locked=True)
+            return "locked"
+        if now < data["wait_until"]:
+            self._say(chat_id, f"{int(data['wait_until'] - now) + 1}초 뒤에 다시 '본인 확인'을 보내 주세요.", even_locked=True)
+            return "locked"
+        if self._asking is None:
+            self._asking = telegram_identity.pick()
+            self._say(chat_id, "본인 확인 1/2: " + self._asking[0][1], even_locked=True)
+            return "identity"
+        if not telegram_identity.check(self._asking[0][0], text):
+            self._asking = None
+            fails = telegram_identity.fail(now)
+            self._note(f"본인 확인 실패 {fails}번째")
+            self._say(chat_id, IDENTITY_COMPUTER_TEXT if fails >= telegram_identity.MAX_FAILS else
+                      "맞지 않습니다. 잠시 뒤 '본인 확인'부터 다시 해 주세요.", even_locked=True)
+            return "locked"
+        self._asking = self._asking[1:]
+        if self._asking:
+            self._say(chat_id, "본인 확인 2/2: " + self._asking[0][1], even_locked=True)
+            return "identity"
+        self._asking = None
+        self.unlock()
+        self._note("본인 확인으로 잠금 해제")
+        self._say(chat_id, IDENTITY_OK_TEXT)
+        return "unlocked"
+
+    def _note(self, detail: str) -> None:
+        note = getattr(self._inbox, "note_phone_lock", None)
+        if note is not None:
+            note(detail)  # 질문과 답의 내용은 적지 않는다
+
     def lock(self) -> None:
+        telegram_identity.set_lock("")  # 사용자가 건 /잠금은 이 컴퓨터에서만 푼다
+        self._asking = None
         self.locked = True
+        close = getattr(self._inbox, "close_phone_window", None)
+        if close is not None:
+            close("/잠금")
         self._confirm.clear()
         self._stop_typing()
         if self.on_lock:
             self.on_lock(True)
 
     def unlock(self) -> None:
-        """다시 열기. 컴퓨터에서만 부른다(ohbuba connect telegram)."""
+        """다시 열기. 컴퓨터(ohbuba connect telegram), 또는 의심 잠금의 본인 확인이 부른다."""
+        telegram_identity.set_lock("")
         self.locked = False
         self._last_lock_notice = None
         if self.on_lock:
@@ -394,6 +463,8 @@ class TelegramAdapter(ChannelAdapter):
             self._last_lock_notice = self._clock.time()
             self._say(chat_id, LOCKED_NOW_TEXT, even_locked=True)
             return "locked"
+        if name == "승인":  # 폰에서는 자동 모드 켜기·끄기만. 컴퓨터에서 연 허용 창이 있어야 켜진다
+            return self._phone_auto(chat_id, args.strip(), typed=typed)
         if name == "start":
             self._say(chat_id, ALREADY_PAIRED_TEXT)
             return "command"
@@ -419,6 +490,16 @@ class TelegramAdapter(ChannelAdapter):
         reply = entry.obj(args.strip(), channel=self.name, user_id=uid)  # 명령 처리기(C4 channel_commands)
         if reply:
             self._say(chat_id, str(reply))
+        return "command"
+
+    def _phone_auto(self, chat_id: int, args: str, *, typed: bool) -> str:
+        switch = getattr(self._inbox, "set_phone_auto", None)
+        if not typed:
+            self._say(chat_id, ENGLISH_TYPED_ONLY_TEXT)
+        elif args not in ("자동", "자동 끄기") or switch is None:
+            self._say(chat_id, "이 채팅에서는 /승인 자동 과 /승인 자동 끄기만 씁니다. 그 밖의 승인 설정은 컴퓨터에서 합니다.")
+        else:
+            self._say(chat_id, switch(args == "자동"))
         return "command"
 
     def _limit_command(self, chat_id: int, name: str, args: str, *, typed: bool) -> str:

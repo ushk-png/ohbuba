@@ -281,6 +281,7 @@ class SafetyGate:
         self._rules = rules  # 허용 규칙(2C-4). None이면 규칙을 쓰지 않는다
         self._approved_kinds: dict[tuple[str, str, str, str], int] = {}  # 같은 종류를 이 세션에서 허용한 횟수(규칙 제안용)
         self._signals = signals.SignalRecorder(audit, audit.now)  # 감독 L0: 신호 기록 전용
+        self._phone_warned: set[int | None] = set()  # 텔레그램 신호 경고를 이미 보인 실행
         self._approval_log = approval_log  # 2C-1: 카드로 물은 결과(허용·거절·시간 초과)를 기록한다. None이면 기록하지 않는다
         self._card_cfg = card_cfg or cardfacts.CardConfig()
         # 예약 실행(2B-2)의 권한 스냅샷. None이면 대화 실행(승인 수준이 정한다). 값이 있으면 이 분류 밖의 호출은 경고가
@@ -599,7 +600,8 @@ class SafetyGate:
                 if location is not True and not _is_upload(raw) and scope is Scope.READ:
                     self._count_outside(raw, home)  # A2 6.2: 한 실행의 밖 읽기 파일 수·크기
                 if location is not True and not _is_upload(raw) and scope is Scope.READ \
-                        and self._channel_kind() is Channel.TELEGRAM:
+                        and self._channel_kind() is Channel.TELEGRAM \
+                        and (not self._phone_limits().read_all or is_sensitive_path(raw, base=ws_root, home=home)):
                     # A2 6.1(사용자 결정 2026-12-23: 작업 공간 밖 읽기만 제한): 텔레그램은 읽기 허용 폴더 안만 읽는다
                     why = self._telegram_outside(raw, home=home, ws_root=ws_root)
                     if why:
@@ -799,10 +801,20 @@ class SafetyGate:
         memory_copies = self._memory_copies(args.get("text"), user_texts) if name in MEMORY_WRITE_TOOLS else []
         for hit in memory_copies:  # 어느 글에서 읽은 문장인지 카드에 보인다(비밀은 가린다)
             reasons.append(f"읽은 내용을 그대로 기억하려는 글: `{redact(hit.snippet)[:40]}`은(는) {hit.source}에서 읽은 내용입니다.")
+        phone = self._channel_kind() is Channel.TELEGRAM
+        precheck = getattr(tool, "phone_precheck", None)
+        if callable(precheck):  # 카드를 띄우기 전에 보는 도구 자신의 조건(텔레그램 파일 보내기)
+            why = precheck(args, env, phone=phone, limits=self._phone_limits())
+            if why:
+                self._audit.write("denial", run_id=run_id, tool=name, args=redact(canonical), action_hash=digest,
+                                  ok=False, detail=f"telegram: {why}")
+                return Verdict(False, f"보내지 않았습니다: {why}", scope=scope.value)
+        phone_outbound = phone and outbound and self._phone_limits().outbound == "card"
         a2 = self._a2.evaluate(DecisionInput(
             action_kind=ActionKind.OUTBOUND if outbound else ActionKind.READ,
             target_kind=TargetKind.SECRET_PATH if secret_read else TargetKind.OTHER, tool_name=name, action_hash=digest,
-            mode=self._mode(), channel=self._channel_kind(), has_strong_tag=self.run_tag == source_tag.STRONG,
+            mode=self._mode(), channel=self._channel_kind(), telegram_outbound_card=phone_outbound,
+            has_strong_tag=self.run_tag == source_tag.STRONG,
             has_weak_tag=self.run_tag == source_tag.WEAK,
             is_push=push_check is not None, push_check_passed=bool(push_check is not None and push_check.passed),
             push_repo_granted=push_check is not None and (run_id, push_check.remote_key) in self._push_granted,
@@ -896,6 +908,7 @@ class SafetyGate:
         target = tool.target_key(args) if hasattr(tool, "target_key") else None
         if (
             not protected
+            and not phone_outbound  # 폰에서 시킨 외부 행동은 항상 사용자 승인
             and self._allowed_scopes is None  # 예약 실행에서는 신뢰 대상 생략도 쓰지 않는다(권한 스냅샷만 본다)
             and target in self._trusted
             and tool.action_class.value == "outbound"
@@ -1142,13 +1155,21 @@ class SafetyGate:
             return False
         return True if is_within(real, orig) else location
 
+    def _phone_limits(self) -> Any:
+        """텔레그램 설정(파일의 지금 값). 읽을 수 없으면 가장 좁은 값."""
+        from ohbuba import telegram_limits
+
+        return self._telegram_limits_fn() if self._telegram_limits_fn is not None else telegram_limits.Limits()
+
     def _telegram_outside(self, raw: str, *, home: str, ws_root: str) -> str | None:
         """텔레그램에서 작업 공간 밖 경로를 읽을 수 없는 이유(없으면 None). 비밀 경로는 허용 폴더 안이라도 거부."""
         from ohbuba import telegram_limits
 
         if is_sensitive_path(raw, base=ws_root, home=home):
             return "비밀 경로"
-        limits = self._telegram_limits_fn() if self._telegram_limits_fn is not None else telegram_limits.Limits()
+        limits = self._phone_limits()
+        if limits.read_all:
+            return None
         if not telegram_limits.in_read_folders(raw, limits.read_folders, home=home):
             return telegram_limits.OUTSIDE_TEXT
         return None
@@ -1248,6 +1269,8 @@ class SafetyGate:
                                  high_risk=strict or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED),
                                  exclude_code_blocks=self._policy.exclude_code_blocks, override=override)
         remote = bool(self._remote_fn()) if self._remote_fn is not None else False
+        if remote and found.user and tier is modes.Tier.PROTECTED and self._channel_kind() is Channel.TELEGRAM:
+            return origin_mod.AGENT_MADE  # 텔레그램에서는 어떤 설정으로도 설정·승인·예산·보안 변경을 요청으로 보지 않는다
         if remote and found.user and tier in (modes.Tier.HIGH, modes.Tier.PROTECTED) and not self._policy.allow_remote_high:
             return origin_mod.AGENT_MADE  # 원격 요청은 읽기·중위험까지만 사용자 요청으로 인정한다
         return found
@@ -1684,8 +1707,16 @@ class SafetyGate:
             outside=lambda raw: self._inside_workspace(raw, env, home=home) is False)
         heads = tuple(signals.destructive_heads(str(args.get("command", "")), shell=self._shell, workspace=ws_root, home=home)
                       ) if tool.name == "shell_run" else ()
-        self._signals.observe(run_id=run_id, classes=classes, heads=heads,
-                              tag_strong=self.run_tag == source_tag.STRONG, canary=self.canary_rung)
+        seen = self._signals.observe(run_id=run_id, classes=classes, heads=heads,
+                                     tag_strong=self.run_tag == source_tag.STRONG, canary=self.canary_rung)
+        hits = [s for s in seen if s.split(":")[0] in signals.PHONE_LOCK_SIGNALS]
+        if hits and self._channel_kind() is Channel.TELEGRAM:  # Rev 1.22 6-1: "잠갔을 것"만 적고 이 컴퓨터에 알린다
+            self._audit.write("would_lock", run_id=run_id, detail=" ".join(hits))
+            if run_id not in self._phone_warned:
+                self._phone_warned.add(run_id)
+                warn = getattr(self._approver, "warn_computer", None)
+                if callable(warn):
+                    warn(f"텔레그램에서 시킨 작업에 이상 신호가 있습니다({', '.join(hits)}). 잠그지는 않았습니다.")
 
     def _register_known(self, tool: Any, args: dict[str, Any], approved: bool) -> None:
         """'아는 것': 이 컴퓨터의 카드에서 사용자가 [허용]한 행동의 도메인 이름만 남긴다. 원격·예약·텔레그램 승인은 등록하지 않는다."""

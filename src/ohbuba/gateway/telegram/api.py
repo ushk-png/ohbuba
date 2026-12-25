@@ -78,6 +78,19 @@ class BotApi:
             resp = self._client.post(url, json=params or {}, timeout=timeout or self._timeout)
         except httpx.HTTPError as exc:
             raise TelegramError(0, f"연결 실패({type(exc).__name__})") from None  # 원래 예외에는 주소가 들어 있다
+        return self._result(resp)
+
+    def send_document(self, chat_id: int, filename: str, data: bytes) -> Any:
+        """파일 하나를 채팅에 보낸다(multipart)."""
+        self._wait_turn(chat_id)
+        try:
+            resp = self._client.post(f"{self._base}/bot{self._token}/sendDocument", data={"chat_id": str(chat_id)},
+                                     files={"document": (filename, data)}, timeout=self._timeout)
+        except httpx.HTTPError as exc:
+            raise TelegramError(0, f"연결 실패({type(exc).__name__})") from None
+        return self._result(resp)
+
+    def _result(self, resp: httpx.Response) -> Any:
         try:
             data = resp.json()
         except ValueError:

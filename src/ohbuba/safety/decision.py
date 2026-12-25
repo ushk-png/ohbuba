@@ -69,6 +69,7 @@ class DecisionInput:
     target_kind: TargetKind
     has_external_text: bool = False  # A1: 자리만 받음(규칙 승격은 A2)
     channel: Channel = Channel.COMPUTER  # A1: 현재 동작 유지(텔레그램 전용 규칙은 A2)
+    telegram_outbound_card: bool = False  # 설정 channels.telegram.outbound = "card"(기본은 거부)
 
     tool_name: str = ""
     action_hash: str = ""
@@ -379,9 +380,17 @@ def _a2_rules() -> tuple[DecisionRule, ...]:
         ),
         DecisionRule(
             name="a2_telegram_outbound_deny",
-            condition=lambda d: d.channel is Channel.TELEGRAM and d.action_kind is ActionKind.OUTBOUND,
+            condition=lambda d: d.channel is Channel.TELEGRAM and d.action_kind is ActionKind.OUTBOUND
+            and not d.telegram_outbound_card,
             verdict=VerdictKind.DENY,
             reason="텔레그램에서는 외부로 나가는 행동(푸시·발송)을 하지 않습니다. 컴퓨터에서 확인하세요.",
+        ),
+        DecisionRule(
+            name="a2_telegram_outbound_card",
+            condition=lambda d: d.channel is Channel.TELEGRAM and d.action_kind is ActionKind.OUTBOUND
+            and d.telegram_outbound_card,
+            verdict=VerdictKind.CARD,
+            reason="텔레그램에서 시킨 외부 행동(푸시·발송)은 항상 확인합니다.",
         ),
         DecisionRule(
             name="a2_strong_tag_outbound_or_secret_card",
