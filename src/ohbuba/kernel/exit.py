@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from ohbuba.errors import OhbubaError
+from ohbuba.kernel.supervisor_hooks import compose_stop_message
 from ohbuba.safety.secrets import redact
 
 AUTO_SUMMARY_TITLE = "자동 처리 요약(카드 없이 한 일)"  # A2 6.5: 커널이 답 아래에 붙이고 웹 화면이 접힌 표로 바꾼다
@@ -259,8 +260,7 @@ def finish(
             body += f"\n\n{FAILED_CHECK_LABEL}: {failed_check}\n{FAILED_CHECK_NOTE}"
             if unchecked_answer and unchecked_answer.strip():
                 body += f"\n--- 모델의 답(검증되지 않음) ---\n{unchecked_answer.strip()}\n--- 끝 ---"
-    if stop_report and outcome != "answer":
-        body = stop_report + "\n\n" + body
+    body = compose_stop_message(stop_report, body, outcome)  # 정지 메시지는 한 곳(compose_stop_message)에서 잇는다
     if unverified_notes and outcome in ("answer", "time_limit", "paused"):  # 만든 파일을 보고 코드가 정한 "확인하지 못한 것"(모델이 빼먹지 못한다)
         body += "\n\n확인하지 못한 것\n" + "\n".join("- " + n for n in unverified_notes)
     if receipt:  # 코드가 센 영수증(D1): 답 바로 아래에 붙고, 모델의 대화 기록에는 들어가지 않는다
