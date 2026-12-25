@@ -136,8 +136,11 @@ def _split(command: str, shell: str) -> list[_Segment]:
                 pending_redirect = "&>"
                 i += 2
                 continue
+            stderr_pipe = not ps and two == "|&"  # `a |& b`: 오류 출력까지 b로 넘기는 파이프
             end_segment(i, pipe=ch == "|" and two != "||")
-            i += 2 if two in ("||", "&&") else 1
+            if stderr_pipe:
+                seg_start = i + 2  # 다음 조각 글에 `&`가 섞이지 않게
+            i += 2 if two in ("||", "&&") or stderr_pipe else 1
             continue
         if ch in "<>":
             # `2>&1`, `>&2`처럼 파일이 아닌 리다이렉션은 건너뛴다
