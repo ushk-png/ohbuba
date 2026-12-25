@@ -770,9 +770,64 @@ def _kind(cmd: str, args: list[str], low: list[str], seg: _Segment) -> str | Non
     return None
 
 
+# 2F-58: 묻지 않는 pip 조회. 적힌 옵션만 안전하다(--log·--python·--index-url·--outdated 같은 것은 목록 밖)
+_PIP_COMMON = frozenset({"--disable-pip-version-check", "-v", "--verbose", "-q", "--quiet"})
+_PIP_QUERY = {
+    "list": frozenset({"-l", "--local", "--user", "--not-required", "-e", "--editable", "--exclude-editable", "--include-editable"}),
+    "show": frozenset({"-f", "--files"}),
+    "freeze": frozenset({"--all", "-l", "--local", "--user", "--exclude-editable"}),
+}
+_PIP_VALUE_OPTS = {"list": frozenset({"--format", "--exclude"}), "show": frozenset(), "freeze": frozenset({"--exclude"})}
+_PACKAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _pip_query(words: list[str]) -> bool:
+    """`pip list|show|freeze`, `python -m pip …`. 경로로 부른 실행 파일(`./pip`)은 아니다."""
+    if words[:1] in (["pip"], ["pip3"]):
+        rest = words[1:]
+    elif words[1:3] == ["-m", "pip"] and _PYTHON.fullmatch(words[0]):
+        rest = words[3:]
+    else:
+        return False
+    sub = rest[0] if rest else ""
+    if sub not in _PIP_QUERY:
+        return False
+    skip = False
+    for a in rest[1:]:
+        if skip:
+            skip = False
+        elif a in _PIP_VALUE_OPTS[sub]:
+            skip = True
+        elif a.split("=", 1)[0] in _PIP_VALUE_OPTS[sub] or a in _PIP_QUERY[sub] or a in _PIP_COMMON:
+            continue
+        elif sub != "show" or not _PACKAGE_NAME.fullmatch(a):
+            return False
+    return True
+
+
 class _Vetter:
-    def __init__(self, shell: str, workspace: str, home: str, created: frozenset[str]) -> None:
+    def __init__(self, shell: str, workspace: str, home: str, created: frozenset[str], *, moved: bool = False) -> None:
         self.a = _Assessor(shell, workspace, home, 0, created)
+        # 2F-58: git add·commit은 작업 폴더가 git 저장소이고, 명령 안에서 폴더를 옮기지 않을 때만(인자 없는 cd는 홈으로 간다)
+        self.repo_here = not moved and os.path.exists(os.path.join(workspace, ".git"))
+
+    def _git_record(self, words: list[str]) -> bool:
+        """작업 폴더 안 경로의 `git add`와 `git commit -m|-am`. 그 밖의 옵션(--amend, --no-verify, --author …)은 목록 밖."""
+        if not self.repo_here:
+            return False
+        sub, rest = words[1], words[2:]
+        if sub == "add":
+            paths = [a for a in rest if a != "--"]
+            return bool(paths) and not any(a.startswith(("-", ":")) for a in paths) and self.inside_all(paths)
+        i, message = 0, False
+        while i < len(rest):
+            if rest[i] in ("-m", "-am") and i + 1 < len(rest):
+                message, i = True, i + 2
+            elif rest[i] == "-a":
+                i += 1
+            else:
+                return False
+        return message
 
     def inside_all(self, words: list[str]) -> bool:
         """경로처럼 보이는 단어(`--opt=값`의 값 포함)가 모두 작업 공간 안인가."""
@@ -794,6 +849,10 @@ class _Vetter:
         low = [a.lower() for a in args]
         if args in (["--version"], ["-V"], ["-v"], ["version"], ["-version"]) and (cmd in _VERSION_TOOLS or _PYTHON.fullmatch(cmd)):
             return True
+        if i == 0 and _pip_query(words):  # 앞에 환경변수 대입이나 감싸는 명령이 있으면 목록 밖
+            return True
+        if i == 0 and words[0] == "git" and words[1:2] in (["add"], ["commit"]):
+            return self._git_record(words)
         if cmd == "xcrun" and low[:1] and low[0] in ("--show-sdk-path", "--show-sdk-version", "--show-sdk-platform-path", "--show-sdk-build-version", "--find"):
             return self.inside_all(args[1:])
         if cmd == "xcode-select" and low in (["-p"], ["--print-path"], ["-v"], ["--version"]):
@@ -898,7 +957,9 @@ def unvetted(command: str, *, shell: str, workspace: str, home: str | None = Non
     assess()와 달리 위험을 찾았다는 뜻이 아니다. 기본 모드에서 에이전트가 만든 셸 명령을 카드 없이 진행할지 정하는 데 쓴다.
     created: 이번 세션에서 에이전트가 만든 파일(assess와 같음). 이것만 지우는 rm은 목록 안으로 본다."""
     home = home if home is not None else os.path.expanduser("~")
-    vetter = _Vetter(shell, workspace, home, created)
+    moved = any(_first_cmd(s.words) < len(s.words) and _base(s.words[_first_cmd(s.words)]) in ("cd", "pushd", "set-location")
+                for s in _split(command, shell))
+    vetter = _Vetter(shell, workspace, home, created, moved=moved)
     found: list[Risk] = []
 
     def add(category: str, detail: str) -> None:
