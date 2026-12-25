@@ -17,7 +17,7 @@
 ## 시험 결과
 - `ruff check .` 통과.
 - 전체 `pytest -q -n auto`: 이 화면 작업에서 2번. 첫 번째는 4939 passed, 4 failed(미리보기 HTML 4개가 app.css를 담고 있어 낡음. 생성 스크립트로 다시 만듦), 두 번째는 4943 passed, 3 skipped, 1 xfailed.
-- 그 뒤에 CSS 두 곳(진행 고리 옆 "1/3", main 병합)을 바꿨고, 그 결과는 PR 본문에 적었습니다.
+- 진행 고리 옆 "1/3" CSS를 고치고 origin/main을 병합한 뒤 전체 1번 더: 5029 passed, 3 skipped, 1 xfailed.
 - 앞선 중간 작업(묶음 계산)에서 전체 1번, 틀린 구현 3개 적발 확인.
 - 실제 모델 호출 0번, 수동 전체 실행 0번.
 
