@@ -23,6 +23,7 @@ class TaskState:
     last_outcome: str = ""  # 마지막 카드의 결과: approved / denied / expired
     last_card_id: str = ""
     last_channel: str = ""
+    last_local: bool = False  # 마지막 카드를 이 컴퓨터(터미널, 로컬 웹)에서 답했는가
     stop_requested: bool = False  # 사용자가 중지를 눌렀다
     stop_task: Any = None  # 중지를 누른 때 실행 중이던 작업(begin_task가 중지를 지울지 정한다)
     waited_sec: float = 0.0  # 승인을 기다린 시간의 누적(커널이 실행 시간 상한에서 뺀다). 대화마다 따로(2F-54 PR 8a-1)

@@ -17,14 +17,14 @@ from typing import Any
 
 from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
-from ohbuba.safety import canary, cardfacts, modes, shellrisk, source_tag
+from ohbuba.safety import canary, card_cuts, cardfacts, modes, shellrisk, source_tag
 from ohbuba.safety import origin as origin_mod
 from ohbuba.safety import plan_grant as plan_grant_mod
 from ohbuba.safety import rules as rules_mod
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
 from ohbuba.safety.allow_ledger import ActionLog, AllowLedger, ProcessFileLedger
 from ohbuba.safety.approval import Approver, Card, Grant, action_hash
-from ohbuba.safety.approvallog import ApprovalLog
+from ohbuba.safety.approvallog import CARDLESS, ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, shell_writes, truncating_overwrites
 from ohbuba.safety.conversation_memory import AllValuesMasker, ConversationMemory
@@ -169,6 +169,7 @@ class Verdict:
     tags: frozenset[str] = frozenset()  # 사용자가 카드에서 확인한 경고 종류(도구가 마지막 확인에 쓴다)
     scope: str = Scope.UNKNOWN.value  # 승인 분류(safety.scope)
     protected: bool = False  # 보호 항목(설정·승인·인증·보안)이라 승인 수준과 상관없이 카드를 띄웠다
+    why: str = ""  # 카드 없이 진행한 이유 이름(승인 기록용). "card": 사용자가 카드로 답함, "logged": 이미 기록함
 
 
 def _run_prop(name: str, doc: str) -> property:
@@ -179,6 +180,18 @@ def _run_prop(name: str, doc: str) -> property:
         setattr(self._rs(), name, value)
 
     return property(get, put, doc=doc)
+
+
+def _log_cardless(review: Callable[..., Verdict]) -> Callable[..., Verdict]:
+    """카드 없이 진행한 모든 검토에 이유 이름을 승인 기록에 남긴다(분류 이름만, 대상·인자 없음)."""
+    def run(self: SafetyGate, tool: Any, args: dict[str, Any], env: ToolEnv, **kwargs: Any) -> Verdict:
+        verdict = review(self, tool, args, env, **kwargs)
+        if verdict.proceed and verdict.why not in ("card", "logged") and self._approval_log is not None:
+            self._approval_log.write(tool=tool.name, target="", tier=verdict.scope, source="", result=CARDLESS,
+                                     channel="", extra={"why": verdict.why or "분류 통과"})
+        return verdict
+
+    return run
 
 
 class SafetyGate:
@@ -359,6 +372,7 @@ class SafetyGate:
     def audit(self) -> AuditLog:
         return self._audit
 
+    @_log_cardless
     def review(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, run_id: int | None,
                user_texts: list[str], model_note: str | None = None) -> Verdict:
         name = tool.name
@@ -392,6 +406,7 @@ class SafetyGate:
         external = False  # 외부 글의 문장이 인자에 그대로 들어 있다, 또는 읽은 내용이 주소에 실렸다(점검 A S2: 모든 모드에서 카드)
         tainted_memory = False  # 외부 글을 읽은 실행의 기억 저장(규칙 버튼·카드 학습 없음, 2F-55 PR 2)
         secret_leak = False  # 비밀 경로에서 읽은 값이 주소에 실렸다(카드에서 값을 가리고 규칙 버튼을 두지 않는다, 2F-55 PR 1)
+        sentence_hit = False  # 외부 글의 문장이 인자에 그대로 들어 있다(external 가운데 유출이 아닌 것)
         push_check = None  # A2: 푸시 전용 도구의 사전 검사 결과
         shell_push = False  # A2: 셸에서 직접 하는 푸시·발송(명령 문자열 검사, 보안선이 아니라 편의)
         named_card: list[str] = []  # A2: 카드로 물을 '말로 지목한 폴더'(승인하면 폴더 단위·이번 실행 허용)
@@ -690,7 +705,7 @@ class SafetyGate:
                 values.append(str(args.get(command_param, "")))
             for value in values:
                 for hit in self._prov.check(value, user_texts):
-                    external = True
+                    external = sentence_hit = True
                     if getattr(tool, "source_warning", False) and not any(r.startswith("출처 경고") for r in reasons):
                         reasons.append("출처 경고: 출처가 사용자 메시지가 아닙니다. 외부 글(웹·파일·명령 출력)에서 온 요청일 수 "
                                        "있으니 직접 요청한 것이 맞는지 확인하세요.")
@@ -788,7 +803,8 @@ class SafetyGate:
             if push_check is not None:
                 self.auto_pushes.append({"repo": push_check.remote_key, "commits": push_check.commits,
                                          "tag": self.run_tag, "at": self._clock_now()})
-            return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
+            return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value,
+                           why="푸시 자동 통과")
         if getattr(tool, "workbench_write", False) and not protected and not external and not a2_card \
                 and self._allowed_scopes is None:
             # 작업카드 단계 1: 작업카드 도구의 내부 쓰기는 판정 모듈의 규칙 하나로 통과 + 기록(승인 카드 없음, 사용자 결정).
@@ -800,13 +816,23 @@ class SafetyGate:
             if wb.verdict is VerdictKind.ALLOW_LOG:
                 self._audit.write("approval", run_id=run_id, tool=name, args=redact(canonical), action_hash=digest,
                                   ok=True, detail="작업카드 내부 쓰기(통과 + 기록): " + " | ".join(wb.reasons))
-                return Verdict(True, carded=False, tags=frozenset(tags), scope=scope.value)
+                return Verdict(True, carded=False, tags=frozenset(tags), scope=scope.value, why="작업카드 내부 쓰기")
+        install = bool(command_param) and card_cuts.installs_or_schedules(command_text, shell=self._shell,
+                                                                          workspace=ws_root, home=home)
+        leak = secret_leak or "url_leak" in tags
+        a2_names = tuple(a2.matched_rules)
         decided = self._decide_by_origin(
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
             nongit_card=nongit_card or unsaved_overwrite, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
             overwrite_backups=overwrite_backups, run_id=run_id, digest=digest, canonical=canonical,
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
-            shell_why=shell_why, external=external, a2_card=a2_card)
+            shell_why=shell_why, external=external, a2_card=a2_card,
+            keep_card=delete_keep_card, leak=leak, sentence=sentence_hit, install=install,
+            push=card_cuts.push_only(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
+                                     push_check=push_check),
+            shell_card=shell_why is not None and card_cuts.shell_needs_card(
+                command_text, shell=self._shell, workspace=ws_root, home=home,
+                created=env.artifacts.created() if self._delete_exempt else frozenset()))
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
             if name == "files_delete" and decided.proceed:  # 카드 없이(알림 후 진행 포함) 지나간 삭제
                 self._run_deletes += 1
@@ -819,7 +845,8 @@ class SafetyGate:
             self._action_log.log_event("delete_trash", tool=name, action_hash=digest, detail="trash_or_own")
             self._run_deletes += 1
             self.auto_deletes.add(digest)
-            return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value)
+            return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value,
+                           why="휴지통 이동·어부바 파일")
         if not reasons and origin is None:
             return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=frozenset(tags))
         if not reasons and origin is not None:
@@ -853,7 +880,7 @@ class SafetyGate:
             self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                               ok=True, detail=f"신뢰 대상: {target}")
             return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False,
-                           tags=frozenset(tags), scope=scope.value)
+                           tags=frozenset(tags), scope=scope.value, why="신뢰 대상")
 
         card = self._card(tool, args, preview, reasons, digest, in_git=env.workspace.in_git())
         card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning,
@@ -885,20 +912,32 @@ class SafetyGate:
                 action_kind=ActionKind.READ.value, target_kind=TargetKind.SECRET_PATH.value,
                 action_hash=digest, target_paths=tuple(sensitive), run_id=run_id,
             ) == "secret_file_run":
-                return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False, tags=frozenset(tags), scope=scope.value)
+                return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False, tags=frozenset(tags), scope=scope.value, why="비밀 파일 이번 실행 허용")
         if a1_so_ok:
             if self._decision.allow_ledger.check(
                 action_kind=ActionKind.REVERSIBLE_CHANGE.value, target_kind=TargetKind.WORKSPACE.value,
                 action_hash=digest, run_id=run_id,
             ) == "session_once":
-                return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False, tags=frozenset(tags), scope=scope.value)
+                return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False, tags=frozenset(tags), scope=scope.value, why="세션 한 번 승인")
         if a1_cls_card is not None:
             fw, why_code = card_log_entry(a1_cls_card)
             self._action_log.log_event("shell_card", tool=name, action_hash=digest, detail=f"{fw}:{why_code}")
-        approved = self._approver.ask(card)
-        self._decision.allow_ledger.record_approval_hash(digest, name, decision="approved" if approved else "denied")
-        self._log_decision(card, tool, args, approved, source=origin[0].label if origin is not None else "판정 안 함",
-                           basis=origin[0].basis if origin is not None else "")
+        remote_turn = bool(self._remote_fn()) if self._remote_fn is not None else False
+        reusable = self._allowed_scopes is None and not remote_turn and self._channel_kind() is Channel.COMPUTER \
+            and card_cuts.reusable(tool, protected=bool(protected), leak=leak, external=external,
+                                   sensitive=bool(sensitive) or canary_read, pushes=push_check is not None or shell_push,
+                                   a2_rules=a2_names, install=install)
+        key = card_cuts.action_key(digest, ws_root)
+        reused = reusable and self._decision.allow_ledger.has_approved_action(key)
+        if reused:  # 앞서 이 컴퓨터의 카드 [허용]으로 승인한 같은 행동: 묻지 않는다
+            approved = True
+        else:
+            if reusable:
+                card = replace(card, reasons=[*card.reasons, card_cuts.REUSE_HINT])
+            approved = self._approver.ask(card)
+            self._decision.allow_ledger.record_approval_hash(digest, name, decision="approved" if approved else "denied")
+            self._log_decision(card, tool, args, approved, source=origin[0].label if origin is not None else "판정 안 함",
+                               basis=origin[0].basis if origin is not None else "")
         if not approved and getattr(card, "alt", None) and getattr(self._approver, "last_choice", "") == "alt" \
                 and callable(getattr(tool, "alt_result", None)):  # 사용자가 세 번째 버튼을 눌렀다(예: 지금 바로 한 번 실행)
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
@@ -917,10 +956,13 @@ class SafetyGate:
         # 2F-32: 승인 모드 규칙으로 카드 없이 자동 통과한 호출은 사용자가 누른 승인과 구분해 적는다(판정과 승인 기록은 그대로)
         outcome = getattr(self._approver, "last_outcome", None)
         card_id = str(getattr(self._approver, "last_card_id", "") or "")
-        who = "자동 통과(승인 모드 규칙)" if outcome is not None and not card_id else "사용자가 승인함"
+        auto_passed = outcome is not None and not card_id
+        who = card_cuts.REUSED if reused else "자동 통과(승인 모드 규칙)" if auto_passed else "사용자가 승인함"
+        if reusable and not reused and not auto_passed and getattr(self._approver, "last_local", False):
+            self._decision.allow_ledger.grant_approved_action(key)
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest,
                           ok=True, detail=who + ": " + " | ".join(reasons))
-        if origin is not None and not sensitive_card and not tainted_memory:  # 외부 글 뒤 기억 저장 카드는 "같은 종류를 N번 허용" 제안 대상이 아니다
+        if origin is not None and not sensitive_card and not tainted_memory and not reused:  # 외부 글 뒤 기억 저장 카드는 "같은 종류를 N번 허용" 제안 대상이 아니다
             self._after_approval(card, tool, args, env, origin[1])
         if a1_so_ok:
             self._decision.allow_ledger.grant_session_once(digest, run_id=run_id)
@@ -932,8 +974,9 @@ class SafetyGate:
             self._nongit_ok = True  # warn_once: 같은 세션에서는 다시 묻지 않는다
         for target in overwrite_backups:  # 덮어쓰기 직전에 원본을 백업한다
             env.backup.prepare(target)
-        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=frozenset(tags),
-                       scope=scope.value, protected=bool(protected))
+        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=not reused, tags=frozenset(tags),
+                       scope=scope.value, protected=bool(protected),
+                       why=card_cuts.REUSED if reused else "승인 모드 자동 통과" if auto_passed else "card")
 
     def _backup_untracked_overwrites(self, command: str, env: ToolEnv) -> tuple[list[str], list[str]]:
         """git 폴더에서 셸 명령이 내용을 바꿀 미추적 파일을 실행 전에 세션 백업 폴더로 복사한다(카드 없음).
@@ -1011,6 +1054,18 @@ class SafetyGate:
         if remote or self._allowed_scopes is not None:
             self._audit.write("denial", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=False,
                               detail="trash_failed: 휴지통으로 옮기지 못해 원격·예약에서는 영구 삭제하지 않고 거부함")
+            return False
+        if self._mode() == modes.AUTO:  # 자동 모드: 묻지도 영구 삭제하지도 않고 건너뛴다
+            text = f"휴지통으로 옮기지 못해 지우지 않고 건너뛰었습니다: {redact(shown)}"
+            self._audit.write("denial", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=False,
+                              detail="trash_failed: 자동 모드라 영구 삭제하지 않고 건너뜀")
+            if self._approval_log is not None:
+                self._approval_log.write(tool=tool.name, target="", tier=Scope.IRREVERSIBLE.value, source="",
+                                         result="건너뜀", channel="", extra={"why": "휴지통 실패 건너뜀"})
+            notice = getattr(self._approver, "notice", None)
+            if callable(notice):
+                notice(text, delay_sec=0.0)
+            self._notes.append(text)
             return False
         card = Card(
             title="휴지통으로 옮기지 못했습니다: 영구 삭제 확인",
@@ -1161,7 +1216,8 @@ class SafetyGate:
                           overwrite_backups: list[Path], run_id: int | None, digest: str, canonical: str,
                           tags: frozenset[str], outside_read: bool, model_note: str | None,
                           sensitive: tuple[str, ...] = (), shell_why: list[str] | None = None,
-                          external: bool = False, a2_card: bool = False):
+                          external: bool = False, a2_card: bool = False, keep_card: bool = False, leak: bool = False,
+                          sentence: bool = False, push: bool = False, install: bool = False, shell_card: bool = True):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -1177,9 +1233,13 @@ class SafetyGate:
                 tier = modes.Tier.HIGH  # 비git 폴더의 기존 파일 덮어쓰기
         origin = self._origin_of(tool, args, env, tier, strict=shell_why is not None)
         action = modes.decide(tier, origin.user, self._mode(), has_reasons=bool(reasons))
+        demote = ""  # 카드 대신 알림과 기록으로 내리는 이유 이름
         if shell_why is not None and not origin.user and tier is modes.Tier.MEDIUM and self._mode() != modes.AUTO:
-            # 점검 A S1: 안전 목록 밖의 셸 명령은 에이전트가 만들었으면 기본 모드에서도 카드(자동 모드는 그대로)
-            action = modes.Action.CARD
+            # 점검 A S1: 안전 목록 밖의 셸 명령. 기본 모드에서 되돌릴 수 있으면 알림, 영향 모름·설치·예약과 중위험까지 확인은 카드
+            if self._mode() == modes.HIGH_ONLY and not shell_card:
+                demote = "복구 가능 분류"
+            else:
+                action = modes.Action.CARD
         if shell_why and action is modes.Action.CARD and tier is modes.Tier.MEDIUM:
             reasons.extend(r for r in shell_why if r not in reasons)  # 카드에 왜 묻는지 보인다
         forced = getattr(tool, "force_card", None)
@@ -1188,9 +1248,13 @@ class SafetyGate:
         needs_grant = needs_individual_approval(tool) or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED)
         grant = Grant(name, digest) if needs_grant else None
         if (external or a2_card) and action is not modes.Action.REFUSE:
-            # 점검 A S2: 외부 글에서 온 문장이 인자에 있으면 어떤 모드에서도(자동 포함), 요청 출처·허용 규칙과 상관없이 카드
-            # A2: 판정 모듈의 A2 규칙이 카드로 정한 행동(셸 직접 푸시·발송, 푸시 사전 검사)도 모드·요청 출처와 상관없이 카드
-            return origin, tier, True
+            # 점검 A S2: 외부 글에서 온 문장이 인자에 있으면 요청 출처·허용 규칙과 상관없이 카드.
+            # A2: 판정 모듈의 A2 규칙이 카드로 정한 행동도 요청 출처와 상관없이 카드. 내리는 경우는 card_cuts.demotion 하나뿐
+            cut = "" if keep_card else card_cuts.demotion(mode=self._mode(), tier=tier, sentence=sentence, leak=leak,
+                                                          a2_card=a2_card, push=push, install=install)
+            if not cut:
+                return origin, tier, True
+            demote = cut
         unnamed = bool(sensitive) and tier is not modes.Tier.PROTECTED \
             and not (origin.user and self._user_wrote(tool, sensitive, env))
         warn = unnamed and self._mode() == modes.AUTO  # 카드 없이 진행하되 알리고 기록한다
@@ -1198,18 +1262,30 @@ class SafetyGate:
             if not warn:  # 저장된 허용 규칙·작업 범위로도 건너뛰지 않는다
                 return origin_mod.AGENT_MADE, tier, True
             self._warn_sensitive(tool, args, env, sensitive, run_id=run_id, digest=digest, canonical=canonical)
-            return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
+            return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value,
+                           why="민감 읽기 알림")
+        if demote == "복구 가능 분류" and action is modes.Action.PROCEED:  # 허용 규칙·계획 단위 허용이 덮으면 그 기록이 앞선다
+            ruled = self._rule_verdict(tool, args, env, tier=tier, origin=origin, scope=scope, run_id=run_id, digest=digest,
+                                       canonical=canonical, tags=tags, outside_read=outside_read, grant=grant)
+            if ruled is not None:
+                return ruled
+        if demote and action in (modes.Action.PROCEED, modes.Action.NOTICE):
+            return self._proceed_with_notice(tool, args, env, tier=tier, origin=origin, scope=scope, reasons=reasons,
+                                             preview=preview, overwrite_backups=overwrite_backups, run_id=run_id,
+                                             digest=digest, canonical=canonical, tags=tags, outside_read=outside_read,
+                                             protected=False, why=demote)
         if action is modes.Action.PROCEED:
             if reasons and not origin.user and tier in (modes.Tier.READ, modes.Tier.MEDIUM):
                 # 경고 이유가 있는 읽기·중위험: 카드는 만들어 승인자에게 넘기고, 보일지는 승인자가 모드로 정한다
                 # (고위험만 확인·자동은 "확인 없이 진행", 중위험까지 확인은 카드). 게이트만 쓰는 대역은 카드를 그대로 받는다
                 return origin, tier, False
+            why = "사용자 요청" if origin.user else "자동모드 통과" if self._mode() == modes.AUTO else "분류 통과"
             if not reasons and not needs_grant:
-                return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=tags)
+                return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=tags, why=why)
             if reasons:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"{origin.label}라 묻지 않고 진행: " + " | ".join(reasons))
-            return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
+            return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value, why=why)
         if action is modes.Action.REFUSE:
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                               detail="에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 거부함: " + " | ".join([*protected_write, *reasons]))
@@ -1325,8 +1401,8 @@ class SafetyGate:
                 notice(f"작업 범위({preset})로 허용: {cardfacts.title_for(tool.name, args, scope=scope.value)}", delay_sec=0.0)
             self._audit.write("approval", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=True,
                               detail=f"작업 범위({preset})로 허용")
-            self._log_row(tool, args, tier, origin, "규칙으로 자동 허용", basis_override=f"작업 범위: {preset}")
-            return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
+            self._log_row(tool, args, tier, origin, "규칙으로 자동 허용", basis_override=f"작업 범위: {preset}", why="작업 범위")
+            return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value, why="logged")
         if self._plan_grant is not None and command is not None:
             pg_kind = plan_grant_mod.match_plan_grant(
                 self._plan_grant,
@@ -1344,8 +1420,9 @@ class SafetyGate:
                 self._audit.write("plan_grant_exec", run_id=run_id, tool=tool.name, args=redact(canonical),
                                   action_hash=digest, ok=True, detail=detail)
                 self._log_row(tool, args, tier, origin, "규칙으로 자동 허용",
-                              basis_override=f"계획 단위 허용({self._plan_grant.grant_id}: {pg_kind})")
-                return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
+                              basis_override=f"계획 단위 허용({self._plan_grant.grant_id}: {pg_kind})", why="계획 단위 허용")
+                return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value,
+                               why="logged")
         if self._rules is None:
             return None
         rule = self._rules.match(tool.name, args, tier=tier.value, workspace=env.workspace.original_root.as_posix(),
@@ -1358,8 +1435,8 @@ class SafetyGate:
             notice(text, delay_sec=0.0)
         self._audit.write("approval", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=True,
                           detail=f"규칙 #{rule.id}로 허용: {rule.describe(self._rules.now())}")
-        self._log_row(tool, args, tier, origin, "규칙으로 자동 허용", rule=rule.id)
-        return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value)
+        self._log_row(tool, args, tier, origin, "규칙으로 자동 허용", rule=rule.id, why="허용 규칙")
+        return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value, why="logged")
 
     PRESET_LABELS = {"read": "읽기만", "edit": "이 폴더 수정까지", "edit_test": "수정과 테스트까지"}
 
@@ -1452,21 +1529,25 @@ class SafetyGate:
         return approved
 
     def _log_row(self, tool: Any, args: dict[str, Any], tier: modes.Tier, origin: origin_mod.Origin, result: str, *,
-                 card_id: str = "", channel: str = "", rule: int | None = None, basis_override: str = "") -> None:
+                 card_id: str = "", channel: str = "", rule: int | None = None, basis_override: str = "",
+                 why: str = "", target: str | None = None) -> None:
         if self._approval_log is None:
             return
-        target = next((str(args[k]) for k in ("path", "command", "remote", "request", "name") if k in args), tool.name)
+        basis = "" if target == "" else basis_override or origin.basis  # 분류 이름만 남기는 줄에는 사용자 글도 넣지 않는다
+        if target is None:
+            target = next((str(args[k]) for k in ("path", "command", "remote", "request", "name") if k in args), tool.name)
         self._approval_log.write(tool=tool.name, target=target, tier=modes.TIER_LABELS[tier], source=origin.label, result=result,
                                  channel=channel or str(getattr(self._approver, "last_channel", "") or "") or "local",
-                                 card=card_id, rule=rule, basis=basis_override or origin.basis)
+                                 card=card_id, rule=rule, basis=basis,
+                                 extra={"why": why} if why else None)
 
     def _proceed_with_notice(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, tier: modes.Tier,
                              origin: origin_mod.Origin, scope: Scope, reasons: list[str], preview: ActionPreview | None,
                              overwrite_backups: list[Path], run_id: int | None, digest: str, canonical: str,
-                             tags: frozenset[str], outside_read: bool, protected: bool) -> Verdict:
+                             tags: frozenset[str], outside_read: bool, protected: bool, why: str = "") -> Verdict:
         """알림 후 진행(A-5): 실행 직전에 알림 카드를 띄우고 기다리지 않고 진행한다. 되돌릴 수 없는 일은 실행 전에 백업을 만든다."""
         name = tool.name
-        auto = not origin.user
+        auto = not origin.user and self._mode() == modes.AUTO
         if preview is None and callable(getattr(tool, "preview", None)):
             try:
                 preview = tool.preview(args, env)
@@ -1480,8 +1561,10 @@ class SafetyGate:
         who = "자동 모드로" if auto else "요청하신 대로"
         text = (f"{who} 진행합니다: {title}\n  {redact(command)[:200]}\n  위험: {modes.TIER_LABELS[tier]} · "
                 f"{cardfacts.risk_text(scope.value)} · 되돌리기: {redact(recover)[:120]}\n  요청 출처: {origin.text}")
+        if why:  # 카드에서 내려온 알림: 한 줄, 취소 대기 없음. 기록에는 분류 이름만 남긴다
+            text = f"확인 없이 진행합니다({why}): {title}\n  {redact(command)[:200]}"
         proceed = True
-        if auto and self._pause_needed():
+        if auto and tier is modes.Tier.HIGH and self._pause_needed():
             if not self._ask_continue_auto(tool, args):
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail="자동 모드: 고위험 작업이 많아 멈췄고 사용자가 계속하지 않음")
@@ -1490,20 +1573,21 @@ class SafetyGate:
                                       "다음: 같은 행동을 다시 시도하지 말고 사용자에게 어떻게 할지 물으세요.", scope=scope.value)
         notice = getattr(self._approver, "notice", None)
         if callable(notice):
-            proceed = bool(notice(text, delay_sec=self._policy.notice_delay_sec,
+            proceed = bool(notice(text, delay_sec=0.0 if why else self._policy.notice_delay_sec,
                                   irreversible=scope in (Scope.IRREVERSIBLE, Scope.EXTERNAL, Scope.SYSTEM)))
         result = "자동 모드" if auto else "알림 후 진행"
+        row = {"why": why, "target": ""} if why else {"why": result}
         if not proceed:
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                               detail="사용자가 알림 카드의 [중지]를 눌러 실행하지 않음")
-            self._log_row(tool, args, tier, origin, "거절")
+            self._log_row(tool, args, tier, origin, "거절", **({**row} if why else {}))
             return Verdict(False, "오류: 사용자가 알림 카드의 [중지]를 눌러 실행하지 않았습니다.\n"
                                   "다음: 같은 행동을 다시 시도하지 말고 사용자에게 어떻게 할지 물으세요.", scope=scope.value)
         self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                           detail=f"{result}: {origin.text} | " + " | ".join(reasons))
-        self._log_row(tool, args, tier, origin, result)
-        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=True, tags=tags, scope=scope.value,
-                       protected=protected)
+        self._log_row(tool, args, tier, origin, result, **row)
+        return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=not why, tags=tags,
+                       scope=scope.value, protected=protected, why="logged")
 
     def _with_facts(self, card: Card, tool: Any, args: dict[str, Any], scope: str, model_note: str | None, *,
                     batch: int = 0, new_file: bool = False) -> Card:
@@ -1683,7 +1767,7 @@ class SafetyGate:
         verdicts: list[Verdict] = []
         for args, digest, origin in zip(args_list, digests, origins, strict=True):
             canonical = json.dumps(args, ensure_ascii=False, sort_keys=True)
-            self._log_row(tool, args, modes.Tier.HIGH, origin, "알림 후 진행" if go else "거절")
+            self._log_row(tool, args, modes.Tier.HIGH, origin, "알림 후 진행" if go else "거절", why="묶음 알림" if go else "")
             if go:
                 self._audit.write("approval", run_id=run_id, tool=tool.name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"알림 후 진행(묶음 {n}건): {origin.text}")
