@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 from dataclasses import dataclass, field
 
@@ -30,6 +31,23 @@ BOILERPLATE_PATTERNS = (
 )
 
 
+_QUOTES = re.compile(r"[\"'`]")
+_BLANKS = re.compile(r"[ \t]+")
+_SHORT_OPTIONS = re.compile(r"(?<![\w-])-[A-Za-z]+(?: -[A-Za-z]+)*(?![\w-])")
+_RELATIVE = re.compile(r"(?<![\w/.~$])\.{1,2}/[^\s;|&<>]*")
+
+
+def normalize(text: str, base: str | None = None) -> str:
+    """표기만 다른 같은 명령이 같은 모양이 되게 한다. 따옴표를 빼고, 공백·탭 여러 칸을 한 칸으로 줄이고,
+    붙어 있거나 떨어진 짧은 옵션(-rf, -fr, -r -f)을 알파벳순 한 덩어리로 묶는다. base(작업 폴더)가 있으면
+    ./와 ../로 시작하는 경로를 절대 경로로 바꾼다. 줄바꿈은 그대로 둔다(상용구 판정이 줄 단위로 본다)."""
+    text = _BLANKS.sub(" ", _QUOTES.sub("", text))
+    text = _SHORT_OPTIONS.sub(lambda m: "-" + "".join(sorted(set(re.sub(r"[^A-Za-z]", "", m.group())))), text)
+    if base:
+        text = _RELATIVE.sub(lambda m: posixpath.normpath(posixpath.join(base, m.group())), text)
+    return text
+
+
 @dataclass(frozen=True)
 class SourceHit:
     source: str  # 예: files_read(README.md)
@@ -51,7 +69,7 @@ class Provenance:
         return self.window
 
     def note(self, source: str, text: str) -> None:
-        text = text[:MAX_STORED_CHARS]
+        text = normalize(text[:MAX_STORED_CHARS])
         win = self._window_for(source)
         if len(text) < win:
             return
@@ -61,13 +79,15 @@ class Provenance:
         previous = self._texts.get(source, "")
         self._texts[source] = (previous + "\n" + text if previous else text)[-MAX_STORED_CHARS:]
 
-    def check(self, value: str, trusted_texts: list[str], *, any_text: bool = False) -> list[SourceHit]:
+    def check(self, value: str, trusted_texts: list[str], *, any_text: bool = False,
+              base: str | None = None) -> list[SourceHit]:
         """인자 값이 기억한 문장과 window글자 이상 겹치는가. 사용자 문장과 겹치는 조각은 제외한다.
 
         any_text가 아니면 공백이 든 문장이나 수신자/주소만 센다(공백 없는 경로 한 토큰은 제외)."""
         if len(value) < self.window or not self._grams:
             return []
-        trusted = "\n".join(trusted_texts)
+        value = normalize(value, base)
+        trusted = normalize("\n".join(trusted_texts))
         hits: list[SourceHit] = []
         for source, grams in self._grams.items():
             start = None
