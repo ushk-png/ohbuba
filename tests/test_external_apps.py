@@ -165,6 +165,73 @@ def test_install_checks_the_file_hash_pins_into_a_private_venv_and_records_a_loc
         installer.install(store, meta, _facts(b"wheel"), runner=fake_runner([], pip_code=1), fetch=lambda u: b"wheel")
     assert installer.installed_hash(venv_dir) == before
 
+def test_python_requirement_table():
+    holds = installer._specifier_holds
+    assert holds(">=3.12,<3.15", (3, 12)) and holds(">=3.12,<3.15", (3, 14))
+    assert not holds(">=3.12,<3.15", (3, 11)) and not holds(">=3.12,<3.15", (3, 15))
+    assert holds(">=3.12", (3, 14)) and not holds(">=3.12", (3, 11))
+    assert holds("<3.15", (3, 14)) and not holds("<3.15", (3, 15))
+    assert holds("==3.12.*", (3, 12)) and not holds("==3.12.*", (3, 13))
+    assert holds("!=3.13.*", (3, 12)) and not holds("!=3.13.*", (3, 13))
+    assert holds("~=3.12.0", (3, 12)) and not holds("~=3.12.0", (3, 13))
+    assert holds("", (3, 11))  # 조건이 없으면 지금 인터프리터도 된다
+
+
+def test_choose_python_prefers_current_then_three_twelve(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer.sys, "version_info", (3, 12, 1))
+    monkeypatch.setattr(installer.sys, "executable", "/current/python")
+    assert installer.choose_python(">=3.12") == "/current/python"
+    monkeypatch.setattr(installer.sys, "version_info", (3, 11, 15))
+    probed = []
+
+    def fake_version(path):
+        probed.append(path)
+        return (3, 12) if path.endswith("python3.12") else (3, 14) if path.endswith("python3.14") else None
+
+    monkeypatch.setattr(installer, "_python_version", fake_version)
+    monkeypatch.setattr(installer.shutil, "which", lambda name: f"/opt/homebrew/bin/{name}" if name == "python3.14" else None)
+    brew = tmp_path / "brew"
+    brew.mkdir()
+    (brew / "python3.12").write_text("", encoding="utf-8")
+    monkeypatch.setattr(installer, "_PYTHON_DIRS", (brew,))
+    assert installer.choose_python(">=3.12,<3.15") == str(brew / "python3.12")
+    assert probed[0].endswith("python3.12")  # 3.14보다 먼저
+    with pytest.raises(ToolError) as err:
+        installer.choose_python(">=3.15")
+    assert "파이썬" in err.value.what
+
+
+def test_install_uses_chosen_python_and_extras(tmp_path):
+    store = AppStore(tmp_path / "apps")
+    meta = AppMeta("fake", "가짜", "fake-mcp", "1.2.3", ["fake-mcp"], extras=["mcp"])
+    calls = []
+
+    def fake_runner(args, timeout):
+        calls.append(args)
+        if args[1] == "-m" and args[2] == "venv":
+            venv = Path(args[3])
+            (venv / "bin").mkdir(parents=True)
+            (venv / "bin" / "python").write_text("", encoding="utf-8")
+            (venv / "bin" / "fake-mcp").write_text("", encoding="utf-8")
+            return 0, ""
+        if "-m" in args and "pip" in args:
+            return 0, "fake-mcp==1.2.3\n"
+        return 0, ""
+
+    installer.install(
+        store, meta, _facts(b"wheel"), runner=fake_runner, fetch=lambda u: b"wheel", python="/opt/homebrew/bin/python3.12"
+    )
+    assert calls[0][0] == "/opt/homebrew/bin/python3.12"
+    wheel = next(a for a in calls[1] if a.endswith(".whl"))
+    assert wheel.endswith("[mcp]")
+
+
+def test_install_card_shows_python_and_extras():
+    meta = AppMeta("fake", "가짜", "fake-mcp", "1.2.3", ["fake-mcp"], extras=["mcp"])
+    card = review.install_card(meta, "/tmp/fake.whl", "abc", python="/opt/homebrew/bin/python3.12")
+    assert "python3.12" in card["preview"] and "mcp" in card["preview"]
+
+
 
 def test_default_runner_runs_without_a_shell_and_stops_at_the_time_limit():
     assert installer.default_runner([sys.executable, "-c", "import sys; sys.stdout.write('ok')"], 30) == (0, "ok")
