@@ -101,11 +101,11 @@ def test_s12_rejection_change_request_and_approval_are_logged_without_reason_or_
     files = marked_files(spec("echo-words"))
     steps = [call("tool_draft_write", {"mode": "new", "files": files}) for _ in range(3)] + [text_response("끝")]
     r = Rig2C(tmp_path, monkeypatch, steps, config=cfg, answers=True)
-    scripted_tool_review(r.approver, [("changes", "이유표식-k4: 더 짧게", ()), ("approve", "", ()),
-                                      ("reject", "", ())])
+    scripted_tool_review(r.approver, [("changes", "이유표식-k4: 더 짧게", ()), ("reject", "", ()),
+                                      ("approve", "", ())])
     r.say("받은 글자를 출력하는 도구를 만들어줘")
     rows = tool_rows()
-    assert [row["result"] for row in rows if row["tool"] != "tool.draft"] == ["수정 요청", "승인", "거절"], rows
+    assert [row["result"] for row in rows if row["tool"] != "tool.draft"] == ["수정 요청", "거절", "승인"], rows
     assert sum(row["tool"] == "tool.draft" for row in rows) == 3
     raw = (ohbuba_home() / "approvals" / "log.jsonl").read_text(encoding="utf-8")
     assert CODE_MARK not in raw and "이유표식-k4" not in raw

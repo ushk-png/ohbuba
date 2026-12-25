@@ -1,7 +1,7 @@
 """사용자 결정: 이름만 말해도 모델이 app.yaml 초안(app_draft_write)을 써서 외부 앱 설치를 시작한다. Telegram에서도 시작할 수 있다.
 
 이번 사용자 메시지에 설치 요청이 있어야 하고, 초안은 이 턴 뒤 `/외부앱 설치 @모델 <초안>`으로 설치 카드에 오른다.
-설치 카드('출처 확인' 체크)와 도구 검토 카드는 그대로 이 컴퓨터에서 사용자가 승인한다. 해시는 PyPI 값만 쓴다.
+설치 카드와 도구 검토 카드는 그대로 이 컴퓨터에서 사용자가 승인한다. 해시는 PyPI 값만 쓴다.
 실제 패키지는 설치하지 않는다(PyPI·pip는 가짜)."""
 
 from __future__ import annotations
@@ -98,13 +98,13 @@ def test_name_only_request_drafts_resolves_latest_and_the_cards_still_decide(tmp
         r.kernel.apps().close_all()
 
 
-def test_draft_without_the_source_check_installs_nothing(tmp_path, monkeypatch):
+def test_draft_install_needs_only_the_card_approval_without_a_check_box(tmp_path, monkeypatch):
     seen = fake_pypi(monkeypatch)
     r = Rig2C(tmp_path, monkeypatch, [write_call(draft("1.2.3")), text_response("끝")], answers=True)
     cards = scripted_app_cards(r.approver, ())
     r.say(ASK)
-    assert [c.tool for c in cards] == ["app_install"] and seen["installs"] == []
-    assert AppStore(ohbuba_home()).entry("fake") is None
+    assert [c.tool for c in cards] == ["app_install", "app_tools_review"] and seen["installs"] == [("fake", "1.2.3")]
+    assert all("checks_required" not in c.skill_review for c in cards)
 
 
 def test_draft_needs_an_install_request_and_rejects_bad_files(tmp_path, monkeypatch):
