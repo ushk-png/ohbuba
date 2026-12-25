@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -130,6 +131,11 @@ def filter_tools(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+class _Server(ThreadingHTTPServer):
+    # Windows의 SO_REUSEADDR은 남이 쓰는 포트에도 열려 버려서, 빈 포트로 넘어가려면 꺼야 한다
+    allow_reuse_address = sys.platform != "win32"
+
+
 class Relay:
     def __init__(self, store: AppStore, backend: Backend, *, port: int, daily_requests: int, daily_tokens: int,
                  coding_backend: CodingBackend | None = None) -> None:
@@ -141,6 +147,7 @@ class Relay:
         self._coding: set[str] = set()  # 코딩 에이전트 키의 앱 이름("coding:…")
         self._reasoning: dict[str, dict[str, tuple[dict[str, Any], ...]]] = {}  # 앱 → 호출 id → 추론 상태(메모리에만)
         self.port = port
+        self._wanted_port = port  # 설정한 포트. 다른 프로그램이 쓰고 있으면 이번에만 빈 포트를 쓴다
         self.daily_requests = daily_requests
         self.daily_tokens = daily_tokens
         self._keys: dict[str, tuple[str, str]] = {}  # 키 해시 → (앱, 고정 모델)
@@ -209,7 +216,10 @@ class Relay:
         class Handler(_Handler):
             owner = relay
 
-        server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        try:
+            server = _Server(("127.0.0.1", self._wanted_port), Handler)
+        except OSError:  # 설정한 포트가 막혀 있다: 운영체제가 주는 빈 포트(같은 127.0.0.1)를 쓴다
+            server = _Server(("127.0.0.1", 0), Handler)
         server.daemon_threads = True
         self.port = server.server_address[1]
         self._server = server

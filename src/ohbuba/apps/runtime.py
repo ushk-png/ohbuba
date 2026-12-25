@@ -162,7 +162,7 @@ class AppContext:
             value = self.secret_store().load(secret_name(meta.name))[0]
             if not value:
                 raise ToolError(f"{LABEL} {meta.name}의 xAI API 키가 없음", "이 앱은 xAI API 키로 모델을 씁니다.",
-                                "키를 넣는 명령은 아직 없습니다. 사용자에게 알리고 model을 ollama로 바꾸는 것을 제안하세요.")
+                                "키를 넣는 명령은 아직 없습니다. 사용자에게 알리고 model을 relay로 바꾸는 것을 제안하세요.")
             url, key, model = XAI_URL, value, meta.model_name
         elif meta.model == "relay":
             relay = self.ensure_relay()

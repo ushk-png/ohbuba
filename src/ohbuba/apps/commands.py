@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.apps import installer
-from ohbuba.apps.meta import LATEST, MODEL_LABELS, parse
+from ohbuba.apps.meta import LATEST, MODEL_LABELS, parse, with_default_model
 from ohbuba.apps.names import COMMAND, LABEL, META_FILE
 from ohbuba.apps.review import install_card, tools_card
 from ohbuba.apps.runtime import AppContext, secret_name, summarize_tool, tools_hash
@@ -104,6 +104,7 @@ def _read_meta_file(raw: str, cwd: Path) -> tuple[str, Path]:
 def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
     ctx: AppContext = kernel.apps()
     text, _ = _read_meta_file(raw, kernel.workspace_root())
+    text = with_default_model(text)
     meta, problems = parse(text)
     if meta is None:
         return f"{META_FILE} 검사에서 멈췄습니다: " + "; ".join(problems)
