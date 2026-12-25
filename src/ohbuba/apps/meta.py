@@ -176,4 +176,4 @@ def parse(text: str) -> tuple[AppMeta | None, list[str]]:
         return None, problems
     return AppMeta(name=name, description=desc, package=package, version=version, command=command, timeout_sec=timeout,
                    env=tuple(env_raw), set_env=tuple(set_env), model=model, model_name=model_name,
-                   model_env=tuple(model_env), risk=risk, raw=data), []
+                   model_env=tuple(model_env), extras=extras, risk=risk, raw=data), []
