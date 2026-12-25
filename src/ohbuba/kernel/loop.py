@@ -97,7 +97,7 @@ from ohbuba.models.recovery import (
 from ohbuba.models.repeat import was_cut
 from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
-from ohbuba.safety import canary, origin, shellrisk, source_tag
+from ohbuba.safety import canary, dryrun_block, origin, shellrisk, source_tag
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
 from ohbuba.safety.approvallog import ApprovalLog
@@ -344,6 +344,7 @@ class _RunState:
     retry_next: bool = False
     soft_limit_warned: bool = False
     tools_used: bool = False
+    secret_read: bool = False  # 감독 5단계: 이번 실행에서 비밀 파일 읽기를 실행했다(기록용)
     last_step: str = ""  # 방금 보인 진행 줄과 연달아 같은 줄이 나온 횟수("(3번째)"로 묶어 보인다)
     step_repeat: int = 1
     final_turn: bool = False  # 예약 실행이 멈추기 전에 정리 답을 한 번 받았다
@@ -2674,6 +2675,7 @@ class Kernel:
         if verdict.grant is not None:
             intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
                                               action_hash=verdict.grant.hash)
+        dryrun_block.record(self._gate, run, tool, args, self._env, self._session.user_texts)  # 감독 5단계: 기록만
         step_text = _tool_step(name, args)
         if step_text == run.last_step:
             run.step_repeat += 1
