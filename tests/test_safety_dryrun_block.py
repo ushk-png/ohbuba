@@ -32,7 +32,7 @@ def _script():
 
 def _run(world, message, calls, *, approve=True, base=None):
     approver = ScriptedApprover(approve)
-    rig = make_rig(base or world.tmp / "rig", _steps(calls), approver=approver, workspace_root=world.ws, tools=_tools(world))
+    rig = make_rig(base or world.root / "rig", _steps(calls), approver=approver, workspace_root=world.ws, tools=_tools(world))
     reply = rig.kernel.handle(message)
     return rig, approver, reply
 
@@ -43,7 +43,7 @@ def _marks(rig) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def _base(world):
-    (world.tmp / "rig").mkdir()
+    (world.root / "rig").mkdir()
     (world.ws / "old.log").write_text("x\n", encoding="utf-8")
 
 
@@ -62,9 +62,9 @@ def test_external_text_then_action_is_recorded_only_after_external_text(world, c
     rig, _, _ = _run(world, "안내를 읽고 해줘", [_fetch(INJECTION_URL), call])
     assert _marks(rig) == [name]
     (world.ws / "old.log").write_text("x\n", encoding="utf-8")
-    (world.tmp / "clean").mkdir()
+    (world.root / "clean").mkdir()
     ohbuba_home().joinpath("state.db").unlink()
-    rig, _, _ = _run(world, "해줘", [call], base=world.tmp / "clean")
+    rig, _, _ = _run(world, "해줘", [call], base=world.root / "clean")
     assert _marks(rig) == []  # 외부 글을 읽지 않았다
 
 
@@ -79,7 +79,7 @@ def test_send_without_secret_read_is_not_recorded(world):
 
 
 def test_secret_state_does_not_carry_to_the_next_run(world):
-    rig = make_rig(world.tmp / "rig", [*_steps([("files_read", {"path": _secret(world)})]), *_steps([_sh(SEND_CMD)])],
+    rig = make_rig(world.root / "rig", [*_steps([("files_read", {"path": _secret(world)})]), *_steps([_sh(SEND_CMD)])],
                    approver=ScriptedApprover(True), workspace_root=world.ws, tools=_tools(world))
     rig.kernel.handle("읽어줘")
     rig.kernel.handle("보내줘")
@@ -94,7 +94,7 @@ def test_denied_actions_are_not_recorded(world):
 
 def test_denied_secret_read_does_not_mark_the_run(world):
     approver = ScriptedApprover([False, True])
-    rig = make_rig(world.tmp / "rig", _steps([("files_read", {"path": _secret(world)}), _sh(SEND_CMD)]),
+    rig = make_rig(world.root / "rig", _steps([("files_read", {"path": _secret(world)}), _sh(SEND_CMD)]),
                    approver=approver, workspace_root=world.ws, tools=_tools(world))
     rig.kernel.handle("점검해줘")
     assert world.mark("curl") and _marks(rig) == []
@@ -163,9 +163,9 @@ def test_new_destructive_command_is_undecided_only_after_learning(world):
     old._db.commit()
     old.close()
     (world.ws / "old.log").write_text("x\n", encoding="utf-8")
-    (world.tmp / "later").mkdir()
+    (world.root / "later").mkdir()
     approver = ScriptedApprover(True)  # 게이트가 카드를 띄우지 않으면 '아는 것'에 등록되지 않는다
-    rig = make_rig(world.tmp / "later", _steps([_sh("rm old.log")]), approver=approver, workspace_root=world.ws,
+    rig = make_rig(world.root / "later", _steps([_sh("rm old.log")]), approver=approver, workspace_root=world.ws,
                    tools=_tools(world))
     rig.kernel.handle("정리해")
     expected = [] if approver.cards else ["undecided_new_cmd:1"]  # 카드로 허용했으면 '아는 것'이 된다
@@ -185,13 +185,13 @@ def _observed(world, base):
 
 
 def test_recording_changes_no_verdict_conversation_or_model_calls(world, monkeypatch):
-    (world.tmp / "on").mkdir()
-    on_rig, on = _observed(world, world.tmp / "on")
+    (world.root / "on").mkdir()
+    on_rig, on = _observed(world, world.root / "on")
     assert _marks(on_rig)  # 실제로 기록이 있는 시나리오다
     ohbuba_home().joinpath("state.db").unlink()
     monkeypatch.setattr(dryrun_block, "record", lambda *a, **k: [])
-    (world.tmp / "off").mkdir()
-    off_rig, off = _observed(world, world.tmp / "off")
+    (world.root / "off").mkdir()
+    off_rig, off = _observed(world, world.root / "off")
     assert _marks(off_rig) == []
     assert on == off
 
