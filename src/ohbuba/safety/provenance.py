@@ -85,6 +85,10 @@ class Provenance:
         previous = self._texts.get(source, "")
         self._texts[source] = (previous + "\n" + text if previous else text)[-MAX_STORED_CHARS:]
 
+    def lines(self) -> list[str]:
+        """기억한 외부 글의 줄(설치 안내에서 설치 명령을 미리 모아 보이려고)."""
+        return [line for text in list(self._texts.values()) for line in text.splitlines()]
+
     def check(self, value: str, trusted_texts: list[str], *, any_text: bool = False,
               normalized: bool = False, base: str | None = None) -> list[SourceHit]:
         """인자 값이 기억한 문장과 window글자 이상 겹치는가. 사용자 문장과 겹치는 조각은 제외한다.
