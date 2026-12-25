@@ -97,7 +97,7 @@ def test_old_cards_open_as_they_are_and_are_not_given_the_new_fields(ohbuba_home
     stored = json.loads(workbench.path().read_text(encoding="utf-8"))["tasks"][0]
     assert stored["id"] == "old1" and "request" not in stored and "done_when" not in stored
     state = _state(time.time())
-    out = _screen("S.byClass('wc-card')[0].fire('click'); const d = S.ids['wc-detail'];"
+    out = _screen("S.byClass('wc-open')[0].fire('click'); const d = S.ids['wc-detail'];"
                   " return {ask: S.byClass('wc-ask', d).length, crit: S.byClass('wc-crit', d)[0].children.length};", state)
     assert out == {"ask": 0, "crit": 0}  # 요청 칸은 숨기고 기준은 빈 목록
 
@@ -136,7 +136,7 @@ def test_screen_shows_title_and_date_not_ids_and_opens_the_conversation():
     out = _screen("""
       const opened = [];
       S.win.OhbubaHistory = {open: (id) => { opened.push(id); return Promise.resolve(''); }};
-      S.byClass('wc-card')[0].fire('click');
+      S.byClass('wc-open')[0].fire('click');
       const d = S.ids['wc-detail'];
       const rows = S.find(n => n.tagName === 'BUTTON' && (n.getAttribute('aria-label') || '').startsWith('대화 열기'), d);
       rows[0].fire('click'); await S.tick();

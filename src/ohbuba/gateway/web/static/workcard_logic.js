@@ -146,12 +146,34 @@
     return m;
   }
 
+  // 목록 묶음(작업창 개선): 저장 형식은 그대로 두고 지금 필드에서 계산한다. 완료 > 막힘 > 진행 중 > 나머지(할 일·기다림)
+  var GROUPS = [["attention", "내 확인 필요"], ["doing", "진행 중"], ["later", "나중에"], ["done", "끝남"]];
+  function groupKey(t) {
+    if (t.status === "done") return "done";
+    if (isBlocked(t)) return "attention";  // 기다림·할 일이어도 막힌 것이 있으면 내가 봐야 한다
+    return t.status === "doing" ? "doing" : "later";
+  }
+  function groupCards(tasks) {  // 휴지통 카드는 뺀다. 묶음 안은 최근 갱신 순
+    var out = { attention: [], doing: [], later: [], done: [] };
+    sortByUpdated(tasks.filter(function (t) { return !t.trashed_at; })).forEach(function (t) { out[groupKey(t)].push(t); });
+    return out;
+  }
+  function cardLine(t) {  // 목록 카드의 한 줄 설명. 끝난 카드는 빈 글(화면이 "끝남 · 언제"를 쓴다)
+    var key = statusKey(t), i = nextIndex(t);
+    if (key === "done") return "";
+    if (key === "blocked") return "막힘 · " + t.blocked[t.blocked.length - 1].text;
+    if (key === "doing") return i === null ? "진행 중" : "다음 · " + items(t)[i].text;
+    if (key === "waiting") return "기다리는 중" + (t.waiting_for ? " · " + t.waiting_for : "");
+    return "할 일" + (t.topic ? " · " + t.topic : "");
+  }
+
   var L = {
     NOW_MAX: NOW_MAX, active: active, progress: progress, allChecked: allChecked, nextIndex: nextIndex,
     isBlocked: isBlocked, statusKey: statusKey, sortCards: sortCards, filterCards: filterCards, nowList: nowList,
     doneLines: doneLines, dayKey: dayKey, todayBriefing: todayBriefing, relTime: relTime, splitLines: splitLines,
     linkedCard: linkedCard, changeText: changeText, newChanges: newChanges, latestChangeAt: latestChangeAt,
     similarCard: similarCard, SIMILAR_MIN: SIMILAR_MIN,
+    GROUPS: GROUPS, groupKey: groupKey, groupCards: groupCards, cardLine: cardLine,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   else root.WorkcardLogic = L;
