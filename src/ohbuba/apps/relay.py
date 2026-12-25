@@ -44,6 +44,10 @@ CODING_REASONING_KEEP = 256  # 호출 id별로 메모리에 두는 추론 상태
 HOSTS = ("127.0.0.1", "localhost")
 
 
+class DailyBudgetStop(Exception):
+    """어부바의 하루 비용 상한(budget.daily_usd)에 닿아 모델을 부르지 않는다(코딩 에이전트 키는 429로 돌려준다)."""
+
+
 @dataclass(frozen=True)
 class RelayAnswer:
     text: str
@@ -260,6 +264,8 @@ class Relay:
         self.store.add_usage(app, requests=1)
         try:
             answer = self.coding_backend(app, model, messages, filter_tools(body.get("tools")), max_tokens, temp, CODING_ANSWER_TIMEOUT)
+        except DailyBudgetStop as exc:
+            return 429, str(exc)
         except TimeoutError:
             return 504, f"{int(CODING_ANSWER_TIMEOUT)}초 안에 답을 받지 못해 끊었습니다"
         except Exception as exc:  # noqa: BLE001 - 모델 오류의 종류만 돌려준다(내용·비밀은 보내지 않는다)

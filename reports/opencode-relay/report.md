@@ -21,8 +21,14 @@
 - `apps/runtime.py`: `AppContext.coding_key`/`close_coding`, `coding_backend` 필드.
 - `kernel/loop.py`: `_relay_backend`의 모델 호출·비용 기록을 `_relay_complete`로 나누고, `_relay_coding_backend` 추가(외부 앱 경로는 같은 동작).
 - `docs/apps.md` 릴레이 절에 "글만 전달"의 예외.
-- 새 시험 `tests/test_relay_coding_mode.py`(19개), 시범 스크립트 `reports/opencode-pilot/run_relay.py`.
+- 새 시험 `tests/test_relay_coding_mode.py`(22개), 시범 스크립트 `reports/opencode-pilot/run_relay.py`.
 - 바꾼 기존 시험: 없음. 새 설정 키·저장 형식·의존성: 없음.
+
+## 검토 지적 반영(2차)
+
+- **하루 비용 상한**: 코딩 키 요청은 모델을 부르기 전에 오늘 환산 비용이 `budget.daily_usd` 이상이면 429로 끊는다(`DailyBudgetStop`, `loop._relay_coding_backend`). 가격표가 없으면 본체(`_daily_budget_stop`)처럼 상한을 적용하지 않는다. 시험 3개(429 변환, 상한 전 호출 차단·가격표 없음). **외부 앱 경로(`_relay_backend`)에는 같은 문제가 있다**(상한을 확인하지 않고 비용만 기록). 요청대로 바꾸지 않았고 시험에서 현재 동작을 고정했다.
+- **시범 스크립트 환경**: 자식에게 허용 목록만 넘긴다(PATH, Windows는 SYSTEMROOT·WINDIR·PATHEXT·COMSPEC, 릴레이 주소·키·모델). `--pass-env 이름`으로만 더 넘긴다. HOME은 기본으로 넘기지 않는다. **시범 확인 항목**: OpenCode가 HOME 없이 시작해 설정·캐시를 만들 수 있는가(안 되면 `--pass-env HOME`과 그 이유를 기록).
+- **시범 확인 항목 추가**: 추론 상태가 256개를 넘어 오래된 것이 빠진 대화를 다시 보낼 때 xAI가 받는가.
 
 ## 결정한 것
 
@@ -58,9 +64,9 @@
 - 설계서는 "`user_opencode`가 실행되는 동안만 열고 끝나면 닫는다"고 했으나 이 PR은 키 발급·폐기까지만 하고 서버 닫기는 PR2로 미뤘다(이유: 위 결정 2).
 - 시범 스크립트를 PR1에 둔 것은 검토 지시에 따른 설계서 공백 보완이다.
 
-## 돌린 횟수
+## 돌린 횟수(2차 포함)
 
-로컬 전체 pytest 1회(PR 전), 수동 전체 실행(workflow_dispatch) 0회, 실제 모델 호출 0회.
+로컬 전체 pytest 1회(PR 전; 2차는 관련 시험만: 시험 파일 3개 58개 통과, ruff 통과, 틀린 구현 3개 적발 후 원복), 수동 전체 실행(workflow_dispatch) 0회, 실제 모델 호출 0회.
 
 ## 다음 단계
 

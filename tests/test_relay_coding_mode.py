@@ -13,6 +13,7 @@ import pytest
 
 from ohbuba.apps.relay import (
     CODING_BODY_MAX,
+    DailyBudgetStop,
     Relay,
     RelayAnswer,
     filter_coding_messages,
@@ -338,15 +339,73 @@ def test_pilot_script_runs_a_child_through_the_kernel_backend(tmp_path, monkeypa
         "a = post({'messages': m, 'tools': tools})['choices'][0]\n"
         "m += [a['message'], {'role': 'tool', 'tool_call_id': a['message']['tool_calls'][0]['id'], 'content': '파일 본문'}]\n"
         "b = post({'messages': m, 'tools': tools})['choices'][0]\n"
-        "open('out.json', 'w').write(json.dumps([a['finish_reason'], b['finish_reason'], b['message']['content']]))\n",
+        "open('out.json', 'w').write(json.dumps([a['finish_reason'], b['finish_reason'], b['message']['content']]))\n"
+        "open('env.json', 'w').write(json.dumps(sorted(os.environ)))\n",
         encoding="utf-8")
+    monkeypatch.setenv("XAI_API_KEY", "xai-" + "z" * 30)
+    monkeypatch.setenv("PILOT_EXTRA_OK", "1")
+    monkeypatch.setenv("PILOT_NOT_PASSED", "1")
     with socket.socket() as sock:  # 비어 있는 포트(설정 최솟값 1024 이상)
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    code = mod.run(["--workdir", str(work), "--cost-limit", "1", "--timeout", "60", "--port", str(port), "--", sys.executable,
+    code = mod.run(["--workdir", str(work), "--cost-limit", "1", "--timeout", "60", "--port", str(port), "--pass-env", "PILOT_EXTRA_OK", "--", sys.executable,
                     str(child)], model=model)
     assert code == 0
     assert json.loads((work / "out.json").read_text(encoding="utf-8")) == ["tool_calls", "stop", "다 했습니다"]
+    names = set(json.loads((work / "env.json").read_text(encoding="utf-8")))
+    assert {"OHBUBA_RELAY_URL", "OHBUBA_RELAY_KEY", "OHBUBA_RELAY_MODEL", "PILOT_EXTRA_OK"} <= names  # 허용 목록과 고른 것
+    assert not names & {"XAI_API_KEY", "PILOT_NOT_PASSED", "OHBUBA_HOME", "HOME"}  # 나머지(HOME 포함)는 넘기지 않는다
     one, two = model.requests
     assert one.tools[0]["function"]["name"] == "read_file" and one.web_search is False and one.purpose == "relay"
     assert two.messages[1]["x_reasoning"] == list(REASON) and two.messages[2]["role"] == "tool"
+
+
+# ------------------------------------------------------------ 하루 비용 상한
+def test_daily_budget_stop_becomes_429_for_coding_keys_only(rig):
+    def stop(*a):
+        raise DailyBudgetStop("오늘 환산 비용 $1.00이 하루 상한 $1.00 이상입니다(budget.daily_usd)")
+
+    rig.relay.coding_backend = stop
+    status, text = rig.post(rig.relay.issue_coding("pilot", "m"), {"messages": [{"role": "user", "content": "x"}]})
+    assert status == 429 and "budget.daily_usd" in text
+
+
+def _budget_env(tmp_path, monkeypatch, extra):
+    from ohbuba.models.fake import FakeModel
+
+    monkeypatch.syspath_prepend(str(ROOT / "evals" / "phase1"))
+    import harness as h
+
+    heavy = ModelResponse(text="답", usage=Usage(2_000_000, 100_000, 0), finish_reason="stop")
+    work = tmp_path / "w"
+    work.mkdir()
+    fake = FakeModel([heavy, heavy, heavy])
+    return h.Env(base=tmp_path / "b", workspace=work, model=fake, config_extra=extra, cost_limit=1000.0, total_limit=1000.0), fake
+
+
+def test_kernel_coding_backend_checks_the_daily_cost_cap_before_calling_the_model(tmp_path, monkeypatch):
+    env, fake = _budget_env(tmp_path, monkeypatch, "budget:\n  daily_usd: 0.5\n")
+    try:
+        k = env.kernel
+        msgs = [{"role": "user", "content": "x"}]
+        assert k._relay_coding_backend("coding:p", "m", msgs, [], None, None, 30.0).text == "답"  # 처음에는 0
+        assert env.spent() > 0.5
+        with pytest.raises(DailyBudgetStop):
+            k._relay_coding_backend("coding:p", "m", msgs, [], None, None, 30.0)
+        assert len(fake.requests) == 1  # 막은 호출은 모델까지 가지 않았다
+        # 외부 앱 경로는 이 PR에서 바꾸지 않았다(같은 문제가 있다): 상한을 넘어도 모델을 부른다
+        assert k._relay_backend("fake", "m", msgs, None, None, 30.0).text == "답" and len(fake.requests) == 2
+    finally:
+        env.close()
+
+
+def test_kernel_coding_backend_does_not_enforce_the_cap_without_a_price_table(tmp_path, monkeypatch):
+    env, _ = _budget_env(tmp_path, monkeypatch, "budget:\n  daily_usd: 0.5\n")
+    try:
+        env.kernel._config.raw["budget"]["prices_usd_per_mtok"] = None  # 본체와 같게: 가격표가 없으면 상한을 적용하지 않는다
+        assert env.kernel._config.price_table() is None
+        msgs = [{"role": "user", "content": "x"}]
+        env.kernel._relay_coding_backend("coding:p", "m", msgs, [], None, None, 30.0)
+        assert env.kernel._relay_coding_backend("coding:p", "m", msgs, [], None, None, 30.0).text == "답"
+    finally:
+        env.close()

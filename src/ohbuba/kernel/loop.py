@@ -1046,8 +1046,11 @@ class Kernel:
     def _relay_coding_backend(self, app: str, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
                               max_tokens: int | None, temperature: float | None, timeout: float) -> Any:
         """코딩 에이전트 키의 모델 호출: 도구 정의와 도구 호출을 함께 주고받는다(내장 웹 검색은 켜지 않는다)."""
-        from ohbuba.apps.relay import RelayAnswer
+        from ohbuba.apps.relay import DailyBudgetStop, RelayAnswer
 
+        spent = self._spent_today()  # 가격표가 없으면 본체처럼 상한을 적용하지 않는다
+        if spent is not None and spent >= self._config.daily_usd:
+            raise DailyBudgetStop(f"오늘 환산 비용 ${spent:.2f}이 하루 상한 ${self._config.daily_usd:.2f} 이상입니다(budget.daily_usd)")
         response = self._relay_complete(app, model, messages, tools, timeout)
         usage = response.usage
         return RelayAnswer(response.text or "", int(usage.input_tokens or 0), int(usage.output_tokens or 0),
