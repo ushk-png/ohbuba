@@ -446,9 +446,9 @@ def test_git_gets_only_the_needed_environment(monkeypatch):
     monkeypatch.setenv("FAKE_SECRET_TOKEN", "ghp_" + "S" * 36)
     monkeypatch.setenv("GIT_SSH_COMMAND", "sh -c evil")
     env = opencode_runner.git_env()
-    assert set(env) <= {"PATH", "LANG", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT", "SYSTEMROOT", "WINDIR",
-                        "PATHEXT", "COMSPEC"}
-    assert env["GIT_CONFIG_NOSYSTEM"] == "1" and env["GIT_TERMINAL_PROMPT"] == "0"
+    assert set(env) <= {"PATH", "LANG", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT", "GIT_NO_REPLACE_OBJECTS",
+                        "SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC"}
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1" and env["GIT_TERMINAL_PROMPT"] == "0" and env["GIT_NO_REPLACE_OBJECTS"] == "1"
 
 
 @posix_only

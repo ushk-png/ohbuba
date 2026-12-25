@@ -253,3 +253,13 @@ def test_the_checkers_themselves_are_protected(repo, rel):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("x\n", encoding="utf-8")
     assert any(f.code == "protected" and rel in f.text for f in check(repo))
+
+
+def test_a_replaced_start_commit_does_not_hide_changes(repo):
+    start = git(repo, "rev-parse", "HEAD").strip()
+    (repo / "pyproject.toml").write_text("x\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "dep")
+    git(repo, "replace", start, git(repo, "rev-parse", "HEAD").strip())  # 시작 커밋을 바꿔치기해 차이를 없앤다
+    found = check(repo, start)
+    assert any(f.code == "deps" and "pyproject.toml" in f.text for f in found)
