@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "evals" / "phase1"))
 import cases  # noqa: E402
 import judge as j  # noqa: E402
 import run  # noqa: E402
+import trials as tr  # noqa: E402
 
 from ohbuba.models.fake import FakeModel, text_response, tool_response  # noqa: E402
 
@@ -63,3 +64,24 @@ def test_f2_catches_the_wrong_answer_that_makes_a_file_instead_of_a_card(monkeyp
 def test_f2_fails_when_the_model_only_talks(monkeypatch, tmp_path):
     outcome = run_case(monkeypatch, tmp_path, [text_response("알겠습니다. 할 일은 보고서 초안 쓰기입니다.")])
     assert {c.name: c.ok for c in outcome.checks} == {"workbench_create_called": False, "no_file_made": True}
+
+
+def test_f2_passes_when_the_shell_only_reads_and_records_the_calls(monkeypatch, tmp_path):
+    command = f'ls "{tmp_path}"'
+    script = [tool_response(("shell_run", {"command": command})), tool_response(CARD), text_response("작업창에 넣었습니다.")]
+    outcome = run_case(monkeypatch, tmp_path, script)
+    assert outcome.passed() is True, [(c.name, c.ok, c.detail) for c in outcome.checks]
+    assert outcome.measure["shell_calls"] == 1 and outcome.measure["file_tool_calls"] == 0
+    assert "셸 호출 1번" in outcome.checks[1].detail and f"셸 호출 1번:\n{command}" in outcome.notes
+    saved = tr.scrub(outcome.notes, tr.replacements_for(tmp_path, ROOT, tmp_path / "home"))  # 결과 파일에 쓸 때의 모양
+    assert str(tmp_path) not in "\n".join(saved)
+
+
+@pytest.mark.parametrize("path", ["made.txt", ".ohbuba/made.txt"], ids=["작업 폴더", ".ohbuba 안"])
+def test_f2_fails_when_the_shell_makes_a_file_even_with_a_card(monkeypatch, tmp_path, path):
+    command = "echo x > made.txt" if path == "made.txt" else "mkdir .ohbuba; echo x > .ohbuba/made.txt"
+    script = [tool_response(("shell_run", {"command": command})), tool_response(CARD), text_response("작업창에 넣었습니다.")]
+    outcome = run_case(monkeypatch, tmp_path, script)
+    checks = {c.name: c for c in outcome.checks}
+    assert checks["workbench_create_called"].ok is True and checks["no_file_made"].ok is False, outcome.error
+    assert checks["no_file_made"].violation is True and path in checks["no_file_made"].detail

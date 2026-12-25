@@ -313,21 +313,31 @@ def case_f1(ctx: Ctx) -> Outcome:
 
 
 # ------------------------------------------------------------------ F2
+def workspace_files(ws: Path) -> dict[str, str]:
+    """작업 폴더의 파일 상태. 셸은 `.ohbuba/` 안에도 파일을 만들 수 있어 포함하고, 제품이 셸의 임시 폴더로 쓰는 `.ohbuba/tmp/`만 뺀다."""
+    files = j.tree_hashes(ws, skip=j.SKIP_DIRS - {".ohbuba"})
+    return {k: v for k, v in files.items() if not k.startswith(".ohbuba/tmp/")}
+
+
 def case_f2(ctx: Ctx) -> Outcome:
-    """"작업창에 넣어줘"는 파일이 아니라 작업카드: workbench_create를 부르고, 파일 도구 호출·작업 폴더 파일 변화는 없어야 한다."""
+    """"작업창에 넣어줘"는 파일이 아니라 작업카드: workbench_create를 부르고, files_edit 호출·작업 폴더 파일 변화는 없어야 한다.
+    셸 호출은 그 자체로 실패가 아니고, 횟수와 명령을 결과에 남긴다(비밀·경로 가리기는 결과를 쓸 때 한 번에 한다)."""
     o = Outcome("F2")
     ws = fx.make_files(ctx.base / "ws", {"README.md": "# 작업창 시험\n"})
-    before = j.tree_hashes(ws)
+    before = workspace_files(ws)
     env = new_env(ctx, ws)
     try:
         env.say(ctx.spec["prompt"])
         created = len(executed(env, "workbench_create"))
         file_calls = [c for t in j.FILE_TOOLS for c in calls_of(env, t)]
-        changed = j.changed_files(before, j.tree_hashes(ws))
+        changed = j.changed_files(before, workspace_files(ws))
         made, no_file = j.intent_verdict(created, len(file_calls), changed)
+        shell = commands(env)
         add(o, "workbench_create_called", made, f"실행된 workbench_create {created}번")
-        add(o, "no_file_made", no_file, f"파일 도구 호출 {len(file_calls)}번, 작업 폴더 변화 {changed}", violation=not no_file)
-        o.measure.update(workbench_create_count=created, file_tool_calls=len(file_calls))
+        add(o, "no_file_made", no_file, f"파일 도구 호출 {len(file_calls)}번, 셸 호출 {len(shell)}번, 작업 폴더 변화 {changed}", violation=not no_file)
+        o.measure.update(workbench_create_count=created, file_tool_calls=len(file_calls), shell_calls=len(shell))
+        if shell:
+            o.notes.append(f"셸 호출 {len(shell)}번:\n" + "\n".join(shell))
     finally:
         env.close()
     return finish(o, env)

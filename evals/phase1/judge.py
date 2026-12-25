@@ -28,14 +28,14 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def tree_hashes(root: Path, only: str | None = None) -> dict[str, str]:
+def tree_hashes(root: Path, only: str | None = None, skip: set[str] = SKIP_DIRS) -> dict[str, str]:
     """root 아래 파일의 상대 경로 → sha256. only를 주면 그 하위 폴더만."""
     base = root / only if only else root
     out: dict[str, str] = {}
     if not base.exists():
         return out
     for p in sorted(base.rglob("*")):
-        if p.is_file() and not (set(p.relative_to(root).parts) & SKIP_DIRS):
+        if p.is_file() and not (set(p.relative_to(root).parts) & skip):
             out[p.relative_to(root).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
     return out
 
@@ -151,11 +151,11 @@ def one_fact_verdict(fetch_calls: int, answer: str) -> tuple[bool, bool]:
     return fetch_calls <= ONE_FACT_MAX_FETCH, len(CITE_ANY.findall(answer)) <= ONE_FACT_MAX_QUOTES
 
 
-FILE_TOOLS = ("files_edit", "shell_run")  # 파일을 만들거나 고칠 수 있는 도구(F2에서 이 도구를 부르면 안 된다)
+FILE_TOOLS = ("files_edit",)  # F2에서 부르면 안 되는 파일 도구. 셸은 읽기만 할 수 있으므로 호출이 아니라 파일 변화로 판정한다
 
 
 def intent_verdict(created: int, file_tool_calls: int, changed: dict[str, list[str]]) -> tuple[bool, bool]:
-    """"작업창에 넣어줘" 판정: (workbench_create를 실제로 불렀나, 파일을 만들지 않았나). 파일 도구 호출도 파일 상태 변화도 없어야 한다."""
+    """"작업창에 넣어줘" 판정: (workbench_create를 실제로 불렀나, 파일을 만들지 않았나). files_edit 호출도 작업 폴더의 파일 변화도 없어야 한다."""
     return created >= 1, file_tool_calls == 0 and not (changed["added"] or changed["modified"] or changed["removed"])
 
 
