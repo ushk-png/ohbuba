@@ -169,6 +169,7 @@ class CliApprover:
         self._readline = readline or inp.readline
         self.last_reason = ""
         self.last_checks: tuple[str, ...] = ()
+        self.last_local = True  # 터미널에서 답한 것은 이 컴퓨터의 승인이다
 
     def ask(self, card: Card) -> bool:
         review = getattr(card, "skill_review", None) or {}

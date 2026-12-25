@@ -64,7 +64,7 @@ def _prune_jsonl(path: Path, *, max_bytes: int, max_days: int, now: float) -> No
 @dataclass(frozen=True)
 class AllowEntry:
     scope: str        # "run" | "session" | "plan"
-    match_kind: str   # "secret_file_run" | "action_hash" | "folder_read"
+    match_kind: str   # "secret_file_run" | "action_hash" | "folder_read" | "approved_action"
     key: str          # real file path | sha256 action_hash | real folder path
     created_at: float
     expires_at: float | None = None
@@ -120,6 +120,7 @@ class AllowLedger:
                 "run_id": e.run_id,
             }
             for e in self._entries
+            if e.match_kind != "approved_action"  # 카드 [허용] 기억은 메모리에만 둔다
         ]
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -164,6 +165,16 @@ class AllowLedger:
         self._entries.append(entry)
         self._persist_entries()
         return entry
+
+    def grant_approved_action(self, key: str, *, now: float | None = None) -> None:
+        """이 컴퓨터의 카드 [허용]으로 승인한 행동. 이 대화 동안, 메모리에만(대화를 떠나면 clear_session이 지운다)."""
+        ts = time.time() if now is None else now
+        self._entries.append(AllowEntry(scope="session", match_kind="approved_action", key=key, created_at=ts,
+                                        conv=self._conv()))
+
+    def has_approved_action(self, key: str) -> bool:
+        conv = self._conv()
+        return any(e.match_kind == "approved_action" and e.key == key and e.conv == conv for e in self._entries)
 
     def clear_run(self, run_id: int | None = None) -> None:
         self._entries = [
