@@ -54,9 +54,24 @@ def _capture(argv: list[str], cwd: Path, env: Mapping[str, str] | None, timeout:
     return proc.returncode, out, err
 
 
+def git_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """git에 넘기는 환경은 필요한 것만이다(사용자 전역·시스템 설정과 비밀 환경 변수는 넘기지 않는다)."""
+    base = base if base is not None else os.environ
+    env = {n: base[n] for n in ("PATH", "LANG") if n in base}
+    if os.name == "nt":
+        env.update({n: base[n] for n in WINDOWS_ENV_NAMES if n in base})
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+    return env
+
+
+# 작업 폴더는 코딩 에이전트가 쓰는 곳이라, 그 안의 저장소 훅과 설정의 실행 항목을 따르지 않는다(저장소 훅을 끈다).
+GIT_SAFE = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+            "--no-optional-locks")
+
+
 def _git(args: list[str], cwd: Path) -> tuple[int, str, str]:
     try:
-        return _capture(["git", *args], cwd, None, GIT_TIMEOUT)
+        return _capture(["git", *GIT_SAFE, *args], cwd, git_env(), GIT_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise _fail("git을 실행하지 못함", type(exc).__name__) from exc
 
@@ -122,9 +137,9 @@ def prepare_workdir(raw: str, *, home: Path | None = None) -> tuple[Path, str, s
     start = _git(["rev-parse", "HEAD"], workdir)
     if start[0] != 0:
         raise _fail("시작 커밋이 없음", "커밋이 하나도 없는 저장소입니다.", "커밋을 하나 만든 뒤 다시 요청하세요.")
-    dirty = _git(["status", "--porcelain", "--untracked-files=no"], workdir)
+    dirty = _git(["status", "--porcelain"], workdir)  # 추적하지 않는 파일(무시 규칙에 걸리지 않는 것)도 변경으로 본다
     if dirty[0] != 0 or dirty[1].strip():
-        raise _fail("작업 폴더에 커밋하지 않은 변경이 있음", "변경을 커밋하거나 정리한 폴더에서만 시작합니다.",
+        raise _fail("작업 폴더에 커밋하지 않은 변경이나 추적하지 않는 파일이 있음", "깨끗한 복사본(변경 없음)에서만 시작합니다.",
                     "사용자에게 알리세요. 변경을 되돌리거나 버리지 마세요.")
     branch = "opencode/" + time.strftime("%Y%m%d-%H%M%S")
     made = _git(["switch", "-c", branch], workdir)

@@ -261,10 +261,57 @@ def test_a_dirty_work_folder_is_refused_without_touching_it(tmp_path, repo):
 
 
 @posix_only
-def test_untracked_files_do_not_block(tmp_path, repo):
+def test_untracked_files_block_but_ignored_files_do_not(tmp_path, repo):
+    """추적하지 않는 파일이 있으면 시작하지 않는다(나중에 결과 변경과 섞이지 않게). 무시 규칙에 걸린 파일은 괜찮다."""
+    (repo / ".gitignore").write_text("cache/\n", encoding="utf-8")
+    from gitrepo import git
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore")
+    (repo / "cache").mkdir()
+    (repo / "cache" / "x.bin").write_text("c", encoding="utf-8")
+    out, _, prog = run_tool(tmp_path, repo)
+    assert out.exit_code == 0
     (repo / "scratch.txt").write_text("u\n", encoding="utf-8")
+    (tmp_path / "second").mkdir()
+    prog2 = program(tmp_path / "second")
+    (prog2.parent / "report.json").unlink(missing_ok=True)
+    with pytest.raises(ToolError, match="추적하지 않는 파일"):
+        run_tool(tmp_path / "second", repo, prog=prog2)
+    _nothing_ran(prog2)
+
+
+@posix_only
+def test_repo_hooks_and_exec_settings_do_not_run(tmp_path, repo):
+    """작업 폴더의 훅과 저장소 설정의 실행 항목은 어부바 쪽 git 호출에서 실행되지 않는다."""
+    from gitrepo import git
+    marker = tmp_path / "ran.txt"
+    script = tmp_path / "touch.sh"
+    script.write_text(f"#!/bin/sh\necho x >> {marker}\nexit 0\n", encoding="utf-8")
+    script.chmod(0o755)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    for name in ("post-checkout", "pre-commit", "post-commit", "reference-transaction"):
+        (hooks / name).write_text(f"#!/bin/sh\necho {name} >> {marker}\n", encoding="utf-8")
+        (hooks / name).chmod(0o755)
+    other = tmp_path / "otherhooks"
+    other.mkdir()
+    (other / "post-checkout").write_text(f"#!/bin/sh\necho other >> {marker}\n", encoding="utf-8")
+    (other / "post-checkout").chmod(0o755)
+    git(repo, "config", "core.hooksPath", str(other))
+    git(repo, "config", "core.fsmonitor", str(script))
     out, _, _ = run_tool(tmp_path, repo)
     assert out.exit_code == 0
+    assert any(b.startswith("opencode/") for b in branches(repo))  # 브랜치는 만들어졌다
+    assert not marker.exists()
+
+
+def test_git_gets_only_the_needed_environment(monkeypatch):
+    monkeypatch.setenv("FAKE_SECRET_TOKEN", "ghp_" + "S" * 36)
+    monkeypatch.setenv("GIT_SSH_COMMAND", "sh -c evil")
+    env = opencode_runner.git_env()
+    assert set(env) <= {"PATH", "LANG", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT", "SYSTEMROOT", "WINDIR",
+                        "PATHEXT", "COMSPEC"}
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1" and env["GIT_TERMINAL_PROMPT"] == "0"
 
 
 @posix_only
@@ -344,3 +391,20 @@ def test_the_tool_runs_through_the_user_tool_path_and_is_at_least_medium(tmp_pat
     result = tool.run(args, env)
     assert result.ok and "opencode finished" in result.text and "작업 브랜치" in result.text
     assert not apps.ctx.relay.running()
+
+
+def test_every_git_call_uses_the_limited_environment_and_safe_options(tmp_path, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SECRET_TOKEN", "ghp_" + "S" * 36)
+    seen = []
+    real = opencode_runner._capture
+
+    def spy(argv, cwd, env, timeout):
+        seen.append((argv, env))
+        return real(argv, cwd, env, timeout)
+
+    monkeypatch.setattr(opencode_runner, "_capture", spy)
+    opencode_runner.prepare_workdir(str(repo))
+    assert len(seen) == 4
+    for argv, env in seen:
+        assert env is not None and "FAKE_SECRET_TOKEN" not in env
+        assert argv[0] == "git" and "core.hooksPath=" + os.devnull in argv and "core.fsmonitor=false" in argv
