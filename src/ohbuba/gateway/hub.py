@@ -424,7 +424,19 @@ class Gateway:
         payload: dict[str, Any] = {"text": text, "persist": True}
         if undo:
             payload["undo"] = undo
-        self._send(channel or self.origin, PROGRESS, payload)
+        target = channel or self.origin
+        running = self.queue.running  # 지난 작업의 출처만 남아 있을 때는 폰으로 보내지 않는다
+        if channel is None and self._own_only(target) and not (self._serves(target) and running is not None):
+            target = next((n for n in self._adapters if not self._own_only(n)), "")
+        self._send(target, PROGRESS, payload)
+
+    def _own_only(self, name: str) -> bool:
+        """자기 대화의 것만 받는 채널(Telegram). 다른 채널이 시킨 작업의 진행·카드·안내는 보내지 않는다."""
+        return bool(getattr(self._adapters.get(name), "own_only", False))
+
+    def _serves(self, name: str) -> bool:
+        """지금 일의 카드를 이 채널에 보낼 수 있는가. 예약 실행의 카드는 own_only 채널에 가지 않는다(결과 한 줄 알림만)."""
+        return not self._own_only(name) or (not self.schedule_running and self.origin == name)
 
     # ---------------------------------------------------------------- 출력 (Sink)
     def deliver(self, response: Response) -> None:
@@ -653,7 +665,8 @@ class Gateway:
             self.progress_started = now
         started = self.progress_started if self.progress_started is not None else now
         step = {"kind": kind, "text": redact(text)[:120], "n": len(self.progress_steps) + (0 if kind in ("done", "stopped") else 1),
-                "elapsed": round(now - started, 1), "at": now, "conversation_id": self.conversation_fn()}
+                "elapsed": round(now - started, 1), "at": now, "conversation_id": self.conversation_fn(),
+                "channel": self._origin}  # 어느 채널이 시킨 작업의 단계인가
         if kind not in ("done", "stopped"):
             self.progress_steps.append(step)
         for fn in list(self.progress_listeners):
@@ -716,7 +729,7 @@ class Gateway:
         돌려주는 값: approved / denied / expired. deadline_sec가 있으면 그 시간이 지나면 만료로 본다(예약 실행의
         총 대기 상한). 기다린 시간은 wait와 waited_sec에 더한다."""
         risk = risk_of(getattr(card, "risk", None))
-        names = tuple(self._adapters)
+        names = tuple(n for n in self._adapters if self._serves(n))  # 폰에는 폰에서 시킨 작업의 카드만
         user_tool = bool(getattr(card, "user_tool", False))
         record = self.broker.create(card.tool, card.action_hash, risk, names, origin=self.origin, user_tool=user_tool)
         started = self._clock.monotonic()
@@ -799,7 +812,7 @@ class Gateway:
             viewer = getattr(adapter, "has_viewer", None)
             if callable(viewer) and not self._safe(name, viewer):
                 continue
-            if self.status.get(name) == "error":
+            if self.status.get(name) == "error" or self._own_only(name):  # 예약 카드는 own_only 채널에 가지 않는다
                 continue
             can, _, _ = self.policy.decide(level, self.trust_of(name))
             if can:

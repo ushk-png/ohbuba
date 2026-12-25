@@ -135,6 +135,7 @@ class _CardMessages:
 
 class TelegramAdapter(ChannelAdapter):
     name = "telegram"
+    own_only = True  # 폰에서 시킨 작업의 진행·카드·안내만 받는다
 
     def __init__(self, api: BotApi, *, clock: Clock | None = None, allowed_user_ids: Iterable[str | int] = (),
                  pairing: Pairing | None = None, max_parts: int = 5, poll_timeout: int = 25,

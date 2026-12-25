@@ -39,6 +39,7 @@ TOKEN = "123456789:" + "FakeTokenForTestsOnly" + "x" * 14  # 가짜 값(실제 �
 USER = 4242
 READ_HINT = re.compile(r"files_read로 읽으세요: (\S+)")
 OUTSIDE = "find /usr/local/ohbuba-test-nonexistent -name x"  # 작업 공간 밖 재귀 탐색 → 경고 카드
+INSTALL = "pip install ohbuba-test-nonexistent-package"  # 폰에서 시켜도 카드가 뜨는 행동(시험에서는 거절한다)
 
 
 def wait_for(check, what, timeout=15.0):
@@ -173,29 +174,30 @@ def card_buttons(s):
 
 
 def test_approval_card_appears_on_both_and_closes_on_the_other_when_answered(stack_factory):
+    """폰에서 시킨 작업의 카드는 폰과 컴퓨터에 함께 뜬다(컴퓨터에서 시킨 작업의 카드는 컴퓨터에만: test_telegram_own_conversation.py)."""
     s = stack_factory([
-        tool_response(("shell_run", {"command": OUTSIDE})), text_response("첫째 끝",),
-        tool_response(("shell_run", {"command": OUTSIDE})), text_response("둘째 끝"),
+        tool_response(("shell_run", {"command": INSTALL})), text_response("첫째 끝",),
+        tool_response(("shell_run", {"command": INSTALL})), text_response("둘째 끝"),
     ])
     s.gateway.approval_mode = "medium_up"  # 카드 전달 자체를 보는 시험(기본 '적게 확인'은 이 경고 카드를 건너뜀)
     # 1) Telegram에서 승인 → 웹 카드가 닫힌다
-    s.web_say("카드 시험 1")
+    s.tg_say("카드 시험 1")
     wait_for(lambda: s.state()["pending_cards"], "웹에 카드")
     buttons = wait_for(lambda: card_buttons(s), "Telegram에 카드(버튼)")
-    approve = next(b for b in buttons if b["text"] == "승인")
+    approve = next(b for b in buttons if b["text"] == "거절")
     s.fake.push_callback(USER, approve["callback_data"])
     wait_for(lambda: not s.state()["pending_cards"], "웹 카드가 닫힘")
-    wait_for(lambda: answered(s, "첫째 끝"), "승인 뒤 작업 이어짐")
+    wait_for(lambda: any("첫째 끝" in t for t in s.tg_texts()), "답한 뒤 작업 이어짐")
     # 2) 웹에서 승인 → Telegram 카드가 닫힌다(버튼 제거 호출)
     edits_before = len(s.fake.of("editMessageText"))
-    s.web_say("카드 시험 2")
+    s.tg_say("카드 시험 2")
     cards = wait_for(lambda: s.state()["pending_cards"], "웹에 두 번째 카드")
     wait_for(lambda: len([p for p in s.fake.of("sendMessage") if p.get("reply_markup", {}).get("inline_keyboard")]) >= 2,
              "Telegram에 두 번째 카드")
-    resp, payload = s.req("POST", "/approve", {"card_id": cards[0]["card_id"], "approved": True})
-    assert json.loads(payload)["result"] == "approved"
+    resp, payload = s.req("POST", "/approve", {"card_id": cards[0]["card_id"], "approved": False})
+    assert json.loads(payload)["result"] == "denied"
     wait_for(lambda: len(s.fake.of("editMessageText")) > edits_before, "Telegram 카드가 닫힘")
-    wait_for(lambda: answered(s, "둘째 끝"), "승인 뒤 작업 이어짐")
+    wait_for(lambda: any("둘째 끝" in t for t in s.tg_texts()), "답한 뒤 작업 이어짐")
 
 
 def test_each_channel_attachment_is_read_by_the_agent(stack_factory):

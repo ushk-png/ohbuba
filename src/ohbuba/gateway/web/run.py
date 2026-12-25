@@ -651,7 +651,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         tg = runtime.adapter
         if getattr(gateway, "schedule_running", None):
             return  # 예약 실행의 단계는 이 컴퓨터 화면에만(Telegram에는 끝난 뒤 결과 한 줄만 간다)
-        if tg is not None and hasattr(tg, "on_progress"):
+        if tg is not None and hasattr(tg, "on_progress") and step.get("channel") == "telegram":
             tg.on_progress(step)
 
     gateway.progress_listeners.append(on_progress)

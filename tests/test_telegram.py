@@ -93,6 +93,7 @@ def wait_for(pred, timeout=5.0):
 
 def ask_in_thread(gw, card):
     out: dict = {}
+    gw._origin = "telegram"  # 폰에서 시킨 작업의 카드(컴퓨터에서 시킨 작업의 카드는 폰에 가지 않는다)
     th = threading.Thread(target=lambda: out.setdefault("ok", gw.ask(card)), daemon=True)
     th.start()
     return th, out
