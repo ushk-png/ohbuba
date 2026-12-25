@@ -16,7 +16,13 @@ main() {
     new=$(git rev-list --count HEAD..origin/main 2>/dev/null)
     [ "${new:-0}" -gt 0 ] || { echo "[코드 갱신] 새 커밋이 없습니다."; return; }
     changed=$(git diff --name-only HEAD origin/main -- pyproject.toml)
-    git pull -q --ff-only origin main 2>/dev/null || { echo "[코드 갱신] 이어 붙일 수 없어(fast-forward 불가) 받지 않았습니다."; return; }
+    # 새로 받을 파일과 이름·내용이 같은 추적 안 된 로컬 파일은 받는 쪽이 대신하므로 치운다(내용이 다르면 건드리지 않는다)
+    git diff --name-only --diff-filter=A HEAD origin/main | while IFS= read -r f; do
+      if [ -f "$f" ] && ! git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && git show "origin/main:$f" | cmp -s - "$f"; then
+        rm -- "$f" && echo "[코드 갱신] 내용이 같은 로컬 파일을 받은 파일로 바꿉니다: $f"
+      fi
+    done
+    git pull -q --ff-only origin main 2>/dev/null || { echo "[코드 갱신] 받지 못했습니다(이어 붙일 수 없거나 같은 이름의 다른 로컬 파일이 있음). 지금 코드로 켭니다."; return; }
     echo "[코드 갱신] 새 커밋 ${new}개를 받았습니다. 지금 위치: $(git rev-parse --short HEAD)"
     if [ -n "$changed" ]; then
       echo "[코드 갱신] pyproject.toml이 바뀌어 설치를 다시 합니다: .venv/bin/python -m pip install -e ."
