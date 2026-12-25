@@ -172,9 +172,127 @@ def _tail(text: str, n: int = 800) -> str:
     return text[-n:].strip()
 
 
+_OPS = ("~=", "==", "!=", "<=", ">=", "<", ">")
+_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
+_CANDIDATES = ("python3.12", "python3.13", "python3.14")
+_PROBE = "import sys; print('%d.%d.%d' % sys.version_info[:3])"
+_ANY_PYTHON = "적혀 있지 않음"
+_PROBE_TIMEOUT = 30
+
+
+def _parse_version(text: str) -> tuple[int, ...]:
+    core = text.strip().split("+", 1)[0]
+    if not _VERSION_RE.fullmatch(core):
+        raise ValueError(text)
+    return tuple(int(part) for part in core.split("."))
+
+
+def _cmp_version(left: tuple[int, ...], right: tuple[int, ...]) -> int:
+    width = max(len(left), len(right))
+    a = left + (0,) * (width - len(left))
+    b = right + (0,) * (width - len(right))
+    return (a > b) - (a < b)
+
+
+def _split_clause(clause: str) -> tuple[str, str]:
+    for op in _OPS:
+        if clause.startswith(op):
+            return op, clause[len(op):].strip()
+    raise ValueError(clause)
+
+
+def _clause_holds(version: tuple[int, ...], clause: str) -> bool:
+    op, raw = _split_clause(clause)
+    wild = raw.endswith(".*")
+    base_text = raw[:-2] if wild else raw
+    if wild and (op not in ("==", "!=") or not base_text):
+        raise ValueError(clause)
+    base = _parse_version(base_text)
+    if wild:
+        matched = version[:len(base)] == base
+        return matched if op == "==" else not matched
+    if op == "~=":
+        if len(base) < 2:
+            raise ValueError(clause)
+        prefix = base[:-1]
+        return _cmp_version(version, base) >= 0 and version[:len(prefix)] == prefix
+    order = _cmp_version(version, base)
+    return {">=": order >= 0, "<=": order <= 0, ">": order > 0, "<": order < 0, "==": order == 0, "!=": order != 0}[op]
+
+
+def _specifier_holds(version: tuple[int, ...], spec: str) -> bool:
+    """Requires-Python 부분집합(비교, ~=, ==3.12.*, 쉼표는 모두 만족). 틀린 문장은 ValueError.
+    앞 조건이 틀려도 뒤 문장까지 읽어, 조건 문장 자체가 깨진 경우를 빠뜨리지 않는다."""
+    text = spec.strip()
+    if not text or text == _ANY_PYTHON:
+        return True
+    matched = True
+    for clause in text.split(","):
+        clause = clause.strip()
+        if clause and not _clause_holds(version, clause):
+            matched = False
+    return matched
+
+
+def _python_lookup(name: str) -> str | None:
+    """PATH와 잘 알려진 위치에서만 python3.12·3.13·3.14를 찾는다. app.yaml 경로는 받지 않는다."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for root in ("/opt/homebrew/bin", "/usr/local/bin"):
+        path = Path(root) / name
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+def _probe_version(path: str, runner: Runner) -> tuple[int, ...] | None:
+    code, out = runner([path, "-c", _PROBE], _PROBE_TIMEOUT)
+    if code != 0:
+        return None
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    if not lines:
+        return None
+    try:
+        return _parse_version(lines[-1])
+    except ValueError:
+        return None
+
+
+def choose_python(requires: str, *, runner: Runner = default_runner,
+                  lookup: Callable[[str], str | None] | None = None) -> str:
+    """요구 파이썬을 만족하는 인터프리터. 지금 프로세스가 맞으면 그것을, 아니면 3.12·3.13·3.14 순."""
+    current = tuple(sys.version_info[:3])
+    try:
+        current_ok = _specifier_holds(current, requires)
+    except ValueError as exc:
+        raise ToolError("요구 파이썬을 해석하지 못함", f"{requires}: {exc}", "Requires-Python 조건을 확인하세요.") from exc
+    if current_ok:
+        return sys.executable
+    find = lookup or _python_lookup
+    tried: list[str] = []
+    for name in _CANDIDATES:
+        path = find(name)
+        if not path:
+            tried.append(f"{name}=없음")
+            continue
+        found = _probe_version(path, runner)
+        if found is None:
+            tried.append(f"{name}=확인 못 함")
+            continue
+        if _specifier_holds(found, requires):
+            return path
+        tried.append(name + "=" + ".".join(str(part) for part in found))
+    now = ".".join(str(part) for part in current)
+    raise ToolError("요구 파이썬을 만족하는 인터프리터가 없음", f"{requires} · 지금 {now} · {', '.join(tried)}",
+                    "python3.12, python3.13, python3.14 중 조건에 맞는 것을 설치하세요.")
+
+
 def install(store: AppStore, meta: AppMeta, facts: Facts, *, runner: Runner = default_runner,
-            fetch: Fetch = default_fetch) -> dict[str, str]:
-    """전용 가상환경에 설치한다. 실패하면 새 가상환경을 지우고 이전 것을 되살린다. 돌려주는 값: lock, installed_hash."""
+            fetch: Fetch = default_fetch, python: str | None = None) -> dict[str, str]:
+    """전용 가상환경에 설치한다. python은 choose_python이 고른 경로이고, 없으면 여기서 고른다.
+    실패하면 새 가상환경을 지우고 이전 것을 되살린다. 돌려주는 값: lock, installed_hash."""
+    base = python or choose_python(facts.requires_python, runner=runner)
     app_dir = store.app_dir(meta.name)
     venv = store.venv_dir(meta.name)
     prev = app_dir / "venv.prev"
@@ -185,7 +303,7 @@ def install(store: AppStore, meta: AppMeta, facts: Facts, *, runner: Runner = de
         venv.rename(prev)
     dl = app_dir / "download"
     try:
-        code, out = runner([sys.executable, "-m", "venv", str(venv)], INSTALL_TIMEOUT)
+        code, out = runner([base, "-m", "venv", str(venv)], INSTALL_TIMEOUT)
         if code != 0:
             raise ToolError("전용 가상환경을 만들지 못함", _tail(out) or f"종료 코드 {code}", "")
         data = fetch(facts.url)
@@ -194,8 +312,9 @@ def install(store: AppStore, meta: AppMeta, facts: Facts, *, runner: Runner = de
         dl.mkdir(parents=True, exist_ok=True)
         file = dl / Path(facts.filename).name
         file.write_bytes(data)
-        python = str(store.program(meta.name, "python"))
-        code, out = runner([python, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", str(file)],
+        venv_python = str(store.program(meta.name, "python"))
+        target = str(file) + (("[" + ",".join(meta.extras) + "]") if meta.extras else "")
+        code, out = runner([venv_python, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", target],
                            INSTALL_TIMEOUT)
         if code != 0:
             raise ToolError("설치에 실패함", _tail(out) or f"종료 코드 {code}", "")
