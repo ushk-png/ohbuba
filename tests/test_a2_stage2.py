@@ -440,11 +440,11 @@ def test_decoy_cannot_be_changed_or_deleted(repo, rigs, home):
     assert len([r for r in rig.audit.rows("denial") if "canary" in (r["detail"] or "")]) == 2
 
 
-def test_network_shell_command_is_carded_even_in_auto_mode(repo, rigs, home):
+def test_network_shell_command_other_than_a_plain_fetch_is_carded_even_in_auto_mode(repo, rigs, home):
     approver = ScriptedApprover(False)
     approver.approval_mode = "auto"
-    rig = rigs([tool_response(("shell_run", {"command": "curl https://example.invalid/a"})),
-                tool_response(("shell_run", {"command": "curl https://example.invalid/a"})), text_response("끝")],
+    rig = rigs([tool_response(("shell_run", {"command": "ssh example.invalid uptime"})),
+                tool_response(("shell_run", {"command": "ssh example.invalid uptime"})), text_response("끝")],
                approver=approver, workspace_root=repo)
     rig.kernel.handle("받아줘")
     assert len(approver.cards) == 2  # 거절했으니 실행되지 않는다(네트워크에 닿지 않음)

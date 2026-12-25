@@ -103,13 +103,12 @@ def _auto_hub():
     return gw, ch
 
 
-def test_auto_mode_still_asks_and_never_offers_to_learn_it(tmp_path):
+def test_auto_mode_saves_without_a_card(tmp_path):
+    # 자동 모드는 정 어쩔 수 없을 때만 카드(사용자 결정 2026-12-26): 기억은 `/기억 되돌리기`로 지울 수 있어 알림으로 내린다
     gw, ch = _auto_hub()
     rig = make(tmp_path, [tool_response(FETCH), tool_response(SAVE), text_response("끝")], gw)
     rig.kernel.handle(USER_MSG)
-    cards = [v.card for v in ch.views if v.card.tool == "memory_save"]
-    assert len(cards) == 1 and saved(rig) == []  # 자동 모드에서도 카드가 뜨고(거절했으니) 저장되지 않는다
-    assert not cards[0].remember_scopes and not cards[0].can_remember
+    assert [v.card for v in ch.views] == [] and len(saved(rig)) == 1
 
 
 def test_approved_tainted_saves_are_not_counted_for_learning_suggestions(tmp_path):

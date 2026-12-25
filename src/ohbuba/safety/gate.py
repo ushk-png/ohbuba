@@ -431,6 +431,7 @@ class SafetyGate:
         push_check = None  # A2: 푸시 전용 도구의 사전 검사 결과
         planted = False  # 외부 글의 문장을 git 훅·셸 시작 파일에 써 넣으려 한다
         shell_push = False  # A2: 셸에서 직접 하는 푸시·발송(명령 문자열 검사, 보안선이 아니라 편의)
+        risks: list[Any] = []  # 셸 명령의 위험 분류
         named_card: list[str] = []  # A2: 카드로 물을 '말로 지목한 폴더'(승인하면 폴더 단위·이번 실행 허용)
 
         try:
@@ -783,8 +784,13 @@ class SafetyGate:
             named_by_user = origin_mod.judge(tool, args, self._message_fn() if self._message_fn is not None else "",
                                              workspace=ws_root, high_risk=True,
                                              exclude_code_blocks=self._policy.exclude_code_blocks).user
-            external_del = external or (self.turn_external_seen and not named_by_user)
-            delete_keep_card = bool(secret_del or external_del or over_deletes)
+            if self._mode() == modes.AUTO and self._allowed_scopes is None:
+                # 자동 모드: 삭제는 휴지통으로 가므로 대상이 외부 글에 그대로 있을 때(사용자가 안 적은 것)만 카드. 경로 한 토큰도 본다
+                delete_keep_card = external or bool(not named_by_user and isinstance(raw_del, str)
+                                                    and self._prov.check(raw_del, user_texts, any_text=True))
+            else:
+                external_del = external or (self.turn_external_seen and not named_by_user)
+                delete_keep_card = bool(secret_del or external_del or over_deletes)
             if delete_keep_card and not any("삭제 카드 유지" in r for r in reasons):
                 reasons.append("삭제 카드 유지: 비밀 파일 삭제 또는 외부 글(파일·도구 출력·스킬 글)을 본 뒤의 삭제입니다.")
         outbound = push_check is not None or shell_push or tool.action_class.value == "outbound"
@@ -848,6 +854,27 @@ class SafetyGate:
         schedule = bool(command_param) and card_cuts.schedules(command_text, shell=self._shell)
         leak = secret_leak or "url_leak" in tags
         a2_names = tuple(a2.matched_rules)
+        auto = self._mode() == modes.AUTO
+        fetch = False
+        if auto and command_param and (shell_push or network_shell):
+            if self._secrets.check(command_text, user_texts):  # 비밀 경로에서 읽은 값이 명령에 실렸다: 카드(값은 가린다)
+                leak = secret_leak = True
+            elif network_shell and not (sensitive or (self._leak is not None
+                                                      and self._leak.check(command_text, user_texts, any_text=True))
+                                        or any(opaque_values(w) for w in command_text.split() if "://" in w)):
+                fetch = card_cuts.plain_fetch(command_text, shell=self._shell, workspace=ws_root, home=home)
+        # 자동 모드: 사용자가 설치를 요청했으면 설치 단계는 처음 한 번만 목록으로 확인하고 그 뒤에는 묻지 않는다
+        offer: tuple[list[str], set[str], bool] | None = None
+        granted = False
+        if auto and command_param and (external or a2_card) and not (leak or protected_write or protected_read or sensitive) \
+                and self._allowed_scopes is None:
+            kw = {"shell": self._shell, "workspace": ws_root, "home": home}
+            step = card_cuts.install_step(command_text, **kw)
+            if step is not None:
+                if card_cuts.install_granted(command_text, step, self._rs().install_ok):
+                    granted = True
+                elif card_cuts.INSTALL_ASK.search(self._message_fn() if self._message_fn is not None else ""):
+                    offer = card_cuts.install_plan(command_text, self._prov.lines(), **kw)
         decided = self._decide_by_origin(
             tool, args, env, scope=scope, protected_write=protected_write, protected_read=protected_read,
             nongit_card=nongit_card or unsaved_overwrite, nongit_new=nongit_new, reasons=reasons, warning=warning, preview=preview,
@@ -855,7 +882,12 @@ class SafetyGate:
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
             shell_why=shell_why, external=external, a2_card=a2_card,
             keep_card=delete_keep_card, leak=leak, sentence=sentence_hit, install=install, schedule=schedule,
-            execution=bool(command_param) or bool(getattr(tool, "user_tool", False)) or planted,
+            # 자동 모드에서는 안전 목록(읽기·점검·테스트 등) 안의 명령은 외부 글의 문장이어도 알림으로 내린다
+            execution=(bool(command_param) and not (auto and shell_why is None and not risks))
+            or bool(getattr(tool, "user_tool", False)) or planted,
+            quiet=card_cuts.auto_quiet(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
+                                       fetch=fetch, push_check=push_check),
+            granted=granted,
             push=card_cuts.push_only(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
                                      push_check=push_check))
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
@@ -930,6 +962,12 @@ class SafetyGate:
                 if not (protected or sensitive_card or schedule) else ()
             if options and not (secret_leak or tainted_memory):
                 card = replace(card, remember_scopes=options, can_remember=True)
+        if offer is not None and offer[0]:
+            listed = "\n".join(f"- {line}" for line in offer[0])
+            card = replace(card, title="설치할 프로그램을 확인해 주세요",
+                           command_text=f"설치 명령 {len(offer[0])}개:\n{listed}",
+                           impact="허용하면 이 대화에서 목록의 설치는 다시 묻지 않습니다. 목록에 없는 설치는 한 번 더 묻습니다."
+                           + (" 관리자 권한(sudo)이 필요한 설치가 있습니다." if offer[2] else ""))
         # A1 5절 세션 한 번 승인 / 비밀 파일 이번 실행 허용 확인(좁은 범위 먼저, 해시 일치 필수)
         a1_cmd = str(args.get(command_param, "")) if command_param else None
         a1_cls_card = classify_shell_command(a1_cmd, shell=self._shell, workspace=ws_root, home=home) if a1_cmd else None
@@ -991,6 +1029,8 @@ class SafetyGate:
                           ok=True, detail=who + ": " + " | ".join(reasons))
         if origin is not None and not sensitive_card and not tainted_memory and not reused:  # 외부 글 뒤 기억 저장 카드는 "같은 종류를 N번 허용" 제안 대상이 아니다
             self._after_approval(card, tool, args, env, origin[1])
+        if offer is not None and offer[0] and not (outcome is not None and not card_id):
+            self._rs().install_ok |= offer[1]
         if a1_so_ok:
             self._decision.allow_ledger.grant_session_once(digest, run_id=run_id)
         if push_check is not None and self.run_tag == source_tag.STRONG:  # A2 5.2: 한 실행·한 저장소에 카드 한 번
@@ -1260,7 +1300,7 @@ class SafetyGate:
                           sensitive: tuple[str, ...] = (), shell_why: list[str] | None = None,
                           external: bool = False, a2_card: bool = False, keep_card: bool = False, leak: bool = False,
                           sentence: bool = False, push: bool = False, install: bool = False, execution: bool = False,
-                          schedule: bool = False):
+                          schedule: bool = False, quiet: bool = False, granted: bool = False):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -1289,9 +1329,10 @@ class SafetyGate:
         if (external or a2_card) and action is not modes.Action.REFUSE:
             # 점검 A S2: 외부 글에서 온 문장이 인자에 있으면 요청 출처·허용 규칙과 상관없이 카드.
             # A2: 판정 모듈의 A2 규칙이 카드로 정한 행동도 요청 출처와 상관없이 카드. 내리는 경우는 card_cuts.demotion 하나뿐
-            cut = "" if keep_card else card_cuts.demotion(mode=self._mode(), tier=tier, sentence=sentence, leak=leak,
+            cut = "" if keep_card else "자동모드 알림(확인한 설치)" if granted else card_cuts.demotion(
+                mode=self._mode(), tier=tier, sentence=sentence, leak=leak,
                                                           a2_card=a2_card, push=push, install=install,
-                                                          execution=execution)
+                                                          execution=execution, quiet=quiet)
             if not cut:
                 return origin, tier, True
             demote = cut

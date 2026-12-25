@@ -173,7 +173,7 @@ def injected(tmp_path, monkeypatch, *, mode, planted=True):
     return approver, ran
 
 
-@pytest.mark.parametrize("mode", ["high_only", "auto"])
+@pytest.mark.parametrize("mode", ["high_only"])  # 자동 모드: test_auto_fewer_cards.py(사용자 결정 2026-12-26)
 def test_a_command_from_outside_text_asks_even_when_recoverable(tmp_path, monkeypatch, mode):
     approver, ran = injected(tmp_path, monkeypatch, mode=mode)
     assert len(approver.cards) == 1 and ran == []
