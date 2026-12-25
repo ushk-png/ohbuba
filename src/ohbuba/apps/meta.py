@@ -29,13 +29,14 @@ from ohbuba.skills.toolmeta import DEFAULT_ENV, ENV_RE, PROGRAM_RE, SECRET_ENV, 
 NAME_LEN = 24  # app_<앱>_<도구>가 공급자 도구 이름 한도(64자) 안에 들어가게
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+!-]{0,40}$")  # 정확한 버전만(==, >= 같은 범위는 받지 않는다)
+EXTRA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")  # pip 추가 기능 이름. 경로·옵션은 받지 않는다
 LATEST = "latest"  # 설치할 때 PyPI의 최신 버전으로 바꿔 적고, 카드에는 정한 버전을 보인다
 MODELS = ("none", "ollama", "relay", "xai_key")
 MODEL_LABELS = {"none": "쓰지 않음", "ollama": "이 컴퓨터의 Ollama", "relay": "어부바 릴레이(어부바 구독 로그인)",
                 "xai_key": "xAI API 키(별도 요금)"}
 RISKS = ("medium", "high")
 TIMEOUT_DEFAULT = 600
-KEYS = ("name", "description", "package", "version", "mcp", "env", "set_env", "model", "model_name", "model_env", "risk")
+KEYS = ("name", "description", "package", "version", "extras", "mcp", "env", "set_env", "model", "model_name", "model_env", "risk")
 MCP_KEYS = ("command", "timeout_sec")
 MODEL_ENV_KEYS = ("base_url", "api_key", "model")
 
