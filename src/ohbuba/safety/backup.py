@@ -421,15 +421,25 @@ def _tee_truncates(words: list[str]) -> bool:
     return not any(f == "--append" or (not f.startswith("--") and "a" in f[1:]) for f in flags)
 
 
-def truncating_overwrites(command: str, root: Path) -> list[Path]:
+@dataclass(frozen=True)
+class OverwriteScan:
+    targets: list[Path]  # 덮어써질, 이미 있는 작업 폴더 안 파일
+    ambiguous: bool  # 작업 폴더를 옮긴 뒤의 쓰기라 상대 경로가 어느 파일인지 알 수 없다(백업 대신 카드)
+
+
+_CD_CMDS = frozenset({"cd", "pushd", "popd"})
+
+
+def truncating_overwrites(command: str, root: Path) -> OverwriteScan:
     """셸 명령이 내용을 비우거나 바꿀 작업 폴더 안의 이미 있는 파일(git 폴더의 미추적 파일 백업용).
 
-    아는 형태만 본다: 리다이렉트 `>`(`>|`, `&>` 포함), `tee`(-a·--append 없음), `cp`·`mv`의 도착 파일. `>>`, `sed -i`, `truncate`, `dd`,
-    변수·글롭·명령 치환이 든 대상, 모르는 명령은 잡지 않는다(지금과 같다)."""
+    아는 형태만 본다: 리다이렉트 `>`(`>|`, `&>`, `>& 파일`, `2>` 포함), `tee`(-a·--append 없음), `cp`·`mv`의 도착 파일. `>>`, `sed -i`,
+    `truncate`, `dd`, 변수·글롭·명령 치환이 든 대상, 모르는 명령은 잡지 않는다(지금과 같다). 명령 안에서 `cd`·`pushd`·`popd`로 작업 폴더를
+    옮긴 뒤에 상대 경로로 쓰면 어느 파일인지 알 수 없으므로 대상을 정하지 않고 ambiguous로 알린다."""
     found = list(overwrite_targets(command, root))  # mv/cp 도착 파일
     tokens = _tokens(command)
     if tokens is None:
-        return found
+        return OverwriteScan(found, False)
     raw: list[str] = []
     stages: list[list[str]] = [[]]
     i = 0
@@ -442,7 +452,12 @@ def truncating_overwrites(command: str, root: Path) -> list[Path]:
                 if tok in _TRUNCATING_REDIRECTS:
                     raw.append(tokens[i + 1])
                 i += 1
-        elif tok in (">&", "<", "<&", "<>"):
+        elif tok == ">&":
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+            if nxt and not (nxt.isdigit() or nxt == "-") and nxt not in _STAGE_OPS:
+                raw.append(nxt)  # `>& 파일`은 출력과 오류를 파일에 쓴다(`>&2`, `>&-`는 파일 설명자)
+            i += 1
+        elif tok in ("<", "<&", "<>"):
             i += 1
         elif tok.isdigit() and i + 1 < len(tokens) and tokens[i + 1] in (*_REDIRECT_OUT, ">&", "<"):
             pass
@@ -451,11 +466,21 @@ def truncating_overwrites(command: str, root: Path) -> list[Path]:
         else:
             stages[-1].append(tok)
         i += 1
+    moved_dir = False
+    copies_or_moves = False
     for words in stages:
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
             words = words[1:]
-        if words and words[0].replace("\\", "/").rsplit("/", 1)[-1] == "tee" and _tee_truncates(words):
+        base = words[0].replace("\\", "/").rsplit("/", 1)[-1] if words else ""
+        if base in _CD_CMDS:
+            moved_dir = True
+        elif base in ("cp", "mv") and any(not w.startswith(("-", "/")) for w in words[1:]):
+            copies_or_moves = True  # 상대 경로 인자가 있는 복사·이동
+        elif base == "tee" and _tee_truncates(words):
             raw += [w for w in words[1:] if not w.startswith("-")]
+    relative_raw = any(name and not name.startswith(("/", "~")) and "$" not in name and not _GLOB.search(name) for name in raw)
+    if moved_dir and (relative_raw or copies_or_moves):
+        return OverwriteScan([], True)
     real_root = root.resolve()
     for name in raw:
         if not name or _GLOB.search(name) or name.startswith("~") or "$" in name:
@@ -468,7 +493,7 @@ def truncating_overwrites(command: str, root: Path) -> list[Path]:
             continue
         if resolved.is_file():
             found.append(resolved)
-    return list(dict.fromkeys(found))
+    return OverwriteScan(list(dict.fromkeys(found)), False)
 
 
 def shell_writes(command: str, root: Path) -> ShellWrites:

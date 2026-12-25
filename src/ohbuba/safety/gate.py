@@ -941,7 +941,10 @@ class SafetyGate:
         ws = env.workspace
         saved: list[str] = []
         problems: list[str] = []
-        for target in truncating_overwrites(command, ws.original_root):
+        scan = truncating_overwrites(command, ws.original_root)
+        if scan.ambiguous:  # 명령 안에서 작업 폴더를 옮긴 뒤의 쓰기: 어느 파일이 바뀔지 알 수 없으니 엉뚱한 파일을 백업하지 않고 카드
+            return [], ["명령이 작업 폴더를 옮긴 뒤 파일을 쓰므로 어느 파일이 바뀔지 정확히 알 수 없어 덮어쓰기 전 백업을 하지 못했습니다."]
+        for target in scan.targets:
             rel = env.backup.rel(target)
             tracked = ws.git.run(["ls-files", "--", f":(literal){rel}"], ws.original_root)
             if tracked.rc != 0:
