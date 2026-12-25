@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
 import yaml
@@ -29,7 +30,12 @@ PROGRAM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 TOOL_DIR = "tool_dir"
 KEYS = ("name", "description", "not_for", "parameters", "command", "risk", "timeout_sec", "env", "network",
-        "schedule_ok", "remote_ok", "sandbox", "allow_leading_dash")
+        "schedule_ok", "remote_ok", "sandbox", "allow_leading_dash", "runner")
+RUNNER_OPENCODE = "opencode"  # 코딩 에이전트 실행기(D6): 임시 키와 릴레이 주소는 코드가 자식 환경에만 넣는다
+RUNNER_MODEL = "ohbuba/relay"
+RUNNER_PARAMS = ("task", "workdir")  # 모델이 줄 수 있는 인자는 이 둘뿐이다(옵션은 받지 않는다)
+WINDOWS_ENV_NAMES = ("SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC")
+RUNNER_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 SECRET_ENV = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH", re.I)
 
 
@@ -59,6 +65,7 @@ class ToolMeta:
     remote_ok: bool = False
     sandbox: str = "none"
     allow_leading_dash: bool = False
+    runner: dict[str, str] = field(default_factory=dict, compare=False)  # 비어 있지 않으면 코딩 에이전트 실행기
     raw: dict[str, Any] = field(default_factory=dict, compare=False)
 
     @property
@@ -168,6 +175,41 @@ def _looks_like_path(name: str) -> bool:
     return bool(re.search(r"(^|_)(path|file|dir|folder|filename)s?($|_)", name))
 
 
+def _parse_runner(value: Any, params: tuple[Param, ...], raw: dict[str, Any], problems: list[str]) -> tuple[dict[str, str], tuple[str, ...]]:
+    """`runner: {kind: opencode, program: 절대 경로, version: x.y.z}`. 명령줄은 코드가 정한다(모델 인자로는 옵션을 못 준다)."""
+    if not isinstance(value, dict) or set(value) != {"kind", "program", "version"}:
+        problems.append("runner는 kind, program, version 세 항목이 있는 묶음이어야 합니다")
+        return {}, ()
+    kind, program, version = value["kind"], value["program"], value["version"]
+    ok = True
+    if kind != RUNNER_OPENCODE:
+        problems.append(f"runner.kind는 {RUNNER_OPENCODE}만 됩니다")
+        ok = False
+    if (not isinstance(program, str) or not program or "\x00" in program or "\n" in program
+            or not (PurePosixPath(program).is_absolute() or PureWindowsPath(program).is_absolute())
+            or re.split(r"[\\/]", program)[-1].lower() not in ("opencode", "opencode.exe")):
+        problems.append("runner.program은 사용자가 설치한 opencode 실행 파일의 절대 경로여야 합니다")
+        ok = False
+    if not isinstance(version, str) or not RUNNER_VERSION_RE.match(version):
+        problems.append("runner.version은 x.y.z 형식의 글자여야 합니다(매 실행 전에 설치된 버전과 대조합니다)")
+        ok = False
+    if "command" in raw:
+        problems.append("runner와 command는 함께 쓸 수 없습니다(명령줄은 코드가 정합니다)")
+        ok = False
+    by_name = {p.name: p for p in params}
+    if tuple(by_name) != RUNNER_PARAMS or by_name["task"].type != "string" or by_name["task"].path or not by_name["task"].required \
+            or not by_name["workdir"].path or by_name["workdir"].access != "write" or not by_name["workdir"].required:
+        problems.append("runner 도구의 인자는 task(글)와 workdir(kind: path, access: write) 둘뿐이어야 합니다")
+        ok = False
+    if raw.get("risk", "high") == "read":
+        problems.append("runner 도구는 risk: read로 선언할 수 없습니다")
+        ok = False
+    if not ok:
+        return {}, ()
+    return ({"kind": kind, "program": program, "version": version},
+            (program, "--standalone", "run", "--model", RUNNER_MODEL, "{task}"))
+
+
 def _flag(raw: dict[str, Any], key: str, problems: list[str]) -> bool:
     value = raw.get(key, False)
     if not isinstance(value, bool):
@@ -207,7 +249,10 @@ def parse(text: str, builtin: frozenset[str] | set[str] = frozenset()) -> tuple[
     params = _parse_params(raw.get("parameters"), problems)
     command_raw = raw.get("command")
     command: tuple[str, ...] = ()
-    if isinstance(command_raw, str):
+    runner: dict[str, str] = {}
+    if "runner" in raw:
+        runner, command = _parse_runner(raw["runner"], params, raw, problems)
+    elif isinstance(command_raw, str):
         problems.append("command는 쉘 문자열이 아니라 목록이어야 합니다(예: [python, \"{tool_dir}/main.py\", \"{path}\"])")
     elif not isinstance(command_raw, list) or not command_raw or not all(isinstance(c, str) and c for c in command_raw):
         problems.append("command는 비어 있지 않은 글자 목록이어야 합니다")
@@ -250,6 +295,6 @@ def parse(text: str, builtin: frozenset[str] | set[str] = frozenset()) -> tuple[
         name=name, description=description, not_for=not_for, params=params, command=command, risk=str(risk),
         timeout_sec=int(timeout), env=env, network=str(network), schedule_ok=_flag(raw, "schedule_ok", problems),
         remote_ok=_flag(raw, "remote_ok", problems), sandbox="none",
-        allow_leading_dash=_flag(raw, "allow_leading_dash", problems), raw=raw,
+        allow_leading_dash=_flag(raw, "allow_leading_dash", problems), runner=runner, raw=raw,
     )
     return meta, problems

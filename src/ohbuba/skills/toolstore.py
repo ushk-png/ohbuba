@@ -154,6 +154,10 @@ class ToolStore(SkillStore):
             no = line_of(name)
             found.append(hints_mod.Hint(hints_mod.CAUTION, TOOL_FILE, no, lines[no - 1].strip()[:120],
                                         f"환경변수 `{name}`은(는) 토큰·키 이름 같습니다(도구에 비밀이 넘어갑니다)"))
+        if meta.runner:
+            no = line_of("runner")
+            found.append(hints_mod.Hint(hints_mod.CAUTION, TOOL_FILE, no, lines[no - 1].strip()[:120],
+                                        "코딩 에이전트 실행기: 임시 키로 릴레이를 열어 OpenCode를 실행합니다(샌드박스 없음, 작업 폴더 제한은 검사일 뿐)"))
         if meta.allow_leading_dash:
             no = line_of("allow_leading_dash")
             found.append(hints_mod.Hint(hints_mod.CAUTION, TOOL_FILE, no, lines[no - 1].strip()[:120],

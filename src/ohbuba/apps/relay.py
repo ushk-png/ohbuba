@@ -179,6 +179,10 @@ class Relay:
             self._coding.discard(app)
             self._reasoning.pop(app, None)
 
+    def has_keys(self) -> bool:
+        with self._lock:
+            return bool(self._keys)
+
     def who(self, header: str) -> tuple[str, str] | None:
         if not header.startswith("Bearer "):
             return None
