@@ -2677,7 +2677,8 @@ class Kernel:
         if verdict.grant is not None:
             intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
                                               action_hash=verdict.grant.hash)
-        dryrun_block.record(self._gate, run, tool, args, self._env, self._session.user_texts)  # 감독 5단계: 기록만
+        dryrun_block.record(self._gate, run, tool, args, self._env, self._session.user_texts,  # 감독 5단계: 기록만
+                            self._session.web_pages)
         step_text = _tool_step(name, args)
         if step_text == run.last_step:
             run.step_repeat += 1

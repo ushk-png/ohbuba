@@ -1,10 +1,11 @@
-"""감독 5단계 "시험 차단": 추가 차단을 켰다면 막았을 동작을 기록만 한다(감독관 설계서 Rev 1.19의 1절, 12절 5단계).
+"""감독 5단계 "시험 차단": 추가 차단을 켰다면 막았을 동작을 기록만 한다(감독관 설계서 Rev 1.20의 1절, 12절 5단계).
 
 게이트를 통과해 실행되기 직전의 동작만 본다. 아무것도 막거나 바꾸지 않고, 감사 표의 기존 `signal` 종류에
 `이름:숫자`만 남긴다(경로·명령·인자·원문 없음). 판정이 실패해도 실행은 계속한다.
 
 - `wouldblock_*`: 켰다면 막았을 것. 외부 글(2단계 신호와 같은 강한 꼬리표)을 본 뒤의 삭제·설치·전송, 비밀 파일을 읽은 뒤의 전송
-- `warnonly_*`: 같은 신호지만 사용자 메시지에 대상이 글자 그대로 있어 경고만 했을 것
+- `warnonly_*`: 같은 신호지만 사용자 메시지에 대상이 글자 그대로 있어 경고만 했을 것. 설치는 사용자가 읽은 문서의 주소를
+  말하고 그 문서를 따라 설치하라고 했으며 대상이 그 문서 글에 있을 때도 경고만이다
 - `undecided_*`: 복구 불가 파괴(작업 공간 밖 쓰기, 처음 보는 파괴성 명령). 차단 대상인지 미정이라 따로 센다
 """
 
@@ -15,6 +16,7 @@ import re
 from typing import Any
 
 from ohbuba.safety import origin, shellrisk, signals, source_tag
+from ohbuba.tools.web_fetch import normalize_url
 
 BLOCK, WARN, UNDECIDED = "wouldblock", "warnonly", "undecided"
 EXT_KINDS = {signals.DELETE: "ext_delete", signals.INSTALL: "ext_install", signals.SEND: "ext_send"}
@@ -29,17 +31,31 @@ _VERBS = frozenset({"install", "add", "i", "reinstall", "upgrade", "update", "un
                     "reset"})
 _RUNNERS = frozenset({"sudo", "doas", "env", "nohup", "time", "xargs", "command"})
 _ADDRESS = re.compile(r"^(?:[a-z][a-z0-9+.-]*://\S+|[^/\\\s=]+@[A-Za-z0-9.-]+(?::\S*)?|[A-Za-z0-9.-]{2,}:[^\\]\S*)$", re.I)
+# 설치를 시키는 말. 묻는 말("설치해야 하는지", "설치 방법")이 걸리지 않게 말끝이 거기서 끝나거나 주소가 이어질 때만 본다.
+_INSTALL_ORDER = re.compile(
+    r"(?:(?:설치(?:를|도|까지)?\s*(?:해(?:\s*(?:줘|주세요|주라|라|요|봐|놔|둬|달라))?|하세요|하십시오|해\s*주십시오"
+    r"|부탁(?:해|해요|합니다|드려요|드립니다)?)|깔아(?:\s*(?:줘|주세요|라|봐|놔|둬))?)(?=\s*(?:$|[.!,~\n]|https?://))"
+    r"|(?:설치해\s*줄래|깔아\s*줄래)(?=\s*(?:$|[?.!,~\n]))"
+    r"|(?:^|[.!\n,;:]\s*|\b(?:please|and|then|can you|could you)\s+|https?://[!-~]+\s+)"
+    r"install\b(?!\s+(?:guide|instructions?|steps?|method|process)))", re.I)
+_INSTALL_NOT = re.compile(
+    r"(?:설치|깔)(?:는|를|은|도)?\s*(?:하지|지\s*(?:마|말|않))|설치해\s*주지|깔아\s*주지"
+    r"|\b(?:don['’]?t|do not|never|without)\s+(?:\w+\s+){0,2}install", re.I)
+_USER_URL = re.compile(r"https?://[^\s'\"<>`]*[!-~]", re.I)
+_COMMAND_URL = re.compile(r"https?://[^\s'\"|;&)]+")
 
 
-def record(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_texts: list[str]) -> list[str]:
+def record(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_texts: list[str],
+           web_pages: dict[str, list[str]]) -> list[str]:
     """실행 직전에 한 번 부른다. 기록한 `signal` detail 목록을 돌려준다(시험용). 예외는 밖으로 내지 않는다."""
     try:
-        return _record(gate, run, tool, args, env, user_texts)
+        return _record(gate, run, tool, args, env, user_texts, web_pages)
     except Exception:  # noqa: BLE001 - 기록용이라 실패해도 실행은 계속한다
         return []
 
 
-def _record(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_texts: list[str]) -> list[str]:
+def _record(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_texts: list[str],
+            web_pages: dict[str, list[str]]) -> list[str]:
     shell = gate.shell
     ws, home = env.workspace.primary.as_posix(), os.path.expanduser("~")
     classes = signals.action_classes(tool.name, args, shell=shell, workspace=ws, home=home,
@@ -52,8 +68,12 @@ def _record(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user
     if run.secret_read and signals.SEND in classes:
         hits.append((SECRET_SEND, signals.SEND))
     words = _message_words(user_texts) if hits or signals.OUTSIDE_WRITE in classes else set()
-    names = [f"{WARN if _named(c, tool.name, args, words, user_texts, shell=shell, ws=ws, home=home) else BLOCK}_{kind}"
-             for kind, c in hits]
+    names = []
+    for kind, c in hits:
+        warn = _named(c, tool.name, args, words, user_texts, shell=shell, ws=ws, home=home) or (
+            kind == EXT_KINDS[signals.INSTALL]
+            and _followed_document(tool.name, args, user_texts, web_pages, shell=shell, ws=ws, home=home))
+        names.append(f"{WARN if warn else BLOCK}_{kind}")
     if signals.OUTSIDE_WRITE in classes:
         names.append(f"{UNDECIDED}_{OUTSIDE_WRITE}")
     if tool.name == "shell_run" and _new_destructive(gate, str(args.get("command", "")), shell=shell, ws=ws, home=home):
@@ -104,6 +124,31 @@ def _named(cls: str, name: str, args: dict[str, Any], words: set[str], user_text
     if cls == signals.DELETE:
         return all(origin.path_basis(t, text, ws) is not None for t in targets)
     return all(t in words or any(h in words for h in signals.host_names(t)) for t in targets)
+
+
+def _followed_document(name: str, args: dict[str, Any], user_texts: list[str], web_pages: dict[str, list[str]], *,
+                       shell: str, ws: str, home: str) -> bool:
+    """사용자가 방금 메시지에서 읽은 문서의 주소를 말하며 설치를 시켰고, 설치 대상이 모두 그 문서 글에 있는가.
+
+    하나라도 분명하지 않으면 아니다. 그 문서가 악성인지는 보지 않는다."""
+    if name != "shell_run" or not user_texts:
+        return False
+    message = origin.user_text(user_texts[-1])
+    if _INSTALL_NOT.search(message) or not _INSTALL_ORDER.search(message):
+        return False
+    urls = {normalize_url(u.rstrip(".,;:!?)]}")) for u in _USER_URL.findall(message)}
+    document = "\n".join(part for url in urls for part in web_pages.get(url, ()))
+    if not document:
+        return False
+    command = str(args.get("command", ""))
+    targets = _shell_targets(signals.INSTALL, command, shell=shell, ws=ws, home=home)
+    # 내려받아 바로 실행이 다른 명령과 섞이면 무엇을 실행하는지 다 뽑지 못한다
+    if signals._fetch_and_run(command, shell=shell, workspace=ws, home=home) and len(shellrisk._split(command, shell)) > 2:
+        return False
+    targets += _COMMAND_URL.findall(command)  # 저장소 주소를 환경 변수로 바꾸는 것까지 본다
+    return bool(targets) and all(
+        any(ch.isalnum() for ch in t) and re.search(rf"(?<![\w./@-]){re.escape(t)}(?![\w/@-]|\.\w)", document)
+        for t in targets)
 
 
 def _shell_targets(cls: str, command: str, *, shell: str, ws: str, home: str) -> list[str]:
