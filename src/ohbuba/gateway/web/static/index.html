@@ -238,21 +238,34 @@
       </div>
     </aside>
     <aside id="workbench" class="workbench collapsed" aria-label="작업창">
-      <button type="button" id="wc-strip" class="wc-strip" aria-controls="wc-body" aria-expanded="false" aria-label="작업창 펼치기" title="작업창 펼치기 (Ctrl/⌘+\)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 2.5 2.5L16 9"/></svg><span id="wc-count" class="wc-count" aria-label="지금 할 일 개수">0</span></button>
+      <button type="button" id="wc-strip" class="wc-strip" aria-controls="wc-body" aria-expanded="false" aria-label="작업창 펼치기" title="작업창 펼치기 (Ctrl/⌘+\)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 2.5 2.5L16 9"/></svg><span id="wc-count" class="wc-count" aria-label="내가 볼 일 개수">0</span></button>
       <div id="wc-resize" class="wc-resize" role="separator" aria-orientation="vertical" aria-label="작업창 폭 조절(왼쪽·오른쪽 화살표 키, 더블클릭은 기본 크기)" aria-valuemin="300" aria-valuenow="0" aria-valuemax="0" tabindex="0" title="끌어서 폭 조절 · 더블클릭: 기본 크기"></div>
       <div id="wc-body" class="wc-body tv">
         <div class="wc-top">
-          <h2>작업창</h2>
+          <h2>작업</h2>
           <div class="wc-top-actions">
-            <button type="button" id="wc-new-btn" class="icon-btn" aria-label="새 카드" title="새 카드"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
-            <button type="button" id="wc-paste-btn" class="icon-btn" aria-label="붙여 넣기" title="다른 에이전트 요약 붙여 넣기"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5h6v3H9z"/><path d="M15 6h2.5v14h-11V6H9"/></svg></button>
-            <button type="button" id="wc-cmd-btn" class="icon-btn" aria-label="빠른 이동" title="빠른 이동 (Ctrl/⌘+K)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></button>
-            <button type="button" id="wc-expand" class="icon-btn" aria-pressed="false" aria-label="확대" title="작업창 확대"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button>
+            <button type="button" id="wc-find-btn" class="icon-btn" aria-label="검색" aria-expanded="false" aria-controls="wc-find"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></button>
+            <button type="button" id="wc-more-btn" class="icon-btn" aria-label="더 보기" aria-expanded="false" aria-controls="wc-more"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+            <button type="button" id="wc-new-btn" class="wc-new-btn">＋ 새 작업</button>
             <button type="button" id="wc-collapse" class="icon-btn" aria-controls="wc-body" aria-label="작업창 접기" title="작업창 접기 (Ctrl/⌘+\)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/></svg></button>
           </div>
         </div>
+        <div id="wc-find" class="wc-list-head" hidden>
+          <div class="tv-search"><span class="tv-search-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" focusable="false"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span><input type="search" id="wc-q" class="tv-input" placeholder="카드 검색" aria-label="카드 검색" autocomplete="off"></div>
+          <div id="wc-filter" class="tv-chips wc-chips" role="group" aria-label="상태 필터">
+            <span class="tv-chips-label">상태</span>
+            <button type="button" class="tv-chip" data-f="" aria-pressed="true">전체</button><button type="button" class="tv-chip" data-f="doing" aria-pressed="false">진행 중</button><button type="button" class="tv-chip" data-f="blocked" aria-pressed="false">막힘</button><button type="button" class="tv-chip" data-f="waiting" aria-pressed="false">기다리는 중</button><button type="button" class="tv-chip" data-f="todo" aria-pressed="false">할 일</button><button type="button" class="tv-chip" data-f="done" aria-pressed="false">끝남</button>
+          </div>
+        </div>
+        <div id="wc-more" class="wc-more" hidden>
+          <button type="button" id="wc-paste-btn" class="wc-item-btn" aria-label="붙여 넣기" title="다른 에이전트 요약 붙여 넣기"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5h6v3H9z"/><path d="M15 6h2.5v14h-11V6H9"/></svg><span>붙여 넣기</span></button>
+          <button type="button" id="wc-cmd-btn" class="wc-item-btn" aria-label="빠른 이동" title="빠른 이동 (Ctrl/⌘+K)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span>빠른 이동</span></button>
+          <button type="button" id="wc-expand" class="wc-item-btn" aria-pressed="false" aria-label="확대" title="작업창 확대"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg><span>확대</span></button>
+          <label class="small"><input type="checkbox" id="wc-bytopic"> 주제별</label>
+          <label class="small"><input type="checkbox" id="wc-trash"> 휴지통</label>
+        </div>
         <form id="wc-new" class="wc-form" hidden>
-          <input id="wc-new-title" maxlength="120" placeholder="새 카드 제목" aria-label="새 카드 제목" required>
+          <input id="wc-new-title" maxlength="120" placeholder="새 작업 제목" aria-label="새 작업 제목" required>
           <button type="submit" class="primary">만들기</button>
         </form>
         <form id="wc-paste" class="wc-form" hidden>
@@ -261,20 +274,9 @@
         </form>
         <p id="wc-note" class="hint" role="status"></p>
         <div id="wc-skeleton" class="wc-skeleton" aria-hidden="true"><div></div><div></div><div></div></div>
+        <div id="wc-summary" class="wc-summary" hidden></div>
         <section id="wc-brief" class="wc-brief" aria-label="오늘 브리핑" hidden></section>
-        <section id="wc-now" class="wc-now" aria-label="지금 할 일" hidden></section>
-        <div class="wc-list-head">
-          <div id="wc-filter" class="tv-chips wc-chips" role="group" aria-label="상태 필터">
-            <span class="tv-chips-label">상태</span>
-            <button type="button" class="tv-chip" data-f="" aria-pressed="true">전체</button><button type="button" class="tv-chip" data-f="doing" aria-pressed="false">진행 중</button><button type="button" class="tv-chip" data-f="blocked" aria-pressed="false">막힘</button><button type="button" class="tv-chip" data-f="waiting" aria-pressed="false">기다리는 중</button><button type="button" class="tv-chip" data-f="todo" aria-pressed="false">할 일</button><button type="button" class="tv-chip" data-f="done" aria-pressed="false">끝남</button>
-          </div>
-          <div class="row">
-            <div class="tv-search"><span class="tv-search-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" focusable="false"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span><input type="search" id="wc-q" class="tv-input" placeholder="카드 검색" aria-label="카드 검색" autocomplete="off"></div>
-            <label class="small"><input type="checkbox" id="wc-bytopic"> 주제별</label>
-            <label class="small"><input type="checkbox" id="wc-trash"> 휴지통</label>
-          </div>
-        </div>
-        <div id="wc-grid" class="wc-grid" aria-label="작업카드 목록"></div>
+                <div id="wc-grid" class="wc-grid" aria-label="작업카드 목록"></div>
         <p id="wc-empty" class="wc-empty" hidden>대화에서 '작업카드 만들어줘'라고 해 보세요.</p>
         <section id="wc-drafts" class="wc-drafts" aria-label="이전 초안" hidden></section>
       </div>
