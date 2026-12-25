@@ -18,6 +18,7 @@ from ohbuba.config import ohbuba_home
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
+from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
 from ohbuba.safety.secrets import redact
@@ -305,7 +306,7 @@ def tools_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[
 CACHE_COST_NOTE = "모델이나 추론 강도를 바꾸면 프롬프트 캐시가 새로 쓰여 한 번 비용이 더 들 수 있습니다."
 CONTEXT_RANGE = (4096, 2_000_000)  # 컨텍스트 창(작업 세트 상한) 입력 범위. 설정 스키마의 범위와 같다(E2)
 # 실제 동작(kernel.choose_model, _switch_conversation, 예약 실행기)에 맞춘 적용 범위 문구
-MODEL_SCOPE_NOTE = ("[적용]을 누르면 지금 대화의 다음 메시지부터 이 모델을 씁니다(웹과 Telegram이 같은 대화를 씁니다). "
+MODEL_SCOPE_NOTE = ("[적용]을 누르면 지금 대화의 다음 메시지부터 이 모델을 씁니다(텔레그램 대화의 모델은 텔레그램에서 /model로 따로 바꿉니다). "
                     "작업 중이면 그 작업이 끝난 뒤 적용됩니다. 새 대화를 시작하면 설정의 기본 모델로 돌아가고, 예약 실행은 기본 모델을 씁니다.")
 CONTEXT_SCOPE_NOTE = ("컨텍스트 창은 설정 파일에 저장되어 다시 켜도 유지되고, 지금 대화에는 다음 모델 호출부터 적용됩니다. "
                       "예산과 한도 설정은 바뀌지 않습니다.")
@@ -628,6 +629,9 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                        session_file=ohbuba_home() / "web-sessions.json" if persist else None, login_file=login_path)
     register_channel_commands(gateway, kernel)  # /상태 /중지 /정리 /검토 /프로필(C4)
     config_path = getattr(args, "config_sub", None) or args.config
+    # 텔레그램 전용 대화: 폰 메시지·명령은 그 대화에서만 돈다(나중에 화면에서 연결해도 같게 여기서 넣는다)
+    kernel.conversation_id_listeners.append(gateway.sync_conversation)
+    gateway.channel_scopes["telegram"] = lambda: bind_conversation(gateway, kernel, kernel.channel_context("telegram"))
     telegram = attach_telegram(config, gateway, err, config_path=config_path)
     from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
     from ohbuba.telegram_runtime import TelegramRuntime
@@ -744,12 +748,12 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     gateway.log = err  # 작업 처리 중 내부 오류는 가려서 이 출력에 남긴다
     # 동시 대화(상한 2, 2F-54 PR 8b): 대화마다 작업 스레드를 둔다. 상한 1은 아래의 한 스레드 방식 그대로다
     multi = kernel._max_contexts > 1
+    from ohbuba.gateway.conv_workers import run_one
     workers = None
     if multi:
         from ohbuba.gateway.conv_workers import ConversationWorkers
 
         workers = ConversationWorkers(gateway, kernel, handler)
-        kernel.conversation_id_listeners.append(gateway.sync_conversation)
     try:
         while until is None or not until.is_set():
             if workers is not None:
@@ -763,9 +767,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                 continue
             current = gateway.queue.running
             try:
-                if current is not None:
-                    gateway.run_pending(handler)
-                else:
+                if not run_one(gateway, kernel, handler):
                     if schedules is not None:  # 사용자 작업이 없을 때만 시작한다(사용자 작업 우선)
                         schedules.step(user_busy=gateway.queue.running is not None)
                     time.sleep(0.1)

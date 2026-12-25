@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import tempfile
 import threading
 from collections.abc import Callable, Iterable
@@ -64,7 +65,7 @@ HELP_TEXT = "\n".join([  # 명령마다 한 줄 설명(점검 B D7)
     "/예약: 예약 보기와 관리",
     "/스킬: 스킬 보기와 관리",
     "/도구: 사용자 도구 보기와 관리",
-    "/new: 대화를 비우고 새로 시작(작업 중이면 먼저 /stop)",
+    "/new: 텔레그램 대화를 새로 시작(컴퓨터 대화는 그대로, 작업 중이면 먼저 /stop)",
     "/stop: 지금 하는 작업 멈추기(/중지와 같음)",
     "/models: 쓸 수 있는 모델 이름 보기",
     "/model: 지금 모델 보기, /model 모델이름 으로 바꾸기(작업 중에는 바꾸지 않음)",
@@ -302,7 +303,8 @@ class TelegramAdapter(ChannelAdapter):
         if text and not text.startswith("/") and self._pending_confirm(uid):
             return self._confirm_input(uid, chat_id, text)
         if text.startswith("/") and not forwarded:
-            return self._command(uid, chat_id, text, typed=typed)
+            with self._scope():
+                return self._command(uid, chat_id, text, typed=typed)
         if forwarded and text:  # 강한 꼬리표 외부 글로 감싼다(커널이 요청 판정에서 빼고 실행에 꼬리표를 붙인다)
             from ohbuba.workbench import EXTERNAL_MARK, EXTERNAL_PASTE_END, EXTERNAL_PASTE_START
 
@@ -318,12 +320,18 @@ class TelegramAdapter(ChannelAdapter):
             self._say(chat_id, UNSUPPORTED_TEXT)
             return "unsupported"
         date = msg.get("date")
-        result = self._submit(Event(USER_MESSAGE, self._session, self.name, user_id=uid,
-                                    payload={"text": text, "attachments": tuple(attachments)},
-                                    ts=float(date) if isinstance(date, (int, float)) else None))
+        with self._scope():
+            result = self._submit(Event(USER_MESSAGE, self._session, self.name, user_id=uid,
+                                        payload={"text": text, "attachments": tuple(attachments)},
+                                        ts=float(date) if isinstance(date, (int, float)) else None))
         if result in ("run", "queued"):
             self._start_typing(chat_id)
         return result
+
+    def _scope(self) -> Any:
+        """메시지와 명령은 텔레그램 전용 대화에서 처리한다(게이트웨이에 연결되지 않은 시험용 어댑터는 그대로)."""
+        scope = getattr(self._inbox, "channel_scope", None)
+        return scope(self.name) if scope is not None else contextlib.nullcontext()
 
     def _ignore(self) -> str:
         self.ignored += 1

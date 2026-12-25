@@ -58,8 +58,13 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
         return format_status_command(kernel.status_info())
 
     def stop(args: str, channel: str, user_id: str | None) -> str:
-        if gateway.queue.running is None:
-            return NOTHING_TO_STOP
+        if gateway.queue.running is None and not gateway.queue.waiting():
+            # 폰 대화에 일이 없으면 컴퓨터에서 시킨 작업을 멈춘다(자리를 비운 때의 비상 정지). 제목은 폰에 보내지 않는다
+            other = next((st for st in gateway.task_states if st.queue.running is not None), None)
+            if other is None:
+                return NOTHING_TO_STOP
+            gateway.request_stop(conversation_id=other.conversation_id or "")
+            return STOP_TEXT + " (컴퓨터에서 시킨 작업)"
         label = gateway.conversation_label()
         gateway.request_stop()
         return STOP_TEXT + (f" (멈춘 대화: {label})" if label else "")  # 대화가 둘 이상일 때만 이름을 보인다(2F-54 PR 4)
@@ -97,13 +102,13 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
         kernel.choose_model(name, effort)  # 웹의 모델 선택과 같은 함수(지금 대화의 다음 메시지부터)
         try:
             kernel._audit.write("model_change", tool="telegram", ok=True, detail=f"{old} -> {name} | 채널: {channel} | 사용자 명령")
-            gateway.notify(f"Telegram에서 모델을 {name}(으)로 바꿨습니다.", "web")
+            gateway.notify(f"Telegram 대화의 모델을 {name}(으)로 바꿨습니다.", "web")
         except Exception:  # noqa: BLE001 - 기록·알림 실패가 이미 끝난 변경을 되돌리지는 않는다
             pass
         return f"모델을 {name}(으)로 바꿨어요. 다음 메시지부터 적용돼요."
 
     return [
-        ChannelCommand("new", "대화를 비우고 새로 시작(작업 중이면 시작하지 않음)", "", False, new),
+        ChannelCommand("new", "텔레그램 대화를 새로 시작(작업 중이면 시작하지 않음)", "", False, new),
         ChannelCommand("stop", "진행 중인 작업 멈추기", "", True, stop_en),
         ChannelCommand("models", "쓸 수 있는 모델 이름 보기", "", True, models),
         ChannelCommand("model", "지금 모델 보기 또는 바꾸기", "[모델이름]", True, model),

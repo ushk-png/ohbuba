@@ -1208,6 +1208,33 @@ class Kernel:
         ctx.tools = self._base_tools
         return ctx
 
+    # ---------------------------------------------------------------- 채널 전용 대화(텔레그램)
+    @property
+    def channel_contexts(self) -> dict[str, ConversationContext]:
+        return self.__dict__.setdefault("_channel_ctx", {})
+
+    def channel_context(self, channel: str) -> ConversationContext:
+        """그 채널만 쓰는 대화. 처음 부를 때 만든다. 컴퓨터 화면이 보는 대화는 바꾸지 않고, 동시 대화 수에도 넣지 않는다."""
+        with self._list_lock:
+            ctx = self.channel_contexts.get(channel)
+            if ctx is None:
+                ctx = self._new_context()
+                with self.use_context(ctx):  # 도는 대화의 스킬 상태를 지우지 않게 `_reset_conversation`을 거치지 않는다
+                    self._refresh_skill_block()
+                    self._rebuild_tools()
+                    self._load_memory_prefix()
+                self.__dict__["_contexts"].append(ctx)
+                self.channel_contexts[channel] = ctx
+                self._notify_new_id(None, ctx.session.conversation_id)
+            return ctx
+
+    def _notify_new_id(self, old: str | None, new: str) -> None:
+        for listener in list(self.conversation_id_listeners):
+            try:
+                listener(old, new)
+            except Exception:  # noqa: BLE001 - 허브 쪽 오류가 대화 바꾸기를 막지 않는다
+                pass
+
     def _switch_conversation(self, cid: str, reason: str, *, restore_model: tuple[str, str] | None = None,
                              history_block: str = "", keep_plan: bool = False) -> None:
         """대화를 바꾼다. 작업이 실행 중이면 ConversationBusy. 멈춰 둔 작업은 이전 대화의 것이라 버린다.
@@ -1222,9 +1249,14 @@ class Kernel:
                 self.__dict__["_ctx"] = live  # 이미 열려 있는 대화: 보는 대화만 바꾼다(내용은 그대로)
                 self._notify_conversation(cid, reason)
                 return
+            pinned = {id(c) for c in self.channel_contexts.values()}
+            own = [c for c in self.contexts if id(c) not in pinned]  # 컴퓨터 쪽 대화
+            bound = getattr(self.__dict__.setdefault("_bound", threading.local()), "ctx", None)
+            if bound is None and id(current) in pinned:  # 컴퓨터 화면이 폰 대화를 보는 중: 폰 대화는 두고 컴퓨터 쪽을 바꾼다
+                current = next((c for c in own if c.run is None), own[0])
             target, created = current, False
             if current.run is not None:
-                if len(self.contexts) >= self._max_contexts:
+                if len(own) >= self._max_contexts:
                     raise ConversationBusy()
                 target, created = self._new_context(), True
             old_cid = target.session.conversation_id
@@ -1233,13 +1265,12 @@ class Kernel:
             if created:
                 self.__dict__["_contexts"].append(target)
                 self.__dict__["_ctx"] = target
+            elif bound is None:
+                self.__dict__["_ctx"] = target
             if created or target is not self.contexts[0]:
-                for listener in list(self.conversation_id_listeners):
-                    try:
-                        listener(None if created else old_cid, cid)
-                    except Exception:  # noqa: BLE001 - 허브 쪽 오류가 대화 바꾸기를 막지 않는다
-                        pass
-            self._notify_conversation(cid, reason)
+                self._notify_new_id(None if created else old_cid, cid)
+            if id(target) not in pinned or target is self.__dict__["_ctx"]:  # 화면이 안 보는 폰 대화가 바뀌면 화면은 그대로
+                self._notify_conversation(cid, reason)
 
     def _notify_conversation(self, cid: str, reason: str) -> None:
         for listener in list(self.conversation_listeners):

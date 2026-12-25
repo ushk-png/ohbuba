@@ -217,6 +217,7 @@ class Gateway:
         self.conversation_fn: Callable[[], str] = lambda: ""  # 지금 활성 대화 번호(cli가 커널에서 연결한다)
         self.conversations_fn: Callable[[], list[str]] = lambda: [""]  # 지금 있는 대화 번호들
         self.title_fn: Callable[[str], str] | None = None  # 대화 번호 → 제목(표시에 쓴다)
+        self.channel_scopes: dict[str, Callable[[], Any]] = {}  # 채널 → 그 채널 전용 대화에 묶는 함수(웹 실행이 넣는다)
         self.config_fn: Callable[[], Any] | None = None  # 지금 설정(자동 모드 경고의 한도 숫자)
         self.slots = RunSlots(max_concurrent)  # 대화들이 같이 쓰는 동시 실행 자리
         self.queue = TaskQueue(max_waiting, self.slots)
@@ -316,6 +317,11 @@ class Gateway:
         elif result == TaskQueue.QUEUED:
             self._send(event.channel, PROGRESS, {"text": f"대기열에 넣었습니다({self.queue.waiting()}번째). 승인 카드가 떠 있으면 먼저 승인하거나 거절해야 앞의 작업이 끝납니다."})
         return result
+
+    def channel_scope(self, channel: str) -> Any:
+        """이 채널의 메시지·명령을 그 채널 전용 대화에서 처리하게 묶는다. 전용 대화가 없는 채널은 그대로."""
+        fn = self.channel_scopes.get(channel)
+        return fn() if fn is not None else contextlib.nullcontext()
 
     @contextlib.contextmanager
     def use_state(self, conversation_id: str) -> Iterator[None]:
@@ -823,6 +829,9 @@ class Gateway:
         allowed = self._allowed.get(channel)
         user_ok = allowed is None or (reply.user_id is not None and reply.user_id in allowed)
         with self._cond:
+            sent = self.broker.get(reply.card_id)
+            if sent is not None and self._own_only(channel) and channel not in sent.channels:  # 보낸 적 없는 카드는 답할 수 없다
+                return Reply("unknown", "알 수 없는 카드입니다.")
             result = self.broker.respond(reply.card_id, reply.approved, channel=channel,
                                          trust=self.trust_of(channel, claimed_trust), user_allowed=user_ok,
                                          confirm=reply.confirm, choice=reply.choice, reason=reply.reason)

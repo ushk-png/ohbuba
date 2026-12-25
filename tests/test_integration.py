@@ -66,7 +66,7 @@ class Stack:
         config_store.update({"channels.telegram.enabled": True, "channels.telegram.allowed_user_ids": [str(USER)]})
         self.config = load_config()
         self.out, self.err = io.StringIO(), io.StringIO()
-        self.gateway = Gateway(policy=self.config.approval_policy())
+        self.gateway = Gateway(policy=self.config.approval_policy(), max_concurrent=self.config.max_concurrent_conversations)
         root = tmp_path / "ws"
         root.mkdir(exist_ok=True)
         self.model = FakeModel(steps)
@@ -210,7 +210,8 @@ def test_each_channel_attachment_is_read_by_the_agent(stack_factory):
     s.tg_say("이 파일도 읽어줘", document={"file_id": "file-1", "file_name": "tg-note.txt", "file_size": len(tg_bytes),
                                           "mime_type": "text/plain"})
     wait_for(lambda: any("텔레그램 첨부 확인" in t for t in s.tg_texts()), "Telegram 첨부 처리")
-    tool_texts = [m["content"] for m in s.session.conversation if m["role"] == "tool"]
+    phone = s.kernel.channel_contexts["telegram"].session.conversation  # 폰에서 보낸 것은 텔레그램 전용 대화에 있다
+    tool_texts = [m["content"] for m in [*s.session.conversation, *phone] if m["role"] == "tool"]
     assert any("웹으로 올린 파일 내용" in t for t in tool_texts)
     assert any("텔레그램으로 보낸 파일 내용" in t for t in tool_texts)
     first_prompt = "".join(str(m["content"]) for m in s.model.requests[0].messages)

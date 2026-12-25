@@ -176,11 +176,15 @@ def is_busy(kernel: Any, gateway: Any) -> bool:
 def delete_one(kernel: Any, gateway: Any, cid: str) -> str:
     """휴지통으로 보낸다. 실행 중·승인 대기 중이면 안 한다. 현재 대화를 지우면 새 대화로 바꾼다."""
     log: SessionLog = kernel._session_log
-    if is_busy(kernel, gateway) and cid == kernel.conversation_id:
+    pinned = next((c for c in kernel.channel_contexts.values() if c.session.conversation_id == cid), None)  # 폰 대화
+    if (is_busy(kernel, gateway) and cid == kernel.conversation_id) or (pinned is not None and pinned.run is not None):
         return BUSY_TEXT
     if not log.trash(cid):
         return "삭제할 대화를 찾지 못했습니다(이미 삭제했을 수 있습니다)."
-    if cid == kernel.conversation_id:
+    if pinned is not None:  # 지운 대화에 폰 메시지가 이어 쌓이지 않게 폰 대화를 새로 연다
+        with kernel.use_context(pinned):
+            kernel.new_conversation()
+    elif cid == kernel.conversation_id:
         try:
             kernel.new_conversation()
         except ConversationBusy:

@@ -13,6 +13,30 @@ from typing import Any
 from ohbuba.kernel.context import bind_conversation
 
 
+def run_one(gateway: Any, kernel: Any, handler: Callable[[Any], None]) -> bool:
+    """상한 1: 일이 있는 대화 하나의 작업을 이 스레드에서 처리한다(폰 전용 대화가 생기면 대화가 둘이 된다). 없으면 False."""
+    states = gateway.task_states
+    state = next((s for s in states if s.queue.running is not None), None) or next(
+        (s for s in states if s.queue.start_next() is not None), None)
+    if state is None:
+        return False
+    if len(states) == 1:
+        gateway.run_pending(handler)
+        return True
+    ctx = kernel.context_for(state.conversation_id) if state.conversation_id else kernel.contexts[0]
+    if ctx is None:  # 그 대화가 닫혔다: 남은 작업은 버린다
+        state.queue.clear_waiting()
+        state.queue.finish()
+        return True
+    with bind_conversation(gateway, kernel, ctx):
+        try:
+            gateway.run_pending(handler)
+        except Exception:
+            gateway.queue.finish()  # 같은 작업을 다시 잡아 같은 오류를 되풀이하지 않게
+            raise
+    return True
+
+
 class ConversationWorkers:
     def __init__(self, gateway: Any, kernel: Any, handler: Callable[[Any], None]) -> None:
         self._gateway = gateway
