@@ -385,6 +385,10 @@ class SafetyGate:
         return notes
 
     @property
+    def shell(self) -> str:
+        return self._shell
+
+    @property
     def audit(self) -> AuditLog:
         return self._audit
 
