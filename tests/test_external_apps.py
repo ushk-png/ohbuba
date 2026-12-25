@@ -453,7 +453,7 @@ def test_command_installs_only_after_checked_local_cards_and_refuses_model_and_r
     monkeypatch.setattr(installer, "pypi_facts", lambda p, v: facts)
     installs = []
 
-    def fake_install(store, meta, f):
+    def fake_install(store, meta, f, **_extra):
         installs.append(meta.name)
         venv.EnvBuilder(with_pip=False).create(store.venv_dir(meta.name))
         return {"lock": "fake-mcp==1.2.3\n", "installed_hash": installer.installed_hash(store.venv_dir(meta.name))}
