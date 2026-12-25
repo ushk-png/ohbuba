@@ -1,4 +1,6 @@
-"""작업 폴더의 저장소 설정을 git을 부르지 않고 읽기만 해서, 허용 목록 밖의 항목이 있으면 거절하게 한다(OpenCode 연동 PR2).
+"""작업 폴더의 저장소 설정을 읽기만 해서(`git config --file … --list --no-includes --name-only`, 저장소를 열지 않고 아무것도 실행하지 않는다),
+허용 목록 밖의 항목이 있으면 거절하게 한다(OpenCode 연동 PR2). 설정 문법(주석·이어진 줄·따옴표)의 해석은 직접 하지 않고 git이 한 것을 쓴다.
+git이 해석하지 못한 설정 파일은 모호한 것으로 보고 거절한다.
 
 작업 폴더는 코딩 에이전트가 쓰는 곳이라, 그 안의 저장소 설정이 다음 실행 때 어부바 쪽 git으로 무언가를 실행시키지 못하게 한다.
 읽는 곳: 저장소 설정(`config`), 작업 트리별 설정(`config.worktree`). 연결된 작업 트리(git worktree)는 공통 폴더의 설정도 본다.
@@ -7,7 +9,7 @@
 
 from __future__ import annotations
 
-import re
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 # 섹션.키(소문자). subsection이 있으면 섹션.*.키
@@ -23,51 +25,22 @@ ALLOWED = frozenset({
 })
 # 작성자 표시용 항목(읽기만 하며 어부바는 작성자를 정하지 않는다. 제품 코드에 작성자 문자열이 없다는 검사와 맞추려고 쌍으로 적는다)
 _IDENTITY_KEYS = frozenset({("user", "name"), ("user", "email")})
-_SECTION = re.compile(r'^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]')
-_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9-]*)")
 
 
-def _logical_lines(text: str) -> list[str]:
-    """줄 끝 역슬래시로 이어진 줄을 한 줄로 합친다(값이 이어지는 줄을 키로 오해하지 않게)."""
-    out: list[str] = []
-    buf = ""
-    for line in text.replace("\r\n", "\n").split("\n"):
-        stripped = line.rstrip()
-        slashes = len(stripped) - len(stripped.rstrip("\\"))
-        if slashes % 2 == 1:
-            buf += stripped[:-1]
+def names_from_git(out: str) -> list[tuple[str, str | None, str]]:
+    """`git config --list --name-only -z` 출력(이름마다 NUL로 끝남)을 (섹션, subsection, 키)로 나눈다. 해석은 git이 한 것이다."""
+    names: list[tuple[str, str | None, str]] = []
+    for full in out.split("\0"):
+        if not full:
             continue
-        out.append(buf + line)
-        buf = ""
-    if buf:
-        out.append(buf)
-    return out
-
-
-def parse_keys(text: str) -> list[tuple[str, str | None, str]]:
-    """(섹션, subsection, 키) 목록. 이름은 소문자(subsection은 그대로). 값은 읽지 않는다."""
-    keys: list[tuple[str, str | None, str]] = []
-    section: str | None = None
-    sub: str | None = None
-    for raw in _logical_lines(text.lstrip("\ufeff")):
-        line = raw.strip()
-        if not line or line[0] in "#;":
-            continue
-        m = _SECTION.match(line)
-        if m:
-            name, quoted = m.group(1), m.group(2)
-            if quoted is None and "." in name:  # 옛 형식 [section.sub]
-                name, quoted = name.split(".", 1)
-            section, sub = name.lower(), quoted
-            line = line[m.end():].strip()
-            if not line or line[0] in "#;":
-                continue
-        if section is None:
-            keys.append(("?", None, line.split("=")[0].strip()[:30]))
-            continue
-        k = _KEY.match(line)
-        keys.append((section, sub, k.group(1).lower() if k else line.split("=")[0].strip()[:30]))
-    return keys
+        parts = full.split(".")
+        if len(parts) == 2:
+            names.append((parts[0].lower(), None, parts[1].lower()))
+        elif len(parts) > 2:
+            names.append((parts[0].lower(), ".".join(parts[1:-1]), parts[-1].lower()))
+        else:
+            names.append(("?", None, full[:30]))
+    return names
 
 
 def _label(section: str, sub: str | None, key: str) -> str:
@@ -100,8 +73,11 @@ def git_dirs(workdir: Path) -> tuple[Path, Path] | None:
     return None
 
 
-def problems(workdir: Path) -> list[str]:
-    """허용 목록 밖의 설정 항목 이름들(없으면 빈 목록). 읽을 수 없는 설정 파일은 항목으로 센다."""
+Capture = Callable[[list[str], Path, Mapping[str, str] | None, int], tuple[int, str, str]]
+
+
+def problems(workdir: Path, capture: Capture, env: Mapping[str, str], *, cwd: Path, timeout: int = 30) -> list[str]:
+    """허용 목록 밖의 설정 항목 이름들(없으면 빈 목록). 읽거나 해석할 수 없는 설정 파일은 항목으로 센다. `cwd`는 저장소가 아닌 빈 폴더."""
     dirs = git_dirs(workdir)
     if dirs is None:
         return []
@@ -113,11 +89,13 @@ def problems(workdir: Path) -> list[str]:
             continue
         seen.add(path)
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            found.append(f"({path.name} 읽기 실패)")
+            code, out, _ = capture(["git", "config", "--file", str(path), "--list", "--no-includes", "--name-only", "-z"], cwd, env, timeout)
+        except Exception:  # noqa: BLE001 - 읽지 못하면 거절한다
+            code, out = 1, ""
+        if code != 0:
+            found.append(f"({path.name} 해석 실패)")
             continue
-        for section, sub, key in parse_keys(text):
+        for section, sub, key in names_from_git(out):
             if section == "?" or not _allowed(section, sub, key):
                 label = _label(section, sub, key)
                 if label not in found:

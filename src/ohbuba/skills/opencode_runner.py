@@ -130,7 +130,8 @@ def prepare_workdir(raw: str, *, home: Path | None = None) -> tuple[Path, str, s
         if _related(workdir, root.resolve()):
             raise _fail("이 폴더는 작업 폴더로 쓸 수 없음", f"{label}와 겹칩니다.",
                         "어부바 소스의 별도 복사본(git worktree나 clone)을 주세요.")
-    unsafe = gitconfig_check.problems(workdir)  # git을 부르기 전에 저장소 설정을 읽기만 한다
+    with tempfile.TemporaryDirectory(prefix="ohbuba-gitcfg-") as neutral:  # 저장소가 아닌 빈 폴더에서 설정 파일만 읽는다
+        unsafe = gitconfig_check.problems(workdir, _capture, git_env(), cwd=Path(neutral), timeout=GIT_TIMEOUT)
     if unsafe:
         shown = ", ".join(unsafe[:6]) + (f" 외 {len(unsafe) - 6}개" if len(unsafe) > 6 else "")
         raise _fail("저장소 설정에 허용하지 않는 항목이 있음", f"항목 이름: {shown}. 아무 git 작업도 하지 않았습니다.",

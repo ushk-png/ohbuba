@@ -318,7 +318,7 @@ BAD_SETTINGS = [
 
 @posix_only
 @pytest.mark.parametrize("key,value", BAD_SETTINGS)
-def test_dangerous_repo_settings_are_refused_before_any_git_call(tmp_path, repo, monkeypatch, key, value):
+def test_dangerous_repo_settings_are_refused_before_the_repo_is_opened(tmp_path, repo, monkeypatch, key, value):
     from gitrepo import git
     marker = tmp_path / "ran.txt"
     script = _script(tmp_path, marker)
@@ -333,7 +333,8 @@ def test_dangerous_repo_settings_are_refused_before_any_git_call(tmp_path, repo,
     monkeypatch.setattr(opencode_runner, "_capture", lambda *a: calls.append(a) or real(*a))
     with pytest.raises(ToolError, match="저장소 설정에 허용하지 않는 항목") as err:
         opencode_runner.prepare_workdir(str(repo))
-    assert calls == [] and not marker.exists()
+    assert all(c[0][:3] == ["git", "config", "--file"] for c in calls)  # 설정 파일을 읽는 호출뿐(저장소를 여는 호출 없음)
+    assert not marker.exists()
     assert not any(b.startswith("opencode/") for b in branches(repo))
     assert str(script) not in str(err.value) and "extra.cfg" not in str(err.value)  # 값은 보이지 않는다
 
@@ -348,6 +349,27 @@ def test_worktree_specific_and_include_settings_are_refused(tmp_path, repo):
     with pytest.raises(ToolError, match="core.fsmonitor"):
         opencode_runner.prepare_workdir(str(repo))
     assert not marker.exists()
+
+
+@posix_only
+@pytest.mark.parametrize("extra", [
+    '# 주석이 역슬래시로 끝난다 \\\n[filter "x"]\n\tclean = {script}\n',                      # 주석 뒤 줄이 주석에 먹히지 않는다
+    '[user]\n\temail = a@example.invalid # 값 뒤 주석 \\\n[filter "x"]\n\tclean = {script}\n',  # 값 뒤 주석이 역슬래시로 끝남
+    '[core]\n\tbare = false ; 주석 \\\n[filter "x"]\n\tprocess = {script}\n',
+    '[filter "x"\n\tclean = {script}\n',                                                          # 해석할 수 없는 설정은 모호하므로 거절
+    '[alias]\n\tx = "unterminated\n',
+])
+def test_what_git_reads_is_what_is_checked_even_for_odd_comment_and_quote_syntax(tmp_path, repo, extra):
+    marker = tmp_path / "ran.txt"
+    script = _script(tmp_path, marker)
+    cfg = repo / ".git" / "config"
+    base = cfg.read_text(encoding="utf-8")
+    cfg.write_text(base + extra.format(script=script), encoding="utf-8")
+    with pytest.raises(ToolError, match="허용하지 않는 항목"):
+        opencode_runner.prepare_workdir(str(repo))
+    assert not marker.exists()
+    cfg.write_text(base, encoding="utf-8")  # 확인용 git 호출이 깨진 설정에 걸리지 않게 되돌린다
+    assert not any(b.startswith("opencode/") for b in branches(repo))
 
 
 @posix_only
@@ -498,10 +520,13 @@ def test_every_git_call_uses_the_limited_environment_and_safe_options(tmp_path, 
 
     monkeypatch.setattr(opencode_runner, "_capture", spy)
     opencode_runner.prepare_workdir(str(repo))
-    assert len(seen) == 4
+    assert len(seen) == 5  # 설정 파일을 읽는 호출 1번 + 저장소를 여는 호출 4번
     for argv, env in seen:
-        assert env is not None and "FAKE_SECRET_TOKEN" not in env
-        assert argv[0] == "git" and "core.hooksPath=" + os.devnull in argv and "core.fsmonitor=false" in argv
+        assert env is not None and "FAKE_SECRET_TOKEN" not in env and argv[0] == "git"
+    config_call, repo_calls = seen[0], seen[1:]
+    assert config_call[0][1:4] == ["config", "--file", str(repo / ".git" / "config")]
+    for argv, _ in repo_calls:
+        assert "core.hooksPath=" + os.devnull in argv and "core.fsmonitor=false" in argv
 
 
 @posix_only
