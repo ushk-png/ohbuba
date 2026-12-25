@@ -65,7 +65,10 @@ def test_hub_auto_pass_is_not_logged_as_user_approval(tmp_path, monkeypatch, mod
     details = _approvals(rig)
     assert len(details) == 1 and details[0].startswith("자동 통과(승인 모드 규칙): ")
     assert not any("사용자가 승인함" in d for d in details)
-    assert log_rows() == []  # 승인 기록(approvals/log.jsonl)은 기존대로 자동 통과를 남기지 않는다
+    rows = log_rows()
+    assert [r for r in rows if r["result"] != "카드 없음"] == []  # 자동 통과를 승인·거절로 남기지 않는다
+    # 카드 없이 진행한 이유 이름은 남긴다(카드 줄이기 4단계). 대상·인자·카드 번호는 적지 않는다
+    assert [(r["why"], r["target"], r["card"]) for r in rows] == [("승인 모드 자동 통과", "", "")]
 
 
 def test_scripted_approver_without_outcome_keeps_user_approval_wording(tmp_path, monkeypatch):

@@ -14,11 +14,12 @@ import pytest
 from fakes import ScriptedApprover, make_rig
 from gitrepo import git, make_repo, use_fixture_identity
 from ohbuba.checks import runner
-from ohbuba.config import DEFAULTS, Config
+from ohbuba.config import DEFAULTS, Config, ohbuba_home
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import decision, secrets
 from ohbuba.safety.allow_ledger import AllowLedger
 from ohbuba.safety.approval import Grant, action_hash
+from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.decision import (
     A2_RULES,
     ActionKind,
@@ -233,6 +234,11 @@ def test_shell_push_requested_by_user_is_carded_in_every_mode(repo, remote, rigs
     rig = rigs([tool_response(("shell_run", {"command": command})), text_response("끝")], approver=approver,
                workspace_root=repo, config=cfg(mode=mode))
     rig.kernel.handle(f"`{command}` 실행해줘")  # 사용자가 명령을 그대로 적었다(전에는 알림 후 진행)
+    if mode == "auto":  # 자동 모드의 푸시·발송 규칙 카드는 알림과 기록(카드 줄이기 1단계)
+        assert approver.cards == [] and "shell-b" in heads(repo)
+        rows = ApprovalLog(ohbuba_home(), enabled=False).rows()
+        assert [r for r in rows if r.get("why") == "자동모드 알림(푸시·발송)" and r["target"] == ""]
+        return
     assert len(approver.cards) == 1  # 셸 푸시가 카드로 가지 않으면 적발
     assert any("git_push 도구로" in r for r in approver.cards[0].reasons)
     assert "shell-b" not in heads(repo)

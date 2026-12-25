@@ -1,5 +1,6 @@
 작업카드에 기록한다(호출 하나가 되돌리기 한 묶음).
 언제 쓰는가: 사용자가 직접 기록해줘→log, 넣어줘·다음에 하자→todo, 막혔어→blocked, 끝났어→suggest.
+적는 법: todo는 줄마다 동사형 하나. log는 이 주제의 변경·결정·결과만(읽기 제외).
 언제 쓰지 않는가: 변화가 없으면 부르지 않는다. 카드가 없으면 → workbench_create.
 파라미터: id, log·todo·blocked(줄마다 한 일·할 일·막힌 것), next(todo 번호), suggest(완료로 보임 번호), reason, auto(자동 기록).
 반환: id, counts, kept(못 바꾼 것), notice.

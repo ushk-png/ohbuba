@@ -114,7 +114,7 @@ class FilesDelete:
             approved = bool(ask(shown)) if callable(ask) else False
             if not approved:
                 return ToolResult(False, f"오류: [{shown}]을(를) 휴지통으로 옮기지 못해 지우지 않았습니다."
-                                         "\n이유: 휴지통 이동이 실패하면 영구 삭제로 넘어가지 않고 확인(원격은 거부)합니다."
+                                         "\n이유: 휴지통 이동이 실패하면 영구 삭제로 넘어가지 않고 확인(원격은 거부, 자동 모드는 건너뜀)합니다."
                                          "\n다음: 같은 삭제를 다시 시도하지 말고 사용자에게 알리세요.", keep_full=True)
             # 사용자가 카드에서 영구 삭제를 승인했다: 아래 기존 삭제로 이어 간다
         saved = False

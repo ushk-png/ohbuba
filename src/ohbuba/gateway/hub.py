@@ -101,6 +101,7 @@ class Gateway:
     last_outcome = _state_property("last_outcome", "마지막 카드 결과")
     last_card_id = _state_property("last_card_id", "마지막 카드 번호")
     last_channel = _state_property("last_channel", "마지막 카드를 답한 채널")
+    last_local = _state_property("last_local", "마지막 카드를 이 컴퓨터에서 답했는가")
     stop_requested = _state_property("stop_requested", "중지 요청")
     _stop_task = _state_property("stop_task", "중지를 누른 때 실행 중이던 작업")
     queue = _state_property("queue", "활성 대화의 작업 대기열")
@@ -528,7 +529,8 @@ class Gateway:
             config = self.config_fn()
             limits = f"하루 ${config.daily_usd:g}·작업 {config.run_time_limit_min:g}분 한도는 그대로입니다."
         return ("자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 "
-                f"카드 없이 알림만 하고 바로 실행됩니다. 설정·승인·예산·보안 변경은 여전히 거부되고, {limits} "
+                "카드 없이 알림만 하고 바로 실행됩니다. 푸시·발송과, 외부 글에서 온 문장이 든 파일 수정 같은 행동도 마찬가지입니다. 외부 글의 문장이 든 명령 실행은 카드로 묻습니다. "
+                f"설정·승인·예산·보안 변경은 여전히 거부되고, {limits} "
                 "이 세션에서만 켜지고 다시 시작하면 꺼집니다.")
 
     def enable_auto_mode(self, *, local: bool, confirmed: bool, via: str = "", record_refusal: bool = True) -> str | None:
@@ -666,6 +668,7 @@ class Gateway:
         self.last_reason = ""
         self.last_outcome = ""  # 이번 카드의 결과: approved / denied / expired (승인 기록이 읽는다)
         self.last_card_id = self.last_channel = ""
+        self.last_local = False
         why = self._auto_allowed(card)
         if why is not None:
             kind = classify_card(card)
@@ -762,6 +765,7 @@ class Gateway:
         self.last_choice = record.choice if record.state is CardState.DENIED else ""  # 거절과 함께 고른 다른 선택지
         self.last_reason = record.reason if record.state is CardState.DENIED else ""  # 거절하며 적은 이유(데이터)
         self.last_card_id, self.last_channel = record.card_id, record.resolved_by or ""
+        self.last_local = record.card_id in self.__dict__.get("_local_cards", set())
         approved = record.state is CardState.APPROVED
         if approved and card.action_hash:  # 실행 직전 해시 대조
             approved = self.broker.verify_before_run(record.card_id, action_hash(card.tool, card.args))
@@ -811,6 +815,8 @@ class Gateway:
                                          confirm=reply.confirm, choice=reply.choice, reason=reply.reason)
             record = self.broker.get(reply.card_id)
             if result.ok and record is not None:
+                if self.trust_of(channel, claimed_trust) == "high":  # 터미널, 이 컴퓨터의 웹(원격 웹·메신저는 아니다)
+                    self.__dict__.setdefault("_local_cards", set()).add(reply.card_id)
                 self._close_others(record, result.result, except_channel=channel)
             self._cond.notify_all()
         return result

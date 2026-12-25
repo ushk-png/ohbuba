@@ -23,7 +23,8 @@ LOG_NAME = "log.jsonl"
 TARGET_MAX = 60  # 대상 요약 길이(명령은 앞부분만)
 ARGS_MAX = 500  # 사용자 도구 실행 기록의 인자(줄이기 규칙: 500자, 비밀 가림)
 RESULTS = ("허용", "거절", "시간 초과", "규칙으로 자동 허용", "알림 후 진행", "자동 모드", "묶음 항목 제외", "거부",
-           "성공", "실패")
+           "성공", "실패", "건너뜀")
+CARDLESS = "카드 없음"  # 카드 없이 진행한 이유 기록. 화면의 승인 기록에는 섞지 않는다
 SOURCES = ("사용자 요청", "에이전트", "판정 안 함")
 _EMAIL = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 
@@ -105,7 +106,11 @@ class ApprovalLog:
         return row
 
     # ------------------------------------------------------------ 읽기
-    def rows(self) -> list[dict[str, Any]]:
+    def cardless_rows(self) -> list[dict[str, Any]]:
+        """카드 없이 진행한 이유 기록(분류 이름만 있다)."""
+        return [r for r in self.rows(cardless=True) if r.get("result") == CARDLESS]
+
+    def rows(self, *, cardless: bool = False) -> list[dict[str, Any]]:
         try:
             lines = self.path.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -116,7 +121,7 @@ class ApprovalLog:
                 row = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(row, dict):
+            if isinstance(row, dict) and (cardless or row.get("result") != CARDLESS):
                 out.append(row)
         return out
 
