@@ -819,6 +819,7 @@ class SafetyGate:
                 return Verdict(True, carded=False, tags=frozenset(tags), scope=scope.value, why="작업카드 내부 쓰기")
         install = bool(command_param) and card_cuts.installs_or_schedules(command_text, shell=self._shell,
                                                                           workspace=ws_root, home=home)
+        schedule = bool(command_param) and card_cuts.schedules(command_text, shell=self._shell)
         leak = secret_leak or "url_leak" in tags
         a2_names = tuple(a2.matched_rules)
         decided = self._decide_by_origin(
@@ -827,12 +828,10 @@ class SafetyGate:
             overwrite_backups=overwrite_backups, run_id=run_id, digest=digest, canonical=canonical,
             tags=frozenset(tags), outside_read=outside_read, model_note=model_note, sensitive=tuple(sensitive),
             shell_why=shell_why, external=external, a2_card=a2_card,
-            keep_card=delete_keep_card, leak=leak, sentence=sentence_hit, install=install,
+            keep_card=delete_keep_card, leak=leak, sentence=sentence_hit, install=install, schedule=schedule,
+            execution=bool(command_param) or bool(getattr(tool, "user_tool", False)),
             push=card_cuts.push_only(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
-                                     push_check=push_check),
-            shell_card=shell_why is not None and card_cuts.shell_needs_card(
-                command_text, shell=self._shell, workspace=ws_root, home=home,
-                created=env.artifacts.created() if self._delete_exempt else frozenset()))
+                                     push_check=push_check))
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
             if name == "files_delete" and decided.proceed:  # 카드 없이(알림 후 진행 포함) 지나간 삭제
                 self._run_deletes += 1
@@ -887,7 +886,8 @@ class SafetyGate:
                        nongit=nongit_card, user_tool=bool(getattr(tool, "user_tool", False)) and not protected)
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
             card = replace(card, reasons=[warning, *[r for r in card.reasons if r != warning]])
-        card = self._with_facts(card, tool, args, scope.value, model_note, new_file=_creates_file(name, args, env))
+        card = self._with_facts(card, tool, args, scope.value, model_note, new_file=_creates_file(name, args, env),
+                                unrecognized=shell_why is not None)
         if secret_leak:  # 카드에 비밀 값 원문이 나오지 않게 한다(실행에 쓰는 인자와 해시는 그대로)
             mask = self._secrets.mask
             card = replace(card, command_text=mask(card.command_text), plain=mask(card.plain), warning=mask(card.warning) if card.warning else None,
@@ -900,13 +900,13 @@ class SafetyGate:
         if origin is not None:
             card = replace(card, origin_text=origin[0].text, tier=origin[1].value, decided=origin[2])
             options = self._remember_options(tool, args, env, origin[1], early_session=not (external or warning)) \
-                if not (protected or sensitive_card) else ()
+                if not (protected or sensitive_card or schedule) else ()
             if options and not (secret_leak or tainted_memory):
                 card = replace(card, remember_scopes=options, can_remember=True)
         # A1 5절 세션 한 번 승인 / 비밀 파일 이번 실행 허용 확인(좁은 범위 먼저, 해시 일치 필수)
         a1_cmd = str(args.get(command_param, "")) if command_param else None
         a1_cls_card = classify_shell_command(a1_cmd, shell=self._shell, workspace=ws_root, home=home) if a1_cmd else None
-        a1_so_ok = bool(a1_cls_card and is_session_once_eligible(a1_cls_card) and self._mode() != modes.MEDIUM_UP and not any('코드' in r or 'inline_code' in r for r in (shell_why or ())) and not protected and not sensitive and not external and scope not in (Scope.EXTERNAL, Scope.IRREVERSIBLE, Scope.CONFIG))
+        a1_so_ok = bool(a1_cls_card and is_session_once_eligible(a1_cls_card) and self._mode() != modes.MEDIUM_UP and not any('코드' in r or 'inline_code' in r for r in (shell_why or ())) and not schedule and not protected and not sensitive and not external and scope not in (Scope.EXTERNAL, Scope.IRREVERSIBLE, Scope.CONFIG))
         if sensitive_card and sensitive:
             if self._decision.allow_ledger.check(
                 action_kind=ActionKind.READ.value, target_kind=TargetKind.SECRET_PATH.value,
@@ -926,7 +926,7 @@ class SafetyGate:
         reusable = self._allowed_scopes is None and not remote_turn and self._channel_kind() is Channel.COMPUTER \
             and card_cuts.reusable(tool, protected=bool(protected), leak=leak, external=external,
                                    sensitive=bool(sensitive) or canary_read, pushes=push_check is not None or shell_push,
-                                   a2_rules=a2_names, install=install)
+                                   a2_rules=a2_names, install=install or schedule)
         key = card_cuts.action_key(digest, ws_root)
         reused = reusable and self._decision.allow_ledger.has_approved_action(key)
         if reused:  # 앞서 이 컴퓨터의 카드 [허용]으로 승인한 같은 행동: 묻지 않는다
@@ -1217,7 +1217,8 @@ class SafetyGate:
                           tags: frozenset[str], outside_read: bool, model_note: str | None,
                           sensitive: tuple[str, ...] = (), shell_why: list[str] | None = None,
                           external: bool = False, a2_card: bool = False, keep_card: bool = False, leak: bool = False,
-                          sentence: bool = False, push: bool = False, install: bool = False, shell_card: bool = True):
+                          sentence: bool = False, push: bool = False, install: bool = False, execution: bool = False,
+                          schedule: bool = False):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -1235,11 +1236,7 @@ class SafetyGate:
         action = modes.decide(tier, origin.user, self._mode(), has_reasons=bool(reasons))
         demote = ""  # 카드 대신 알림과 기록으로 내리는 이유 이름
         if shell_why is not None and not origin.user and tier is modes.Tier.MEDIUM and self._mode() != modes.AUTO:
-            # 점검 A S1: 안전 목록 밖의 셸 명령. 기본 모드에서 되돌릴 수 있으면 알림, 영향 모름·설치·예약과 중위험까지 확인은 카드
-            if self._mode() == modes.HIGH_ONLY and not shell_card:
-                demote = "복구 가능 분류"
-            else:
-                action = modes.Action.CARD
+            action = modes.Action.CARD  # 점검 A S1: 안전 목록 밖의 셸 명령은 '되돌릴 수 있는 작업'으로 넘기지 않는다
         if shell_why and action is modes.Action.CARD and tier is modes.Tier.MEDIUM:
             reasons.extend(r for r in shell_why if r not in reasons)  # 카드에 왜 묻는지 보인다
         forced = getattr(tool, "force_card", None)
@@ -1251,7 +1248,8 @@ class SafetyGate:
             # 점검 A S2: 외부 글에서 온 문장이 인자에 있으면 요청 출처·허용 규칙과 상관없이 카드.
             # A2: 판정 모듈의 A2 규칙이 카드로 정한 행동도 요청 출처와 상관없이 카드. 내리는 경우는 card_cuts.demotion 하나뿐
             cut = "" if keep_card else card_cuts.demotion(mode=self._mode(), tier=tier, sentence=sentence, leak=leak,
-                                                          a2_card=a2_card, push=push, install=install)
+                                                          a2_card=a2_card, push=push, install=install,
+                                                          execution=execution)
             if not cut:
                 return origin, tier, True
             demote = cut
@@ -1264,11 +1262,6 @@ class SafetyGate:
             self._warn_sensitive(tool, args, env, sensitive, run_id=run_id, digest=digest, canonical=canonical)
             return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value,
                            why="민감 읽기 알림")
-        if demote == "복구 가능 분류" and action is modes.Action.PROCEED:  # 허용 규칙·계획 단위 허용이 덮으면 그 기록이 앞선다
-            ruled = self._rule_verdict(tool, args, env, tier=tier, origin=origin, scope=scope, run_id=run_id, digest=digest,
-                                       canonical=canonical, tags=tags, outside_read=outside_read, grant=grant)
-            if ruled is not None:
-                return ruled
         if demote and action in (modes.Action.PROCEED, modes.Action.NOTICE):
             return self._proceed_with_notice(tool, args, env, tier=tier, origin=origin, scope=scope, reasons=reasons,
                                              preview=preview, overwrite_backups=overwrite_backups, run_id=run_id,
@@ -1300,8 +1293,9 @@ class SafetyGate:
             if warn and verdict.proceed:
                 self._warn_sensitive(tool, args, env, sensitive, run_id=run_id, digest=digest, canonical=canonical)
             return verdict
-        ruled = self._rule_verdict(tool, args, env, tier=tier, origin=origin, scope=scope, run_id=run_id, digest=digest,
-                                   canonical=canonical, tags=tags, outside_read=outside_read, grant=grant)
+        ruled = None if schedule else self._rule_verdict(
+            tool, args, env, tier=tier, origin=origin, scope=scope, run_id=run_id, digest=digest,
+            canonical=canonical, tags=tags, outside_read=outside_read, grant=grant)  # 예약 명령은 규칙이 덮지 않는다
         if ruled is not None:
             return ruled
         return origin, tier, True  # modes.Action.CARD: 승인 카드(승인자는 다시 걸러 내지 않는다)
@@ -1590,13 +1584,15 @@ class SafetyGate:
                        scope=scope.value, protected=protected, why="logged")
 
     def _with_facts(self, card: Card, tool: Any, args: dict[str, Any], scope: str, model_note: str | None, *,
-                    batch: int = 0, new_file: bool = False) -> Card:
+                    batch: int = 0, new_file: bool = False, unrecognized: bool = False) -> Card:
         """카드의 핵심 내용을 코드가 계산한 사실로 채운다. 모델의 말은 `model_note`(참고)로만 붙는다."""
         name = tool.name
         command = str(args.get(getattr(tool, "shell_command_param", None) or "", "")) if hasattr(tool, "shell_command_param") else ""
         unknown = bool(getattr(tool, "shell_command_param", None)) and cardfacts.opaque_shell(command)
         reasons = list(card.reasons)
         impact = card.impact
+        if unrecognized and not unknown:  # 안전 목록에 없는 프로그램: 되돌릴 수 있다고 말하지 않는다
+            impact = f"{cardfacts.UNKNOWN_IMPACT_TEXT}. " + impact
         if unknown:
             reasons.append(f"{cardfacts.UNKNOWN_IMPACT_TEXT}: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 "
                            "위험 표시를 한 단계 높여 보여 줍니다.")
@@ -1620,9 +1616,9 @@ class SafetyGate:
             card,
             title="새 파일 1개를 만듭니다" if new_file else cardfacts.title_for(name, args, batch=batch, scope=scope),
             command_text=command_text, impact=impact_clean, reasons=shown_reasons,
-            risk_text=cardfacts.risk_text(scope, unknown_impact=unknown),
+            risk_text=cardfacts.risk_text(scope, unknown_impact=unknown or unrecognized),
             plain=cardfacts.plain_line(name, args, command),
-            model_note=note, mismatch=cardfacts.mismatch(note, scope, unknown_impact=unknown),
+            model_note=note, mismatch=cardfacts.mismatch(note, scope, unknown_impact=unknown or unrecognized),
             diff=diff, diff_more=more, redacted=hid or hid_impact,
         )
 

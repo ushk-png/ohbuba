@@ -1221,7 +1221,7 @@
   $("scope-badge").onclick = function () {
     connectPost("/api/approvals/preset", { preset: "" }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
   };
-  var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다. 외부 글에서 온 문장이 든 행동과 푸시·발송도 마찬가지입니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 예산과 작업 시간 한도는 설정한 값 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
+  var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다. 푸시·발송과, 외부 글에서 온 문장이 든 파일 수정 같은 행동도 마찬가지입니다. 외부 글의 문장이 든 명령 실행은 카드로 묻습니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 예산과 작업 시간 한도는 설정한 값 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
   var levelNow = "high_only";
   function showAuto(on) {  // 자동 모드가 켜져 있는 동안은 선택 상자 색과 배너가 계속 보인다
     $("btn-auto-off").hidden = !on; $("auto-banner").hidden = !on;

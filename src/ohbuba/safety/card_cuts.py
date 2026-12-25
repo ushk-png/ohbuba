@@ -1,7 +1,9 @@
 """카드를 줄이는 판정(사용자 결정). 새 위험 분류는 만들지 않고 기존 분류의 결과만 읽는다.
 
-- 기본 모드: 안전 목록 밖 셸 명령은 '되돌릴 수 있음'이면 알림과 기록으로. 영향을 알 수 없거나 설치·예약이면 카드.
-- 외부 문장 카드: 기본 모드는 되돌릴 수 없는 행동에만, 자동 모드는 알림으로. 유출·설치·예약·보호 항목은 그대로.
+- 외부 문장 카드: 기본 모드는 되돌릴 수 없는 행동에만, 자동 모드는 알림으로. 유출·설치·예약·보호 항목과
+  실행 계열(셸, 사용자·앱 도구의 스크립트 실행)은 그대로 카드.
+- 안전 목록 밖 셸 명령은 처음 보는 프로그램까지 카드(영향을 알 수 없음). 알림으로 내리지 않는다.
+- 예약 명령은 세션 한 번 승인·허용 규칙·재승인에서 빼고 매번 묻는다.
 - 같은 행동 재승인: 이 컴퓨터의 카드 [허용]으로 승인한 같은 도구·인자는 이번 대화 동안 다시 묻지 않는다.
 """
 
@@ -10,11 +12,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from ohbuba.safety import cardfacts, modes, shellrisk
+from ohbuba.safety import modes, shellrisk
 from ohbuba.safety.decision import A2_RULES, VerdictKind
 
-# 해석 못 하는 실행, 설치, 예약(계획 단위 허용도 같은 종류를 덮지 않는다)
-SHELL_CARD_KINDS = frozenset({"inline_code", "pipe_shell", "eval", "package_install", "schedule"})
 _INSTALL_OR_SCHEDULE = frozenset({"package_install", "global_install", "schedule"})
 _PUSH_RULES = frozenset({"a2_shell_push_or_send_card", "a2_push_precheck_failed_card", "a2_push_strong_tag_card",
                          "a2_push_auto_pass_off_card"})
@@ -26,30 +26,32 @@ REUSED = "같은 행동 재승인"
 REUSE_HINT = "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
 
 
-def shell_needs_card(command: str, *, shell: str, workspace: str, home: str,
-                     created: frozenset[str] = frozenset()) -> bool:
-    """안전 목록 밖 셸 명령 가운데 기본 모드에서 카드를 남길 것: 영향을 알 수 없음, 설치, 예약."""
-    if cardfacts.opaque_shell(command) or shellrisk._opaque(command, shell):
-        return True
-    found = shellrisk.unvetted(command, shell=shell, workspace=workspace, home=home, created=created)
-    return any(r.category in SHELL_CARD_KINDS or _runs_a_script(r.detail, shell) for r in found)
-
-
-def _runs_a_script(segment: str, shell: str) -> bool:
-    """해석기로 파일을 실행하는 조각(`sh setup.sh`, `python3 tidy.py`): 무엇을 할지 알 수 없다."""
-    for seg in shellrisk._split(segment, shell):
-        i = shellrisk._first_cmd(seg.words)
-        if i < len(seg.words):
-            cmd = shellrisk._base(seg.words[i])
-            if cmd in ("source", ".") or cmd in shellrisk._STDIN_RUNNERS or shellrisk._PYTHON.fullmatch(cmd):
-                return True
-    return False
-
-
 def installs_or_schedules(command: str, *, shell: str, workspace: str, home: str) -> bool:
     found = [*shellrisk.assess(command, shell=shell, workspace=workspace, home=home),
              *shellrisk.unvetted(command, shell=shell, workspace=workspace, home=home)]
     return any(r.category in _INSTALL_OR_SCHEDULE for r in found)
+
+
+def schedules(command: str, *, shell: str, _depth: int = 0) -> bool:
+    """예약을 만들거나 바꾸거나 지우는 명령(crontab, at, launchctl, schtasks, systemd 타이머)이 들어 있는가.
+    `sudo …`, `bash -c '…'` 안도 본다."""
+    for seg in shellrisk._split(command, shell):
+        words = seg.words[shellrisk._first_cmd(seg.words):]
+        while words and shellrisk._base(words[0]) in shellrisk._ADMIN:
+            words = words[1:]
+            while words and shellrisk._is_option(words[0]):
+                words = words[1:]
+        if not words:
+            continue
+        cmd, args = shellrisk._base(words[0]), words[1:]
+        low = [a.lower() for a in args]
+        if shellrisk._kind(cmd, args, low, seg) == "schedule":
+            return True
+        if cmd in shellrisk._SHELLS and "-c" in args and _depth < 3:
+            inner = args[args.index("-c") + 1:][:1]
+            if inner and schedules(inner[0], shell="posix", _depth=_depth + 1):
+                return True
+    return False
 
 
 def push_only(matched: Iterable[str], *, outbound: bool, secret_read: bool, shell_push: bool,
@@ -64,9 +66,10 @@ def push_only(matched: Iterable[str], *, outbound: bool, secret_read: bool, shel
 
 
 def demotion(*, mode: str, tier: modes.Tier, sentence: bool, leak: bool, a2_card: bool, push: bool,
-             install: bool) -> str:
-    """외부 문장·A2 때문에 뜨던 카드를 알림으로 내릴 이유 이름. 내리지 않으면 빈 글자."""
-    if leak or install or tier is modes.Tier.PROTECTED or (a2_card and not push):
+             install: bool, execution: bool) -> str:
+    """외부 문장·A2 때문에 뜨던 카드를 알림으로 내릴 이유 이름. 내리지 않으면 빈 글자.
+    execution: 셸·스크립트를 실행하는 호출. 외부 문장이 든 실행은 되돌릴 수 있어도 카드를 남긴다."""
+    if leak or install or (sentence and execution) or tier is modes.Tier.PROTECTED or (a2_card and not push):
         return ""
     if mode == modes.AUTO:
         return "자동모드 알림(푸시·발송)" if a2_card else "자동모드 알림(외부 문장)" if sentence else ""

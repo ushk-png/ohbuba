@@ -761,6 +761,8 @@ def _kind(cmd: str, args: list[str], low: list[str], seg: _Segment) -> str | Non
         return "package_install"
     if cmd in _GLOBAL_PM and verbs[:1] and verbs[0] in ("install", "add", "upgrade", "reinstall"):
         return "package_install"
+    if cmd == "systemd-run" and any(a.startswith("--on-") for a in low):
+        return "schedule"  # 타이머를 만든다
     if cmd in ("at", "batch", "register-scheduledtask", "set-scheduledtask", "new-scheduledtask", "unregister-scheduledtask"):
         return "schedule"
     if cmd in _SCHEDULE_READ:
