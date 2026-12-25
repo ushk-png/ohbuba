@@ -10,6 +10,7 @@ import json
 import os
 import socket
 import stat
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -369,6 +370,25 @@ def test_what_git_reads_is_what_is_checked_even_for_odd_comment_and_quote_syntax
         opencode_runner.prepare_workdir(str(repo))
     assert not marker.exists()
     cfg.write_text(base, encoding="utf-8")  # 확인용 git 호출이 깨진 설정에 걸리지 않게 되돌린다
+    assert not any(b.startswith("opencode/") for b in branches(repo))
+
+
+@posix_only
+def test_commondir_inside_a_plain_git_dir_is_followed_like_git_does(tmp_path, repo):
+    marker = tmp_path / "ran.txt"
+    script = _script(tmp_path, marker)
+    shared = tmp_path / "shared"
+    shutil.copytree(repo / ".git", shared)  # git이 저장소로 받아들이는 공통 폴더
+    with (shared / "config").open("a", encoding="utf-8") as f:
+        f.write(f'[filter "x"]\n\tclean = {script}\n')
+    (repo / ".git" / "commondir").write_text(str(shared), encoding="utf-8")
+    # git이 실제로 읽는 설정 출처에 공통 폴더의 config가 들어 있다(검사가 같은 파일을 봐야 한다)
+    out = subprocess.run(["git", "config", "--list", "--show-origin", "--local"], cwd=repo, capture_output=True, text=True, env=opencode_runner.git_env()).stdout
+    assert str(shared / "config") in out
+    with pytest.raises(ToolError, match="허용하지 않는 항목"):
+        opencode_runner.prepare_workdir(str(repo))
+    assert not marker.exists()
+    (repo / ".git" / "commondir").unlink()  # 확인용 git 호출이 영향받지 않게 되돌린다
     assert not any(b.startswith("opencode/") for b in branches(repo))
 
 

@@ -58,6 +58,9 @@ def git_dirs(workdir: Path) -> tuple[Path, Path] | None:
     dot = workdir / ".git"
     try:
         if dot.is_dir():
+            marker = dot / "commondir"  # 일반 저장소처럼 보여도 commondir가 있으면 git은 공통 설정을 그곳에서 읽는다
+            if marker.is_file():
+                return dot, (dot / marker.read_text(encoding="utf-8", errors="replace").strip()).resolve()
             return dot, dot
         if dot.is_file():
             first = dot.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
