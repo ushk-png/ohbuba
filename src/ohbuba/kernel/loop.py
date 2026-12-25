@@ -1266,6 +1266,8 @@ class Kernel:
             session.pending_answer = ""
             session.history_block = ""
             session.requirements = ()  # 요구사항 목록은 대화 소속: 새 대화로 넘기지 않는다(2F-51)
+            session.carried_open_requirements = ()  # 이어 보여 주던 열린 항목도 떠나는 대화의 것
+            session.requirements_user_turns = 0  # user_texts를 비웠으므로 기준 수도 처음부터
             self._rules.clear_session()  # '이번 대화 허용' 규칙은 떠나는 대화의 것만 지운다(규칙 저장소가 지금 대화 번호를 안다). 폴더·전역 규칙은 그대로(2F-51, 2F-54 PR 1c)
             self._gate.forget_conversation(session.conversation_id)  # 떠나는 대화의 실행 상태도 버린다
             if not keep_plan:

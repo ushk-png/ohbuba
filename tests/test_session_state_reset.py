@@ -62,6 +62,15 @@ def test_new_conversation_clears_requirements_and_keeps_mode_budget_and_plan(tmp
         assert rig.ledger.spent_today() == spent_before
 
 
+def test_new_conversation_drops_carried_open_requirements(tmp_path):
+    k = _rig(tmp_path).kernel
+    k._session.carried_open_requirements = (Requirement(1, "이전 대화의 남은 일"),)
+    k._session.requirements_user_turns = 3
+    k.new_conversation()
+    assert k._session.carried_open_requirements == ()
+    assert k._session.requirements_user_turns == 0
+
+
 def test_a_to_b_does_not_carry_a_sessions_external_text_or_session_grants(tmp_path):
     rig = _rig(tmp_path)
     s = rig.kernel._session
