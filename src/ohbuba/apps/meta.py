@@ -9,8 +9,7 @@
     mcp:
       command: [ldr-mcp]
       timeout_sec: 900
-    model: ollama
-    model_name: llama3.1
+    model: relay
     model_env: {base_url: OPENAI_BASE_URL, api_key: OPENAI_API_KEY, model: OPENAI_MODEL}
 """
 
@@ -79,6 +78,23 @@ def _extra_names(raw: Any, problems: list[str]) -> tuple[str, ...]:
         if item not in names:
             names.append(item)
     return tuple(names)
+
+
+def with_default_model(text: str) -> str:
+    """model을 적지 않았는데 model_env에 base_url·api_key가 있으면(모델 키를 쓰는 앱) `model: relay`를 적어 넣는다.
+    설치·초안 때만 부른다. 이미 승인해 저장한 app.yaml은 다시 읽어도 뜻이 바뀌지 않는다."""
+    try:
+        data = yaml.safe_load(text)
+        if not isinstance(data, dict) or data.get("model") is not None:
+            return text
+        env = data.get("model_env")
+        if not isinstance(env, dict) or not {"base_url", "api_key"} <= set(env):
+            return text
+        added = text.rstrip("\n") + "\nmodel: relay\n"
+        check = yaml.safe_load(added)
+    except yaml.YAMLError:
+        return text
+    return added if isinstance(check, dict) and check.get("model") == "relay" else text
 
 
 def parse(text: str) -> tuple[AppMeta | None, list[str]]:

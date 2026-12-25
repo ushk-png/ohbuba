@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ohbuba.apps.meta import parse
+from ohbuba.apps.meta import parse, with_default_model
 from ohbuba.apps.names import COMMAND, LABEL, META_FILE
 from ohbuba.errors import ToolError
 from ohbuba.fileio import write_private
@@ -52,6 +52,7 @@ class AppDraftWrite:
         text = str(args["content"])
         if len(text.encode("utf-8")) > CONTENT_MAX:
             raise ToolError(f"{META_FILE} 초안이 너무 큼", f"{CONTENT_MAX // 1024}KB 이하여야 합니다.", "줄여서 다시 쓰세요.")
+        text = with_default_model(text)
         meta, problems = parse(text)
         if meta is None:
             raise ToolError(f"{META_FILE} 초안 검사에서 막힘", "; ".join(problems), "고쳐서 다시 쓰세요. 모르는 값은 지어내지 말고 사용자에게 물으세요.")

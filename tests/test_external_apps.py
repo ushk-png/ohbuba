@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import sys
 import venv
 from dataclasses import replace
@@ -15,7 +16,7 @@ import pytest
 from ohbuba.apps import commands as app_commands
 from ohbuba.apps import installer
 from ohbuba.apps.mcp_client import McpServer
-from ohbuba.apps.meta import parse
+from ohbuba.apps.meta import parse, with_default_model
 from ohbuba.apps.names import COMMAND, KEY_PREFIX, LABEL, TOOL_PREFIX
 from ohbuba.apps.relay import Relay, RelayAnswer, filter_messages
 from ohbuba.apps.review import install_card, tools_card
@@ -395,6 +396,37 @@ def test_relay_can_be_turned_off_and_gives_a_fresh_temporary_key_when_on():
         remote.child_env(meta, Path.cwd())
 
 
+def test_apps_that_use_a_model_key_default_to_relay_at_install():
+    bare = good_yaml().replace("model: ollama\nmodel_name: llama3.1\n", "")
+    meta, problems = parse(with_default_model(bare))
+    assert problems == [] and meta.model == "relay"
+    assert parse(bare)[0].model == "none"  # 저장해 둔 app.yaml을 다시 읽을 때는 뜻이 바뀌지 않는다
+    empty = bare + "model:\n"
+    assert parse(with_default_model(empty))[0].model == "relay"
+    for text in (good_yaml(), good_yaml(model="none"), bare.split("model_env:")[0],
+                 bare.replace("api_key: OPENAI_API_KEY, ", ""), "a: ["):
+        assert with_default_model(text) == text
+
+
+def test_relay_takes_a_free_port_when_the_configured_one_is_busy(tmp_path):
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        taken = busy.getsockname()[1]
+        relay = Relay(AppStore(tmp_path / "home"), lambda *a: RelayAnswer("답"), port=taken,
+                      daily_requests=0, daily_tokens=0)
+        relay.start()
+        try:
+            assert relay.port != taken and relay.base_url == f"http://127.0.0.1:{relay.port}/v1"
+            assert relay._server.server_address[0] == "127.0.0.1"
+            conn = http.client.HTTPConnection("127.0.0.1", relay.port, timeout=5)
+            conn.request("GET", "/health")
+            assert conn.getresponse().status == 200
+            conn.close()
+        finally:
+            relay.stop()
+
+
 # ------------------------------------------------------------------ 릴레이 서버
 def _relay(tmp_path, backend, **kw):
     store = AppStore(tmp_path / "home")
@@ -536,6 +568,7 @@ def test_command_installs_only_after_approved_local_cards_and_refuses_model_and_
         out = app_commands.handle(f"설치 {path}", kernel, remote=False)
         assert installs == ["fake"] and [c.tool for c in kernel.cards] == ["app_install", "app_tools_review"]
         item = ctx.store.entry("fake")
+        assert "model: ollama" in item["meta_text"]
         assert item["enabled"] and item["tools_hash"] == tools_hash(_server_tools()) and "도구 5개를 켰습니다" in out
         assert f"{TOOL_PREFIX}fake_echo" in kernel.dropped  # 다시 승인하면 그 도구의 허용 규칙을 지운다
         assert "fake (fake-mcp 1.2.3) [켜짐]" in app_commands.handle("", kernel, remote=False)

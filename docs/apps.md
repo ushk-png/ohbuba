@@ -26,9 +26,9 @@ mcp:
   timeout_sec: 900             # 도구 한 번 호출의 시간 상한(최대 25분)
 env: [PATH, LANG]              # 어부바 환경에서 넘길 변수 이름. 토큰·키 같은 이름은 넣을 수 없음
 set_env: {SEARCH_ENGINE: wikipedia}   # 앱에 정해 줄 값(비밀은 넣을 수 없음)
-model: ollama                  # none | ollama | relay | xai_key
-model_name: llama3.1
+model: relay                   # relay(모델 키를 쓰는 앱의 기본) | ollama | xai_key | none
 model_env: {base_url: OPENAI_BASE_URL, api_key: OPENAI_API_KEY, model: OPENAI_MODEL}   # 앱이 읽는 변수 이름
+# model을 빼도 model_env에 base_url과 api_key가 있으면 설치·초안 때 relay로 적어 넣습니다
 risk: medium                   # medium | high (외부 앱은 최소 중위험)
 ```
 
@@ -67,15 +67,17 @@ risk: medium                   # medium | high (외부 앱은 최소 중위험)
 | model | 무엇 | 기본 |
 |---|---|---|
 | `relay` | 어부바 릴레이: 앱의 모델 호출을 어부바가 받아 어부바의 구독 로그인으로 보냄 | **켜짐**(`apps.relay_enabled: true`, 사용자 결정) |
-| `ollama` | 이 컴퓨터의 Ollama(`apps.ollama_url`, 기본 `http://127.0.0.1:11434/v1`) | 요금 없이 시험할 때 |
+| `ollama` | 이 컴퓨터의 Ollama(`apps.ollama_url`, 기본 `http://127.0.0.1:11434/v1`) | 사용자가 원할 때(`model_name` 필요) |
 | `xai_key` | 앱별 xAI API 키 | 키를 넣는 명령은 아직 없음 |
-| `none` | 연결하지 않음 | |
+| `none` | 연결하지 않음 | 모델 키를 쓰지 않는 앱 |
 
-어느 경로를 쓸지는 앱마다 `app.yaml`의 `model`이 정합니다(빠뜨리면 `none`). 어부바가 저절로 고르지 않습니다.
+앱이 모델 키(토큰)를 쓰면 **릴레이가 기본**입니다. `model`을 빠뜨려도 `model_env`에 `base_url`과 `api_key`가 있으면 설치·초안 때 `model: relay`를 적어 넣고, 설치 카드에 그대로 보입니다. `model_env`도 없으면 `none`입니다. 모델 키를 사용자에게 묻지 않습니다. 이 기본값이 생기기 전에 승인해 설치한 앱은 그대로이며, 바꾸려면 다시 설치합니다.
+
+릴레이로 안 되는 것: 도구 호출(function calling)과 임베딩은 넘기지 않습니다. 원격 채널(Telegram 등)에서는 열지 않습니다. 모델 호출만 대신 보내며, GitHub·Notion 같은 서비스 토큰은 전달하지 않습니다.
 
 **릴레이**: 사용자 결정으로 기본 켜짐입니다. 끄려면 사용자가 설정에서 `apps.relay_enabled`를 false로 바꿉니다(모델은 바꾸지 못하는 보호 항목). xAI 구독 로그인으로 다른 프로그램의 모델 호출을 대신 보내는 것이 약관에 맞는지는 확인하지 못했습니다. 켜져 있어도 `model: relay`인 앱을 띄울 때만 열고:
 
-- `127.0.0.1`에만 엽니다(`apps.relay_port`, 기본 8910). Host 헤더가 127.0.0.1·localhost가 아니면 거절합니다.
+- `127.0.0.1`에만 엽니다(`apps.relay_port`, 기본 8910). 다른 프로그램이 그 포트를 쓰고 있으면 빈 포트를 골라 열고, 앱에는 그 주소를 넘깁니다. Host 헤더가 127.0.0.1·localhost가 아니면 거절합니다.
 - 앱을 띄울 때마다 앱별 **임시 키**(`ohapp_…`)를 새로 만들어 그 프로세스의 환경 변수로만 넘깁니다. 어부바는 키의 해시만 메모리에 두고, 앱을 끄면 지웁니다.
 - `POST /v1/chat/completions`(stream 포함), `GET /v1/models`, `GET /health`만 받습니다. 요청은 1MB 이하. messages의 글(system·user·assistant)과 temperature·max_tokens·stream만 넘기고 나머지(tools 등)는 버립니다. 모델은 앱마다 고정(요청의 model 값은 쓰지 않음).
 - 답을 120초 안에 못 받으면 끊습니다. stream 요청도 답을 다 받은 뒤 한 번에 보냅니다.
