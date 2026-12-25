@@ -482,6 +482,21 @@ def test_command_installs_only_after_checked_local_cards_and_refuses_model_and_r
         ctx.close_all()
 
 
+def test_install_command_stops_before_the_card_when_python_is_missing(tmp_path, monkeypatch):
+    path = tmp_path / "app.yaml"
+    path.write_text(good_yaml(), encoding="utf-8")
+    monkeypatch.setattr(installer, "pypi_facts", lambda p, v: _facts(b"wheel"))
+
+    def boom(requires, **kwargs):
+        raise ToolError("요구 파이썬을 만족하는 인터프리터가 없음", requires, "python3.12를 설치하세요.")
+
+    monkeypatch.setattr(installer, "choose_python", boom)
+    ctx = AppContext(AppStore(ohbuba_home()), AppSettings())
+    kernel = FakeKernel(ctx)
+    out = app_commands.handle(f"설치 {path}", kernel, remote=False)
+    assert kernel.cards == [] and "인터프리터" in out
+
+
 # ------------------------------------------------------------------ 설정·비밀·이름표
 def test_settings_are_protected_relay_is_off_and_relay_keys_are_redacted():
     from ohbuba.config import DEFAULTS
