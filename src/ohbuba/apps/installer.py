@@ -53,6 +53,7 @@ class Facts:
     repository: str
     dependencies: int
     warnings: tuple[str, ...] = ()
+    provides_extra: tuple[str, ...] = ()  # PyPI가 알려 준 추가 기능 이름(카드 안내에만 쓴다. 저장하지 않는다)
 
 
 def default_fetch(url: str) -> bytes:
@@ -132,7 +133,11 @@ def pypi_facts(package: str, version: str, *, fetch: Fetch = default_fetch, now:
     return Facts(package=package, version=version, filename=str(chosen.get("filename") or ""), url=url, sha256=digest,
                  size=int(chosen.get("size") or 0), uploaded=uploaded, license=str(info.get("license") or "")[:80] or "적혀 있지 않음",
                  requires_python=str(info.get("requires_python") or "적혀 있지 않음"), repository=repo,
-                 dependencies=len(deps), warnings=tuple(warnings))
+                 dependencies=len(deps), warnings=tuple(warnings), provides_extra=_extra_names(info.get("provides_extra")))
+
+
+def _extra_names(raw: Any) -> tuple[str, ...]:
+    return tuple(item for item in raw if isinstance(item, str)) if isinstance(raw, list) else ()
 
 
 def _clean_env() -> dict[str, str]:
@@ -234,6 +239,26 @@ def _specifier_holds(version: tuple[int, ...], spec: str) -> bool:
     return matched
 
 
+def specifier_readable(spec: str) -> bool:
+    """어부바가 요구 파이썬 조건을 읽을 수 있나. 못 읽으면 막지 않고 지금 파이썬으로 진행해 pip가 판단하게 한다."""
+    try:
+        _specifier_holds((3, 12), spec)
+    except ValueError:
+        return False
+    return True
+
+
+def advisories(extras: tuple[str, ...], facts: Facts) -> tuple[str, ...]:
+    """설치 카드에 덧붙일 안내: 못 읽은 요구 파이썬, PyPI에는 있는데 app.yaml에 없는 mcp 추가 기능."""
+    notes: list[str] = []
+    if not specifier_readable(facts.requires_python):
+        notes.append(f"요구 파이썬({facts.requires_python})을 어부바가 해석하지 못했습니다. 지금 파이썬으로 진행하고 pip가 판단합니다")
+    if "mcp" in facts.provides_extra and "mcp" not in extras:
+        notes.append("PyPI에 추가 기능 mcp가 있는데 app.yaml에 extras가 없습니다. MCP 서버가 그 추가 기능에 들어 있으면 "
+                     "설치 뒤 서버가 뜨지 않습니다. 그렇다면 거절하고 app.yaml에 `extras: [mcp]`를 넣어 다시 설치하세요")
+    return tuple(notes)
+
+
 def _python_lookup(name: str) -> str | None:
     """PATH와 잘 알려진 위치에서만 python3.12·3.13·3.14를 찾는다. app.yaml 경로는 받지 않는다."""
     found = shutil.which(name)
@@ -263,11 +288,9 @@ def choose_python(requires: str, *, runner: Runner = default_runner,
                   lookup: Callable[[str], str | None] | None = None) -> str:
     """요구 파이썬을 만족하는 인터프리터. 지금 프로세스가 맞으면 그것을, 아니면 3.12·3.13·3.14 순."""
     current = tuple(sys.version_info[:3])
-    try:
-        current_ok = _specifier_holds(current, requires)
-    except ValueError as exc:
-        raise ToolError("요구 파이썬을 해석하지 못함", f"{requires}: {exc}", "Requires-Python 조건을 확인하세요.") from exc
-    if current_ok:
+    if not specifier_readable(requires):
+        return sys.executable  # 읽지 못한 조건은 pip가 판단한다(카드에 안내가 붙는다)
+    if _specifier_holds(current, requires):
         return sys.executable
     find = lookup or _python_lookup
     tried: list[str] = []
