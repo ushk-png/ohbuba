@@ -227,12 +227,12 @@ def test_screen_draws_text_only_and_never_parses_html():
 def test_panel_parts_are_in_the_page():
     html = _text("index.html")
     for hook in ('id="workbench"', 'id="wc-strip"', 'id="wc-count"', 'id="wc-expand"', 'id="wc-collapse"',
-                 'id="wc-brief"', 'id="wc-now"', 'id="wc-filter"', 'id="wc-q"', 'id="wc-grid"', 'id="wc-detail"',
+                 'id="wc-brief"', 'id="wc-summary"', 'id="wc-find"', 'id="wc-more"', 'id="wc-filter"', 'id="wc-q"', 'id="wc-grid"', 'id="wc-detail"',
                  'id="wc-bar"', 'id="wc-cmd"', 'id="wc-toast"', 'id="wc-drafts"', 'id="wc-empty"', 'id="wc-skeleton"'):
         assert hook in html, hook
     assert 'aria-controls="wc-body"' in html and 'role="dialog"' in html
     js = _text("workbench.js")
-    for word in ("지금 할 일", "오늘 브리핑", "다음 한 걸음", "지금까지 한 일", "막힌 것", "활동 기록", "AI 제안 모두 확정",
+    for word in ("지금 내가 볼 일", "오늘 브리핑", "다음 한 걸음", "지금까지 한 일", "막힌 것", "활동 기록", "AI 제안 모두 확정",
                  "되돌리기", "이전 초안"):
         assert word in js or word in html, word
     assert "localStorage" in js and "/api/workbench/ui" not in js  # 접힘·확대는 이 브라우저의 화면 설정에만
@@ -256,12 +256,23 @@ def test_panel_size_collapse_sheet_touch_and_motion_rules():
     assert "min-height:44px" in css and "min-width:44px" in css
     reduced = css[css.index("@media (prefers-reduced-motion:reduce)"):]
     assert "animation:none" in reduced and "transition:none" in reduced
-    assert "box-shadow" not in css[css.index("작업창(작업카드 단계 2"):css.index(".wc-menu{")]  # 카드에 그림자 없음
-    assert "linear-gradient" in _block(css, ".wc-brief")  # 그라데이션은 오늘 브리핑에만
-    assert css.count("linear-gradient") == 1 + css[:css.index("작업창(작업카드 단계 2")].count("linear-gradient")
-    assert "var(--accent)" in _block(css, ".wc-next-btn")  # 강조색 버튼은 [다음 한 걸음] 하나
+    part = css[css.index("작업창(작업카드 단계 2"):]
+    assert "box-shadow:var(--wc-shadow)" in _block(css, ".wc-card,.wc-next") and "linear-gradient" not in part
     accent_rules = [m for m in re.findall(r"(\.wc-[\w.-]+)\{[^}]*background:var\(--accent\)", css)]
-    assert accent_rules == [".wc-next-btn"]
+    assert accent_rules == [".wc-new-btn", ".wc-main-btn"]  # 강조색으로 채우는 버튼은 [새 작업]과 상세의 큰 버튼뿐
+
+
+BANDS = {"blocked": "#D39A91", "doing": "#9AA5C8", "waiting": "#E6D096", "todo": "#E1DDD6", "done": "#93BFA7"}
+
+
+def test_cards_are_white_with_a_left_band_of_the_fixed_color_per_status():
+    css = _text("app.css")
+    light = _vars(css[css.index(":root{--wc-doing"):].split("}", 1)[0])
+    assert {k: light[f"--band-{k}"] for k in BANDS} == BANDS
+    base = _block(css, ".wc-card,.wc-next")
+    assert "background:var(--card)" in base and "border-left:4px solid var(--band)" in base
+    for k in BANDS:
+        assert f".st-{k}{{--band:var(--band-{k});" in css, k
 
 
 # ---------------------------------------------------------------- 색 대비
@@ -365,7 +376,7 @@ def test_panel_opens_from_the_strip_remembers_it_and_shows_the_lists():
 
     out = _screen("""
       const r = {count: S.ids['wc-count'].textContent, cards: S.byClass('wc-card').map(c => c.textContent),
-                 now: S.ids['wc-now'].textContent, brief: S.ids['wc-brief'].textContent,
+                 summary: S.ids['wc-summary'].textContent, brief: S.ids['wc-brief'].textContent,
                  drafts: S.ids['wc-drafts'].textContent, bar: S.ids['wc-bar'].hidden ? null : S.ids['wc-bar'].textContent,
                  closed: S.ids['workbench'].className};
       S.ids['wc-strip'].fire('click'); r.opened = S.ids['workbench'].className; r.saved = S.store['ohbuba.workcard'];
@@ -375,9 +386,17 @@ def test_panel_opens_from_the_strip_remembers_it_and_shows_the_lists():
       S.key('Escape'); r.paletteClosed = S.ids['wc-cmd'].hidden;
       return r;""", _state(time.time()))
     assert "collapsed" in out["closed"].split()  # 처음에는 접힌 띠
-    assert out["count"] == "1"  # 지금 할 일 개수(진행 중인 카드의 다음 한 걸음)
+    assert out["count"] == "1"  # 내가 볼 일 개수(막힌 카드)
     assert len(out["cards"]) == 2 and "끝난 카드" not in "".join(out["cards"])  # 완료 카드는 기본 목록에 없다
-    assert "<b>초안</b>" in out["now"] and "외부" in out["now"]  # 글은 그대로(HTML 해석 없음), 외부 표시
+    assert "지금 내가 볼 일이 1건 있어요" in out["summary"]
+    # 막힌 카드는 "막힘 · 이유" 한 줄만 보인다. 바깥 글에는 외부 표시가 붙는다
+    assert "막힘 · 회신 대기" in "".join(out["cards"]) and "외부" in "".join(out["cards"])
+    # 막히지 않은 진행 중 카드는 다음 한 걸음을 글 그대로 보인다(HTML 해석 없음)
+    free = _state(time.time())
+    free["tasks"][0]["blocked"] = []
+    doing = _screen("return {cards: S.byClass('wc-card').map(c => c.textContent)};", free)
+    line = "".join(doing["cards"])
+    assert "<b>초안</b>" in line and "외부" in line
     assert "어제 일" in out["brief"] and "회신 대기" in out["brief"]
     assert "이전 초안" in out["drafts"] and "옛 초안" in out["drafts"]
     assert out["bar"] and "보고서" in out["bar"]  # 이 대화에 연결된 카드 바
@@ -389,8 +408,10 @@ def test_panel_opens_from_the_strip_remembers_it_and_shows_the_lists():
 def test_detail_check_add_paste_and_next_step_go_to_the_server():
     import time
 
+    free = _state(time.time())
+    free["tasks"][0]["blocked"] = []  # 목록의 체크 버튼은 진행 중 카드에만 있다. 막힌 카드는 '내 확인 필요'로 간다
     out = _screen("""
-      S.byClass('wc-card')[0].fire('click');
+      S.byClass('wc-open', S.byClass('g-doing')[0])[0].fire('click');
       const d = S.ids['wc-detail'], r = {text: d.textContent};
       S.byClass('wc-check', d)[1].fire('click');        // 완료로 보임 항목(3번째)을 사용자가 확정
       await S.tick();  // 가짜 서버는 바뀌지 않은 상태를 돌려주므로 [AI 제안 모두 확정]이 다시 보인다
@@ -399,10 +420,10 @@ def test_detail_check_add_paste_and_next_step_go_to_the_server():
       add.value = '새 일'; add.fire('keydown', {key: 'Enter'});
       add.fire('paste', {clipboardData: {getData: () => '- 하나\\n\\n둘'}});
       await S.tick();
-      S.byClass('wc-next-btn', S.ids['wc-detail'])[0].fire('click');
+      S.byClass('wc-quick')[0].fire('click');          // 목록의 [다음 한 걸음 끝냄]
       await S.tick();
       r.posts = S.posts.map(p => [p.op, p.id || null, p.index === undefined ? null : p.index, p.text || null, p.csrf]);
-      return r;""", _state(time.time()))
+      return r;""", free)
     for word in ("다음 한 걸음", "지금까지 한 일", "옛 AI 메모", "막힌 것", "활동 기록", "되돌리기", "완료로 보임: 끝난 듯"):
         assert word in out["text"], word
     assert out["posts"] == [["check_toggle", "t1", 2, None, "csrf-1"],
