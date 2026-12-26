@@ -7,7 +7,7 @@ import pytest
 from fakes import make_rig
 from ohbuba.config import DEFAULTS, Config, _merge
 from ohbuba.context import Plan
-from ohbuba.kernel import guards
+from ohbuba.kernel import guards, stuck
 from ohbuba.models.fake import text_response, tool_response
 
 
@@ -116,3 +116,50 @@ def test_off_by_default(rig_factory):
     rig = rig_factory([tool_response(look(0)), tool_response(plan(0)), tool_response(plan(5)), text_response("끝")])
     rig.kernel.handle(big_request())
     assert rig.kernel._session.plan.completed == 5 and len(rig.model.requests) == 4
+
+
+def cfg(**sections):
+    return Config(_merge(DEFAULTS, sections))
+
+
+def test_block_can_be_turned_off(rig_factory):
+    rig = rig_factory([tool_response(MISSING), tool_response(MISSING), tool_response(MISSING), text_response("끝")],
+                      config=cfg(guards={"block_repeats": False}))
+    rig.kernel.handle("읽어줘")
+    assert not any("실행하지 않음" in m for m in tool_msgs(rig))
+
+
+THRICE = [tool_response(MISSING), tool_response(MISSING), tool_response(MISSING)]
+
+
+def test_stuck_features_are_off_by_default(rig_factory):
+    rig = rig_factory([*THRICE, text_response("끝")])
+    rig.kernel.handle("읽어줘")
+    assert [r.reasoning_effort for r in rig.model.requests] == [""] * 4
+
+
+def test_effort_rises_once_after_a_block(rig_factory):
+    rig = rig_factory([*THRICE, tool_response(MISSING), text_response("끝")],
+                      config=cfg(reasoning={"raise_on_failure": True}))
+    rig.kernel.handle("읽어줘")
+    assert [r.reasoning_effort for r in rig.model.requests] == ["medium"] * 3 + ["high"] * 2
+
+
+def test_escalation_asks_once_in_a_new_context_and_adds_the_advice(rig_factory):
+    rig = rig_factory([*THRICE, text_response("경로를 먼저 찾으세요"), tool_response(MISSING), text_response("끝")],
+                      config=cfg(escalation={"enabled": True}))
+    rig.kernel.handle("읽어줘")
+    asked = [r for r in rig.model.requests if r.purpose == "escalate"]
+    assert len(asked) == 1 and not asked[0].tools and asked[0].reasoning_effort == "xhigh"
+    assert "파일을 찾을 수 없음" in asked[0].messages[1]["content"]
+    assert any(stuck.HEAD in str(m.get("content")) and "경로를 먼저" in m["content"]
+               for m in rig.model.requests[-1].messages)
+
+
+def test_second_check_failure_gets_advice_before_stopping(rig_factory):
+    failing = [lambda session: "검사 실패: 같은 이유"]
+    rig = rig_factory([text_response("답1"), text_response("답2"), text_response("조언"), text_response("답3")],
+                      config=cfg(escalation={"enabled": True}), checks=failing)
+    rig.kernel.handle("해줘")
+    assert [r.purpose for r in rig.model.requests].count("escalate") == 1
+    assert len(rig.model.requests) == 4

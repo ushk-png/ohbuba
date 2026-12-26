@@ -68,6 +68,7 @@ from ohbuba.kernel import (
     restore,
     stall_notice,
     stopreason,
+    stuck,
     supervisor_hooks,
 )
 from ohbuba.kernel.compact import (
@@ -360,10 +361,14 @@ class _RunState:
     plan_calls: int = 0
     repeats: dict[str, int] = field(default_factory=dict)
     failed: dict[str, tuple[str, int]] = field(default_factory=dict)  # 같은 실패 차단: 호출 → (실패 지문, 횟수)
+    failed_text: dict[str, str] = field(default_factory=dict)  # 호출 → 마지막 실패 글 앞부분(조언 근거)
     work_ok: int = 0  # 성공한 작업 도구 수(계획 도구 제외)
     step_mark: int = 0  # 마지막 단계 완료 표시 때의 work_ok
     plan_touched: bool = False
     plan_first_answer: str | None = None  # 남은 단계 때문에 다시 부른 경우의 처음 답
+    stuck_calls: list[str] = field(default_factory=list)  # 이번 모델 응답에서 차단된 호출의 실패 글
+    effort_raised: bool = False
+    escalated: bool = False
     reads: dict[str, list[int]] = field(default_factory=dict)  # 2F-44 C: 읽기 표지 → [횟수, 마지막으로 읽은 모델 호출 번호]
     check_failures: list[str] = field(default_factory=list)
     check_retry_base: int | None = None  # 첫 검사 실패 시점의 실행 누적 토큰. 재시도 토큰 상한은 이 값 이후 쓴 토큰과 비교한다
@@ -1772,6 +1777,7 @@ class Kernel:
             nudge_allowed=nudge and resume is None,
             effort=self._call_effort(),
         )
+        run.effort = stuck.start_effort(self, run.effort)
         stall_notice.begin_run(self, run)  # 감독 4단계: 실행 시작 때의 감사 줄 위치를 기억한다
         if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
             run.granted, run.history = resume.granted, list(resume.history)
@@ -2562,6 +2568,12 @@ class Kernel:
                     if call.id in batched:  # 묶음 카드의 거부 줄은 도구 처리 전에 생기지만, 지난번 확인 뒤의 줄이라 함께 본다
                         stall_notice.after_tool(self, run, call.name, stall_batch_approvals)
                 self._attach_capture_images(session)  # 도구 결과를 모두 붙인 뒤에 이미지 메시지를 붙인다(호출·결과 짝 유지)
+                if run.stuck_calls:  # 차단이 생겼다: 강도를 올리고, 켜져 있으면 조언을 받는다
+                    stuck.raise_effort(self, run)
+                    advice = stuck.advise(self, run, "\n".join(run.stuck_calls))
+                    run.stuck_calls = []
+                    if advice:
+                        supervisor_hooks.inject_notice(self, "escalation", advice)
                 continue
 
             first = run.review.first_answer or run.steps_first_answer or run.plan_first_answer
@@ -2659,7 +2671,7 @@ class Kernel:
         """한 응답 안의 같은 도구·같은 폴더 개별 승인 호출을 카드 한 장으로 묶고 호출별 판정을 돌려준다."""
         groups: dict[tuple[str, str], list[tuple[str, Prepared]]] = {}
         for call in calls:
-            if guards.is_blocked(run.failed, self._args_key(call.name, call.arguments)):
+            if guards.blocking(self._config.raw) and guards.is_blocked(run.failed, self._args_key(call.name, call.arguments)):
                 continue  # 실행하지 않을 호출은 카드에 넣지 않는다
             try:
                 prepared = self._tools.prepare(call.name, call.arguments)
@@ -2703,7 +2715,8 @@ class Kernel:
         audit_from = self._audit.last_id()  # 이 호출에서 막힌 줄이 생기는지 본다
         prepared: Prepared | None = None
         key = self._args_key(name, raw_args)
-        repeat_blocked = name not in NON_WORK_TOOLS and guards.is_blocked(run.failed, key)
+        repeat_blocked = (name not in NON_WORK_TOOLS and guards.blocking(self._config.raw)
+                          and guards.is_blocked(run.failed, key))
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
         steps = self._limits.limit(run, "steps")
         if not refused and steps is not None and name not in NON_WORK_TOOLS and run.tool_uses >= steps:
@@ -2717,6 +2730,7 @@ class Kernel:
         elif repeat_blocked:
             result = ToolResult(ok=False, keep_full=True, text=guards.BLOCKED_TEXT)
             run.warn(f"같은 실패 호출 차단: {name}")
+            run.stuck_calls.append(f"{name}: {run.failed_text.get(key, '')}")
             self._observer.record_event(run.run_id, "repeat_blocked", name)
         else:
             try:
@@ -2812,6 +2826,8 @@ class Kernel:
                         str(prepared.args.get("command", "")), shell=self._gate._shell,
                         workspace=str(self._env.workspace.primary), home=os.path.expanduser("~")).is_read_only)
             guards.note_result(run.failed, key, ok=result.ok, changed=changed, text=result.text)
+            if not result.ok:
+                run.failed_text[key] = redact(result.text)[:600]
         if executed:
             command = str(prepared.args.get("command", ""))
             checkpoint_hooks.note_step(
@@ -3186,7 +3202,12 @@ class Kernel:
             return self._check_stop(run, failure, "검사를 끝내지 못했습니다(시간 초과). 코드 문제가 아닐 수 있어 다시 시도하지 않았습니다. "
                                                   "설정의 limits.check_timeout_sec를 늘리거나 돌릴 테스트를 지정하세요.",
                                    key="limits.check_timeout_sec", limit=self._config.limit("check_timeout_sec"), unit="count")
-        if any(_similar(failure, old) for old in run.check_failures[:-1]):
+        similar = any(_similar(failure, old) for old in run.check_failures[:-1])
+        stuck.raise_effort(self, run)
+        advice = ""
+        if len(run.check_failures) >= 2 and len(run.check_failures) - 1 < self._config.limit("check_retries"):
+            advice = stuck.advise(self, run, failure)  # 검사가 두 번 실패했다
+        if similar and not advice:
             return self._check_stop(run, failure, "같거나 비슷한 실패가 되풀이되어 재시도를 멈췄습니다.",
                                    used=len(run.check_failures))
         if len(run.check_failures) - 1 >= self._config.limit("check_retries"):
@@ -3206,7 +3227,7 @@ class Kernel:
         )
         self._session.conversation.append({
             "role": "user",
-            "content": f"{CHECK_RETRY_HEAD} {failure}\n이전 시도 요약:\n{summary}",
+            "content": f"{CHECK_RETRY_HEAD} {failure}\n이전 시도 요약:\n{summary}" + (f"\n\n{advice}" if advice else ""),
         })
         run.retry_next = True
         self._observer.record_event(run.run_id, "check_retry", f"{failure.splitlines()[0][:160]} | 재시도토큰={retry_tokens}")

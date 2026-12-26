@@ -31,6 +31,10 @@ def failure_signature(text: str) -> str | None:
     return hashlib.sha256(re.sub(r"\d+", "#", text).encode("utf-8", "replace")).hexdigest()[:16]
 
 
+def blocking(raw: dict[str, Any]) -> bool:
+    return (raw.get("guards") or {}).get("block_repeats", True) is not False
+
+
 def is_blocked(failed: dict[str, tuple[str, int]], key: str) -> bool:
     return failed.get(key, ("", 0))[1] >= BLOCK_AFTER_FAILS
 
