@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from ohbuba.context import estimate_tokens
 from ohbuba.knowhow.shape import digest, error_shape
@@ -41,8 +42,19 @@ def _block(items: list[Item]) -> str:
 
 @dataclass
 class RunShown:
-    shapes: set[str] = field(default_factory=set)
-    count: int = 0
+    """이번 실행에 붙인 노하우(오류 모양 → 붙인 글). "이미 붙였다"는 그 글이 대화에 남아 있을 때만 참이다."""
+
+    shapes: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def count(self) -> int:
+        return sum(len(lines) for lines in self.shapes.values())
+
+    def forget_lost(self, conversation: list[dict[str, Any]]) -> None:
+        """대화를 줄인 뒤 부른다: 도구 결과에서 사라진 것은 같은 실패 때 다시 붙일 수 있게 지운다."""
+        kept = [str(m.get("content") or "") for m in conversation if m.get("role") == "tool"]
+        self.shapes = {key: lines for key, lines in self.shapes.items()
+                       if any(NOTE_HEADER in c and all(line in c for line in lines) for c in kept)}
 
 
 def on_failure(store: KnowhowStore, failures: list[dict[str, str]], shown: RunShown, tool: str, command: str,
@@ -59,6 +71,5 @@ def on_failure(store: KnowhowStore, failures: list[dict[str, str]], shown: RunSh
     found = [i for i in store.items() if i.tool == tool and i.shape == key][-(PER_RUN - shown.count):]
     if not found:
         return ""
-    shown.shapes.add(key)
-    shown.count += len(found)
-    return "\n\n" + "\n".join([NOTE_HEADER, *(f"- {redact(i.text)}" for i in found)])
+    shown.shapes[key] = [f"- {redact(i.text)}" for i in found]
+    return "\n\n" + "\n".join([NOTE_HEADER, *shown.shapes[key]])

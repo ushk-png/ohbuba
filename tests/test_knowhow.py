@@ -94,6 +94,21 @@ def test_failure_note_once_per_shape_and_three_per_run(tmp_path):
     assert len(failures) == 2
 
 
+def test_a_note_lost_in_compaction_can_attach_again(tmp_path):
+    store = KnowhowStore(tmp_path, "p")
+    out = "종료 코드 127(실패)\n/bin/sh: 1: python: not found"
+    shape = inject.digest(error_shape("shell_run", "python a.py", out))
+    store.add("python3를 쓴다", scope="project", tool="shell_run", program="python", code="127", shape=shape)
+    shown = inject.RunShown()
+    note = inject.on_failure(store, [], shown, "shell_run", "python b.py", out)
+    conversation = [{"role": "tool", "content": out + note}]
+    shown.forget_lost(conversation)
+    assert inject.on_failure(store, [], shown, "shell_run", "python b.py", out) == ""  # 남아 있으면 다시 붙이지 않는다
+    conversation[0]["content"] = "[이전 도구 결과 생략: shell_run]"
+    shown.forget_lost(conversation)
+    assert shown.count == 0 and inject.on_failure(store, [], shown, "shell_run", "python b.py", out) == note
+
+
 def test_model_file_tools_cannot_touch_the_store(tmp_path):
     home, oh = str(tmp_path), str(tmp_path / ".ohbuba")
     assert path_denied(f"{oh}/safety/knowhow.jsonl", write=True, ohbuba_home=oh, home=home, ws_root=home)

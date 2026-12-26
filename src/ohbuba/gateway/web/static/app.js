@@ -825,7 +825,7 @@
       memView.set(window.OhbubaPanel.memoryItems(r, {
         del: function (it) {
           if (it.id.indexOf("k-") !== 0) return memCall({ op: "delete", id: it.id });  // 서버 답이 되돌리는 방법을 함께 알린다
-          if (window.confirm("이 노하우를 삭제할까요? 되돌릴 수 없습니다.\n\n" + it.text)) memCall({ op: "knowhow_delete", id: it.id });
+          ask("이 노하우를 삭제할까요? 되돌릴 수 없습니다. " + it.text, "삭제").then(function (ok) { if (ok) memCall({ op: "knowhow_delete", id: it.id }); });
         },
         edit: memEditor
       }));

@@ -211,6 +211,7 @@ class Compactor:
                 after = int(self._estimate(kernel, session.conversation) * ratio)
         if shrunk or result is not None:  # 읽은 본문이 대화에서 빠졌을 수 있다: "이미 읽음" 기록을 지운다
             kernel._env.read_cache.forget_contents()
+            run.knowhow_shown.forget_lost(session.conversation)
         reattached = reattach_skills(kernel, run, in_use)
         kernel._skills.note_lost()
         if reattached:
