@@ -2003,7 +2003,7 @@
   function qaField(form, label, type) {
     var row = el("label", "", label), input = el("input");
     input.type = type; input.autocomplete = "off";
-    row.appendChild(input); form.appendChild(row);
+    row.style.display = "block"; row.appendChild(input); form.appendChild(row);
     return input;
   }
   function qaForm(submitText, onSubmit) {
