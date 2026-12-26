@@ -187,6 +187,7 @@ class AppContext:
             i["enabled"] = False
             i["status"] = "mismatch"
             i["mismatch_reason"] = why
+            i.pop("quiet_all", None)  # 다시 설치·검토해야 다시 켤 수 있다
         self.store.update(name, change)
         self.stop(name)
 

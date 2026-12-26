@@ -20,6 +20,7 @@ from ohbuba.fileio import write_private
 
 REGISTRY = "registry.json"
 USAGE = "usage.json"
+DRAFTS_DIR = "drafts"  # 모델이 쓴 설치 초안 폴더. 앱 이름으로 쓸 수 없다
 _LOCK = threading.Lock()
 
 
@@ -109,7 +110,7 @@ class AppStore:
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))
 
     def draft_dir(self) -> Path:
-        return self.root / "drafts"
+        return self.root / DRAFTS_DIR
 
     # ------------------------------------------------------------ 릴레이 사용량(하루 단위, UTC 날짜)
     def usage_today(self, name: str) -> dict[str, int]:
