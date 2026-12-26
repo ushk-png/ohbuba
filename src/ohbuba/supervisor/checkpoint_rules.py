@@ -38,8 +38,8 @@ FINDING_KINDS = ("반대 근거", "빠진 것", "근거 부족")
 NO_FINDING = "없음"
 
 
-def eligible(run_cost_usd: float, calls: int) -> bool:
-    return run_cost_usd >= MIN_RUN_COST_USD and not meta_rules.is_short_run(calls)
+def eligible(run_cost_usd: float, calls: int, short_run_calls: int = meta_rules.SHORT_RUN_CALLS) -> bool:
+    return run_cost_usd >= MIN_RUN_COST_USD and not meta_rules.is_short_run(calls, short_run_calls)
 
 
 def limit_near(usage: Mapping[str, tuple[float, float | None]]) -> bool:
