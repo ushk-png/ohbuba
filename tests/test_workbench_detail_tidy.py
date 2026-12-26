@@ -179,9 +179,10 @@ def test_related_items_offer_three_kinds_and_each_can_be_added():
       click(); await S.tick(); r.empty = S.posts.length;
       chat.value = 'c2'; click(); await S.tick();
       for (const [kind, hint, value] of [['outputs', '~/… 경로', '~/문서/a.md'], ['urls', 'http(s):// 주소', 'https://example.com']]) {
-        sel.value = kind; sel.fire('change');
+        const now = S.find(n => n.getAttribute('aria-label') === '관련 사항 종류', d())[0];  // 등록하면 상세를 다시 그린다
+        now.value = kind; now.fire('change');
         const input = d().querySelector("[data-add='" + hint + "']");
-        r.hidden.push([chat.hidden, input.hidden, input.placeholder]);
+        r.hidden.push([S.byClass('wc-chatpick', d())[0].hidden, input.hidden, input.placeholder]);
         input.value = value; click(); await S.tick();
       }
       r.posts = S.posts.map(p => [p.op, p.kind, p.value]); return r;""", state)
@@ -213,7 +214,10 @@ def test_the_server_refuses_wrong_link_values(tmp_path, monkeypatch, kind, value
 
 @pytest.mark.parametrize("status", ["doing", "done"])
 def test_memo_is_a_plain_always_visible_box_without_hint_text(status):
-    out = _screen(OPEN + """
+    out = _screen("""
+      const group = S.byClass('wc-done-group')[0];
+      if (group) { group.open = true; group.fire('toggle'); }  // 끝난 카드는 접힌 묶음 안에 있다
+      """ + OPEN + """
       const box = S.byClass('wc-notes', d())[0];
       return {folded: !!box.closest('details'), hint: box.placeholder || '', label: box.getAttribute('aria-label'), rows: box.rows};""",
                   _state(_card(status=status)))
