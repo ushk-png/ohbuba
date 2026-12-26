@@ -210,7 +210,7 @@ def test_locked_buttons_say_why_and_token_and_restart_are_not_locked():
     page = _js("index.html")
     load = _fn(app, "loadConnections")
     assert '"tg-save"' not in load and '"btn-restart"' not in load  # 이 컴퓨터에서는 잠그지 않는다
-    assert '"tg-disconnect", "web-port-save", "web-disconnect"' in load
+    assert '"tg-disconnect", "web-port", "web-disconnect"' in load
     assert "lock-note" in load and ".title" in load  # 꺼진 단추 옆과 단추 자체에 이유를 보인다
     assert 'id="tg-lock-note"' in page and 'id="web-lock-note"' in page
 

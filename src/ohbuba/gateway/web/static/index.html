@@ -168,18 +168,21 @@
         <button type="button" class="close set-back" data-close="panel-settings"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg><span>대화로 돌아가기</span></button>
         <h2>설정</h2>
         <div class="tv-search set-search">
+          <span class="tv-search-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
           <input type="search" id="set-q" class="tv-input" placeholder="설정 검색(이름·설명·키)" aria-label="설정 검색" autocomplete="off">
           <button type="button" id="set-q-clear" class="tv-clear" aria-label="검색어 지우기" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
         <nav id="set-nav" class="set-nav" aria-label="설정 분류"></nav>
       </div>
       <div class="set-main" id="set-main">
+      <div class="set-col">
       <button type="button" id="set-alert" class="set-alert" hidden>승인 요청이 기다리고 있습니다 · 대화로 돌아가 확인하기</button>
       <h3 id="set-title"></h3>
       <p class="hint" id="set-intro">바꾼 값은 바로 저장됩니다. 재시작이 필요한 항목은 저장한 뒤 알려 드립니다. <details class="card-more"><summary>자세히</summary>바꾼 값은 바로 config.yaml에 저장되어 다시 켜도 유지됩니다. 실행 중에 바로 적용됐는지, 재시작이 필요한지는 저장한 뒤 아래에 표시합니다. 입력창의 승인 방식만 이 세션에서만 적용되며, "기본값으로 저장"을 켜면 계속 유지됩니다.</details></p>
       <p id="conn-remote" class="hint" hidden>이 컴퓨터에서 변경하세요.</p>
       <div id="set-body"></div>
-      <div id="tg-block" hidden>
+      <div id="tg-block" class="conn-card" hidden>
+        <h4 class="conn-title">Telegram</h4>
         <ol class="steps wizard" id="tg-steps"><li data-step="1">1/3 봇 토큰 입력</li><li data-step="2">2/3 봇 확인</li><li data-step="3">3/3 폰과 페어링</li></ol>
         <p id="tg-state" class="tg-state"></p>
         <p id="tg-next" class="hint"></p>
@@ -202,20 +205,26 @@
         </div>
         <h3>허용 사용자</h3>
         <ul id="tg-users"></ul>
-        <div class="row">
-          <button type="button" id="tg-reconnect">다시 연결</button>
-          <button type="button" id="tg-retoken">토큰 다시 입력</button>
+        <div class="row" id="tg-main">
+          <button type="button" id="tg-reconnect" class="primary" hidden>다시 연결</button>
           <button type="button" id="tg-lock" hidden>지금 잠그기</button>
-          <button type="button" id="tg-unlock" hidden>잠금 풀기</button>
+          <button type="button" id="tg-unlock" class="primary" hidden>잠금 풀기</button>
           <button type="button" id="tg-answer-open" hidden>질문에 답해 풀기</button>
-          <button type="button" id="tg-questions-open">본인 확인 질문 정하기</button>
-          <button type="button" id="tg-disconnect">연결 끊기</button>
         </div>
+        <details class="conn-more" id="tg-more">
+          <summary>더 보기</summary>
+          <div class="row" id="tg-more-row">
+            <button type="button" id="tg-retoken">토큰 다시 입력</button>
+            <button type="button" id="tg-questions-open">본인 확인 질문 정하기</button>
+            <button type="button" id="tg-disconnect">연결 끊기</button>
+          </div>
+        </details>
         <p id="tg-lock-note" class="hint" hidden></p>
         <form id="tg-qa" hidden autocomplete="off"></form>
       </div>
-      <div id="web-block" hidden>
-        <label class="row"><input type="checkbox" id="web-lan"> 같은 와이파이에서 접속</label>
+      <div id="web-block" class="conn-card" hidden>
+        <h4 class="conn-title">웹 연결</h4>
+        <label class="row set-switch"><input type="checkbox" id="web-lan" class="switch" role="switch"> <span>같은 와이파이에서 접속</span> <span id="web-lan-chip" class="tv-pill tv-st-off"><span class="tv-dot"></span><span>꺼짐</span></span></label>
         <div id="lan-box" hidden>
           <p id="lan-addr" class="mono"></p>
           <p class="hint">주소는 잠시 뒤 가립니다.</p>
@@ -226,9 +235,12 @@
           <div id="phone-qr" class="phone-qr" hidden></div>
           <p id="phone-addr" class="mono"></p>
         </div>
-        <label>포트 <input id="web-port" type="number" min="1" max="65535" inputmode="numeric"></label>
-        <button type="button" id="web-port-save">포트 저장</button>
-        <button type="button" id="web-disconnect">웹 연결 해제</button>
+        <details class="conn-more">
+          <summary>더 보기</summary>
+          <label>포트 <input id="web-port" type="number" min="1" max="65535" inputmode="numeric"></label>
+          <p id="web-port-status" class="set-status" role="status" hidden></p>
+          <button type="button" id="web-disconnect">웹 연결 해제</button>
+        </details>
         <p id="web-lock-note" class="hint" hidden></p>
         <p id="web-note" class="hint"></p>
       </div>
@@ -245,6 +257,7 @@
       <select id="set-theme" hidden><option value="system">기기 설정 따름</option><option value="light">밝게</option><option value="dark">어둡게</option></select>
       <select id="set-font" hidden><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select>
       <input type="checkbox" id="set-enter" hidden>
+      </div>
       </div>
     </aside>
     <aside id="workbench" class="workbench collapsed" aria-label="작업창">
