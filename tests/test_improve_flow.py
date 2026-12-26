@@ -16,6 +16,7 @@ from ohbuba.kernel import improve_flow as flow
 from ohbuba.models.fake import text_response
 from ohbuba.supervisor import cases, improve_memo, improve_proposal, recalc
 from ohbuba.supervisor import improve_ledger as il
+from test_2f5_ui_polish import run_ui
 from test_harness_c3 import WebRig
 
 TUNINGS = {"tuning.same_call_repeats": 3, "tuning.short_run_calls": 15, "tuning.no_progress_time_ratio": 0.5}
@@ -258,3 +259,21 @@ def test_list_needs_this_computer_and_the_csrf_header(web):
     header = {"X-OhBuba-CSRF": web.csrf}
     assert web.req("GET", "/api/improvements")[0].status == 403
     assert web.req("GET", "/api/improvements", headers=header)[0].status == 200
+
+
+# ---------------------------------------------------------------- 화면
+def test_screen_offers_apply_only_for_proposals_that_passed_the_checks():
+    base = {"kind": "same_call", "kind_name": "같은 호출 반복", "state": "pending", "payload": {"text": "메모"},
+            "means": "memo", "hypothesis": "h", "gain": "g", "risk": "r"}
+    data = {"candidates": [], "ledger": [], "proposals": [{**base, "id": 1, "checks": []},
+            {**base, "id": 2, "checks": ["보호 항목을 건드립니다"]}]}
+    value, html = run_ui(f"""
+      const box = document.createElement("div"), acts = [];
+      OhbubaImprove.render(box, {json.dumps(data)}, {{ act: function (d) {{ acts.push(d); }} }});
+      const found = [];
+      (function walk(n) {{ if (n.tagName === "BUTTON" || n.tag === "button") found.push(n); (n.children || []).forEach(walk); }})(box);
+      found.forEach(function (b) {{ b.onclick(); }});
+      done(acts);
+    """, ("improveview.js",))
+    assert html == 0 or not html
+    assert [(a["op"], a["id"]) for a in value] == [("apply", 1), ("reject", 1), ("hold", 1), ("reject", 2), ("hold", 2)]
