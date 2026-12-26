@@ -14,6 +14,7 @@ from ohbuba.errors import ConfigError
 from ohbuba.gateway.hub import Gateway
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import modes
+from phone_auto import PW, set_pw, tg_auto_on
 from test_integration import USER, answered, card_buttons, stack_factory, wait_for  # noqa: F401
 from test_telegram_own_conversation import INSTALL, phone_calls
 
@@ -60,8 +61,7 @@ def test_outbound_card_setting_asks_except_in_phone_auto_mode(stack_factory, aut
     config_store.update({"channels.telegram.outbound": "card"})
     s = stack_factory([push_step(), text_response("끝")])
     if auto:
-        s.tg_say("/승인 자동")
-        wait_for(lambda: any("자동 모드로 바꿨습니다" in t for t in s.tg_texts()), "폰 자동 모드")
+        tg_auto_on(s)
     s.tg_say("git push ohbuba-test-no-remote main 실행해 줘")
     if auto:  # 자동 모드는 카드를 띄우지 않고 실행한다(컴퓨터의 자동 모드와 같다)
         wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
@@ -148,13 +148,14 @@ def test_phone_defaults_to_high_only_and_auto_is_switched_from_the_phone():
     gw = gateway_with_phone(clock)
     gw.approval_mode = modes.MEDIUM_UP  # 컴퓨터에서 고른 모드는 폰에 이어지지 않는다
     phone_turn(gw)
+    set_pw()
     assert gw.approval_mode == modes.HIGH_ONLY and not gw.phone_auto_on()
-    gw.set_phone_auto(True)
-    clock.advance(12 * 3600)
+    gw.set_phone_auto(True, password=PW)
+    clock.advance(30 * 60)  # 켠 뒤 60분이 지나면 꺼진다(기본값 변경: 시험 test_telegram_auto_password에서 따로 본다)
     assert gw.phone_auto_on() and gw.approval_mode == modes.AUTO
     gw.set_phone_auto(False)
     assert gw.approval_mode == modes.HIGH_ONLY
-    gw.set_phone_auto(True)
+    gw.set_phone_auto(True, password=PW)
     gw.stop_phone_auto("컴퓨터에서 끔")
     assert not gw.phone_auto_on() and gw.approval_mode == modes.HIGH_ONLY
     assert not gateway_with_phone(clock).phone_auto_on()  # 다시 시작: 메모리에만 있다
@@ -166,7 +167,8 @@ def test_phone_work_never_inherits_the_computers_auto_mode_and_new_conversation_
     assert gw.approval_mode == modes.AUTO
     phone_turn(gw)
     assert gw.approval_mode != modes.AUTO
-    gw.set_phone_auto(True)
+    set_pw()
+    gw.set_phone_auto(True, password=PW)
     assert gw.approval_mode == modes.AUTO
     gw.conversation_fn = lambda: "new-phone-conversation"  # /new
     assert gw.approval_mode != modes.AUTO
@@ -185,7 +187,7 @@ def test_auto_command_is_ignored_unless_typed_directly(stack_factory, extra):  #
 
 def test_lock_turns_phone_auto_off(stack_factory):  # noqa: F811
     s = stack_factory([])
-    s.tg_say("/승인 자동")
+    tg_auto_on(s)
     wait_for(lambda: s.gateway._phone_auto, "켜짐")
     s.tg_say("/잠금")
     wait_for(lambda: not s.gateway.phone_auto_on(), "자동 모드 꺼짐")
@@ -194,7 +196,7 @@ def test_lock_turns_phone_auto_off(stack_factory):  # noqa: F811
 def test_web_button_turns_phone_auto_off(stack_factory):  # noqa: F811
     s = stack_factory([])
     token = json.loads(s.req("GET", "/api/connections")[1])["csrf"]
-    s.tg_say("/승인 자동")
+    tg_auto_on(s)
     wait_for(lambda: s.gateway.phone_auto_on(), "켜짐")
     assert s.state()["phone_auto"] is True
     assert json.loads(s.req("POST", "/api/phone-auto-off", {"csrf": token})[1])["on"] is False
@@ -213,7 +215,7 @@ def test_protected_settings_and_window_state_stay_out_of_reach_of_the_model(stac
         lambda _: tool_response(("shell_run", {"command": f"curl -X POST http://127.0.0.1:{port[0]}/api/phone-auto-off"})),
         tool_response(("files_read", {"path": "~/.ohbuba/safety/telegram_unlock.json"})), text_response("끝")])
     port.append(s.port)
-    s.tg_say("/승인 자동")
+    tg_auto_on(s)
     wait_for(lambda: s.gateway._phone_auto, "켜짐")
     before = config_store.config_file(None).read_text(encoding="utf-8")
     s.tg_say("ohbuba config set channels.telegram.outbound card 실행해 줘")
@@ -249,7 +251,7 @@ def test_plan_grant_and_drafts_for_review_are_refused_from_the_phone_even_in_aut
         tool_response(("skill_draft_write", {"mode": "new", "content": "x"})),
         tool_response(("tool_draft_write", {"mode": "new", "files": {"tool.yaml": "x"}})),
         text_response("끝")])
-    s.tg_say("/승인 자동")
+    tg_auto_on(s)
     wait_for(lambda: s.gateway._phone_auto, "켜짐")
     s.tg_say("조사하고 빌드 계획을 세운 뒤 스킬과 도구를 만들어 줘")
     wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")

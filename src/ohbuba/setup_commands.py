@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
-from ohbuba import config_store, telegram_lock
+from ohbuba import config_store, telegram_auto_password, telegram_lock
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, load_config
 from ohbuba.config_schema import SETTINGS
@@ -540,6 +540,8 @@ def _telegram(ctx: SetupContext, args: argparse.Namespace) -> int:
         return 0
     if args.action == "questions":
         return _set_questions(ctx)
+    if args.action == "auto-password":
+        return _auto_password(ctx, getattr(args, "sub", None))
     if not args.answer:
         telegram_lock.unlock(ctx.config_path)
         ctx.say(telegram_lock.TEXT[telegram_lock.OK])
@@ -548,6 +550,34 @@ def _telegram(ctx: SetupContext, args: argparse.Namespace) -> int:
     result = telegram_lock.unlock_with_answers(answers, config_path=ctx.config_path)
     ctx.say(telegram_lock.TEXT[result])
     return 0 if result == telegram_lock.OK else 1
+
+
+def _auto_password(ctx: SetupContext, sub: str | None) -> int:
+    """텔레그램에서 자동 모드를 켤 때 받는 암호. 정하기·지우기는 이 컴퓨터에서만 된다."""
+    if sub == "set":
+        password = ctx.getpass("텔레그램 자동 모드 암호(화면에 보이지 않습니다): ")
+        if not password:
+            ctx.say("빈 암호는 정할 수 없습니다. 바꾼 것은 없습니다.")
+            return 1
+        if ctx.getpass("암호 다시: ") != password:
+            ctx.say("두 번 입력이 다릅니다. 바꾼 것은 없습니다.")
+            return 1
+        telegram_auto_password.set_password(password, time.time())
+        ctx.say("텔레그램 자동 모드 암호를 저장했습니다. 암호는 해시로만 남습니다.")
+        return 0
+    if sub == "clear":
+        ctx.say("암호를 지웠습니다. 다시 정하기 전에는 텔레그램에서 자동 모드를 켤 수 없습니다."
+                if telegram_auto_password.clear() else "정해 둔 암호가 없습니다.")
+        return 0
+    if sub == "status":
+        if not telegram_auto_password.has_password():
+            ctx.say("암호: 없음(텔레그램에서 자동 모드를 켤 수 없습니다)")
+        else:
+            left = telegram_auto_password.blocked_left(time.time())
+            ctx.say("암호: 있음" + (f", 차단 중(약 {int(left // 60) + 1}분 남음)" if left > 0 else ""))
+        return 0
+    ctx.say("쓰는 법: ohbuba telegram auto-password set | clear | status")
+    return 1
 
 
 def _set_questions(ctx: SetupContext) -> int:
@@ -576,7 +606,9 @@ def _set_questions(ctx: SetupContext) -> int:
 
 
 def _telegram_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("action", choices=("lock", "unlock", "questions"), help="잠그기, 풀기, 본인 확인 질문 정하기")
+    parser.add_argument("action", choices=("lock", "unlock", "questions", "auto-password"),
+                        help="잠그기, 풀기, 본인 확인 질문 정하기, 자동 모드 암호(auto-password set|clear|status)")
+    parser.add_argument("sub", nargs="?", choices=("set", "clear", "status"), help="auto-password: 정하기, 지우기, 상태")
     parser.add_argument("--answer", action="store_true", help="unlock: 본인 확인 질문에 답해 풀기")
 
 
