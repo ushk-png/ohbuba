@@ -195,21 +195,24 @@ def _send(kernel: Any, run: Any, kind: str, facts: dict[str, Any]) -> None:
         stall_notice.notify_user(kernel, run, line)
 
 
-def check(kernel: Any, run: Any) -> None:
-    """모델 호출 전(대화가 도구 결과까지 온전한 지점)에 부른다."""
+def check(kernel: Any, run: Any) -> set[str]:
+    """모델 호출 전(대화가 도구 결과까지 온전한 지점)에 부른다. 지금 참인 신호 종류를 돌려준다."""
     try:
         _compare_compactions(kernel, run, final=False)
         _judge_reactions(kernel, run, final=False)
-        for kind, facts in _conditions(kernel, run).items():
+        found = _conditions(kernel, run)
+        for kind, facts in found.items():
             if kind not in run.meta.seen:
                 run.meta.seen.add(kind)
                 _event(kernel, run, "meta_signal", {"kind": kind, "call": run.calls})
             if (kind not in run.meta.sent and not rules.is_short_run(run.calls + 1)
                     and enabled(kernel._config, kind)):
                 _send(kernel, run, kind, facts)
+        return set(found)
     except Exception as exc:  # noqa: BLE001 - 알림 실패가 작업을 막지 않는다
         with contextlib.suppress(Exception):
             kernel._observer.note_event(run.run_id, "meta_error", type(exc).__name__)
+        return set()
 
 
 def finish_run(kernel: Any, run: Any) -> None:

@@ -92,6 +92,7 @@ _SECURITY = frozenset({
     "supervisor.meta.notice.same_call", "supervisor.meta.notice.same_error",
     "supervisor.meta.notice.plan_stall", "supervisor.meta.notice.no_progress", "supervisor.meta.notice.compaction",
     "supervisor.meta.notice.evidence",
+    "supervisor.checkpoint.enabled", "supervisor.verify.enabled",
     "reasoning.scheduled",
     "tools.shell.delete_exempt_session_created",
 })

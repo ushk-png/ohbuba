@@ -1398,6 +1398,8 @@
     "supervisor.meta.notice.no_progress": ["알림: 진척 부진", "시간 한도의 절반이 지나도 새로 끝낸 항목이 없으면 모델에게만 알려요. 끄면 기록만 합니다."],
     "supervisor.meta.notice.compaction": ["알림: 압축 품질 의심", "대화를 줄인 뒤 같은 시도가 늘면 모델에게 알리고 화면에 한 줄을 보여요. 끄면 기록만 합니다."],
     "supervisor.meta.notice.evidence": ["알림: 완료 근거 불일치", "완료로 적은 근거가 도구 기록과 맞지 않으면 모델에게만 알려요. 끄면 기록만 합니다."],
+    "supervisor.checkpoint.enabled": ["중간 점검", "긴 작업이 막히거나 한도에 가까우면 다른 맥락의 모델이 확인해 알려 줍니다. 작업은 멈추지 않고, 켜면 비용이 늘어납니다."],
+    "supervisor.verify.enabled": ["답 검증", "긴 조사·분석 작업의 첫 답을 다른 맥락의 모델이 한 번 확인하고 보완 기회를 줍니다. 켜면 시간과 비용이 늘어납니다."],
     "supervisor.plan_check.enabled": ["계획 검토(경고)", "계획을 세운 직후, 원문 요청의 금지·범위·산출물이 빠졌는지 다른 맥락의 모델이 한 번 확인해 알려 줍니다. 작업은 멈추지 않고, 켜면 비용이 조금 늘어납니다."],
     "supervisor.plan_check.min_requirements": ["계획 검토: 요구사항 수 문턱", "요구사항이 이 수 이상이면 확인합니다(요청이 긴 경우에도 확인합니다)."],
     "supervisor.plan_check.min_request_chars": ["계획 검토: 요청 길이 문턱", "요청이 이 글자 수 이상이면 확인합니다."],
