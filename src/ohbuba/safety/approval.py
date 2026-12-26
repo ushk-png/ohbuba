@@ -110,6 +110,12 @@ def skill_review_lines(review: dict[str, Any]) -> list[str]:
         for rel, text in (review.get("files") or {}).items():
             out.append(f"--- {rel} ---")
             out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
+        boxes = review.get("tool_checks") or []
+        if boxes:
+            out.append(str(review.get("tool_checks_note", "")))
+            out += [f"  {n}. [{'x' if box['checked'] else ' '}] {box['label']}" for n, box in enumerate(boxes, start=1)]
+            out.append("답: y 위 체크대로 승인 / y 1,3 → 1·3번만 묻지 않음 / y 0 → 모두 확인 / n → 거절")
+            return out
         out.append("답: y 승인 / n → 거절")
         return out
     tool = review.get("kind") == "도구"
@@ -160,6 +166,18 @@ class DenyApprover:
         return False
 
 
+def _picked_boxes(boxes: list[dict[str, Any]], numbers: str) -> set[str] | None:
+    """터미널 답의 번호를 확인 상자 값으로. 번호가 없으면 미리 켜진 것, `0`은 없음. 틀린 입력이면 None."""
+    parts = numbers.replace(",", " ").split()
+    if not parts:
+        return {str(box["key"]) for box in boxes if box.get("checked")}
+    if parts == ["0"]:
+        return set()
+    if not all(part.isdigit() and 1 <= int(part) <= len(boxes) for part in parts):
+        return None
+    return {str(boxes[int(part) - 1]["key"]) for part in parts}
+
+
 class CliApprover:
     """CLI에서 카드를 보여 주고 y/N을 받는다. 입력이 끊기면 거절이다."""
 
@@ -181,8 +199,15 @@ class CliApprover:
             while tokens and tokens[0] in ("확인", "읽기"):
                 if tokens.pop(0) == "읽기":
                     checks.add("read")
-            self.last_checks = tuple(sorted(checks))
             answer = " ".join(tokens)
+            boxes = card.skill_review.get("tool_checks") or []
+            if boxes:  # "y", "y 1,3", "y 0": 묻지 않을 도구. 번호를 잘못 쓰면 승인하지 않는다
+                head, _, numbers = answer.partition(" ")
+                picked = _picked_boxes(boxes, numbers)
+                if picked is not None:
+                    checks |= picked
+                    answer = head
+            self.last_checks = tuple(sorted(checks))
         approved = answer.lower() in ("y", "yes", "예", "네", "ㅇ")
         head, _, rest = answer.partition(" ")
         # 거절 이유: "n 이유 한 줄"처럼 거절 낱말 뒤에 적는다. 이유는 모델에게 데이터로만 전달된다

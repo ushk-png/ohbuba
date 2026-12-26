@@ -217,6 +217,7 @@ class Gateway:
         self.conversation_fn: Callable[[], str] = lambda: ""  # 지금 활성 대화 번호(cli가 커널에서 연결한다)
         self.conversations_fn: Callable[[], list[str]] = lambda: [""]  # 지금 있는 대화 번호들
         self.title_fn: Callable[[str], str] | None = None  # 대화 번호 → 제목(표시에 쓴다)
+        self.channel_scopes: dict[str, Callable[[], Any]] = {}  # 채널 → 그 채널 전용 대화에 묶는 함수(웹 실행이 넣는다)
         self.config_fn: Callable[[], Any] | None = None  # 지금 설정(자동 모드 경고의 한도 숫자)
         self.slots = RunSlots(max_concurrent)  # 대화들이 같이 쓰는 동시 실행 자리
         self.queue = TaskQueue(max_waiting, self.slots)
@@ -233,6 +234,8 @@ class Gateway:
         self._active_task_state()  # 작업 상태는 이 안에 있다(대화별 상태 객체, 지금은 하나뿐 · 2F-54 PR 1b)
         self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
         self.approval_default = modes_mod.DEFAULT_MODE
+        self._phone_window = False  # 텔레그램 자동 모드 허용 창이 열려 있는가. 메모리에만 둔다(다시 시작하면 닫힘)
+        self._phone_auto = ""  # 자동 모드를 켠 텔레그램 대화 번호(/new로 바뀌면 꺼진다)
         self.mode_recorder: Any = None  # 2F-35: (종류, 내용)을 감사 기록에 남기는 함수. CLI·웹 실행이 감사 기록을 만든 뒤 넣는다
         self._scopes: dict[str, tuple[str, str]] = {}  # 대화 번호 → (사용자가 고른 작업 범위, 허용할 테스트 명령). 메모리에만, 다시 시작하면 해제
         self.progress_listeners: list[Any] = []
@@ -256,6 +259,9 @@ class Gateway:
 
     def set_allowed_users(self, channel: str, user_ids: set[str] | None) -> None:
         """허용 사용자 목록. None이면 목록을 쓰지 않는다(로컬 채널)."""
+        before = self._allowed.get(channel)
+        if before is not None and before != {str(u) for u in user_ids or ()}:
+            self.close_phone_window("허용 사용자 변경")  # 누가 /승인 자동을 칠 수 있는지가 바뀌었다
         if user_ids is None:
             self._allowed.pop(channel, None)
         else:
@@ -316,6 +322,11 @@ class Gateway:
         elif result == TaskQueue.QUEUED:
             self._send(event.channel, PROGRESS, {"text": f"대기열에 넣었습니다({self.queue.waiting()}번째). 승인 카드가 떠 있으면 먼저 승인하거나 거절해야 앞의 작업이 끝납니다."})
         return result
+
+    def channel_scope(self, channel: str) -> Any:
+        """이 채널의 메시지·명령을 그 채널 전용 대화에서 처리하게 묶는다. 전용 대화가 없는 채널은 그대로."""
+        fn = self.channel_scopes.get(channel)
+        return fn() if fn is not None else contextlib.nullcontext()
 
     @contextlib.contextmanager
     def use_state(self, conversation_id: str) -> Iterator[None]:
@@ -435,7 +446,19 @@ class Gateway:
         payload: dict[str, Any] = {"text": text, "persist": True}
         if undo:
             payload["undo"] = undo
-        self._send(channel or self.origin, PROGRESS, payload)
+        target = channel or self.origin
+        running = self.queue.running  # 지난 작업의 출처만 남아 있을 때는 폰으로 보내지 않는다
+        if channel is None and self._own_only(target) and not (self._serves(target) and running is not None):
+            target = next((n for n in self._adapters if not self._own_only(n)), "")
+        self._send(target, PROGRESS, payload)
+
+    def _own_only(self, name: str) -> bool:
+        """자기 대화의 것만 받는 채널(Telegram). 다른 채널이 시킨 작업의 진행·카드·안내는 보내지 않는다."""
+        return bool(getattr(self._adapters.get(name), "own_only", False))
+
+    def _serves(self, name: str) -> bool:
+        """지금 일의 안내를 이 채널에 보낼 수 있는가. 예약 실행 중의 안내는 own_only 채널에 가지 않는다(카드는 present가 따로 정한다)."""
+        return not self._own_only(name) or (not self.schedule_running and self.origin == name)
 
     # ---------------------------------------------------------------- 출력 (Sink)
     def deliver(self, response: Response) -> None:
@@ -491,6 +514,66 @@ class Gateway:
         return result
 
     # ---------------------------------------------------------------- 승인 수준 (U3)
+    @property
+    def approval_mode(self) -> str:
+        """이 작업에 적용할 승인 모드. 텔레그램에서 시킨 작업은 컴퓨터의 자동 모드를 이어받지 않는다(폰의 자동 모드는 따로)."""
+        mode = self.__dict__.get("_mode_value", modes_mod.DEFAULT_MODE)
+        running = self.queue.running
+        if running is None or not self._own_only(running.channel):
+            return mode
+        if self._phone_auto and self._phone_auto == self.conversation_fn() and self.phone_window_open():
+            return modes_mod.AUTO
+        if mode != modes_mod.AUTO:
+            return mode
+        default = self.approval_default
+        return default if default != modes_mod.AUTO else modes_mod.DEFAULT_MODE
+
+    @approval_mode.setter
+    def approval_mode(self, value: str) -> None:
+        self.__dict__["_mode_value"] = value
+
+    # ------------------------------------------------------------ 텔레그램 자동 모드 허용 창
+    def open_phone_window(self, *, local: bool, confirmed: bool) -> str | None:
+        """이 컴퓨터의 웹에서 경고를 확인한 뒤에만 연다. 닫을 때까지 열려 있다. 거절 이유를 돌려주고, 열었으면 None."""
+        if not local:
+            self._record_mode("mode_refused", "텔레그램 자동 모드 창 거절: 이 컴퓨터가 아님 | 채널: web")
+            return "이 컴퓨터에서만 열 수 있습니다."
+        if not confirmed:
+            return "경고를 확인해야 열 수 있습니다."
+        self._phone_window = True
+        self._record_mode("mode_change", "텔레그램 자동 모드 창 열림 | 채널: web")
+        self.notify("텔레그램 자동 모드 허용 창을 열었습니다(닫을 때까지 열려 있습니다). "
+                    "텔레그램에서 /승인 자동을 치면 그 대화가 자동 모드가 됩니다.", "web")
+        return None
+
+    def close_phone_window(self, why: str) -> None:
+        if not self._phone_window:
+            return
+        self._phone_window, self._phone_auto = False, ""
+        self._record_mode("mode_change", f"텔레그램 자동 모드 창 닫힘({why})")
+        self.notify(f"텔레그램 자동 모드 허용 창이 닫혔습니다({why}). 텔레그램 자동 모드도 꺼졌습니다.", "web")
+
+    def phone_window_open(self) -> bool:
+        return self._phone_window
+
+    def set_phone_auto(self, on: bool) -> str:
+        """텔레그램에서 직접 친 /승인 자동(끄기). 텔레그램 대화에 묶인 스레드가 부른다. 답할 문구를 돌려준다."""
+        if not on:
+            if not self._phone_auto:
+                return "텔레그램 자동 모드는 켜져 있지 않습니다."
+            self._phone_auto = ""
+            self._record_mode("mode_change", "텔레그램 자동 모드 끔 | 채널: telegram")
+            self.notify("텔레그램 대화의 자동 모드가 꺼졌습니다.", "web")
+            return "자동 모드를 껐습니다."
+        if not self.phone_window_open():
+            self._record_mode("mode_refused", "텔레그램 자동 모드 켜기 거절: 허용 창이 닫혀 있음 | 채널: telegram")
+            return "지금은 켤 수 없습니다. 이 컴퓨터의 웹 화면에서 [텔레그램 자동 모드 허용 창 열기]를 먼저 누르세요."
+        self._phone_auto = self.conversation_fn()
+        self._record_mode("mode_change", "텔레그램 자동 모드 켬 | 채널: telegram")
+        self.notify("텔레그램 대화의 자동 모드가 켜졌습니다. 끄려면 [허용 창 닫기]를 누르세요.", "web")
+        return ("이 텔레그램 대화를 자동 모드로 바꿨습니다. 설정·승인·예산·보안 변경은 여전히 거부합니다. "
+                "끄기: /승인 자동 끄기")
+
     def _record_mode(self, kind: str, detail: str) -> None:
         """승인 모드의 바뀜·거절을 감사 기록에 한 줄 남긴다(2F-35). 못 남겨도 모드 바꾸기는 막지 않는다."""
         recorder = self.mode_recorder
@@ -592,7 +675,8 @@ class Gateway:
         `checks`는 도구 검토 카드의 확인 상자(read: 읽기 선언 확인) 또는 계획 단위 승인의 명령군. 이 컴퓨터에서만 받는다."""
         entry: dict[str, Any] = {}
         if checks and local:
-            entry["checks"] = sorted({c for c in checks if c in ("read", "read_queries", "build_test", "workspace_scripts")})
+            entry["checks"] = sorted({c for c in checks if c in ("read", "read_queries", "build_test", "workspace_scripts")
+                                      or str(c).startswith("quiet:")})  # quiet: 외부 앱 도구 검토의 "묻지 않음"
         if remember in ("session", "folder", "global") and (local or allow_remote_rules):
             entry["remember"] = remember
         if excluded:
@@ -664,7 +748,8 @@ class Gateway:
             self.progress_started = now
         started = self.progress_started if self.progress_started is not None else now
         step = {"kind": kind, "text": redact(text)[:120], "n": len(self.progress_steps) + (0 if kind in ("done", "stopped") else 1),
-                "elapsed": round(now - started, 1), "at": now, "conversation_id": self.conversation_fn()}
+                "elapsed": round(now - started, 1), "at": now, "conversation_id": self.conversation_fn(),
+                "channel": self._origin}  # 어느 채널이 시킨 작업의 단계인가
         if kind not in ("done", "stopped"):
             self.progress_steps.append(step)
         for fn in list(self.progress_listeners):
@@ -721,15 +806,25 @@ class Gateway:
                     self._cond.wait(POLL_SEC)
         return not self.stop_requested
 
-    def present(self, card: Card, wait: TaskWait, *, deadline_sec: float | None = None) -> str:
+    def _takes_schedule_cards(self, name: str) -> bool:
+        fn = getattr(self._adapters.get(name), "schedule_cards", None)
+        return bool(fn and fn())
+
+    def present(self, card: Card, wait: TaskWait, *, deadline_sec: float | None = None, schedule: str = "") -> str:
         """카드를 연결된 채널에 띄우고 답을 기다린다. 승인 수준은 보지 않는다(부르는 쪽이 정한다).
 
         돌려주는 값: approved / denied / expired. deadline_sec가 있으면 그 시간이 지나면 만료로 본다(예약 실행의
-        총 대기 상한). 기다린 시간은 wait와 waited_sec에 더한다."""
+        총 대기 상한). 기다린 시간은 wait와 waited_sec에 더한다. schedule은 예약 실행의 카드일 때 그 작업 이름."""
         risk = risk_of(getattr(card, "risk", None))
-        names = tuple(self._adapters)
+        if schedule:  # 예약 카드: 폰에는 설정이 켜져 있을 때만. 설정·보안 변경 성격은 이 컴퓨터에서만 승인
+            if getattr(card, "protected", False) or getattr(card, "scope", "") == Scope.CONFIG.value:
+                risk = Risk.LOCAL
+            names = tuple(n for n in self._adapters if not self._own_only(n) or self._takes_schedule_cards(n))
+        else:  # 폰에는 폰에서 시킨 작업의 카드만(예약이 도는 중에 다른 대화의 폰 작업이 띄운 카드도 폰에 간다)
+            names = tuple(n for n in self._adapters if not self._own_only(n) or self.origin == n)
         user_tool = bool(getattr(card, "user_tool", False))
-        record = self.broker.create(card.tool, card.action_hash, risk, names, origin=self.origin, user_tool=user_tool)
+        origin = None if schedule else self.origin  # 예약 카드는 시킨 채널이 없다(재알림도 보내지 않는다)
+        record = self.broker.create(card.tool, card.action_hash, risk, names, origin=origin, user_tool=user_tool)
         started = self._clock.monotonic()
         st = self._active_task_state()  # 이 카드를 띄운 대화의 상태(중지는 그 대화의 것만 본다)
         conv_id = self.conversation_fn()
@@ -740,7 +835,7 @@ class Gateway:
             adapter = self._adapters[name]
             can, chars, why = self.policy.decide(risk, self.trust_of(name), user_tool=user_tool)
             view = ApprovalView(record.card_id, card, risk.value, can, why, chars, card.action_hash[:8],
-                                record.expires, conversation_label=label, conversation_id=conv_id)
+                                record.expires, conversation_label=label, conversation_id=conv_id, schedule=schedule)
             reply = self._safe(name, lambda a=adapter, v=view: a.present_approval(v))
             if isinstance(reply, ApprovalReply):
                 self.respond(name, reply)
@@ -770,8 +865,12 @@ class Gateway:
         if record.state is CardState.EXPIRED:
             self.last_outcome, self.last_card_id, self.last_channel = "expired", record.card_id, ""
             self._close_others(record, "expired", except_channel=None)
-            target = record.origin if record.origin in self._adapters else next(iter(self._adapters), "")
-            self._send(target, ERROR, {"code": "approval_expired", "text": EXPIRED_TEXT})
+            targets = [record.origin if record.origin in self._adapters else next(iter(self._adapters), "")]
+            text = EXPIRED_TEXT
+            if schedule:  # 카드를 받은 폰에도 만료를 알린다
+                targets, text = list(names), f"[예약: {schedule}] {EXPIRED_TEXT}"
+            for target in targets:
+                self._send(target, ERROR, {"code": "approval_expired", "text": text})
             return "expired"
         self.last_choice = record.choice if record.state is CardState.DENIED else ""  # 거절과 함께 고른 다른 선택지
         self.last_reason = record.reason if record.state is CardState.DENIED else ""  # 거절하며 적은 이유(데이터)
@@ -810,7 +909,8 @@ class Gateway:
             viewer = getattr(adapter, "has_viewer", None)
             if callable(viewer) and not self._safe(name, viewer):
                 continue
-            if self.status.get(name) == "error":
+            if self.status.get(name) == "error" or (self._own_only(name) and (
+                    getattr(adapter, "locked", False) or not self._takes_schedule_cards(name))):
                 continue
             can, _, _ = self.policy.decide(level, self.trust_of(name))
             if can:
@@ -821,6 +921,9 @@ class Gateway:
         allowed = self._allowed.get(channel)
         user_ok = allowed is None or (reply.user_id is not None and reply.user_id in allowed)
         with self._cond:
+            sent = self.broker.get(reply.card_id)
+            if sent is not None and self._own_only(channel) and channel not in sent.channels:  # 보낸 적 없는 카드는 답할 수 없다
+                return Reply("unknown", "알 수 없는 카드입니다.")
             result = self.broker.respond(reply.card_id, reply.approved, channel=channel,
                                          trust=self.trust_of(channel, claimed_trust), user_allowed=user_ok,
                                          confirm=reply.confirm, choice=reply.choice, reason=reply.reason)

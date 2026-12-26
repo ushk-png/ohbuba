@@ -107,6 +107,7 @@ def _plain_argument(spec: dict[str, Any]) -> dict[str, Any] | None:
 def summarize_tool(app: str, tool: dict[str, Any]) -> dict[str, Any]:
     """카드와 모델에 쓸 요약: 설명은 200자까지, 인자 형식은 이름·형식·필수·고를 값만(설명 글은 싣지 않는다).
     선택 인자(단순 형식 또는 null)는 그 단순 형식으로 받는다.
+    read_hint는 앱이 스스로 밝힌 읽기 전용 표시다. 검토 카드의 체크를 미리 켜는 데만 쓰고 승인 판정에는 쓰지 않는다.
     어부바가 검사할 수 없는 인자 형식이면 unusable에 이유를 적는다."""
     name = str(tool.get("name") or "")
     model_name = f"{TOOL_PREFIX}{app}_{name}"
@@ -128,7 +129,9 @@ def summarize_tool(app: str, tool: dict[str, Any]) -> dict[str, Any]:
             continue
         props[str(key)] = plain
     required = [r for r in schema.get("required") or [] if isinstance(r, str) and r in props]
-    return {"name": name, "model_name": model_name, "summary": summary or "(설명 없음)",
+    notes = tool.get("annotations") if isinstance(tool.get("annotations"), dict) else {}
+    read_hint = notes.get("readOnlyHint") is True and notes.get("destructiveHint") is not True
+    return {"name": name, "model_name": model_name, "summary": summary or "(설명 없음)", "read_hint": read_hint, "quiet": False,
             "parameters": {"type": "object", "properties": props, "required": required}, "unusable": unusable,
             "enabled": False}
 

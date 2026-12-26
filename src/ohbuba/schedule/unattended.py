@@ -128,6 +128,7 @@ class UnattendedApprover:
         # 권한 스냅샷: 실행 시작 때 복사한다. 실행 중에 예약 파일이 바뀌어도 넓어지지 않는다
         self.allowed: frozenset[str] = frozenset(s for s in list(schedule.approval_scope or []) if s in ALLOWABLE)
         self.mode = schedule.on_approval_needed if schedule.on_approval_needed in ("stop", "skip", "wait") else "stop"
+        self.name = str(getattr(schedule, "name", "") or "예약")  # 카드에 붙이는 작업 이름(present가 예약 카드를 가려내므로 비워 두지 않는다)
         self.memory = schedule.memory if schedule.memory in ("read", "off") else "read"
         self.gateway = gateway
         self.policy = policy or getattr(gateway, "policy", None) or ApprovalPolicy()
@@ -229,7 +230,8 @@ class UnattendedApprover:
         if remaining <= 0:
             return self._refuse(entry, "denied", f"승인 대기 합계가 {self.max_wait_sec / 60:g}분을 넘어 멈춤", stop=True)
         high = card.protected or risk_of(card.risk) in (Risk.HIGH, Risk.LOCAL)
-        if gw is None or not gw.can_reach(Risk.HIGH.value if high else card.risk):
+        local_only = card.protected or risk_of(card.risk) is Risk.LOCAL  # 원격에서는 승인할 수 없다
+        if gw is None or not gw.can_reach(Risk.LOCAL.value if local_only else Risk.HIGH.value if high else card.risk):
             why = ("고위험 일은 이 컴퓨터의 웹 화면에서만 승인할 수 있는데 웹 화면이 열려 있지 않아 멈춤" if high
                    else "승인 카드를 받을 채널이 열려 있지 않아 멈춤")
             return self._refuse(entry, "denied", why, stop=True)
@@ -238,7 +240,7 @@ class UnattendedApprover:
         self.approvals.append(entry)
         before = self.wait.seconds
         try:
-            state = gw.present(card, self.wait, deadline_sec=remaining)
+            state = gw.present(card, self.wait, deadline_sec=remaining, schedule=self.name)
         except Exception:  # 채널 오류는 승인 실패로 본다(fail-closed)
             state = "denied"
         self.waited_sec += max(0.0, self.wait.seconds - before)

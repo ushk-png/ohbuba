@@ -7,7 +7,7 @@ from typing import Any
 
 from ohbuba.apps.installer import Facts
 from ohbuba.apps.meta import MODEL_LABELS, AppMeta
-from ohbuba.apps.names import COMMAND, LABEL
+from ohbuba.apps.names import COMMAND, LABEL, QUIET_PREFIX
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.skills.review import LOCAL_RISK
 from ohbuba.skills.toolmeta import RISK_LABELS
@@ -57,7 +57,7 @@ def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: st
         ["설치 위치", f"~/.ohbuba/apps/{meta.name}/venv (전용 가상환경, 이전 것은 한 세대 보관)"],
         ["MCP 실행 명령", " ".join(meta.command) + f" · 호출 시간 상한 {meta.timeout_sec}초"],
         ["넘기는 환경 변수", env], ["모델", MODEL_LABELS[meta.model] + (f" · {meta.model_name}" if meta.model_name else "")],
-        ["모델 설명", MODEL_NOTES[meta.model]], ["위험", RISK_LABELS[meta.risk] + "(외부 앱은 최소 중위험)"],
+        ["모델 설명", MODEL_NOTES[meta.model]], ["위험", RISK_LABELS[meta.risk] + "(묻지 않음으로 고르지 않은 도구는 부를 때마다 확인)"],
     ]
     rows.append(["시작한 쪽", "모델(초안을 써서 시작)" if by_model else "사용자(직접 입력)"])
     warns = ([MODEL_STARTED] if by_model else []) + list(facts.warnings)
@@ -73,7 +73,12 @@ def install_card(meta: AppMeta, facts: Facts, meta_text: str, *, update_from: st
                  args, review, warns[0] if warns else None)
 
 
-def tools_card(meta: AppMeta, tools: list[dict[str, Any]], digest: str) -> Card:
+QUIET_NOTE = ('"읽기 전용, 묻지 않음"으로 체크한 도구만 카드 없이 실행하고, 나머지는 부를 때마다 확인합니다. '
+              "미리 켜진 체크는 앱이 스스로 밝힌 표시라 어부바가 확인한 것이 아닙니다. 보내기·바꾸기·지우기를 하는 도구는 체크하지 마세요.")
+
+
+def tools_card(meta: AppMeta, tools: list[dict[str, Any]], digest: str, *, chosen: set[str] | None = None) -> Card:
+    """chosen: 같은 도구 목록을 다시 검토할 때 앞서 고른 "묻지 않음" 도구 이름. 없으면 앱의 읽기 표시를 미리 체크한다."""
     rows = [["앱 이름", meta.name], ["패키지", f"{meta.package} {meta.version}"]]
     for t in tools:
         state = f"쓸 수 없음: {t['unusable']}" if t.get("unusable") else "승인하면 켬"
@@ -81,13 +86,19 @@ def tools_card(meta: AppMeta, tools: list[dict[str, Any]], digest: str) -> Card:
                            for k, v in t["parameters"]["properties"].items()) or "없음"
         rows.append([t["model_name"], f"{t['summary']} · 인자: {params} · {state}"])
     usable = [t for t in tools if not t.get("unusable")]
+    quiet: list[dict[str, Any]] = []
+    if meta.risk != "high":  # 고위험 앱은 모두 확인한다
+        quiet = [{"key": QUIET_PREFIX + t["model_name"], "label": f"{t['model_name']} — {t['summary']}",
+                  "checked": t["model_name"] in chosen if chosen is not None else bool(t.get("read_hint"))}
+                 for t in usable]
     review = {"kind": LABEL, "name": meta.name, "mode_label": "도구 검토", "rows": rows, "warnings": [],
               "files": {}, "hash": digest, "requested": True, "band": f"도구 {len(tools)}개 중 {len(usable)}개 사용 가능",
-              "hints": [], "hint_lines": [], "checks_optional": [],
+              "hints": [], "hint_lines": [], "checks_optional": [], "tool_checks": quiet,
+              "tool_checks_note": QUIET_NOTE if quiet else "",
               "no_sandbox": REMAINING_RISKS[0],
               "remaining_risks": list(REMAINING_RISKS),
               "new_conversation": "모델의 도구 목록에는 다음 새 대화부터 보입니다.", "buttons": ["승인", "거절"]}
     args = {"app": meta.name, "tools_hash": digest}
     return _card(f"{LABEL} 도구 검토: {meta.name} · 사용 가능 {len(usable)}개", "app_tools_review",
-                 "승인하면 새 대화부터 모델이 이 도구들을 부를 수 있습니다(부를 때마다 지금 승인 규칙을 따릅니다).",
+                 "승인하면 새 대화부터 모델이 이 도구들을 부를 수 있습니다. 묻지 않음으로 고르지 않은 도구는 부를 때마다 확인합니다.",
                  f"{COMMAND} 끄기 {meta.name}로 끌 수 있습니다.", args, review, None)
