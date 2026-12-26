@@ -164,6 +164,7 @@ class TelegramAdapter(ChannelAdapter):
         self.on_paired = on_paired
         self.on_lock = on_lock
         self.on_allowed_change: Callable[[set[str]], None] | None = None
+        self.schedule_cards_fn: Callable[[], bool] | None = None  # 예약 카드를 받는가(설정을 그때그때 읽는다)
         self.typing_every_sec = typing_every_sec
         self.max_backoff_sec = max_backoff_sec  # 받기 실패 뒤 다시 시도 간격의 상한(시험은 짧게 넣는다)
         self.bot_username: str | None = None
@@ -236,6 +237,14 @@ class TelegramAdapter(ChannelAdapter):
         self._thread = threading.Thread(target=self._loop, name="ohbuba-telegram", daemon=True)
         self._thread.start()
 
+    def schedule_cards(self) -> bool:
+        return bool(self.schedule_cards_fn and self.schedule_cards_fn())
+
+    def _disconnected(self) -> None:
+        close = getattr(getattr(self, "_inbox", None), "close_phone_window", None)
+        if close is not None:
+            close("텔레그램 연결 끊김")
+
     def stop(self) -> None:
         self._stop.set()
         self._stop_typing()
@@ -255,6 +264,7 @@ class TelegramAdapter(ChannelAdapter):
                 failures += 1
                 self.status = "error"
                 self.errors.append(f"poll:{exc.code}")
+                self._disconnected()
                 if exc.code in (401, 403):  # Telegram이 토큰을 거부했다: 다시 시도해도 소용없다
                     self.status = "token_invalid"
                     return
@@ -263,6 +273,7 @@ class TelegramAdapter(ChannelAdapter):
                 failures += 1
                 self.status = "error"
                 self.errors.append(f"poll:{type(exc).__name__}")
+                self._disconnected()
                 self._stop.wait(self.poll_backoff(failures))
 
     def poll_backoff(self, failures: int) -> float:
@@ -756,7 +767,9 @@ class TelegramAdapter(ChannelAdapter):
         card = view.card
         left = max(0, round((view.expires_at - self._clock.time()) / 60))
         lines = []
-        if view.conversation_label:  # 일하는 대화가 둘 이상일 때만(2F-54 PR 4)
+        if view.schedule:
+            lines.append(f"[예약: {view.schedule}]")
+        elif view.conversation_label:  # 일하는 대화가 둘 이상일 때만(2F-54 PR 4)
             lines.append(f"[대화: {view.conversation_label}]")
         if card.mismatch:
             lines.append(f"⚠ {card.mismatch}")

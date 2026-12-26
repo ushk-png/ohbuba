@@ -51,6 +51,8 @@ SETTINGS: tuple[Setting, ...] = (
        "텔레그램에서도 작업 공간 밖을 이 컴퓨터처럼 읽는다. 비밀 경로는 계속 거부(켤 때 경고)"),
     _s("channels.telegram.send_files", bool, False,
        "결과 파일을 텔레그램으로 보낸다(형식 제한 없음, 10MB 이하). outbound가 card일 때만, 보낼 때마다 카드(켤 때 경고)"),
+    _s("channels.telegram.schedule_cards", bool, True,
+       "예약 실행의 승인 카드를 텔레그램으로도 받는다(결과 한 줄과 카드·만료 안내만, 진행 상황은 보내지 않음)"),
     _s("ui.theme", str, "system", "화면 테마", choices=("system", "light", "dark"), remote_changeable=True),
     _s("ui.font_size", str, "normal", "글자 크기", choices=("small", "normal", "large"), remote_changeable=True),
     _s("ui.enter_to_send", bool, True, "Enter로 보내기", remote_changeable=True),

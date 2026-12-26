@@ -41,6 +41,7 @@ class Limits:
     outbound: str = "deny"  # "card"면 외부 행동을 카드로 확인하고 할 수 있다
     read_all: bool = False  # 작업 공간 밖 읽기를 이 컴퓨터처럼(비밀 경로는 계속 거부)
     send_files: bool = False  # 결과 파일 보내기(outbound가 card일 때만)
+    schedule_cards: bool = True  # 예약 실행의 승인 카드를 폰으로도
 
 
 def from_raw(raw: dict[str, Any]) -> Limits:
@@ -51,7 +52,8 @@ def from_raw(raw: dict[str, Any]) -> Limits:
     except (TypeError, ValueError):
         send = DEFAULT_MAX_SEND_CHARS
     return Limits(folders, max(1, min(send, HARD_MAX_SEND_CHARS)), "card" if tg.get("outbound") == "card" else "deny",
-                  tg.get("read_all") is True, tg.get("send_files") is True)
+                  tg.get("read_all") is True, tg.get("send_files") is True,
+                  tg.get("schedule_cards") is not False)
 
 
 def load(path: Path | None = None) -> Limits:

@@ -259,6 +259,9 @@ class Gateway:
 
     def set_allowed_users(self, channel: str, user_ids: set[str] | None) -> None:
         """허용 사용자 목록. None이면 목록을 쓰지 않는다(로컬 채널)."""
+        before = self._allowed.get(channel)
+        if before is not None and before != {str(u) for u in user_ids or ()}:
+            self.close_phone_window("허용 사용자 변경")  # 누가 /승인 자동을 칠 수 있는지가 바뀌었다
         if user_ids is None:
             self._allowed.pop(channel, None)
         else:
@@ -443,7 +446,7 @@ class Gateway:
         return bool(getattr(self._adapters.get(name), "own_only", False))
 
     def _serves(self, name: str) -> bool:
-        """지금 일의 카드를 이 채널에 보낼 수 있는가. 예약 실행의 카드는 own_only 채널에 가지 않는다(결과 한 줄 알림만)."""
+        """지금 일의 안내를 이 채널에 보낼 수 있는가. 예약 실행 중의 안내는 own_only 채널에 가지 않는다(카드는 present가 따로 정한다)."""
         return not self._own_only(name) or (not self.schedule_running and self.origin == name)
 
     # ---------------------------------------------------------------- 출력 (Sink)
@@ -811,15 +814,25 @@ class Gateway:
                     self._cond.wait(POLL_SEC)
         return not self.stop_requested
 
-    def present(self, card: Card, wait: TaskWait, *, deadline_sec: float | None = None) -> str:
+    def _takes_schedule_cards(self, name: str) -> bool:
+        fn = getattr(self._adapters.get(name), "schedule_cards", None)
+        return bool(fn and fn())
+
+    def present(self, card: Card, wait: TaskWait, *, deadline_sec: float | None = None, schedule: str = "") -> str:
         """카드를 연결된 채널에 띄우고 답을 기다린다. 승인 수준은 보지 않는다(부르는 쪽이 정한다).
 
         돌려주는 값: approved / denied / expired. deadline_sec가 있으면 그 시간이 지나면 만료로 본다(예약 실행의
-        총 대기 상한). 기다린 시간은 wait와 waited_sec에 더한다."""
+        총 대기 상한). 기다린 시간은 wait와 waited_sec에 더한다. schedule은 예약 실행의 카드일 때 그 작업 이름."""
         risk = risk_of(getattr(card, "risk", None))
-        names = tuple(n for n in self._adapters if self._serves(n))  # 폰에는 폰에서 시킨 작업의 카드만
+        if schedule:  # 예약 카드: 폰에는 설정이 켜져 있을 때만. 설정·보안 변경 성격은 이 컴퓨터에서만 승인
+            if getattr(card, "protected", False) or getattr(card, "scope", "") == Scope.CONFIG.value:
+                risk = Risk.LOCAL
+            names = tuple(n for n in self._adapters if not self._own_only(n) or self._takes_schedule_cards(n))
+        else:  # 폰에는 폰에서 시킨 작업의 카드만(예약이 도는 중에 다른 대화의 폰 작업이 띄운 카드도 폰에 간다)
+            names = tuple(n for n in self._adapters if not self._own_only(n) or self.origin == n)
         user_tool = bool(getattr(card, "user_tool", False))
-        record = self.broker.create(card.tool, card.action_hash, risk, names, origin=self.origin, user_tool=user_tool)
+        origin = None if schedule else self.origin  # 예약 카드는 시킨 채널이 없다(재알림도 보내지 않는다)
+        record = self.broker.create(card.tool, card.action_hash, risk, names, origin=origin, user_tool=user_tool)
         started = self._clock.monotonic()
         st = self._active_task_state()  # 이 카드를 띄운 대화의 상태(중지는 그 대화의 것만 본다)
         conv_id = self.conversation_fn()
@@ -830,7 +843,7 @@ class Gateway:
             adapter = self._adapters[name]
             can, chars, why = self.policy.decide(risk, self.trust_of(name), user_tool=user_tool)
             view = ApprovalView(record.card_id, card, risk.value, can, why, chars, card.action_hash[:8],
-                                record.expires, conversation_label=label, conversation_id=conv_id)
+                                record.expires, conversation_label=label, conversation_id=conv_id, schedule=schedule)
             reply = self._safe(name, lambda a=adapter, v=view: a.present_approval(v))
             if isinstance(reply, ApprovalReply):
                 self.respond(name, reply)
@@ -860,8 +873,12 @@ class Gateway:
         if record.state is CardState.EXPIRED:
             self.last_outcome, self.last_card_id, self.last_channel = "expired", record.card_id, ""
             self._close_others(record, "expired", except_channel=None)
-            target = record.origin if record.origin in self._adapters else next(iter(self._adapters), "")
-            self._send(target, ERROR, {"code": "approval_expired", "text": EXPIRED_TEXT})
+            targets = [record.origin if record.origin in self._adapters else next(iter(self._adapters), "")]
+            text = EXPIRED_TEXT
+            if schedule:  # 카드를 받은 폰에도 만료를 알린다
+                targets, text = list(names), f"[예약: {schedule}] {EXPIRED_TEXT}"
+            for target in targets:
+                self._send(target, ERROR, {"code": "approval_expired", "text": text})
             return "expired"
         self.last_choice = record.choice if record.state is CardState.DENIED else ""  # 거절과 함께 고른 다른 선택지
         self.last_reason = record.reason if record.state is CardState.DENIED else ""  # 거절하며 적은 이유(데이터)
@@ -900,7 +917,8 @@ class Gateway:
             viewer = getattr(adapter, "has_viewer", None)
             if callable(viewer) and not self._safe(name, viewer):
                 continue
-            if self.status.get(name) == "error" or self._own_only(name):  # 예약 카드는 own_only 채널에 가지 않는다
+            if self.status.get(name) == "error" or (self._own_only(name) and (
+                    getattr(adapter, "locked", False) or not self._takes_schedule_cards(name))):
                 continue
             can, _, _ = self.policy.decide(level, self.trust_of(name))
             if can:

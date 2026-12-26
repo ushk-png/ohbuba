@@ -57,6 +57,7 @@ _PLAIN = frozenset({
 
 _SECURITY = frozenset({
     "channels.telegram.outbound", "channels.telegram.read_all", "channels.telegram.send_files",
+    "channels.telegram.schedule_cards",
     "approvals.approve_high_risk_remote", "approvals.auto.confirm_by_speech", "approvals.auto.keep_across_restart",
     "approvals.auto.pause_after_high_risk", "approvals.batch.enabled", "approvals.batch.max_items",
     "approvals.card.diff_max_lines", "approvals.card.show_diff", "approvals.confirm_hash_chars",
@@ -104,6 +105,7 @@ WARNINGS = {
     "channels.telegram.outbound": "경고: 폰에서 시킨 일이 승인 카드를 거쳐 밖으로 푸시·발송할 수 있게 됩니다. " + _PHONE_RISK,
     "channels.telegram.read_all": "경고: 폰에서 시킨 일이 작업 공간 밖 파일을 읽고 그 내용이 텔레그램 서버를 거칠 수 있습니다. " + _PHONE_RISK,
     "channels.telegram.send_files": "경고: 작업 공간 파일이 텔레그램 서버를 거쳐 폰으로 갈 수 있습니다. " + _PHONE_RISK,
+    "channels.telegram.schedule_cards": "경고: 폰 계정이 탈취되면 예약 작업의 카드를 승인할 수 있습니다.",
 }
 
 

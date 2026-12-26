@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from ohbuba import config_store
+from ohbuba import config_store, telegram_limits
 from ohbuba.gateway.events import USER_MESSAGE, Event
 from ohbuba.gateway.registry import SecurityDecl
 from ohbuba.gateway.telegram import BotApi, TelegramAdapter, connect_telegram
@@ -133,7 +133,6 @@ def register_channel_commands(gateway: Any, kernel: Any) -> None:
 
 def _limits_controller(config: Any, gateway: Any, config_path: Path | None) -> Any:
     """A2 6.1.1: 텔레그램 /폴더·/분량·/되돌리기 처리기. 바뀐 값은 설정 파일에 저장하고 컴퓨터 화면에 알린다."""
-    from ohbuba import telegram_limits
     from ohbuba.clock import SystemClock
     from ohbuba.config import ohbuba_home
 
@@ -178,5 +177,6 @@ def attach_telegram(config: Any, gateway: Any, err: TextIO, *, config_path: Path
     adapter_kw.setdefault("limits", _limits_controller(config, gateway, config_path))
     adapter = TelegramAdapter.from_config(api, config.raw, locked=bool(tg.get("locked")), on_lock=persist_lock,
                                           **adapter_kw)
+    adapter.schedule_cards_fn = lambda: telegram_limits.load(config_path).schedule_cards
     connect_telegram(gateway, adapter)
     return adapter

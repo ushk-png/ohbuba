@@ -93,7 +93,7 @@ class Stack:
         ns = argparse.Namespace(lan=False, port=0, config=None, config_sub=None)
         self.thread = threading.Thread(
             target=lambda: run_web(ns, self.config, self.gateway, self.kernel, self.observer, self.audit,
-                                   self.session, self.out, self.err, until=self.stop), daemon=True)
+                                   self.session, self.out, self.err, until=self.stop, model=self.model), daemon=True)
         self.thread.start()
         url = wait_for(lambda: re.search(r"웹 화면이 켜졌습니다: http://127\.0\.0\.1:(\d+)/", self.out.getvalue()), "웹 주소 표시")
         self.port = int(url.group(1))
