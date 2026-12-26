@@ -754,7 +754,7 @@
     $("sb-memory").setAttribute("aria-expanded", String(id === "panel-memory" && open));
     $("sb-schedule").setAttribute("aria-expanded", String(id === "panel-schedule" && open));
     if (open && id !== "panel-settings" && window.OhbubaHistory) { OhbubaHistory.closeView(); OhbubaHistory.closeDrawer(); }  // 가운데에 하나만, 좁은 화면은 서랍을 닫고 전체 화면으로
-    if (id === "panel-settings") { $("set-q").value = ""; $("set-q-clear").hidden = true; updateSettingsAlert(); refreshStatus(); loadSettings(); }
+    if (id === "panel-settings") { fieldNote = {}; $("set-q").value = ""; $("set-q-clear").hidden = true; updateSettingsAlert(); refreshStatus(); loadSettings(); }
     if (id === "panel-memory") loadMemory();
     if (id === "panel-schedule" && open) loadSchedules();
     if (id === "panel-tools" && open) loadToolsView();
@@ -933,7 +933,7 @@
     $("tg-disconnect").onclick = function () { confirmDisconnect("telegram"); };
     $("web-disconnect").onclick = function () { confirmDisconnect("web"); };
     $("web-lan").onchange = saveLan;
-    $("web-port-save").onclick = savePort;
+    bindCommit($("web-port"), savePort);
     $("web-phone").onclick = openOnPhone;
     $("btn-doctor").onclick = runDoctor;
     $("btn-restart").onclick = requestRestart;
@@ -950,7 +950,7 @@
     setInterval(refreshStatus, 3000);  // 상태 화면은 열려 있을 때만 갱신한다
   }
   function setConnectEnabled(on) {
-    ["tg-token", "tg-save", "tg-pair", "tg-disconnect", "web-lan", "web-port", "web-port-save",
+    ["tg-token", "tg-save", "tg-pair", "tg-disconnect", "web-lan", "web-port",
      "web-disconnect", "btn-doctor", "btn-restart", "web-phone"].forEach(function (id) {
       var n = $(id); if (n) n.disabled = !on;
     });
@@ -982,10 +982,10 @@
       if (r.telegram) { if (settingsData) settingsData.telegram = r.telegram; showTelegram(r.telegram); }
       var web = (r.channels || []).filter(function (c) { return c.name === "web"; })[0];
       var tg = (r.channels || []).filter(function (c) { return c.name === "telegram"; })[0];
-      if (web) { $("web-lan").checked = !!web.lan; if (web.port) $("web-port").value = web.port; }
+      if (web) { $("web-lan").checked = !!web.lan; drawLanChip(); if (web.port && document.activeElement !== $("web-port")) { $("web-port").value = web.port; $("web-port").dataset.orig = $("web-port").value; } }
       if (tg) { renderUsers(tg.users || []); if (tg.token_hint) $("tg-hint").textContent = "저장됨 · " + tg.token_hint; if (tg.bot_name) $("tg-hint").textContent += " · @" + tg.bot_name; }
       var locked = !!r.lan_locked;  // 토큰 저장·재시작은 이 컴퓨터에서 늘 된다. 지우기·해제·포트만 같은 와이파이가 켜진 동안 막는다
-      ["tg-disconnect", "web-port-save", "web-disconnect"].forEach(function (id) {
+      ["tg-disconnect", "web-port", "web-disconnect"].forEach(function (id) {
         $(id).disabled = locked || !connectLocal;
         $(id).title = locked ? LAN_LOCK_REASON : "";
       });
@@ -993,7 +993,7 @@
       $("web-lan").disabled = !connectLocal; $("web-phone").disabled = !connectLocal;
     });
   }
-  var LAN_LOCK_REASON = "같은 와이파이 접속이 켜져 있는 동안에는 연결 끊기·포트 저장·웹 연결 해제를 막아 둡니다. 바꾸려면 먼저 '같은 와이파이에서 접속'을 끄세요.";
+  var LAN_LOCK_REASON = "같은 와이파이 접속이 켜져 있는 동안에는 연결 끊기·포트 바꾸기·웹 연결 해제를 막아 둡니다. 바꾸려면 먼저 '같은 와이파이에서 접속'을 끄세요.";
   function renderUsers(users) {
     var ul = $("tg-users"); ul.textContent = "";
     if (!users.length) { ul.appendChild(el("li", "hint", "아직 없습니다.")); return; }
@@ -1044,7 +1044,12 @@
       });
     }, 2000);
   }
+  function drawLanChip() {
+    var on = $("web-lan").checked, chip = $("web-lan-chip");
+    chip.className = "tv-pill " + (on ? "tv-st-on" : "tv-st-off"); chip.lastChild.textContent = on ? "켜짐" : "꺼짐";
+  }
   function saveLan() {
+    drawLanChip();
     connectPost("/api/connect/web/lan", { lan: $("web-lan").checked }).then(function (r) {
       showConnectResult(r);
       if (!$("web-lan").checked) { $("lan-box").hidden = true; if (lanTimer) clearTimeout(lanTimer); }
@@ -1068,8 +1073,19 @@
       box.hidden = false;
     });
   }
-  function savePort() {
-    connectPost("/api/connect/web/port", { port: Number($("web-port").value) }).then(showConnectResult);
+  function savePort(text, original) {
+    var note = $("web-port-status");
+    function show(msg, bad) { note.textContent = msg; note.className = "set-status" + (bad ? " bad" : ""); note.hidden = false; }
+    function refuse(reason) {
+      $("web-port").value = original; $("web-port").dataset.orig = original;
+      show("저장하지 않았어요. " + reason + " 원래 값: " + original, true);
+    }
+    var port = Number(text);
+    if (!/^[0-9]+$/.test(text) || port < 1 || port > 65535) return refuse("1부터 65535까지의 숫자를 넣어 주세요.");
+    return connectPost("/api/connect/web/port", { port: port }).then(function (r) {
+      showConnectResult(r);
+      if (r.error || r.ok === false) refuse(r.error || r.message); else show("저장됨", false);
+    });
   }
   function confirmDisconnect(channel) {
     var label = channel === "telegram" ? "Telegram 연결과 저장된 토큰을 지울까요?" : "웹 화면 연결을 끌까요?";
@@ -1392,6 +1408,54 @@
   var GRACE = { 0: "끔(한도에 닿으면 바로 멈춤)", 1: "조금", 2: "보통(권장)", 3: "넉넉" };
   var GRACE_HELP = "작업이 길어져 시간·비용 한도에 닿았을 때, 진전이 있으면 어부바가 한도를 스스로 늘려 끝까지 마칩니다. 끔: 닿으면 바로 멈춤 · 조금: 2번, 2배까지 · 보통: 3번, 3배까지 · 넉넉: 4번, 4배까지(시간은 아래 \"한 번 작업 시간 최대\"를 넘지 않음).";
   var NAMES = {
+    "channels.cli.enabled": ["CLI 채널 사용", "바꿔도 달라지는 동작을 코드에서 찾지 못했어요."],
+    "channels.web.enabled": ["웹 화면 사용", "끄면 연결 상태에 '꺼져 있음'으로 보여요. 지금 켜 둔 웹 화면은 그대로 열려 있어요."],
+    "channels.web.host": ["웹 화면 접속 주소", "웹 화면이 받는 주소예요. 0.0.0.0이면 이 컴퓨터 밖에서도 닿을 수 있고, 다시 켠 뒤 적용돼요."],
+    "channels.telegram.allowed_user_ids": ["텔레그램 허용 사용자", "여기 있는 사용자만 텔레그램에서 말을 걸 수 있어요. 페어링하면 채워져요."],
+    "channels.telegram.max_message_parts": ["긴 답 나누기 최대 조각 수", "긴 답은 이 수까지만 나눠 보내고, 넘치면 생략 안내를 붙여요."],
+    "channels.telegram.locked": ["텔레그램 잠금", "잠기면 텔레그램으로 답을 보내지 않아요. 폰의 /잠금으로 켜요."],
+    "channels.telegram.read_folders": ["텔레그램에서 읽을 수 있는 폴더", "넣은 폴더는 작업 공간 밖이어도 텔레그램에서 읽을 수 있어요. 비우면 밖은 읽지 않아요. 폰의 /폴더로 바꿔요."],
+    "channels.telegram.max_send_chars": ["텔레그램 답 한 조각 글자 수", "답 한 조각이 이보다 길면 나눠 보내요. 최대 4,000이고 폰의 /분량으로도 바꿔요."],
+    "pairing.code_digits": ["페어링 코드 자리수", "새로 만드는 페어링 코드의 숫자 자리수가 바뀌어요."],
+    "pairing.code_ttl_min": ["페어링 코드 유효 시간(분)", "이 시간이 지나면 페어링 코드를 쓸 수 없어요."],
+    "pairing.max_attempts": ["페어링 코드 시도 횟수", "이만큼 틀리면 페어링 코드가 폐기돼요."],
+    "supervisor.extra_block.enabled": ["감독 추가 차단", "켜면 외부 글이나 비밀 파일을 읽은 뒤 승인 카드 없이 실행되려는 삭제·설치·전송을 막아요(대상을 메시지에 적었으면 경고만). 끄면 기록만 해요."],
+    "tools.shell.delete_exempt_session_created": ["이번 작업에서 만든 파일 삭제는 확인 생략", "켜면 이번 작업에서 만든 파일만 지우는 셸 명령은 확인 카드 없이 실행해요."],
+    "safety.push.allowed_remotes": ["푸시 허용 저장소", "여기 없는 저장소로 푸시하면 승인 카드가 떠요. 비어 있으면 항상 카드예요."],
+    "safety.push.protected_branches": ["보호 브랜치", "이 브랜치로 푸시할 때는 항상 승인 카드가 떠요."],
+    "safety.push.max_added_bytes": ["푸시 자동 검사 크기 상한(바이트)", "추가한 줄이 이보다 크면 자동 검사 대신 승인 카드가 떠요."],
+    "safety.auto_pass.max_outside_files": ["작업 공간 밖 읽기 파일 수 상한", "한 실행에서 이 수를 넘겨 읽으려 하면 승인 카드가 떠요."],
+    "safety.auto_pass.max_outside_mb": ["작업 공간 밖 읽기 크기 상한(MB)", "한 실행에서 합계가 이를 넘으면 승인 카드가 떠요."],
+    "safety.auto_pass.max_deletes": ["카드 없는 삭제 건수 상한", "한 실행에서 휴지통으로 옮기는 삭제가 이 수를 넘으면 승인 카드가 떠요."],
+    "safety.screen_capture_max": ["한 실행의 화면 찍기 수", "한 번의 실행에서 화면을 이 수만큼만 찍을 수 있어요."],
+    "safety.provenance_local_window": ["외부 문장 경고 기준 글자 수", "키우면 파일·명령 출력과 겹친다고 보는 기준이 길어져 경고가 줄어요."],
+    "safety.provenance_boilerplate": ["외부 문장 경고 제외 상용구", "여기 맞는 줄은 외부 문장 경고에서 겹침으로 세지 않아요."],
+    "limits.time_extension_mode": ["시간 한도 연장 판단 방식", "rule은 코드 규칙으로(모델 호출 없음), review는 모델에 한 번 더 물어 시간을 늘릴지 정해요."],
+    "attachments.max_file_mb": ["첨부 파일당 크기 한도(MB)", "이보다 큰 파일은 첨부할 수 없어요."],
+    "attachments.max_files_per_message": ["한 메시지의 첨부 수 한도", "한 메시지에 이 수까지만 첨부할 수 있어요."],
+    "attachments.keep_days": ["첨부 보관 일수", "이 일수가 지난 첨부 파일은 정리해요."],
+    "attachments.extract_max_chars": ["첨부 글자 추출 상한", "첨부에서 뽑아 읽는 글자 수의 최대치가 바뀌어요."],
+    "attachments.allowed": ["허용 첨부 형식", "여기 있는 확장자만 첨부할 수 있어요."],
+    "provider.retry.max_attempts_429": ["요청 과다 시 재시도 횟수", "429(요청 과다)가 나면 이만큼 다시 시도해요."],
+    "provider.retry.max_attempts_5xx": ["서버 오류 시 재시도 횟수", "5xx(서버 오류)가 나면 이만큼 다시 시도해요."],
+    "provider.retry.max_attempts_timeout": ["시간 초과 시 재시도 횟수", "시간 초과나 연결 끊김이면 이만큼 다시 시도해요."],
+    "provider.retry.base_delay_sec": ["재시도 대기 시작 값(초)", "다시 시도하기 전 첫 대기 시간이 바뀌고, 그 뒤로 점점 늘어요."],
+    "provider.retry.max_retry_wait_sec": ["재시도 대기 합계 상한(초)", "대기 합계가 이를 넘으면 일시 정지해요."],
+    "provider.pause_notify": ["일시 정지 알림", "켜면 일시 정지를 채널에 알려요."],
+    "context.auto_compact_tokens": ["대화 자동 줄이기 기준(토큰)", "직전 입력이 이 값 이상이면 다음 호출 전에 대화를 줄여요."],
+    "context.auto_compact_stage1_min_share": ["자동 줄이기 1단계 최소 비율", "1단계가 이 비율만큼도 못 줄이면 바로 요약으로 넘어가요."],
+    "memory.require_evidence": ["기억 저장 때 근거 요구", "켜면 내 메시지의 말을 근거로 댈 수 있을 때만 저장해요."],
+    "memory.max_entry_chars": ["기억 한 항목 글자 수 상한", "기억 항목 하나에 담을 수 있는 글자 수가 바뀌어요."],
+    "memory.max_entries": ["기억 항목 수 상한", "기억 항목을 이 수까지만 둘 수 있어요."],
+    "memory.max_saves_per_day": ["하루 기억 저장 횟수 상한", "하루에 저장할 수 있는 횟수가 바뀌어요."],
+    "memory.load_budget_tokens": ["시작할 때 불러올 기억 예산", "대화를 시작할 때 불러오는 기억의 양(토큰)이 바뀌어요."],
+    "memory.session_index": ["지난 대화 검색 기록", "켜면 지난 대화의 내 말과 마지막 답을 검색할 수 있게 기록해요."],
+    "memory.index_tool_output": ["도구 출력도 검색 기록에 포함", "지금은 바꿔도 기록하지 않아요."],
+    "memory.search_max_calls_per_request": ["한 요청의 지난 대화 검색 횟수", "요청 하나에서 지난 대화를 이 수까지만 검색해요."],
+    "memory.search_max_tokens": ["지난 대화 검색 결과 크기 상한", "검색이 한 번에 돌려주는 양의 최대치가 바뀌어요."],
+    "skills.import_dir": ["스킬 가져오기 폴더", "스킬 이름만 적고 가져올 때 이 폴더에서 찾아요. 비우면 작업 폴더의 skill-pack이에요."],
+    "config_version": ["설정 파일 버전", "모르는 버전이면 경고만 해요."],
+    "queue.max_waiting": ["작업 대기열 길이", "기다릴 수 있는 작업 수가 바뀌어요."],
     "budget.daily_usd": ["하루 비용 한도(USD)", "하루에 쓸 수 있는 환산 비용의 최대치입니다. 닿으면 그날은 새 작업을 멈춥니다."],
     "skills.tools_schedule_any": ["예약 실행에서 도구 쓰기", "켜면 예약 작업이 사용자 도구를 쓸 수 있습니다."],
     "skills.tools_remote_any": ["원격 요청에서 도구 쓰기", "켜면 Telegram 같은 원격 요청도 사용자 도구를 쓸 수 있습니다."],
@@ -1488,7 +1552,7 @@
     "channels.telegram.schedule_cards": ["예약 카드를 텔레그램으로 받기", "예약 실행의 승인 카드를 폰에서도 봅니다. 폰 계정이 탈취되면 예약 작업의 카드를 승인할 수 있습니다. 끄려면 이 항목을 끄세요."],
     "channels.telegram.send_files": ["텔레그램으로 파일 보내기", "외부 행동이 card일 때만 동작합니다. 보낼 때마다 승인 카드가 뜨고, 파일은 텔레그램 서버를 거칩니다(형식 제한 없음, 10MB 이하)."],
     "approvals.confirm_hash_chars": ["원격 확인 코드 자리수", "Telegram의 외부 행동 카드에서 해시 앞자리를 입력받을 길이입니다(0이면 버튼만). 이 컴퓨터에서만 바꿉니다."],
-    "approvals.confirm_timeout_sec": ["확인 코드 입력 대기(초)", "해시 입력을 기다리는 시간입니다."],
+    "approvals.confirm_timeout_sec": ["확인 코드 입력 대기(초)", "이 시간 안에 해시 앞자리를 입력해야 해요."],
     "approvals.wait_counts_toward_run_limit": ["승인 대기를 실행 시간에 넣기", "켜면 승인을 기다린 시간도 한 번 실행의 시간 한도(기본 30분)에 들어갑니다."],
     "approvals.card.show_diff": ["카드에 변경 미리보기 보이기", "파일 수정 카드에 바뀌는 줄을 미리 보여 줍니다(비밀은 가림)."],
     "approvals.card.diff_max_lines": ["변경 미리보기 최대 줄 수", "이보다 길면 앞부분만 보이고 나머지는 '외 N줄'로 줄입니다."],
@@ -1511,13 +1575,13 @@
     "approvals.auto.pause_after_high_risk": ["자동 모드의 일시 멈춤 기준", "에이전트가 만든 고위험 작업이 이 수를 넘으면 멈추고 계속할지 묻습니다(기본 0: 묻지 않음)."],
     "approvals.auto.confirm_by_speech": ["말로 자동 모드를 켜 달라고 할 때", "경고 화면을 엽니다. 말만으로는 켜지지 않습니다.", { warn_screen: "경고 화면 열기" }],
     "safety.remote_restore": ["Telegram에서 백업 복원 허용", "켜면 Telegram이나 다른 기기에서도 /백업 복원을 할 수 있습니다(확인 카드는 그대로). 끄면 이 컴퓨터(웹·CLI)에서만 됩니다."],
-    "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업에서 승인 카드를 띄우는 최대 횟수입니다."],
+    "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업의 승인 요청이 이 수를 넘으면 더 묻지 않고 거절해요."],
     "approvals.remind_after_min": ["승인 카드 재알림 간격(분)", "원격 채널의 승인 카드가 이만큼 기다리면 같은 채널로 다시 알립니다(카드당 최대 2회, 0이면 끔)."],
     "approvals.warn_wait_min": ["승인 대기 사전 안내(분)", "한 작업의 승인 대기 합계가 이만큼이면 미리 알립니다(0이면 끔)."],
     "approvals.plan_grant_enabled": ["계획 단위 승인 카드", "작업 시작 때 이 컴퓨터에서 명령군을 한 번 승인해 작업 끝까지 묻지 않고 실행합니다(메모리 전용)."],
     "approvals.plan_grant_max_minutes": ["계획 단위 허용 유지 시간(분)", "계획 단위 허용이 유지되는 최대 시간(분)입니다."],
     "approvals.plan_grant_max_runs": ["계획 단위 허용 실행 횟수", "계획 단위 허용으로 실행할 수 있는 최대 명령 횟수입니다."],
-    "approvals.max_total_wait_min": ["승인 대기 시간 합계 한도", "한 작업에서 승인을 기다리는 시간의 합계 상한입니다."],
+    "approvals.max_total_wait_min": ["승인 대기 시간 합계 한도", "한 작업의 승인 대기 합계가 이를 넘으면 다음 승인 요청을 거절해요."],
     "approvals.card_ttl_min": ["승인 카드 유효 시간", "이 시간이 지나면 카드가 만료됩니다."],
     "memory.enabled": ["기억 사용", "기억 기능을 켜거나 끕니다."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
@@ -1582,15 +1646,16 @@
     if (key === "safety.remote_restore" && value === true && !window.confirm("Telegram이나 같은 와이파이의 다른 기기에서도 /백업 복원을 할 수 있게 됩니다. 복원은 현재 파일을 옛 원본으로 덮어씁니다. 그때도 확인 카드가 뜨고, 고위험 원격 승인 규칙은 그대로입니다. 켤까요?")) { loadSettings(); return; }
     if (key === "history.allow_lan" && value === true && !window.confirm("기록에는 비밀이 섞일 수 있습니다. 같은 네트워크의 다른 기기에서도 대화 기록을 읽을 수 있게 할까요?")) { loadSettings(); return; }
     var changes = {}; changes[key] = value;
-    connectPost("/api/config", { changes: changes }).then(function (r) {
+    return connectPost("/api/config", { changes: changes }).then(function (r) {
       var note = $("connect-note"); note.textContent = r.error || r.message || "";
-      if (r.confirm) { showConfirmCard(r.confirm); note.textContent = ""; loadSettings(); return; }  // 보안 성격: 확인해야 적용된다
+      if (r.confirm) { showConfirmCard(r.confirm); note.textContent = ""; loadSettings(); return r; }  // 보안 성격: 확인해야 적용된다
       if (r.recent && settingsData) settingsData.recent = r.recent;
       if (r.restart) addRestartButton(note);
       if ((r.change_ids || []).length === 1) addUndoButton(note, r.change_ids[0]);
       (r.pending_keys || []).forEach(function (k) { restartPending[k] = true; });
       (r.applied_keys || []).forEach(function (k) { delete restartPending[k]; });
       loadSettings();
+      return r;
     });
   }
   function serverMeta(key) { return ((settingsData || {}).meta || {})[key] || {}; }
@@ -1632,19 +1697,21 @@
         (r.pending_keys || []).forEach(function (k) { restartPending[k] = true; });
         (r.applied_keys || []).forEach(function (k) { delete restartPending[k]; });
         if (r.recent && settingsData) settingsData.recent = r.recent;
+        card.items.forEach(function (it) { if (fieldNote[it.key]) fieldNote[it.key] = { text: "저장됨" }; });
         settingsNote(r.message || "바꿨어요."); done();
       });
     };
-    no.onclick = function () { connectPost("/api/config/cancel", { id: card.id }).then(done, done); };
+    no.onclick = function () { card.items.forEach(function (it) { delete fieldNote[it.key]; }); connectPost("/api/config/cancel", { id: card.id }).then(done, done); };
     row.appendChild(yes); row.appendChild(no); box.appendChild(row); box.appendChild(msg);
-    var main = $("set-main"); main.insertBefore(box, $("set-title"));
-    yes.focus();
+    var title = $("set-title"); title.parentNode.insertBefore(box, title);
+    var at = document.activeElement;
+    if (at && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) box.scrollIntoView({ block: "nearest" }); else yes.focus();
   }
   function appendAdvanced(box, values, valueOf) {  // 첫 화면 8개 밖의 모든 설정(묶음별 접힘). 최근 변경과 [원래대로]도 여기에 있다
     var groups = {}, total = 0;
     Object.keys(values).forEach(function (k) {
       if (ESSENTIAL_KEYS[k] || HIDDEN_KEYS[k]) return;  // 화면에서 뺀다고 이미 정한 3개(HIDDEN_KEYS)는 제외
-      var g = groupOf(k); (groups[g] = groups[g] || []).push(k); total++;
+      var g = ((settingsData.meta || {})[k] || {}).kind === "fixed" ? "고정" : groupOf(k); (groups[g] = groups[g] || []).push(k); total++;
     });
     var sec = el("div", "set-adv");
     sec.appendChild(el("p", "hint", "첫 화면에 없는 설정 " + total + "개입니다. 위 검색창에서 이름·설명·설정 키로 찾을 수도 있어요."));
@@ -1665,15 +1732,27 @@
     }
     GROUPS.slice(1).forEach(function (g) {
       var list = groups[g[0]]; if (!list || g[0] === "고급") return;
-      var d = el("details", "set-adv-group"); d.appendChild(el("summary", "", g[0] + " (" + list.length + ")"));
+      var d = advGroup(g[0], g[0] + " (" + list.length + ")");
       list.forEach(function (k) { d.appendChild(settingRow(k, valueOf(k), "고급")); });
       sec.appendChild(d);
     });
     var rest = groups["고급"] || [];
     if (rest.length) {
-      var d2 = el("details", "set-adv-group"); d2.appendChild(el("summary", "", "그 밖(" + rest.length + ")"));
+      var d2 = advGroup("그 밖", "그 밖(" + rest.length + ")");
       rest.forEach(function (k) { d2.appendChild(settingRow(k, valueOf(k), "고급")); });
       sec.appendChild(d2);
+    }
+    var fixed = groups["고정"] || [];
+    if (fixed.length) {
+      var d3 = advGroup("고정", "고정(바꿀 수 없음) (" + fixed.length + ")");
+      fixed.forEach(function (k) { d3.appendChild(settingRow(k, valueOf(k), "고급")); });
+      sec.appendChild(d3);
+    }
+    function advGroup(id, label) {
+      var d = el("details", "set-adv-group"); d.appendChild(el("summary", "", label));
+      var open = appendAdvanced.open || (appendAdvanced.open = {});  // 값을 저장해 다시 그려도 펼친 묶음은 그대로
+      d.open = !!open[id]; d.ontoggle = function () { open[id] = d.open; };
+      return d;
     }
     box.appendChild(sec);
   }
@@ -1887,6 +1966,55 @@
       });
     });
   }
+  // 뜻이 큰 선택은 선택 카드로 보인다. 저장은 목록 상자와 같은 saveChange 한 길이다
+  var OPTION_KEYS = { "approvals.mode": 1, "memory.save_mode": 1, "limits.grace.level_interactive": 1, "limits.grace.level_scheduled": 1 };
+  function optionList(key, value, meta, labelId) {
+    var box = el("div", "set-options"); box.setAttribute("role", "radiogroup"); box.setAttribute("aria-labelledby", labelId);
+    var choices = Object.keys(meta[2]);
+    if (value !== null && value !== undefined && choices.indexOf(String(value)) < 0) choices.push(String(value));
+    choices.forEach(function (v) {
+      var on = String(value) === v;
+      box.appendChild(window.OhbubaUI.optionCard({ title: meta[2][v] || v, selected: on, badge: on ? "사용 중" : "",
+        onPick: function () { if (!on) saveChange(key, typeof value === "number" ? Number(v) : v); } }));
+    });
+    return box;
+  }
+  function onOffChip(on) {
+    var chip = el("span", "tv-pill " + (on ? "tv-st-on" : "tv-st-off"));
+    chip.appendChild(el("span", "tv-dot")); chip.appendChild(el("span", "", on ? "켜짐" : "꺼짐"));
+    return chip;
+  }
+  // 숫자·글자 칸: 칸을 벗어나거나 Enter를 누르면 저장한다. 한글 조합 중 Enter(isComposing, 229)는 저장하지 않는다
+  var rendering = false, fieldNote = {};  // 다시 그리는 중의 blur는 저장이 아니다. fieldNote: 칸마다 보이는 한 줄
+  function bindCommit(ctl, commit) {
+    ctl.dataset.orig = ctl.value;
+    function run() {
+      var original = ctl.dataset.orig;
+      if (rendering || ctl.value.trim() === original) return;
+      var text = ctl.value.trim(); ctl.dataset.orig = text;
+      commit(text, original);
+    }
+    ctl.addEventListener("blur", run);
+    ctl.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault(); run();
+    });
+  }
+  function saveField(key, numeric, text, original) {
+    function refuse(reason) {
+      fieldNote[key] = { text: "저장하지 않았어요. " + reason + " 원래 값: " + (original === "" ? "(비어 있음)" : original), bad: true };
+      renderSettings();
+    }
+    if (numeric && (text === "" || !isFinite(Number(text)))) return refuse("숫자를 넣어 주세요.");
+    delete fieldNote[key];
+    var sent = saveChange(key, numeric ? Number(text) : text);
+    if (!sent) return;
+    return sent.then(function (r) {
+      if (r.error) return refuse(r.error);
+      fieldNote[key] = { text: r.confirm ? "확인 카드에서 [바꾸기]를 눌러야 저장돼요." : "저장됨" };
+      renderSettings();
+    });
+  }
   function settingRow(key, value, group) {
     var meta = metaOf(key);
     var row = el("div", "set-row field");
@@ -1912,14 +2040,17 @@
     if (kind === "fixed") {
       row.appendChild(el("div", "", plainText(value)));
     } else if (typeof value === "boolean") {
-      ctl = el("input"); ctl.type = "checkbox"; ctl.checked = value;
+      ctl = el("input", "switch"); ctl.type = "checkbox"; ctl.checked = value; ctl.setAttribute("role", "switch");
       ctl.onchange = function () {
         if (key === "skills.tools_enabled" && ctl.checked && !window.confirm(TOOLS_WARNING)) { ctl.checked = false; return; }
         if (key === "approvals.rules.global_rules" && ctl.checked &&
             !window.confirm("모든 폴더에서 같은 요청을 묻지 않게 됩니다. 켤까요?")) { ctl.checked = false; return; }  // 경고만 하고 막지는 않는다
         saveChange(key, ctl.checked);
       };
-      var lab = el("label", "row"); lab.appendChild(ctl); lab.appendChild(el("span", "", value ? "켜짐" : "꺼짐")); row.appendChild(lab);
+      var lab = el("label", "row set-ctl"); lab.appendChild(ctl); lab.appendChild(onOffChip(value)); row.appendChild(lab);
+      row.className += " short";
+    } else if (meta[2] && OPTION_KEYS[key]) {
+      row.appendChild(optionList(key, value, meta, name.id));
     } else if (meta[2]) {
       ctl = el("select");
       Object.keys(meta[2]).forEach(function (v) { var o = el("option", "", meta[2][v]); o.value = v; ctl.appendChild(o); });
@@ -1927,14 +2058,15 @@
       ctl.value = String(value);
       ctl.onchange = function () { saveChange(key, typeof value === "number" ? Number(ctl.value) : ctl.value); };
       row.appendChild(ctl);
-    } else if (typeof value === "number") {
-      ctl = el("input"); ctl.type = "number"; ctl.value = value;
-      var b = el("button", "", "저장"); b.onclick = function () { saveChange(key, Number(ctl.value)); };
-      var wrap = el("div", "row"); wrap.appendChild(ctl); if (unitOf(key)) wrap.appendChild(el("span", "hint", unitOf(key))); wrap.appendChild(b); row.appendChild(wrap);
-    } else if (TEXT_KEYS[key]) {
-      ctl = el("input"); ctl.type = "text"; ctl.value = value === null || value === undefined ? "" : String(value);
-      var tb = el("button", "", "저장"); tb.onclick = function () { saveChange(key, ctl.value.trim()); };
-      var tw = el("div", "row"); tw.appendChild(ctl); tw.appendChild(tb); row.appendChild(tw);
+    } else if (typeof value === "number" || TEXT_KEYS[key]) {
+      var numeric = typeof value === "number";
+      ctl = el("input"); ctl.type = numeric ? "number" : "text";
+      ctl.value = value === null || value === undefined ? "" : String(value);
+      var wrap = el("div", "row set-ctl"); wrap.appendChild(ctl); if (unitOf(key)) wrap.appendChild(el("span", "hint", unitOf(key))); row.appendChild(wrap);
+      bindCommit(ctl, function (text, original) { return saveField(key, numeric, text, original); });
+      if (numeric) row.className += " short";
+      var st = fieldNote[key];
+      if (st && !(restartPending[key] && !st.bad)) { var line = el("div", "set-status" + (st.bad ? " bad" : ""), st.text); line.setAttribute("role", st.bad ? "alert" : "status"); row.appendChild(line); }
     } else {
       row.appendChild(el("div", "", Array.isArray(value) ? value.join(", ") : String(value)));
     }
@@ -1948,6 +2080,20 @@
     return row;
   }
   function renderSettings() {
+    var at = document.activeElement, keep = null;
+    if (at && $("set-body").contains(at) && at.tagName === "INPUT" && (at.type === "number" || at.type === "text")) {
+      var owner = at.closest("[data-key]");
+      if (owner) keep = { key: owner.dataset.key, value: at.value, orig: at.dataset.orig };
+    }
+    rendering = true;
+    try { drawSettings(); } finally { rendering = false; }
+    if (!keep) return;
+    var next = $("set-body").querySelector('[data-key="' + keep.key + '"] input');
+    if (!next) return;
+    if (keep.value !== keep.orig) next.value = keep.value;  // 아직 저장하지 않은 글은 그대로
+    next.focus({ preventScroll: true });
+  }
+  function drawSettings() {
     var cat = categoryOf(currentGroup), query = $("set-q").value.trim();
     var nav = $("set-nav"); nav.textContent = "";
     CATEGORIES.forEach(function (c) {
@@ -2107,7 +2253,16 @@
     $("tg-unlock").hidden = !tg.locked;
     $("tg-lock").hidden = !tg.has_token || !!tg.locked;
     $("tg-answer-open").hidden = !(tg.locked && tg.questions && tg.tries_left);
-    $("tg-questions-open").hidden = !!tg.locked;
+    $("tg-questions-open").hidden = !tg.has_token || !!tg.locked;
+    // 지금 상태에 맞는 단추만 보인다. 연결돼 있으면 [다시 연결]은 [더 보기]에 둔다
+    var stalled = tg.has_token && !!tg.users && !tg.locked && tg.label !== "On";
+    var again = $("tg-reconnect");
+    again.hidden = !tg.has_token || !!tg.locked || !tg.users;
+    again.className = stalled ? "primary" : "";
+    $(stalled ? "tg-main" : "tg-more-row").appendChild(again);
+    $("tg-retoken").hidden = !tg.has_token;
+    $("tg-disconnect").hidden = !tg.has_token && !tg.users;
+    $("tg-more").hidden = !tg.has_token && !tg.users;
   }
   var retoken = false;
   $("tg-retoken").onclick = function () { retoken = true; $("tg-token-row").hidden = false; $("tg-token").focus(); };
