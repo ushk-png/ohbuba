@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from ohbuba import worktree as wt
-from ohbuba.attachments.names import is_upload_path
+from ohbuba.attachments.names import is_other_session_upload, is_upload_path
 from ohbuba.errors import ToolError
 from ohbuba.gitutil import GitRunner, SubprocessGit
 from ohbuba.tools.fs import FileSystem, RealFileSystem
@@ -73,10 +73,11 @@ class Workspace:
                 pass
         return real
 
-    def resolve(self, raw: str, *, allow_outside: bool = False, allow_uploads: bool = False) -> Path:
+    def resolve(self, raw: str, *, allow_outside: bool = False, uploads_session: str | None = None) -> Path:
         """모델이 준 경로를 실제 경로로 바꾼다. 작업 공간 밖이면 거절한다.
 
-        allow_outside는 사용자가 승인 카드로 허락한 읽기에만 켠다(게이트가 정함)."""
+        allow_outside는 사용자가 승인 카드로 허락한 읽기에만 켠다(게이트가 정함). uploads_session은 읽기 도구가 넘기는 지금
+        대화의 세션 번호다: 첨부 보관 폴더에서는 그 세션 폴더만 읽고, 다른 세션 폴더는 allow_outside여도 거절한다."""
         if not raw or not raw.strip():
             raise ToolError(
                 "경로가 비어 있음", "path는 빈 문자열일 수 없습니다.", "읽을 파일의 경로를 지정하세요."
@@ -85,8 +86,14 @@ class Workspace:
         if not candidate.is_absolute():
             candidate = self.primary / candidate
         real = self._remap(self.fs.resolve(candidate))
-        if allow_uploads and is_upload_path(real):
-            return real  # 첨부 보관 폴더는 읽기만 허용(쓰기·삭제 도구는 이 값을 켜지 않는다)
+        if uploads_session is not None and is_upload_path(real):
+            if is_other_session_upload(real, uploads_session):
+                raise ToolError(
+                    f"이 대화의 첨부가 아니라 읽을 수 없음: {raw}",
+                    "첨부는 그것을 올린 대화의 폴더에서만 읽습니다.",
+                    "재시도하지 말고, 필요하면 사용자에게 이 대화에 다시 첨부해 달라고 하세요.",
+                )
+            return real  # 이 대화의 첨부는 읽기만 허용(쓰기·삭제 도구는 이 값을 넘기지 않는다)
         if not allow_outside and not self._inside(real):
             raise ToolError(
                 f"작업 공간 밖의 경로는 읽을 수 없음: {raw}",

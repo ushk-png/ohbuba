@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ohbuba.errors import ToolError
@@ -47,6 +47,11 @@ class SkillContext:
     picked: list[str] = field(default_factory=list)  # 사용자가 /스킬 <이름>이나 말로 직접 고른 스킬(모델이 고른 것보다 우선)
     pending_picks: list[str] = field(default_factory=list)  # 다음 사용자 메시지에 붙일 스킬
     app_state: Callable[[str], str] = lambda name: "설치 안 됨"  # 외부 앱의 지금 상태(커널이 넣는다)
+
+    def for_new_conversation(self) -> SkillContext:
+        """다른 대화용 빈 상태. 저장소·콜백·허용 목록은 같고, 대화에 속한 값만 비운다."""
+        return replace(self, loaded=[], listed=(), snapshot=(), find_on=False, block="", proposed=False,
+                       picked=[], pending_picks=[])
 
     def new_conversation(self) -> None:
         self.loaded.clear()

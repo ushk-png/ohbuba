@@ -32,6 +32,9 @@ PAUSED_NOTE = " 멈춰 둔 작업은 이전 대화의 것이라 이어갈 수 �
 # 웹 화면([새 대화], [이어가기])이 막혔을 때 보이는 안내(2F-51 PR-3). 새 동작(자동 중지 단추 등)은 없다
 NEW_BUSY_WEB = "작업 중이라 새 대화를 시작할 수 없어요. 중지한 뒤 다시 눌러 주세요."
 SWITCH_BUSY_WEB = "작업 중이라 대화를 바꿀 수 없어요. 중지한 뒤 다시 눌러 주세요."
+LIVE_NOTE = "이어서 봅니다. 그 대화는 하던 대로 계속 돕니다."  # 상한 2: 이미 열려 있는 대화로 보는 쪽만 옮김
+BUSY_ONE_WHY = "작업이 실행 중이라 이동할 수 없어요. 끝나거나 중지하면 이동할 수 있어요"
+BUSY_FULL_WHY = "대화 {n}개가 모두 실행 중이라 이동할 수 없어요. 하나가 끝나거나 중지하면 이동할 수 있어요"
 BUSY_TEXT = "작업이 실행 중이거나 승인을 기다리는 중입니다. 먼저 [중지]를 누르거나 /중지로 멈춘 뒤 다시 하세요."
 READ_OPS = frozenset({"list", "trash", "search", "open", "stats"})  # 바꾸지 않는 op. 웹 GET은 이것만 받는다(2F-9)
 
@@ -125,8 +128,22 @@ def group_label(item: dict[str, Any], now: float) -> str:
     return "이전"
 
 
+def _multi(kernel: Any) -> bool:
+    """동시 대화 상한이 2 이상인가. 1이면 아래 함수들은 이전과 똑같이 동작한다."""
+    return getattr(kernel, "max_conversations", 1) >= 2
+
+
 def status_of(kernel: Any, gateway: Any, cid: str) -> str:
-    """현재 대화만 실행 상태가 있다(공유 대화 하나가 일을 한다): running | approval | error | ''."""
+    """대화의 실행 상태: running | approval | error | ''. 상한 1은 현재 대화만, 상한 2는 열려 있는 대화마다."""
+    if _multi(kernel):
+        ctx = kernel.context_for(cid)
+        if ctx is None:
+            return ""
+        if kernel.is_working(ctx):
+            adapters = getattr(gateway, "_adapters", {})
+            waiting = any(cid in getattr(a, "pending_conversations", lambda: ())() for a in adapters.values())
+            return "approval" if waiting else "running"
+        return "error" if ctx.last_run_status in ("error", "failed") else ""
     if getattr(kernel, "conversation_id", "") != cid:
         return ""
     running = gateway is not None and gateway.queue.running is not None
@@ -146,6 +163,8 @@ def list_view(kernel: Any, gateway: Any, *, kind: str = "chat", offset: int = 0,
         item["group"] = "휴지통" if trash else group_label(item, now)
         item["status"] = "" if trash else status_of(kernel, gateway, item["id"])
         item["current"] = item["id"] == kernel.conversation_id
+        if _multi(kernel) and len(kernel.contexts) >= 2:  # 대화가 둘 이상일 때만 "승인 대기"를 눈에 띄게
+            item["multi"] = True
     return {"items": items, "more": more, "next": offset + len(items), "current": kernel.conversation_id,
             "reindex": log.reindex_progress()}
 
@@ -173,11 +192,29 @@ def is_busy(kernel: Any, gateway: Any) -> bool:
     return (gateway is not None and gateway.queue.running is not None) or kernel.is_busy()
 
 
+def is_blocked(kernel: Any, gateway: Any) -> bool:
+    """새 대화·다른 대화로 이동을 막아야 하는가. 상한 1은 실행 중이면 막고, 상한 2는 도는 대화가 상한을 채웠을 때만 막는다."""
+    if not _multi(kernel):
+        return is_busy(kernel, gateway)
+    return kernel.running_conversations() >= kernel.max_conversations
+
+
+def blocked_why(kernel: Any, gateway: Any, cid: str) -> str:
+    """그 대화로 옮길 수 없는 이유(옮길 수 있으면 빈 문자열). 상한 2에서 열려 있는 대화는 보는 쪽만 옮기므로 언제나 된다."""
+    if _multi(kernel) and kernel.context_for(cid) is not None:
+        return ""
+    if not is_blocked(kernel, gateway):
+        return ""
+    return BUSY_FULL_WHY.format(n=kernel.max_conversations) if _multi(kernel) else BUSY_ONE_WHY
+
+
 def delete_one(kernel: Any, gateway: Any, cid: str) -> str:
     """휴지통으로 보낸다. 실행 중·승인 대기 중이면 안 한다. 현재 대화를 지우면 새 대화로 바꾼다."""
     log: SessionLog = kernel._session_log
     pinned = next((c for c in kernel.channel_contexts.values() if c.session.conversation_id == cid), None)  # 폰 대화
-    if (is_busy(kernel, gateway) and cid == kernel.conversation_id) or (pinned is not None and pinned.run is not None):
+    live = kernel.context_for(cid) if _multi(kernel) else None  # 상한 2: 보고 있지 않은 도는 대화도 지우지 않는다
+    if (is_busy(kernel, gateway) and cid == kernel.conversation_id) or (pinned is not None and pinned.run is not None) \
+            or (live is not None and kernel.is_working(live)):
         return BUSY_TEXT
     if not log.trash(cid):
         return "삭제할 대화를 찾지 못했습니다(이미 삭제했을 수 있습니다)."
@@ -201,18 +238,21 @@ def continue_one(kernel: Any, gateway: Any, cid: str) -> str:
         return "이어갈 대화를 찾지 못했습니다."
     if conv["deleted_ts"] is not None:
         return "휴지통에 있는 대화입니다. 먼저 복구하세요."
-    if is_busy(kernel, gateway):
+    live = _multi(kernel) and kernel.context_for(cid) is not None
+    if not live and is_blocked(kernel, gateway):
         return BUSY_TEXT
     paused = _is_paused(kernel)
     try:
         kernel.continue_conversation(cid)
     except ConversationBusy:  # 확인한 뒤 작업이 막 시작된 경우
         return BUSY_TEXT
+    if live:  # 이어 붙이는 것이 없고 멈춘 작업도 그대로다
+        return LIVE_NOTE + " " + SWITCH_NOTE
     return CACHE_NOTE + " " + SWITCH_NOTE + (PAUSED_NOTE if paused else "")
 
 
 def new_one(kernel: Any, gateway: Any) -> str:
-    if is_busy(kernel, gateway):
+    if is_blocked(kernel, gateway):
         return BUSY_TEXT
     paused = _is_paused(kernel)
     try:
@@ -404,8 +444,9 @@ def api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], *, local: bool
         if conv is None:
             return 404, {"error": "대화를 찾지 못했습니다"}
         cards = workcards_of(log, cid) if local else {}  # 작업카드 제목은 이 컴퓨터에서만 보인다(작업대와 같은 규칙)
+        why = blocked_why(kernel, gateway, cid)
         return 200, {"conversation": conv, "messages": log.messages_of(cid), "current": cid == kernel.conversation_id,
-                     "busy": is_busy(kernel, gateway), **cards}
+                     "busy": bool(why), "busy_why": why, "multi": _multi(kernel), **cards}
     if op == "stats":
         return 200, {**log.stats(), "reindex": log.reindex_progress(), "settings": kernel.history_settings.__dict__}
     if not local:
@@ -436,12 +477,13 @@ def api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], *, local: bool
     if op == "continue":
         text = continue_one(kernel, gateway, cid)
         if text == BUSY_TEXT:
-            return 409, {"error": SWITCH_BUSY_WEB, "busy": True}
+            return 409, {"error": blocked_why(kernel, gateway, cid) if _multi(kernel) else SWITCH_BUSY_WEB, "busy": True}
         return (200, {"message": text}) if text.startswith("이어서") else (404, {"error": text})
     if op == "new":
         text = new_one(kernel, gateway)
         if text == BUSY_TEXT:
-            return 409, {"error": NEW_BUSY_WEB, "busy": True}
+            full = f"대화 {kernel.max_conversations}개가 모두 실행 중이라 새 대화를 시작할 수 없어요." if _multi(kernel) else NEW_BUSY_WEB
+            return 409, {"error": full, "busy": True}
         return (200, {"message": text}) if text.startswith("새 대화") else (409, {"error": text})
     if op == "reindex":
         return (200, {"started": True}) if log.start_reindex() else (409, {"error": "이미 다시 만드는 중입니다"})

@@ -939,6 +939,14 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 .notice-table th,.notice-table td{border:1px solid var(--line);padding:.25rem .5rem;text-align:right;white-space:nowrap}
 .notice-table td:first-child{text-align:left}
 
+/* 동시 대화(상한 2): 카드의 대화 색 띠와 번호, 다른 대화의 승인 대기 띠. 대화가 하나뿐이면 아무것도 붙지 않는다 */
+#chat>.card.conv-mark{border-top:6px solid var(--conv)}  /* 왼쪽 띠는 위험 표시라 그대로 두고 위에 대화 색 */
+.card.conv-c1{--conv:var(--accent)}.card.conv-c2{--conv:var(--ok)}.card.conv-c3{--conv:var(--warn)}
+.card.conv-mark .conv-line{color:var(--conv);font-weight:600}
+.other-alert{width:auto;margin:.5rem .75rem 0;position:static}
+@media (max-width:700px){.other-alert{margin-right:3rem}}  /* 좁은 화면: 오른쪽 작업창 손잡이에 가리지 않게 */
+.sb-item.multi .sb-state.approval{background:var(--warn-bg);border:1px solid var(--warn);color:var(--warn-fg)}
+
 .pv{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:1rem;max-width:44rem;background:var(--bg);color:var(--fg)}
 .pv.narrow{max-width:22rem}body{display:block;height:auto;overflow:auto}
 </style></head><body class="theme-light">

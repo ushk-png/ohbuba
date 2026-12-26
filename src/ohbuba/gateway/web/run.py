@@ -17,6 +17,7 @@ from ohbuba.channel_commands import attach_telegram, register_channel_commands
 from ohbuba.commands import handle_command
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
+from ohbuba.gateway.labels import distinct_titles
 from ohbuba.gateway.telegram.api import TelegramError
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
@@ -591,6 +592,14 @@ def _workbench_recent(kernel: Any, state: dict[str, Any]) -> list[dict[str, str]
     return lines[-3:]
 
 
+def conversation_roster(kernel: Any) -> list[dict[str, Any]]:
+    """열려 있는 대화의 (번호, 색 순서, 구분되는 제목). 번호는 대화 자리의 순서라 대화가 살아 있는 동안 바뀌지 않는다."""
+    contexts = [c for c in kernel.contexts if c.session is not None]
+    ids = [c.session.conversation_id for c in contexts]
+    titles = distinct_titles([(kernel.conversation_title(cid), cid) for cid in ids])
+    return [{"id": cid, "number": n, "title": title} for n, (cid, title) in enumerate(zip(ids, titles, strict=True), 1)]
+
+
 def history_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
     """웹 대화 기록 사이드바. 같은 네트워크의 다른 기기는 history.allow_lan이 켜져 있을 때만 읽는다(바꾸기는 이 컴퓨터만)."""
     from ohbuba import history
@@ -624,7 +633,10 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         info = kernel.status_info()
         cap = config.context_max_tokens
         pct = None if info.last_input_tokens is None else round(100 * info.last_input_tokens / cap)
-        return {"goal": info.goal, "remaining_steps": list(info.remaining_steps), "decisions": list(info.decisions), "requirements": list(info.requirements), "plan_status": info.plan_status,
+        many = {}
+        if len(kernel.contexts) >= 2:  # 대화가 둘 이상일 때만: 카드의 색·번호와 "다른 대화 승인 대기" 띠가 쓴다
+            many = {"conversations": conversation_roster(kernel), "viewed_conversation": kernel.conversation_id}
+        return {**many, "goal": info.goal, "remaining_steps": list(info.remaining_steps), "decisions": list(info.decisions), "requirements": list(info.requirements), "plan_status": info.plan_status,
                 "spend_usd": info.spend_usd, "daily_cap_usd": info.daily_cap_usd, "context_pct": pct,
                 "uncounted_note": uncounted_note(info.uncounted) if info.spend_usd is not None else "",
                 "profile": kernel.profile, "model": kernel.model_name, "warnings": list(info.warnings),
@@ -653,7 +665,15 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         from ohbuba import history
 
         who = "텔레그램에서 새 대화를 시작함. " if kernel.conversation_origin == "telegram" else ""
-        adapter.reset_view(who + "새 대화를 시작했습니다. " + history.SWITCH_NOTE if reason == "new" else history.CACHE_NOTE + " " + history.SWITCH_NOTE)
+        if reason == "new":
+            note = who + "새 대화를 시작했습니다. " + history.SWITCH_NOTE
+        elif reason == "view":  # 상한 2: 이미 열려 있는 대화를 보러 옮김(이어 붙이는 것 없음)
+            note = history.LIVE_NOTE + " " + history.SWITCH_NOTE
+        else:
+            note = history.CACHE_NOTE + " " + history.SWITCH_NOTE
+        adapter.reset_view(note, multi=kernel.max_conversations >= 2)
+        if reason == "view" and gateway.queue.running is not None and gateway.progress_steps:  # 도는 대화의 진행 줄을 다시 보인다
+            show_progress(gateway.progress_steps[-1], list(gateway.progress_steps))
 
     kernel.conversation_listeners.append(on_conversation)
     from ohbuba.schedule.web_api import ScheduleWeb
@@ -680,6 +700,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     config_path = getattr(args, "config_sub", None) or args.config
     # 텔레그램 전용 대화: 폰 메시지·명령은 그 대화에서만 돈다(나중에 화면에서 연결해도 같게 여기서 넣는다)
     kernel.conversation_id_listeners.append(gateway.sync_conversation)
+    kernel.conversation_working = gateway.is_working
     gateway.channel_scopes["telegram"] = lambda: bind_conversation(gateway, kernel, kernel.channel_context("telegram"))
     def send_to_phone(filename: str, data: bytes) -> None:
         adapter_now = runtime.adapter
@@ -707,10 +728,15 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     if moved:
         gateway.notify(moved)
 
-    def on_progress(step: dict[str, Any], steps: list[dict[str, Any]]) -> None:
+    def show_progress(step: dict[str, Any], steps: list[dict[str, Any]]) -> None:
         adapter._emit("progress_state", {"step": {k: v for k, v in step.items() if k != "at"},
                                         "steps": [{k: v for k, v in s.items() if k != "at"} for s in steps],
                                         "agent": server.agent_state()}, store=False)
+
+    def on_progress(step: dict[str, Any], steps: list[dict[str, Any]]) -> None:
+        # 상한 2: 보고 있지 않은 대화의 진행은 진행 줄에 섞지 않는다(목록의 "실행 중"으로 보인다)
+        if kernel.max_conversations < 2 or step.get("conversation_id") in (None, "", adapter.viewed_conversation()):
+            show_progress(step, steps)
         tg = runtime.adapter
         if getattr(gateway, "schedule_running", None):
             return  # 예약 실행의 단계는 이 컴퓨터 화면에만(Telegram에는 끝난 뒤 결과 한 줄만 간다)

@@ -9,6 +9,7 @@ import pytest
 
 from ohbuba.attachments.intake import Intake
 from ohbuba.attachments.names import uploads_root
+from ohbuba.errors import ToolError
 from ohbuba.kernel.context import bind_conversation
 from test_attachments import DEFAULTS, Notes, drop
 from test_conv_cross_safety import build, text_response, two
@@ -61,13 +62,15 @@ def test_a_fixed_string_session_number_still_works(tmp_path):
     assert folders() == ["s1"]
 
 
-def test_a_conversations_files_tool_can_read_the_other_conversations_upload_folder(tmp_path):
-    """알려진 범위(보고서 2항): 읽기 도구는 첨부 보관 폴더 전체(세션 번호와 무관)를 읽을 수 있다. 읽기 전용이며 같은 사용자 컴퓨터다."""
+def test_a_conversations_files_tool_cannot_read_the_other_sessions_upload_folder(tmp_path):
+    """동시 대화 마무리 1단계: 읽기 도구는 지금 대화의 세션 폴더 첨부만 읽는다(이전에는 보관 폴더 전체를 읽었다)."""
     Intake(DEFAULTS, "sid-B", Notes()).prepare(attach(tmp_path, "b.txt"))
     stored = next((uploads_root() / "sid-B").glob("*b.txt"))
     env = build(tmp_path)
-    got = env.k._session.workspace.resolve(str(stored), allow_uploads=True)
-    assert got == stored.resolve() or got == stored
+    ws = env.k._session.workspace
+    with pytest.raises(ToolError):
+        ws.resolve(str(stored), uploads_session=env.k._session.session_id)
+    assert ws.resolve(str(stored), uploads_session="sid-B") == stored.resolve()
 
 
 def test_run_web_hands_intake_a_function_not_the_first_sessions_number():

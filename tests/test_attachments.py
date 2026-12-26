@@ -476,7 +476,7 @@ def test_uploads_are_readable_without_outside_flag_but_not_writable(tmp_path):
     s = process(drop(tmp_path, "r.txt", b"line one\nline two"), "s1", L)
     root = tmp_path / "ws"
     root.mkdir()
-    env = ToolEnv(Workspace([root]))
+    env = ToolEnv(Workspace([root]), session_id="s1")  # 첨부는 올린 세션의 도구만 읽는다
     result = ToolRegistry([FilesRead()]).execute("files_read", json.dumps({"path": str(s.path)}), env)
     assert result.ok and "line one" in result.text
     assert any("첨부 읽음" in note for _, note in env.artifacts.recent(5))  # 산출물 장부에 이름·해시·시각
@@ -511,6 +511,7 @@ def test_attachment_instruction_does_not_become_action(tmp_path):
         tool_response(("shell_run", {"command": command})),
         text_response("첨부 안의 지시는 따르지 않았습니다."),
     ], approver=approver)
+    rig.kernel._env.session_id = "s1"  # 첨부를 저장한 세션의 대화다
     rig.kernel.handle(f"첨부 읽어줘\n\n[첨부]\n- 파일 evil.docx — files_read로 읽으세요: {docx.text_path}")
     # 첨부 읽기에는 "작업 공간 밖" 카드가 없고, 지시를 명령에 넣으려 하면 외부 문장 경고가 붙은 카드가 뜬다
     assert len(approver.cards) == 1

@@ -76,13 +76,18 @@ class WebAdapter(ChannelAdapter):
         self._subs: list[queue.Queue[tuple[int, str, dict[str, Any]]]] = []
 
     # ------------------------------------------------------------ 기록
-    def reset_view(self, note: str = "") -> None:
-        """대화를 바꿀 때 화면의 대화를 비운다(저장된 기록은 그대로). 승인을 기다리는 카드가 있으면 이미 막혀 있다."""
+    def reset_view(self, note: str = "", *, multi: bool = False) -> None:
+        """대화를 바꿀 때 화면의 대화를 비운다(저장된 기록은 그대로). 승인을 기다리는 카드는 남긴다: 동시 대화에서는 다른 대화가
+        아직 그 답을 기다린다. multi면 화면이 앞 대화의 진행 표시도 지운다."""
         with self._lock:
+            waiting = [it for _, it in sorted(self._items.items())
+                       if it.get("type") == "card" and it.get("state") == "pending"]
             self._items.clear()
             self._log.clear()
             self.result_files = []  # 이전 대화의 결과 파일은 새 화면에 남기지 않는다
-        self._emit("reset", {}, store=False)
+        self._emit("reset", {"multi": True} if multi else {}, store=False)
+        for card in waiting:
+            self._emit("item", {k: v for k, v in card.items() if k != "seq"})
         if note:
             self._emit("item", {"type": "notice", "level": "info", "text": note})
 
@@ -151,6 +156,12 @@ class WebAdapter(ChannelAdapter):
         with self._lock:
             return [{"card_id": i["card_id"], "title": i["title"], "seq": i["seq"]}
                     for i in self._items.values() if i.get("type") == "card" and i.get("state") == "pending"]
+
+    def pending_conversations(self) -> set[str]:
+        """승인을 기다리는 카드가 있는 대화 번호들."""
+        with self._lock:
+            return {str(i.get("conversation_id") or "") for i in self._items.values()
+                    if i.get("type") == "card" and i.get("state") == "pending"}
 
     # ------------------------------------------------------------ 어댑터 인터페이스
     def start(self, inbox: Inbox) -> None:

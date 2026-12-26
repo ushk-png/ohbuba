@@ -96,7 +96,7 @@
     });
   }
   function row(item) {
-    var wrap = el("div", "sb-item");
+    var wrap = el("div", "sb-item" + (item.multi ? " multi" : ""));  // 대화가 둘 이상(상한 2)이면 "승인 대기"를 눈에 띄게
     var b = el("button", "sb-row" + (item.current ? " current" : ""));
     b.type = "button"; b.dataset.id = item.id;
     var title = el("span", "sb-title"); title.appendChild(el("span", "sb-dot " + (item.status || ""))); title.appendChild(document.createTextNode((item.pinned ? "📌 " : "") + (item.shown_title || item.title)));
@@ -240,7 +240,7 @@
       });
       var wc = $("cv-workcards");
       if (wc && window.OhbubaWorkcards) window.OhbubaWorkcards.fill(wc, r.workcards, r.workcards_gone);
-      state.view = { busy: !!r.busy, deleted: !!r.conversation.deleted_ts, current: !!r.current };
+      state.view = { id: id, busy: !!r.busy, why: r.busy_why || "", multi: !!r.multi, deleted: !!r.conversation.deleted_ts, current: !!r.current };
       setContinue();
       closePanels();  // 가운데에는 하나만 보인다
       $("conv-view").hidden = false;
@@ -252,7 +252,7 @@
   function closeView() { state.viewId = ""; $("conv-view").hidden = true; }
   function setContinue() {  // [이어서 대화]를 쓸 수 있는지와 못 쓰는 이유
     var v = state.view, go = $("cv-continue"), busy = v.busy && !v.deleted && !v.current;
-    var why = busy ? "작업이 실행 중이라 이동할 수 없어요. 끝나거나 중지하면 이동할 수 있어요" : "";
+    var why = busy ? (v.why || "작업이 실행 중이라 이동할 수 없어요. 끝나거나 중지하면 이동할 수 있어요") : "";  // 동시 대화면 서버가 이유를 정한다
     go.disabled = v.busy || v.deleted || v.current;
     go.title = why || (v.deleted ? "먼저 복구하세요." : (v.current ? "이미 이 대화입니다." : ""));
     $("cv-why").textContent = why; $("cv-why").hidden = !why;
@@ -322,7 +322,14 @@
     ["sb-days", "sb-channel", "sb-trash", "sb-from", "sb-to"].forEach(function (id) {
       $(id).onchange = function () { $("sb-range").hidden = $("sb-days").value !== "custom"; if (state.query) search(false); };
     });
-    document.addEventListener("ohbuba-run", function (e) { if (state.view) { state.view.busy = e.detail; setContinue(); } });  // 작업이 끝나면 단추가 살아난다
+    document.addEventListener("ohbuba-run", function (e) {  // 작업이 끝나면 단추가 살아난다
+      var v = state.view; if (!v) return;
+      if (!v.multi) { v.busy = e.detail; setContinue(); return; }
+      get({ op: "open", id: v.id }).then(function (r) {  // 동시 대화: 도는 작업 하나만으로는 막히지 않는다. 서버에 다시 묻는다
+        if (r.error || state.view !== v) return;
+        v.busy = !!r.busy; v.why = r.busy_why || ""; setContinue();
+      });
+    });
     $("cv-close").onclick = closeView; $("cv-continue").onclick = function () { continueChat(); };
     $("sb-list").addEventListener("scroll", function (e) {
       var l = e.target; if (!state.query && l.scrollTop + l.clientHeight >= l.scrollHeight - 40) loadMore();
