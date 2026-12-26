@@ -85,7 +85,7 @@ _SECURITY = frozenset({
     "skills.folder_skills", "skills.import_dir", "skills.max_loaded_per_conversation", "skills.max_skills",
     "skills.max_tools", "skills.propose_after_task", "skills.summary_max_chars", "skills.tool_output_max_kb",
     "skills.tools_enabled", "skills.tools_remote_any", "skills.tools_schedule_any", "skills.trash_days",
-    "skills.versions_kept", "supervisor.plan_check.enabled", "supervisor.plan_check.max_request_chars",
+    "skills.versions_kept", "supervisor.extra_block.enabled", "supervisor.plan_check.enabled", "supervisor.plan_check.max_request_chars",
     "supervisor.plan_check.min_request_chars", "supervisor.plan_check.min_requirements",
     "tools.shell.delete_exempt_session_created",
 })

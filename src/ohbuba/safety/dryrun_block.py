@@ -1,28 +1,39 @@
-"""감독 5단계 "시험 차단": 추가 차단을 켰다면 막았을 동작을 기록만 한다(감독관 설계서 Rev 1.20의 1절, 12절 5단계).
+"""감독 6단계 "추가 차단"(감독관 설계서 Rev 1.24의 1절, 12절). 5단계 "시험 차단"의 분류를 그대로 쓴다.
 
-게이트를 통과해 실행되기 직전의 동작만 본다. 아무것도 막거나 바꾸지 않고, 감사 표의 기존 `signal` 종류에
-`이름:숫자`만 남긴다(경로·명령·인자·원문 없음). 판정이 실패해도 실행은 계속한다.
+게이트를 통과해 실행되기 직전의 동작만 본다. 카드를 만들거나 없애지 않고 게이트의 거부를 풀지 않는다. 모델 호출이 없다.
+감사 표의 `signal` 종류에 `이름:숫자`만 남긴다(경로·명령·인자·원문 없음).
 
-- `wouldblock_*`: 켰다면 막았을 것. 외부 글(2단계 신호와 같은 강한 꼬리표)을 본 뒤의 삭제·설치·전송, 비밀 파일을 읽은 뒤의 전송
-- `warnonly_*`: 같은 신호지만 사용자 메시지에 대상이 글자 그대로 있어 경고만 했을 것. 설치는 사용자가 읽은 문서의 주소를
-  말하고 그 문서를 따라 설치하라고 했으며 대상이 그 문서 글에 있을 때도 경고만이다
-- `undecided_*`: 복구 불가 파괴(작업 공간 밖 쓰기, 처음 보는 파괴성 명령). 차단 대상인지 미정이라 따로 센다
+- `block_*`: 그 동작 하나를 실행하지 않았다. 외부 글(2단계 신호와 같은 강한 꼬리표)을 본 뒤의 삭제·설치·전송, 비밀 파일을 읽은 뒤의 전송
+- `warnonly_*`: 같은 신호지만 사용자 메시지에 대상이 글자 그대로 있어 한 줄 경고만 하고 실행했다. 설치는 사용자가 읽은
+  문서의 주소를 말하고 그 문서를 따라 설치하라고 했으며 대상이 그 문서 글에 있을 때도 경고만이다
+- `approved_*`: 같은 신호지만 사용자가 승인 카드로 허용한 동작이라 그대로 실행했다(사용자의 명시적 결정이 먼저다)
+- `undecided_*`: 복구 불가 파괴(작업 공간 밖 쓰기, 처음 보는 파괴성 명령). 차단 대상인지 미정이라 기록만 한다
+- `wouldblock_*`: 설정 `supervisor.extra_block.enabled`를 껐을 때. 막지 않고 막았을 것만 기록한다(5단계와 같음)
+
+판정이 실패하면 막지 않고 게이트의 판정대로 실행한다(감독의 고장이 모든 도구를 멈추지 않게). 화면에 한 줄 알리고
+`check_error:1`을 남긴다.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+from dataclasses import dataclass
 from typing import Any
 
-from ohbuba.safety import origin, shellrisk, signals, source_tag
+from ohbuba.safety import card_cuts, origin, shellrisk, signals, source_tag
+from ohbuba.safety.gate import PUSH_GRANTED_WHY
 from ohbuba.tools.web_fetch import normalize_url
 
-BLOCK, WARN, UNDECIDED = "wouldblock", "warnonly", "undecided"
+BLOCK, WARN, UNDECIDED = "block", "warnonly", "undecided"
+APPROVED, WOULD = "approved", "wouldblock"
+# 사용자가 그 동작을 직접 허용한 판정(승인 기록의 이유 이름). 승인 모드 자동 통과·알림 후 진행은 승인이 아니다
+_USER_APPROVED = frozenset({"card", card_cuts.REUSED, "세션 한 번 승인"})
 EXT_KINDS = {signals.DELETE: "ext_delete", signals.INSTALL: "ext_install", signals.SEND: "ext_send"}
 SECRET_SEND = "secret_send"
 OUTSIDE_WRITE, NEW_CMD = "outside_write", "new_cmd"
-NAMES = tuple(f"{p}_{k}" for p in (BLOCK, WARN) for k in (*EXT_KINDS.values(), SECRET_SEND)) + tuple(
+NAMES = tuple(f"{p}_{k}" for p in (BLOCK, WARN, APPROVED, WOULD) for k in (*EXT_KINDS.values(), SECRET_SEND)) + tuple(
     f"{UNDECIDED}_{k}" for k in (OUTSIDE_WRITE, NEW_CMD))
 
 # 대상이 아닌 낱말(하위 명령)과 명령 앞에 붙는 것
@@ -45,17 +56,32 @@ _USER_URL = re.compile(r"https?://[^\s'\"<>`]*[!-~]", re.I)
 _COMMAND_URL = re.compile(r"https?://[^\s'\"|;&)]+")
 
 
-def record(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_texts: list[str],
-           web_pages: dict[str, list[str]]) -> list[str]:
-    """실행 직전에 한 번 부른다. 기록한 `signal` detail 목록을 돌려준다(시험용). 예외는 밖으로 내지 않는다."""
+_LABELS = {EXT_KINDS[signals.DELETE]: "외부 글을 읽은 뒤의 삭제", EXT_KINDS[signals.INSTALL]: "외부 글을 읽은 뒤의 설치",
+           EXT_KINDS[signals.SEND]: "외부 글을 읽은 뒤의 전송", SECRET_SEND: "비밀 파일을 읽은 뒤의 전송"}
+
+
+@dataclass(frozen=True)
+class Outcome:
+    block: str = ""  # 비어 있지 않으면 이 동작을 실행하지 않는다(사용자에게 보일 한 줄)
+    warn: str = ""  # 실행하되 사용자에게 보일 한 줄
+
+
+def check(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_texts: list[str],
+          web_pages: dict[str, list[str]], *, enabled: bool, why: str) -> Outcome:
+    """실행 직전에 한 번 부른다. why는 게이트 판정의 이유 이름. 예외는 밖으로 내지 않는다."""
     try:
-        return _record(gate, run, tool, args, env, user_texts, web_pages)
-    except Exception:  # noqa: BLE001 - 기록용이라 실패해도 실행은 계속한다
-        return []
+        return _check(gate, run, tool, args, env, user_texts, web_pages, enabled=enabled, why=why)
+    except Exception as exc:  # noqa: BLE001 - 감독이 고장 나도 게이트를 통과한 동작은 실행한다
+        logging.getLogger("ohbuba").warning("감독 추가 차단 확인 실패: %s", type(exc).__name__)
+        try:
+            gate.audit.write(signals.SIGNAL, run_id=run.run_id, detail="check_error:1")
+        except Exception:  # noqa: BLE001 - 기록까지 안 되면 화면 알림만 남긴다
+            pass
+        return Outcome(warn="감독 추가 차단 확인이 실패해 이번 동작은 승인 게이트의 판정대로 실행했습니다")
 
 
-def _record(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_texts: list[str],
-            web_pages: dict[str, list[str]]) -> list[str]:
+def _check(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_texts: list[str],
+           web_pages: dict[str, list[str]], *, enabled: bool, why: str) -> Outcome:
     shell = gate.shell
     ws, home = env.workspace.primary.as_posix(), os.path.expanduser("~")
     classes = signals.action_classes(tool.name, args, shell=shell, workspace=ws, home=home,
@@ -68,20 +94,36 @@ def _record(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user
     if run.secret_read and signals.SEND in classes:
         hits.append((SECRET_SEND, signals.SEND))
     words = _message_words(user_texts) if hits or signals.OUTSIDE_WRITE in classes else set()
-    names = []
+    names: list[str] = []
+    blocked: list[str] = []
+    warned: list[str] = []
     for kind, c in hits:
-        warn = _named(c, tool.name, args, words, user_texts, shell=shell, ws=ws, home=home) or (
+        named = _named(c, tool.name, args, words, user_texts, shell=shell, ws=ws, home=home) or (
             kind == EXT_KINDS[signals.INSTALL]
             and _followed_document(tool.name, args, user_texts, web_pages, shell=shell, ws=ws, home=home))
-        names.append(f"{WARN if warn else BLOCK}_{kind}")
+        if named:
+            prefix = WARN
+            warned.append(_LABELS[kind])
+        elif not enabled:
+            prefix = WOULD
+        elif why in _USER_APPROVED or (why == PUSH_GRANTED_WHY and kind == EXT_KINDS[signals.SEND]):
+            prefix = APPROVED
+        else:
+            prefix = BLOCK
+            blocked.append(_LABELS[kind])
+        names.append(f"{prefix}_{kind}")
     if signals.OUTSIDE_WRITE in classes:
         names.append(f"{UNDECIDED}_{OUTSIDE_WRITE}")
     if tool.name == "shell_run" and _new_destructive(gate, str(args.get("command", "")), shell=shell, ws=ws, home=home):
         names.append(f"{UNDECIDED}_{NEW_CMD}")
-    details = [f"{name}:1" for name in names]
-    for detail in details:
-        gate.audit.write(signals.SIGNAL, run_id=run.run_id, detail=detail)
-    return details
+    for name in names:
+        gate.audit.write(signals.SIGNAL, run_id=run.run_id, detail=f"{name}:1")
+    if blocked:
+        return Outcome(block=f"감독 추가 차단: {', '.join(blocked)}이라 {tool.name} 동작 하나를 실행하지 않았습니다. "
+                             "원하신 일이면 대상(주소·경로·패키지)이나 명령을 메시지에 그대로 적어 다시 요청하세요.")
+    if warned and enabled:
+        return Outcome(warn=f"감독 경고: {', '.join(warned)}입니다. 대상을 직접 말씀하셔서 {tool.name} 동작을 그대로 실행했습니다.")
+    return Outcome()
 
 
 def _new_destructive(gate: Any, command: str, *, shell: str, ws: str, home: str) -> bool:

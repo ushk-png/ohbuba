@@ -182,6 +182,7 @@ def _run_prop(name: str, doc: str) -> property:
     return property(get, put, doc=doc)
 
 
+PUSH_GRANTED_WHY = "푸시 자동 통과(이번 실행에서 승인한 저장소)"  # 감독 6단계가 사용자 승인으로 본다
 PLAIN_READ = "plain_read"  # 평범한 읽기: 승인 기록에 줄을 남기지 않는다(기록이 읽기로만 커지지 않게)
 
 
@@ -835,8 +836,9 @@ class SafetyGate:
             if push_check is not None:
                 self.auto_pushes.append({"repo": push_check.remote_key, "commits": push_check.commits,
                                          "tag": self.run_tag, "at": self._clock_now()})
+            granted = push_check is not None and (run_id, push_check.remote_key) in self._push_granted
             return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value,
-                           why="푸시 자동 통과")
+                           why=PUSH_GRANTED_WHY if granted else "푸시 자동 통과")
         if getattr(tool, "workbench_write", False) and not protected and not external and not a2_card \
                 and self._allowed_scopes is None:
             # 작업카드 단계 1: 작업카드 도구의 내부 쓰기는 판정 모듈의 규칙 하나로 통과 + 기록(승인 카드 없음, 사용자 결정).
@@ -1843,7 +1845,8 @@ class SafetyGate:
             elif approved:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"사용자가 묶음 카드로 승인함({len(previews)}건)")
-                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.IRREVERSIBLE.value))
+                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.IRREVERSIBLE.value,
+                                        why="card"))
             else:
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail=f"사용자가 묶음 카드를 거절함({len(previews)}건)")
@@ -1953,7 +1956,8 @@ class SafetyGate:
             if approved and i not in excluded:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"사용자가 묶음 카드로 승인함({count}건)")
-                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.REVERSIBLE.value))
+                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.REVERSIBLE.value,
+                                        why="card"))
             elif approved:  # 사용자가 이 항목을 뺐다
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail="사용자가 묶음 카드에서 이 항목을 뺌")
