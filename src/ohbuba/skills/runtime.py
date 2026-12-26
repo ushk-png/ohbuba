@@ -47,11 +47,17 @@ class SkillContext:
     picked: list[str] = field(default_factory=list)  # 사용자가 /스킬 <이름>이나 말로 직접 고른 스킬(모델이 고른 것보다 우선)
     pending_picks: list[str] = field(default_factory=list)  # 다음 사용자 메시지에 붙일 스킬
     app_state: Callable[[str], str] = lambda name: "설치 안 됨"  # 외부 앱의 지금 상태(커널이 넣는다)
+    in_context: Callable[[str], bool] = lambda name: True  # 본문이 지금 대화에 남아 있는가(커널이 넣는다)
+    used: Callable[[str], None] = lambda name: None  # 이번 작업에서 쓴 스킬을 적는다(압축 뒤 다시 붙이는 대상)
 
     def new_conversation(self) -> None:
         self.loaded.clear()
         self.picked.clear()
         self.proposed = False
+
+    def has_body(self, name: str) -> bool:
+        """이번 대화에서 불러왔고 본문도 아직 대화에 있는가. 압축으로 지워졌으면 아니다."""
+        return name in self.loaded and self.in_context(name)
 
     def load(self, name: str, *, picked: bool = False) -> str:
         """승인되고 켜진 스킬의 본문을 머리글과 함께 돌려준다. 해시가 다르면 끄고 거부한다. 거부는 ToolError."""
@@ -69,10 +75,12 @@ class SkillContext:
             raise ToolError("꺼진 스킬", f"`{name}`은(는) 꺼져 있습니다.", "사용자에게 켜 달라고 하거나 스킬 없이 진행하세요.")
         if picked and name not in self.picked:
             self.picked.append(name)
-        if name in self.loaded:
+        if self.has_body(name):
+            self.used(name)
             return f"스킬 `{name}`은(는) 이번 대화에서 이미 불러왔습니다. 위의 지침을 그대로 쓰세요."
+        again = name in self.loaded  # 본문이 지워져 다시 붙인다: 개수 한도와 사용 횟수에 다시 세지 않는다
         limit = store.settings.max_loaded_per_conversation
-        if len(self.loaded) >= limit:
+        if not again and len(self.loaded) >= limit:
             raise ToolError("불러오기 한도", f"한 대화에서 스킬은 {limit}개까지 불러옵니다.", "이미 불러온 스킬로 진행하세요.")
         if not store.verify(name):  # 승인 때 해시와 다르면 거부하고 끈 뒤 알린다
             self.mismatches.append(name)
@@ -82,8 +90,10 @@ class SkillContext:
         meta = store.read_meta(name)
         body = meta.body if meta is not None else files.get(SKILL_FILE, "")
         refs = {k: v for k, v in files.items() if k.startswith(REF_DIR + "/") and k.endswith(".md")}
-        self.loaded.append(name)
-        store.note_use(name)
+        if not again:
+            self.loaded.append(name)
+            store.note_use(name)
+        self.used(name)
         apps = ", ".join(f"{a}({self.app_state(a)})" for a in (meta.apps if meta is not None else ()))
         return load_text(name, item.get("version"), body, refs, apps=apps)
 
