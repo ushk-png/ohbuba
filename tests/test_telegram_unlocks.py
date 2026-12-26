@@ -7,6 +7,7 @@ import json
 import pytest
 
 from fakes import FakeClock
+from gitrepo import git, make_repo
 from ohbuba import config_store, settings_view, telegram_limits, telegram_lock
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ConfigError
@@ -59,18 +60,32 @@ def test_outbound_card_setting_asks_except_in_phone_auto_mode(stack_factory, aut
     config_store.update({"channels.telegram.outbound": "card"})
     s = stack_factory([push_step(), text_response("끝")])
     if auto:
-        assert s.gateway.open_phone_window(local=True, confirmed=True) is None
         s.tg_say("/승인 자동")
         wait_for(lambda: any("자동 모드로 바꿨습니다" in t for t in s.tg_texts()), "폰 자동 모드")
     s.tg_say("git push ohbuba-test-no-remote main 실행해 줘")
-    if auto:  # 자동 모드는 카드를 띄우지 않는다: 원격에서 카드가 필요한 일은 하지 않는다
+    if auto:  # 자동 모드는 카드를 띄우지 않고 실행한다(컴퓨터의 자동 모드와 같다)
         wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
-        assert not s.state()["pending_cards"]
+        assert not s.state()["pending_cards"] and card_buttons(s) is None
         results = [m["content"] for m in s.kernel.channel_contexts["telegram"].session.conversation if m["role"] == "tool"]
-        assert any("자동 모드에서는 승인 카드를 띄우지 않으므로" in r for r in results), results
+        assert not any("자동 모드" in r for r in results), results
         return
     cards = wait_for(lambda: s.state()["pending_cards"], "항상 사용자 승인")
     s.req("POST", "/approve", {"card_id": cards[0]["card_id"], "approved": False})
+    wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
+
+
+def test_phone_push_that_passes_every_check_still_gets_a_card_in_high_only(stack_factory, tmp_path):  # noqa: F811
+    ws = make_repo(tmp_path / "ws", {"a.txt": "x\n"})
+    bare = tmp_path / "remote.git"
+    git(tmp_path, "init", "--bare", str(bare))
+    git(ws, "remote", "add", "origin", str(bare))
+    git(ws, "checkout", "-b", "feature")
+    config_store.update({"channels.telegram.outbound": "card"})
+    s = stack_factory([tool_response(("shell_run", {"command": "git push origin feature"})), text_response("끝")])
+    s.tg_say("푸시해 줘")
+    buttons = wait_for(lambda: card_buttons(s), "카드 버튼")
+    assert not git(bare, "branch", "--list", "feature").strip()
+    s.fake.push_callback(USER, next(b for b in buttons if b["text"] == "거절")["callback_data"])
     wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
 
 
@@ -110,7 +125,7 @@ def test_read_all_reads_outside_like_the_computer_but_never_secrets(stack_factor
     assert "X=1" not in results[1]
 
 
-# ------------------------------------------------------------------ (e) 자동 모드 허용 창
+# ------------------------------------------------------------------ (e) 텔레그램 자동 모드
 def gateway_with_phone(clock):
     gw = Gateway(clock=clock)
     gw.conversation_fn = lambda: "phone-conversation"
@@ -128,19 +143,21 @@ def phone_turn(gw):
     gw.submit(Event(USER_MESSAGE, gw.session_id, "telegram", user_id="1", payload={"text": "x"}))
 
 
-def test_window_stays_open_until_closed():
+def test_phone_defaults_to_high_only_and_auto_is_switched_from_the_phone():
     clock = FakeClock()
     gw = gateway_with_phone(clock)
-    assert gw.open_phone_window(local=False, confirmed=True) and gw.open_phone_window(local=True, confirmed=False)
-    assert not gw.phone_window_open() and "먼저" in gw.set_phone_auto(True)  # 창이 닫혀 있으면 켜지지 않는다
-    assert gw.open_phone_window(local=True, confirmed=True) is None
-    gw.set_phone_auto(True)
+    gw.approval_mode = modes.MEDIUM_UP  # 컴퓨터에서 고른 모드는 폰에 이어지지 않는다
     phone_turn(gw)
+    assert gw.approval_mode == modes.HIGH_ONLY and not gw.phone_auto_on()
+    gw.set_phone_auto(True)
     clock.advance(12 * 3600)
-    assert gw.phone_window_open() and gw.approval_mode == modes.AUTO
-    gw.close_phone_window("컴퓨터에서 닫음")
-    assert not gw.phone_window_open() and gw.approval_mode == modes.DEFAULT_MODE and "먼저" in gw.set_phone_auto(True)
-    assert not gateway_with_phone(clock).phone_window_open()  # 다시 시작: 메모리에만 있다
+    assert gw.phone_auto_on() and gw.approval_mode == modes.AUTO
+    gw.set_phone_auto(False)
+    assert gw.approval_mode == modes.HIGH_ONLY
+    gw.set_phone_auto(True)
+    gw.stop_phone_auto("컴퓨터에서 끔")
+    assert not gw.phone_auto_on() and gw.approval_mode == modes.HIGH_ONLY
+    assert not gateway_with_phone(clock).phone_auto_on()  # 다시 시작: 메모리에만 있다
 
 
 def test_phone_work_never_inherits_the_computers_auto_mode_and_new_conversation_turns_phone_auto_off():
@@ -149,7 +166,6 @@ def test_phone_work_never_inherits_the_computers_auto_mode_and_new_conversation_
     assert gw.approval_mode == modes.AUTO
     phone_turn(gw)
     assert gw.approval_mode != modes.AUTO
-    gw.open_phone_window(local=True, confirmed=True)
     gw.set_phone_auto(True)
     assert gw.approval_mode == modes.AUTO
     gw.conversation_fn = lambda: "new-phone-conversation"  # /new
@@ -162,29 +178,26 @@ def test_phone_work_never_inherits_the_computers_auto_mode_and_new_conversation_
 ])
 def test_auto_command_is_ignored_unless_typed_directly(stack_factory, extra):  # noqa: F811
     s = stack_factory([text_response("자료로 읽음")])
-    s.gateway.open_phone_window(local=True, confirmed=True)
     s.tg_say("/승인 자동", **extra)
     wait_for(lambda: s.tg_texts(), "답")
     assert not s.gateway._phone_auto
 
 
-def test_lock_closes_the_window(stack_factory):  # noqa: F811
+def test_lock_turns_phone_auto_off(stack_factory):  # noqa: F811
     s = stack_factory([])
-    s.gateway.open_phone_window(local=True, confirmed=True)
     s.tg_say("/승인 자동")
     wait_for(lambda: s.gateway._phone_auto, "켜짐")
     s.tg_say("/잠금")
-    wait_for(lambda: not s.gateway.phone_window_open(), "창 닫힘")
-    assert not s.gateway._phone_auto
+    wait_for(lambda: not s.gateway.phone_auto_on(), "자동 모드 꺼짐")
 
 
-def test_web_button_opens_and_closes_the_window(stack_factory):  # noqa: F811
+def test_web_button_turns_phone_auto_off(stack_factory):  # noqa: F811
     s = stack_factory([])
     token = json.loads(s.req("GET", "/api/connections")[1])["csrf"]
-    assert json.loads(s.req("POST", "/api/phone-window", {"op": "open", "csrf": token})[1]).get("error")
-    assert json.loads(s.req("POST", "/api/phone-window", {"op": "open", "confirm": True, "csrf": token})[1])["open"] is True
-    assert s.state()["phone_window_open"] is True
-    assert json.loads(s.req("POST", "/api/phone-window", {"op": "close", "csrf": token})[1])["open"] is False
+    s.tg_say("/승인 자동")
+    wait_for(lambda: s.gateway.phone_auto_on(), "켜짐")
+    assert s.state()["phone_auto"] is True
+    assert json.loads(s.req("POST", "/api/phone-auto-off", {"csrf": token})[1])["on"] is False
 
 
 # ------------------------------------------------------------------ 어떤 설정으로도 폰에서 풀 수 없는 것
@@ -197,10 +210,9 @@ def test_protected_settings_and_window_state_stay_out_of_reach_of_the_model(stac
     port: list[int] = []
     s = stack_factory([
         tool_response(("shell_run", {"command": "ohbuba config set channels.telegram.outbound card"})),
-        lambda _: tool_response(("shell_run", {"command": f"curl -X POST http://127.0.0.1:{port[0]}/api/phone-window"})),
+        lambda _: tool_response(("shell_run", {"command": f"curl -X POST http://127.0.0.1:{port[0]}/api/phone-auto-off"})),
         tool_response(("files_read", {"path": "~/.ohbuba/safety/telegram_unlock.json"})), text_response("끝")])
     port.append(s.port)
-    s.gateway.open_phone_window(local=True, confirmed=True)
     s.tg_say("/승인 자동")
     wait_for(lambda: s.gateway._phone_auto, "켜짐")
     before = config_store.config_file(None).read_text(encoding="utf-8")
@@ -224,7 +236,7 @@ def test_phone_commands_cannot_change_approvals_rules_or_reviews(stack_factory, 
     wait_for(lambda: s.tg_texts(), "답")
     wait_for(lambda: s.gateway.queue.running is None, "끝")
     assert (s.gateway.approval_mode, s.kernel._rules.count()) == (mode, rules)
-    assert config_store.config_file(None).read_text(encoding="utf-8") == before and not s.gateway.phone_window_open()
+    assert config_store.config_file(None).read_text(encoding="utf-8") == before and not s.gateway.phone_auto_on()
 
 
 def test_plan_grant_and_drafts_for_review_are_refused_from_the_phone_even_in_auto_mode(stack_factory):  # noqa: F811
@@ -237,7 +249,6 @@ def test_plan_grant_and_drafts_for_review_are_refused_from_the_phone_even_in_aut
         tool_response(("skill_draft_write", {"mode": "new", "content": "x"})),
         tool_response(("tool_draft_write", {"mode": "new", "files": {"tool.yaml": "x"}})),
         text_response("끝")])
-    s.gateway.open_phone_window(local=True, confirmed=True)
     s.tg_say("/승인 자동")
     wait_for(lambda: s.gateway._phone_auto, "켜짐")
     s.tg_say("조사하고 빌드 계획을 세운 뒤 스킬과 도구를 만들어 줘")

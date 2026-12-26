@@ -45,7 +45,7 @@ def build_card(text: str, args: dict[str, str], when: str) -> Card:
         protected=True,
         decided=True,
         alt="거절",
-        risk_text="설정 변경(노하우 저장) · 이 컴퓨터에서만 승인",
+        risk_text="설정 변경(노하우 저장)",
         tier="protected",
         knowhow={"text": text, "when": when, "where": where},
     )

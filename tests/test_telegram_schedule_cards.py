@@ -1,4 +1,4 @@
-"""예약 실행의 승인 카드를 폰으로도 받기, 연결이 바뀌면 허용 창 닫기(가짜 모델, 가짜 Bot API, 진짜 웹 서버)."""
+"""예약 실행의 승인 카드를 폰으로도 받기, 연결이 바뀌면 폰 자동 모드 끄기(가짜 모델, 가짜 Bot API, 진짜 웹 서버)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from ohbuba.schedule.store import Schedule, ScheduleStore
 from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
 from ohbuba.telegram_runtime import TelegramRuntime
 from test_integration import TOKEN, USER, card_buttons, stack_factory, wait_for  # noqa: F401
-from test_telegram_own_conversation import INSTALL
+from test_telegram_own_conversation import PHONE_CARD
 
 KEY = "channels.telegram.schedule_cards"
 NAME = "아침 점검"
@@ -111,8 +111,8 @@ def test_scheduled_run_sends_only_the_card_and_the_result_line_to_the_phone(stac
 
 # ------------------------------------------------------------------ 폰에서 누를 수 있는 범위
 @pytest.mark.parametrize("allowed", [False, True])
-def test_high_risk_card_needs_the_existing_setting(stack_factory, allowed):  # noqa: F811
-    config_store.update({"approvals.approve_high_risk_remote": allowed})
+def test_high_risk_card_on_the_phone_follows_the_setting(stack_factory, allowed):  # noqa: F811
+    config_store.update({"channels.telegram.approve_high_risk": allowed})
     s = stack_factory([])
     asked = Asked(s, make_card(risk="high"))
     text = phone_card(s)
@@ -127,8 +127,9 @@ def test_high_risk_card_needs_the_existing_setting(stack_factory, allowed):  # n
 
 
 @pytest.mark.parametrize("kw", [{"protected": True, "risk": "high"}, {"scope": "config"}, {"risk": "local"}])
-def test_settings_security_and_review_cards_are_never_approved_on_the_phone(stack_factory, kw):  # noqa: F811
-    config_store.update({"approvals.approve_high_risk_remote": True, "channels.telegram.outbound": "card",
+def test_settings_security_and_review_cards_stay_on_the_computer_when_the_setting_is_off(stack_factory, kw):  # noqa: F811
+    config_store.update({"channels.telegram.approve_high_risk": False,
+                         "approvals.approve_high_risk_remote": True, "channels.telegram.outbound": "card",
                          "approvals.remote.allow_rule_creation": True})
     s = stack_factory([])
     asked = Asked(s, make_card(**kw))
@@ -137,6 +138,15 @@ def test_settings_security_and_review_cards_are_never_approved_on_the_phone(stac
     wait_for(lambda: answers(s), "거절 답")
     assert asked.thread.is_alive()
     assert web_answer(s, asked.web["card_id"]) == "approved" and asked.done() == "approved"
+
+
+@pytest.mark.parametrize("kw", [{"protected": True, "risk": "high"}, {"scope": "config"}, {"risk": "local"}])
+def test_settings_security_and_review_cards_are_approved_on_the_phone_by_default(stack_factory, kw):  # noqa: F811
+    s = stack_factory([])
+    asked = Asked(s, make_card(**kw))
+    phone_card(s)
+    tap(s)
+    assert asked.done() == "approved"
 
 
 def test_answered_on_the_computer_first_closes_the_phone_card(stack_factory):  # noqa: F811
@@ -202,10 +212,10 @@ def test_setting_off_keeps_the_card_on_the_computer_and_the_phone_cannot_answer(
 
 @pytest.mark.parametrize("on", [True, False])
 def test_waiting_for_a_card_counts_the_phone_only_when_it_gets_schedule_cards(stack_factory, on):  # noqa: F811
-    config_store.update({KEY: on, "approvals.approve_high_risk_remote": True})
+    config_store.update({KEY: on})
     s = stack_factory([])
     s.gateway._adapters.pop("web")  # 컴퓨터 화면이 없는 때
-    assert s.gateway.can_reach("warning") is on and s.gateway.can_reach("local") is False
+    assert s.gateway.can_reach("warning") is on and s.gateway.can_reach("local") is on
 
 
 # ------------------------------------------------------------------ 모델은 읽지도 바꾸지도 못한다
@@ -222,16 +232,15 @@ def test_the_model_cannot_read_or_change_the_setting(stack_factory):  # noqa: F8
     assert len(results) == 2 and not any("schedule_cards: false" in r for r in results)
 
 
-# ------------------------------------------------------------------ 연결이 바뀌면 허용 창을 닫는다
+# ------------------------------------------------------------------ 연결이 바뀌면 폰 자동 모드를 끈다
 def opened(gw):
-    assert gw.open_phone_window(local=True, confirmed=True) is None
     gw.conversation_fn = lambda: "phone"
     gw.set_phone_auto(True)
-    assert gw.phone_window_open() and gw._phone_auto
+    assert gw.phone_auto_on()
 
 
 def closed(gw):
-    return not gw.phone_window_open() and not gw._phone_auto
+    return not gw.phone_auto_on()
 
 
 @pytest.fixture
@@ -251,18 +260,18 @@ def runtime(ohbuba_home):
     fake.close()
 
 
-def test_nothing_happens_and_the_window_stays(runtime):
+def test_nothing_happens_and_phone_auto_stays(runtime):
     rt, gw, *_ = runtime
     opened(gw)
     rt.sync()
     gw.set_allowed_users("telegram", {str(USER)})
-    assert gw.phone_window_open()
+    assert gw.phone_auto_on()
 
 
 @pytest.mark.parametrize("change,why", [
     ("token", "봇 토큰 변경"), ("users", "허용 사용자 변경"), ("off", "텔레그램 연결 끊김"), ("network", "텔레그램 연결 끊김"),
 ])
-def test_connection_changes_close_the_window_and_leave_a_record(runtime, change, why):
+def test_connection_changes_turn_phone_auto_off_and_leave_a_record(runtime, change, why):
     rt, gw, store, fake, notes = runtime
     opened(gw)
     if change == "token":
@@ -275,13 +284,12 @@ def test_connection_changes_close_the_window_and_leave_a_record(runtime, change,
         fake.fail_next["getUpdates"] = [(500, "Internal Server Error", None)]
     if change != "network":
         rt.sync()
-    wait_for(lambda: closed(gw), "창 닫힘")
-    assert any("창 닫힘" in n and why in n for n in notes)
+    wait_for(lambda: closed(gw), "자동 모드 꺼짐")
+    assert any("자동 모드 끔" in n and why in n for n in notes)
 
 
 def test_phone_work_still_gets_its_card_while_a_schedule_runs(stack_factory):  # noqa: F811
-    s = stack_factory([tool_response(("shell_run", {"command": INSTALL})), text_response("끝")])
-    s.gateway.approval_mode = "medium_up"
+    s = stack_factory([tool_response(("shell_run", {"command": PHONE_CARD})), text_response("끝")])
     s.gateway.schedule_running = NAME  # 동시 대화 2: 예약이 도는 중에 폰 작업이 카드를 띄운다
     s.tg_say("설치해 줘")
     assert "[예약:" not in phone_card(s)

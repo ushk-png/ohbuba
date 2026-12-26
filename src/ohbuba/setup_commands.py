@@ -241,7 +241,8 @@ class TelegramSetup:
         a = config.raw["approvals"]
         chars = int(a["confirm_hash_chars"])
         ctx.say("승인 정책(바꾸려면 이 컴퓨터의 config.yaml approvals.*):")
-        ctx.say("  - 고위험 작업(삭제, 재시작, 관리자 권한 등): 컴퓨터에서만 승인"
+        ctx.say("  - 고위험 작업(삭제, 재시작, 관리자 권한 등): 컴퓨터"
+                + ("와 Telegram에서 승인" if config.raw["channels"]["telegram"]["approve_high_risk"] else "에서만 승인")
                 + (" — 지금은 원격 승인도 허용(approve_high_risk_remote)" if a["approve_high_risk_remote"] else ""))
         ctx.say("  - 외부 행동(푸시, 발송): " + (f"버튼 뒤 해시 앞 {chars}자 입력" if chars else "버튼 한 번"))
         ctx.say("Telegram은 `ohbuba web`이 켜져 있는 동안 함께 동작합니다. "

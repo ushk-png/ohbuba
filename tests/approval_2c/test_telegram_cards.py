@@ -9,6 +9,7 @@ from common import delete, make_repo, text_response, use_fixture_identity
 
 from fakes import make_rig
 from ohbuba.gateway.base import ApprovalReply
+from ohbuba.gateway.cards import ApprovalPolicy
 from ohbuba.gateway.registry import Capabilities, SecurityDecl
 from test_telegram import (  # noqa: F401
     STRANGER,
@@ -56,7 +57,7 @@ def test_c18_card_has_the_code_made_summary_and_only_two_buttons(rig, server):  
 
 
 def test_c18_high_risk_cannot_be_approved_from_telegram_and_says_to_check_on_this_computer(rig, server):  # noqa: F811
-    gw, tg, clock = rig()
+    gw, tg, clock = rig(policy=ApprovalPolicy(approve_high_risk_telegram=False))
     th, out = ask_in_thread(gw, card_for(risk="high"))
     msg = card_message(server)
     assert "reply_markup" not in msg and "이 컴퓨터에서 확인해 주세요" in msg["text"]

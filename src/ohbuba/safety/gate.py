@@ -1014,7 +1014,7 @@ class SafetyGate:
             forced = getattr(tool, "force_card", None)
             if protected:
                 refusal = "설정·승인·보안 변경이나 토큰·인증 파일 읽기입니다."
-            elif self._is_remote():
+            elif self._is_remote_web():
                 refusal = "원격에서 시킨 작업이라 확인 없이 하지 않습니다."
             elif callable(forced) and forced(args, env) and not (origin is not None and origin[0].user):
                 refusal = "매번 확인해야 하는 도구인데 사용자가 직접 시킨 일이 아닙니다."
@@ -1367,8 +1367,11 @@ class SafetyGate:
     def _mode(self) -> str:
         mode = getattr(self._approver, "approval_mode", None)
         mode = mode if mode in modes.MODES else self._default_mode
-        # 원격(Telegram, 원격 웹)에서 시킨 작업은 '고위험만 확인'이어도 고위험에 카드를 띄운다(폰에는 폰의 자동 모드가 따로 있다)
-        return modes.MEDIUM_UP if mode == modes.HIGH_ONLY and self._is_remote() else mode
+        # 원격 웹에서 시킨 작업은 '고위험만 확인'이어도 고위험에 카드를 띄운다. Telegram은 컴퓨터와 같은 규칙(사용자 결정)
+        return modes.MEDIUM_UP if mode == modes.HIGH_ONLY and self._is_remote_web() else mode
+
+    def _is_remote_web(self) -> bool:
+        return self._is_remote() and self._channel_kind() is not Channel.TELEGRAM
 
     def _is_remote(self) -> bool:
         return self._channel_kind() is Channel.TELEGRAM or bool(self._remote_fn is not None and self._remote_fn())

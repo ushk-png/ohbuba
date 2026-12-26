@@ -599,7 +599,7 @@ def _static(name: str) -> bytes:
 CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(E4·E1)
 # 설정·승인 값을 바꾸는 POST(2F-8 R2). 모두 이 컴퓨터에서만 되는 경로라 원격은 각 처리기가 CSRF와 상관없이 거부한다
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
-                             "/api/approvals/level", "/api/stopcard", "/api/phone-window", "/api/config/confirm",
+                             "/api/approvals/level", "/api/stopcard", "/api/phone-auto-off", "/api/config/confirm",
                              "/api/config/cancel", "/api/config/undo", "/api/notice-mark",
                              "/api/improvements", "/api/folders"})
 
@@ -1075,20 +1075,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 return
             self._json(HTTPStatus.OK, {"mode": gw.approval_mode})
 
-        def _phone_window(self, data: dict[str, Any]) -> None:
-            """텔레그램 자동 모드 허용 창 열기·닫기(이 컴퓨터에서만, 열기는 경고 확인 필요)."""
+        def _phone_auto_off(self) -> None:
+            """텔레그램 자동 모드 끄기(이 컴퓨터에서만). 켜기는 텔레그램의 /승인 자동."""
             gw = adapter.gateway
             if gw is None or not self._local():
                 self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
                 return
-            if data.get("op") == "close":
-                gw.close_phone_window("컴퓨터에서 닫음")
-            else:
-                refused = gw.open_phone_window(local=True, confirmed=data.get("confirm") is True)
-                if refused is not None:
-                    self._json(HTTPStatus.BAD_REQUEST, {"error": refused})
-                    return
-            self._json(HTTPStatus.OK, {"open": gw.phone_window_open()})
+            gw.stop_phone_auto("컴퓨터에서 끔")
+            self._json(HTTPStatus.OK, {"on": gw.phone_auto_on()})
 
         def _config_get(self) -> None:
             from ohbuba.config import load_config
@@ -1228,7 +1222,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             state["approval_alert"] = adapter.policy.alert_after_sec > 0
             if gw is not None:  # 2F-35: 열려 있는 모든 창이 현재 승인 모드를 같이 보이게(읽기만, 쓰기 경로 아님)
                 state["approval_mode"] = gw.approval_mode
-                state["phone_window_open"] = gw.phone_window_open()
+                state["phone_auto"] = gw.phone_auto_on()
             state["agent"] = server.agent_state()
             state["lan"] = server.lan
             lim = adapter.attach_limits
@@ -1398,8 +1392,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/api/schedules":
                 self._schedules(data, read=False)
-            elif path == "/api/phone-window":
-                self._phone_window(data)
+            elif path == "/api/phone-auto-off":
+                self._phone_auto_off()
             elif path == "/api/conversations":  # 이름·고정·삭제·복구·새 대화·이어가기(이 컴퓨터에서만. 읽기는 GET)
                 fn = adapter.history_fn
                 if fn is None:

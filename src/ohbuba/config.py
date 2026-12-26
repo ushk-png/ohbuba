@@ -191,6 +191,7 @@ class Config:
             card_ttl_min=float(a["card_ttl_min"]), confirm_hash_chars=int(a["confirm_hash_chars"]),
             confirm_timeout_sec=float(a["confirm_timeout_sec"]),
             approve_high_risk_remote=bool(a["approve_high_risk_remote"]),
+            approve_high_risk_telegram=bool(self.raw["channels"]["telegram"]["approve_high_risk"]),
             approve_user_tools_remote=SkillSettings.from_raw(self.raw).tools_remote_any,
             max_total_wait_min=float(a["max_total_wait_min"]), max_approvals_per_task=int(a["max_approvals_per_task"]),
             remind_after_min=float(a["remind_after_min"]), warn_wait_min=float(a["warn_wait_min"]),

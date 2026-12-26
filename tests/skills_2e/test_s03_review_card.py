@@ -70,8 +70,24 @@ class LocalChannel:
         pass
 
 
-def test_s3_telegram_cannot_approve_and_high_only_still_shows_the_card_on_this_computer(rig, server):  # noqa: F811
+def test_s3_review_card_is_approved_on_the_phone_after_showing_every_file(rig, server):  # noqa: F811
     gw, tg, clock = rig()
+    card = _skill_card()
+    th, out = ask_in_thread(gw, card)
+    assert wait_for(lambda: any("reply_markup" in p for p in server.of("sendMessage")))
+    sent = server.of("sendMessage")
+    whole = "\n".join(p["text"] for p in sent)
+    for rel, text in card.skill_review["files"].items():
+        assert f"--- {rel} ---" in whole and all(line in whole for line in text.splitlines())
+    assert "답: y" not in whole and "이 컴퓨터에서만" not in whole
+    server.push_callback(USER, sent[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"])
+    tg.poll_once()
+    th.join(5)
+    assert out["ok"] is True
+
+
+def test_s3_telegram_cannot_approve_and_high_only_still_shows_the_card_on_this_computer(rig, server):  # noqa: F811
+    gw, tg, clock = rig(policy=ApprovalPolicy(approve_high_risk_telegram=False))
     gw.approval_mode = "high_only"
     local = LocalChannel()
     gw.connect("local", local, security=SecurityDecl("high", "low", True), capabilities=Capabilities(blocking_approval=True))

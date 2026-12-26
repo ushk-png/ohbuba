@@ -88,7 +88,7 @@ def build_card(draft: Draft, checked: dict[str, Any], *, requested: bool) -> Car
         protected=True,
         decided=True,
         alt="거절",
-        risk_text="설정 변경(스킬 활성화) · 이 컴퓨터에서만 승인",
+        risk_text="설정 변경(스킬 활성화)",
         tier="protected",
         skill_review=review,
     )
@@ -211,7 +211,7 @@ def build_tool_card(draft: Draft, checked: dict[str, Any], *, requested: bool, s
         protected=True,
         decided=True,
         alt="거절",
-        risk_text="설정 변경(도구 활성화) · 이 컴퓨터에서만 승인",
+        risk_text="설정 변경(도구 활성화)",
         tier="protected",
         skill_review=review,
     )

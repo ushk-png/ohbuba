@@ -38,6 +38,7 @@ class ApprovalPolicy:
     confirm_hash_chars: int = 0  # 0이면 버튼만. 원격의 외부 행동 카드에서 해시 앞자리를 입력받을 길이(로컬 전용 설정)
     confirm_timeout_sec: float = 120
     approve_high_risk_remote: bool = False
+    approve_high_risk_telegram: bool = True  # channels.telegram.approve_high_risk: 텔레그램에서는 고위험·로컬 검토 카드도 승인(사용자 결정)
     approve_user_tools_remote: bool = False  # skills.tools_remote_any: 사용자 도구 호출의 고위험 카드는 원격에서도 승인(사용자 결정)
     max_total_wait_min: float = 30
     max_approvals_per_task: int = 30
@@ -46,18 +47,20 @@ class ApprovalPolicy:
     warn_wait_min: float = 20  # 한 작업의 승인 대기 합계가 이만큼이면 사전 안내(0이면 끔)
     alert_after_sec: float = 90  # 카드에 답이 없으면 한 번 알리기까지의 시간(0이면 끔)
 
-    def decide(self, risk: Risk, trust: str, *, user_tool: bool = False) -> tuple[bool, int, str]:
+    def decide(self, risk: Risk, trust: str, *, user_tool: bool = False, phone: bool = False) -> tuple[bool, int, str]:
         """(승인 가능, 확인 입력 자리수, 불가 안내). 신뢰 등급이 높으면(CLI, 로컬 웹) 모두 승인할 수 있다.
 
         user_tool: 사용자 도구 호출 카드(보호 항목이 아닌 것). approve_user_tools_remote가 켜져 있으면 고위험이어도
-        원격에서 승인할 수 있다. 로컬 전용(LOCAL: 스킬·도구 검토 카드)은 어떤 설정으로도 열리지 않는다."""
+        원격에서 승인할 수 있다. 로컬 전용(LOCAL: 스킬·도구 검토 카드)은 원격 웹에서는 어떤 설정으로도 열리지 않는다.
+        phone(페어링한 폰 채널: 자기 대화만 받는 메신저)이고 approve_high_risk_telegram이 켜져 있으면 고위험과 LOCAL 카드도 승인할 수 있다."""
         if trust not in TRUST_LEVELS:
             trust = "low"
         if trust == "high":
             return True, 0, ""
-        if risk is Risk.LOCAL:
+        phone = phone and self.approve_high_risk_telegram
+        if risk is Risk.LOCAL and not phone:
             return False, 0, "이 카드는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서만 승인할 수 있습니다."
-        if risk is Risk.HIGH and not self.approve_high_risk_remote and not (user_tool and self.approve_user_tools_remote):
+        if risk is Risk.HIGH and not phone and not self.approve_high_risk_remote and not (user_tool and self.approve_user_tools_remote):
             return False, 0, HIGH_RISK_REMOTE_TEXT
         if risk is Risk.EXTERNAL:
             return True, max(0, self.confirm_hash_chars), ""
@@ -126,7 +129,7 @@ class CardBroker:
         return expired
 
     def respond(self, card_id: str, approved: bool, *, channel: str, trust: str, user_allowed: bool = True,
-                confirm: str = "", choice: str = "", reason: str = "") -> Reply:
+                confirm: str = "", choice: str = "", reason: str = "", phone: bool = False) -> Reply:
         """응답 하나를 검사한다. 승인은 카드 하나, 호출 한 건에만 붙는다."""
         record = self._cards.get(card_id)
         if record is None:
@@ -139,7 +142,7 @@ class CardBroker:
         if record.state is CardState.EXPIRED:
             return Reply("expired", EXPIRED_TEXT)
         if approved:
-            can, chars, why = self.policy.decide(record.risk, trust, user_tool=record.user_tool)
+            can, chars, why = self.policy.decide(record.risk, trust, user_tool=record.user_tool, phone=phone)
             if not can:
                 return Reply("high_risk_remote", why)
             if chars:

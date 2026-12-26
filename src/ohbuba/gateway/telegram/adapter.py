@@ -22,7 +22,7 @@ from ohbuba import telegram_limits
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.command_registry import slash_heads
 from ohbuba.gateway.base import ApprovalView, ChannelAdapter, Inbox
-from ohbuba.gateway.cards import EXPIRED_TEXT, HIGH_RISK_REMOTE_TEXT
+from ohbuba.gateway.cards import EXPIRED_TEXT, HIGH_RISK_REMOTE_TEXT, Risk
 from ohbuba.gateway.events import (
     AGENT_RESPONSE,
     APPROVAL_RESPONSE,
@@ -43,6 +43,7 @@ from ohbuba.gateway.telegram.api import (
     TelegramError,
 )
 from ohbuba.gateway.telegram.pairing import Pairing
+from ohbuba.safety.approval import skill_review_lines
 from ohbuba.safety.secrets import redact
 
 TELEGRAM_DIFF_LINES = 8  # 텔레그램 카드의 변경 미리보기 줄 수(웹보다 짧게)
@@ -69,7 +70,7 @@ HELP_TEXT = "\n".join([  # 명령마다 한 줄 설명(점검 B D7)
     "/stop: 지금 하는 작업 멈추기(/중지와 같음)",
     "/models: 쓸 수 있는 모델 이름 보기",
     "/model: 지금 모델 보기, /model 모델이름 으로 바꾸기(작업 중에는 바꾸지 않음)",
-    "/승인 자동: 컴퓨터에서 허용 창을 연 동안 이 텔레그램 대화를 자동 모드로(끄기: /승인 자동 끄기)",
+    "/승인 자동: 이 텔레그램 대화를 자동 모드로(끄기: /승인 자동 끄기, 기본은 고위험만 확인)",
     "/잠금: 이 채팅 잠그기(컴퓨터에서 `ohbuba connect telegram`으로만 다시 열림)",
     "/폴더: 텔레그램에서 읽을 수 있는 폴더 보기·추가·삭제(추가는 확인 버튼을 눌러야 적용)",
     "/분량: 답 한 번에 보낼 글자 수 보기·바꾸기(늘리기는 확인 버튼, 최대 4,000자)",
@@ -90,7 +91,7 @@ LOCK_NOTICE_SEC = 600
 PAIRED_TEXT = (
     "연결되었습니다. 이제 이 채팅으로 OhBuba를 쓸 수 있습니다.\n"
     "- 대화와 파일은 Telegram 서버를 거칩니다. 민감한 파일은 컴퓨터의 웹 화면에서 올리세요.\n"
-    "- Telegram 2단계 인증을 켜 두기를 권합니다. 고위험 작업은 이 채팅에서 승인할 수 없습니다.\n"
+    "- Telegram 2단계 인증을 켜 두기를 권합니다. 이 채팅에서 고위험 작업도 승인할 수 있습니다.\n"
     "- 급할 때는 /잠금 으로 이 채널을 바로 멈출 수 있습니다."
 )
 ALREADY_PAIRED_TEXT = "이미 연결되어 있습니다."
@@ -242,7 +243,7 @@ class TelegramAdapter(ChannelAdapter):
         return bool(self.schedule_cards_fn and self.schedule_cards_fn())
 
     def _disconnected(self) -> None:
-        close = getattr(getattr(self, "_inbox", None), "close_phone_window", None)
+        close = getattr(getattr(self, "_inbox", None), "stop_phone_auto", None)
         if close is not None:
             close("텔레그램 연결 끊김")
 
@@ -413,7 +414,7 @@ class TelegramAdapter(ChannelAdapter):
 
     def _enter_lock(self) -> None:
         self.locked = True
-        close = getattr(self._inbox, "close_phone_window", None)
+        close = getattr(self._inbox, "stop_phone_auto", None)
         if close is not None:
             close("/잠금")
         self._confirm.clear()
@@ -452,7 +453,7 @@ class TelegramAdapter(ChannelAdapter):
             self._last_lock_notice = self._clock.time()
             self._say(chat_id, LOCKED_NOW_TEXT, even_locked=True)
             return "locked"
-        if name == "승인":  # 폰에서는 자동 모드 켜기·끄기만. 컴퓨터에서 연 허용 창이 있어야 켜진다
+        if name == "승인":  # 폰에서는 자동 모드 켜기·끄기만
             return self._phone_auto(chat_id, args.strip(), typed=typed)
         if name == "start":
             self._say(chat_id, ALREADY_PAIRED_TEXT)
@@ -732,7 +733,8 @@ class TelegramAdapter(ChannelAdapter):
         self.refresh_lock()
         if self.locked:
             return None
-        text = _clean(self._card_text(view))[:MESSAGE_MAX_CHARS]
+        # 승인 전에 실행할 내용 전체가 보여야 한다: 길면 여러 메시지로 나누고 버튼은 마지막 메시지에만 단다
+        pieces = [p for p in split_text(_clean(self._card_text(view)), MESSAGE_MAX_CHARS) if p.strip()]
         markup = None
         if view.can_approve:
             buttons = [{"text": "승인", "callback_data": f"{APPROVE}:{view.card_id}"},
@@ -741,11 +743,13 @@ class TelegramAdapter(ChannelAdapter):
                 if len(button["callback_data"].encode()) > CALLBACK_DATA_MAX_BYTES:
                     raise ValueError("콜백 데이터가 64바이트를 넘습니다")
             markup = {"inline_keyboard": [buttons]}
-        held = _CardMessages(view, text)
+        held = _CardMessages(view, pieces[-1])  # 버튼이 달린 마지막 메시지만 나중에 고쳐 쓴다
         with self._lock:
             self._cards[view.card_id] = held
         for chat_id in self._chats():
-            sent = self._say(chat_id, text, markup=markup)
+            for piece in pieces[:-1]:
+                self._say(chat_id, piece)  # 하나라도 못 보내면 예외가 나서 버튼도 가지 않는다
+            sent = self._say(chat_id, pieces[-1], markup=markup)
             if isinstance(sent, dict) and "message_id" in sent:
                 held.messages.append((chat_id, int(sent["message_id"])))
         return None
@@ -760,6 +764,8 @@ class TelegramAdapter(ChannelAdapter):
             lines.append(f"[대화: {view.conversation_label}]")
         if card.mismatch:
             lines.append(f"⚠ {card.mismatch}")
+        # 버튼으로 승인할 수 있는 고위험·검토 카드는 잘라 보이지 않는다
+        full = view.can_approve and view.risk in (Risk.HIGH.value, Risk.LOCAL.value)
         lines += [f"승인 요청: {card.title}"]
         if getattr(card, "plain", ""):  # 웹 카드 맨 위와 같은 쉬운 한 줄
             lines.append(card.plain)
@@ -768,16 +774,21 @@ class TelegramAdapter(ChannelAdapter):
         lines += [f"명령: {card.command_text}", f"예상 영향: {card.impact}", f"되돌릴 수 있나: {card.reversible}"]
         if card.origin_text:
             lines.append(f"요청 출처: {card.origin_text}")
+        if full and card.items:  # 묶음 카드의 명령 줄은 일부만 적는다: 항목을 모두 보인다
+            lines.append("항목 전체:\n" + "\n".join(f"{n}. {i.get('label', '')}" for n, i in enumerate(card.items, 1)))
         if card.redacted:
             lines.append("(비밀 값처럼 보이는 부분은 가렸습니다)")
-        if card.diff:  # 텔레그램에는 미리보기를 짧게 줄여 보낸다
-            lines.append("변경 미리보기:\n" + "\n".join(card.diff[:TELEGRAM_DIFF_LINES])
-                         + (f"\n… 외 {len(card.diff) - TELEGRAM_DIFF_LINES + card.diff_more}줄" if len(card.diff) > TELEGRAM_DIFF_LINES or card.diff_more else ""))
+        if card.diff:  # 낮은 위험 카드는 미리보기를 짧게 줄여 보낸다
+            shown = len(card.diff) if full else TELEGRAM_DIFF_LINES
+            more = max(0, len(card.diff) - shown) + card.diff_more
+            lines.append("변경 미리보기:\n" + "\n".join(card.diff[:shown]) + (f"\n… 외 {more}줄" if more else ""))
         lines += [f"이유: {reason}" for reason in card.reasons]
         if card.dry_run:
-            lines.append(f"미리 돌려 본 결과: {card.dry_run.strip()[:1000]}")
+            lines.append(f"미리 돌려 본 결과: {card.dry_run.strip()[:None if full else 1000]}")
         if card.model_note:
             lines.append(f"모델의 설명(참고): {card.model_note}")
+        if card.skill_review and view.can_approve:
+            lines += skill_review_lines(card.skill_review, full=True)
         lines.append(f"해시 앞 8자: {view.hash_prefix}")
         lines.append(f"만료: {left}분 뒤")
         if not view.can_approve:
