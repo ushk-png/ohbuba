@@ -257,6 +257,13 @@ class WebAdapter(ChannelAdapter):
         })
         return None  # 응답은 화면에서 POST /approve로 오고 서버가 게이트웨이로 전달한다
 
+    def alert_approval(self, card_id: str) -> None:
+        """답 없는 카드에 알림 표시를 붙인다. 화면이 소리·제목·브라우저 알림을 낸다."""
+        with self._lock:
+            for seq, item in self._items.items():
+                if item.get("type") == "card" and item.get("card_id") == card_id and item.get("state") == "pending":
+                    self._update(seq, alerted=True)
+
     def close_approval(self, card_id: str, outcome: str) -> None:
         self.mark_card(card_id, outcome)
 

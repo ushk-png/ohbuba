@@ -30,7 +30,7 @@ FIXED_KEYS = frozenset({"approvals.auto.keep_across_restart", "approvals.auto.co
                         "attachments.allowed"})
 
 _LIMIT = frozenset({
-    "approvals.card_ttl_min", "approvals.log.enabled", "approvals.log.retention_days", "approvals.max_total_wait_min",
+    "approvals.alert_after_sec", "approvals.card_ttl_min", "approvals.log.enabled", "approvals.log.retention_days", "approvals.max_total_wait_min",
     "approvals.remind_after_min", "approvals.wait_counts_toward_run_limit", "approvals.warn_wait_min",
     "context.working_set_max_tokens", "limits.grace.loop_no_progress_steps", "limits.grace.loop_repeat_calls",
     "limits.grace.loop_repeat_errors", "limits.max_concurrent_conversations", "provider.pause_notify", "provider.retry.base_delay_sec",

@@ -1225,6 +1225,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 state["channels"] = dict(gw.status)
                 state["stop_available"] = gw.queue.running is not None
             state["pending_cards"] = adapter.pending_cards()
+            state["approval_alert"] = adapter.policy.alert_after_sec > 0
             if gw is not None:  # 2F-35: 열려 있는 모든 창이 현재 승인 모드를 같이 보이게(읽기만, 쓰기 경로 아님)
                 state["approval_mode"] = gw.approval_mode
                 state["phone_window_open"] = gw.phone_window_open()

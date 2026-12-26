@@ -44,6 +44,7 @@ class ApprovalPolicy:
     remind_after_min: float = 5  # 원격 채널 카드가 이만큼 대기하면 같은 채널로 재알림(0이면 끔)
     max_reminds: int = 2  # 카드당 재알림 최대 횟수
     warn_wait_min: float = 20  # 한 작업의 승인 대기 합계가 이만큼이면 사전 안내(0이면 끔)
+    alert_after_sec: float = 90  # 카드에 답이 없으면 한 번 알리기까지의 시간(0이면 끔)
 
     def decide(self, risk: Risk, trust: str, *, user_tool: bool = False) -> tuple[bool, int, str]:
         """(승인 가능, 확인 입력 자리수, 불가 안내). 신뢰 등급이 높으면(CLI, 로컬 웹) 모두 승인할 수 있다.

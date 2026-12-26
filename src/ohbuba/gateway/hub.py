@@ -81,6 +81,14 @@ def remind_text(card: Card, nth: int, waited_sec: float, left_sec: float) -> str
             f"{when} 응답하지 않으면 거절로 처리됩니다.")
 
 
+def alert_text(left_sec: float) -> str:
+    """폰으로 보내는 승인 카드 알림 문구. 카드의 제목·명령·파일 내용은 넣지 않는다."""
+    left = max(0, int(left_sec // 60))
+    when = f"약 {left}분 안에" if left >= 1 else "곧"
+    return (f"컴퓨터의 승인 카드가 응답을 기다립니다. 컴퓨터에서 확인해 주세요. "
+            f"{when} 응답하지 않으면 거절로 처리됩니다.")
+
+
 def _state_property(name: str, doc: str) -> property:
     """`Gateway.이름`을 활성 작업 상태의 같은 칸으로 잇는다(2F-54 PR 1b, 동작 불변)."""
     def get(self: Gateway) -> Any:
@@ -857,6 +865,7 @@ class Gateway:
                 break
         reminds, next_remind = 0, self.policy.remind_after_min * 60
         remote_origin = bool(record.origin and self._remote.get(record.origin))
+        alert_after, alerted = self.policy.alert_after_sec, False
         with self._cond:
             while record.state is CardState.PENDING:
                 if remote_origin and 0 < next_remind <= self._clock.monotonic() - started and reminds < self.policy.max_reminds:
@@ -872,6 +881,9 @@ class Gateway:
                 if deadline_sec is not None and self._clock.monotonic() - started >= deadline_sec:
                     record.state, record.used = CardState.EXPIRED, True
                     break
+                if not alerted and 0 < alert_after <= self._clock.monotonic() - started:
+                    alerted = True  # 보내기가 느려도 승인 응답을 막지 않게 따로 보낸다
+                    threading.Thread(target=self._alert_card, args=(record,), daemon=True).start()
                 self._cond.wait(POLL_SEC)
         spent = self._clock.monotonic() - started
         wait.seconds += spent
@@ -894,6 +906,21 @@ class Gateway:
         if approved and card.action_hash:  # 실행 직전 해시 대조
             approved = self.broker.verify_before_run(record.card_id, action_hash(card.tool, card.args))
         return "approved" if approved else "denied"
+
+    def _alert_card(self, record) -> None:
+        """답 없는 카드를 한 번 알린다(카드 상태·만료는 바꾸지 않는다). 카드를 띄운 화면에는 알림 표시를, 카드를 받지 않은
+        폰 채널에는 짧은 글만 보낸다(카드를 받은 폰은 이미 알고 있고, 재알림도 따로 있다)."""
+        for name, adapter in list(self._adapters.items()):
+            if record.state is not CardState.PENDING:
+                return
+            alert = getattr(adapter, "alert_approval", None)
+            if name in record.channels and callable(alert):
+                self._safe(name, lambda f=alert: f(record.card_id))
+            elif name not in record.channels and self._own_only(name):
+                # 대화 제목 머리표(running_prefix)가 붙지 않게 _send를 거치지 않는다
+                event = Event(PROGRESS, self.session_id, name, ts=self._clock.time(),
+                              payload={"text": alert_text(record.expires - self._clock.time()), "persist": True})
+                self._safe(name, lambda a=adapter, e=event: a.send(e), sending=True)
 
     def pending_approval_count(self) -> int:
         """현재 응답을 기다리는 승인 카드 건수."""

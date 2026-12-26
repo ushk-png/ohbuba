@@ -137,6 +137,8 @@ SETTINGS: tuple[Setting, ...] = (
        max=60),
     _s("approvals.warn_wait_min", (int, float), 20, "한 작업의 승인 대기 합계가 이만큼이면 사전 안내(분, 0이면 끔)", min=0,
        max=1440),
+    _s("approvals.alert_after_sec", (int, float), 90, "승인 카드에 답이 없으면 한 번 알리기까지의 시간(초, 0이면 끔)", min=0,
+       max=3600),
     _s("approvals.max_approvals_per_task", int, 30, "한 작업의 승인 요청 건수 상한", min=1, max=100),
     _s("approvals.plan_grant_enabled", bool, True, "작업 시작 때 계획 단위 승인 카드 사용(이 컴퓨터 로컬 전용)"),
     _s("approvals.plan_grant_max_minutes", int, 240, "계획 단위 허용 최대 유지 시간(분)", min=1, max=480),
