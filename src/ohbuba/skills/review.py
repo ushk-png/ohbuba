@@ -70,6 +70,8 @@ def build_card(draft: Draft, checked: dict[str, Any], *, requested: bool) -> Car
     reasons = [f"위험 힌트: {band}"]
     if not requested:
         reasons.insert(0, NOT_REQUESTED)
+    if draft.meta.get("adjusted"):
+        reasons.append("가져오며 채운 것(확인하세요): " + ", ".join(draft.meta["adjusted"]))
     args = {"draft": draft.id, "hash": checked["hash"]}
     return Card(
         title=f"스킬 검토: {meta.name} ({review['mode_label']})",
