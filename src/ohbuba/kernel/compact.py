@@ -1,6 +1,7 @@
 """크기 기준 자동 압축(2F-14). 직전 호출의 입력 토큰이 임계값 이상이면 다음 모델 호출 전에 맥락을 줄인다.
 
 1단계(호출 없음): 마지막 몇 개를 뺀 큰 도구 결과를 한 줄로 바꾼다. 압축 시점에 한꺼번에 해서 캐시를 한 번만 깬다.
+이번 작업에서 쓰던 스킬의 본문이 1·2단계에서 지워지면 코드가 대화 끝에 다시 붙인다.
 2단계(모델 호출 1회): 그래도 크면 구조화 요약으로 앞 대화를 바꾼다. 요약 입력은 가림 규칙을 거친 문자열만 쓰고,
 꼭 남길 항목(요청 원문, 마지막 사용자 메시지, 바꾼 파일)이 빠졌으면 코드가 원문에서 덧붙인다.
 요약과 축소 결과는 사용자 요청이 아니다(머리말로 표시하고, 허용 범위나 승인 규칙을 바꾸지 못한다).
@@ -13,11 +14,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from ohbuba.context import assemble, estimate_messages_tokens
-from ohbuba.errors import ModelError
+from ohbuba.errors import ModelError, ToolError
 from ohbuba.kernel import stall_notice
 from ohbuba.models.base import ModelRequest
 from ohbuba.pricing import PriceTable, call_cost_usd
 from ohbuba.safety.secrets import redact
+from ohbuba.skills.prompt import has_body
 
 KEEP_RECENT_RESULTS = 6  # 축소하지 않는 최근 도구 결과 수
 SHRINK_OVER_BYTES = 4096  # 이보다 큰 도구 결과만 줄인다
@@ -85,6 +87,33 @@ def images_to_text(conversation: list[dict[str, Any]], *, keep_last: int = 0) ->
         message["content"] = capture_label(int(info.get("width", 0)), int(info.get("height", 0)), str(info.get("at", "")))
         message.pop("x_images", None)
     return len(old)
+
+
+REATTACH_HEAD = "[시스템 알림] 대화를 줄이며 지워진 스킬 지침을 다시 붙인다. 사용자 요청이 아니다. 승인 규칙과 보호 항목은 그대로다."
+
+
+def has_skill_body(conversation: list[dict[str, Any]], name: str) -> bool:
+    """도구 결과나 코드가 붙인 글에 스킬 본문이 남아 있는가. 모델의 답과 압축 요약이 옮겨 적은 글은 치지 않는다."""
+    for message in conversation:
+        content = str(message.get("content") or "")
+        if message.get("role") in ("tool", "user") and not content.startswith(SUMMARY_HEAD) and has_body(content, name):
+            return True
+    return False
+
+
+def reattach_skills(kernel: Any, run: Any, names: list[str]) -> int:
+    """names 가운데 본문이 지워진 스킬을 대화 끝에 한 번에 다시 붙인다. 붙인 개수를 돌려준다."""
+    texts = []
+    for name in names:
+        if kernel._skills.has_body(name):
+            continue
+        try:  # 승인 때 해시 확인과 켜짐 확인을 다시 거친다
+            texts.append(redact(kernel._skills.load(name)))
+        except ToolError as exc:
+            run.warn(f"스킬 `{name}`을(를) 다시 붙이지 못했습니다: {exc.why}")
+    if texts:
+        kernel._session.conversation.append({"role": "user", "content": "\n\n".join([REATTACH_HEAD, *texts])})
+    return len(texts)
 
 
 def required_items(*, request_text: str, last_user: str, files: list[str]) -> list[tuple[str, str]]:
@@ -159,6 +188,7 @@ class Compactor:
         conv = session.conversation
         before_est = max(1, self._estimate(kernel, conv))
         ratio = size / before_est  # 추정값을 직전 보고값에 맞춘다(보고값 기준의 압축 뒤 추정)
+        in_use = [n for n in session.task_skills if kernel._skills.has_body(n)]  # 줄이기 전에 남아 있던 것
         images_to_text(conv)  # 압축할 때 화면 캡처 이미지는 글자 표시로 바꾼다(이후 호출에 쌓이지 않게)
         shrunk = shrink_tool_results(conv)
         after = int(self._estimate(kernel, conv) * ratio)
@@ -172,9 +202,13 @@ class Compactor:
                 after = int(self._estimate(kernel, session.conversation) * ratio)
         if shrunk or result is not None:  # 읽은 본문이 대화에서 빠졌을 수 있다: "이미 읽음" 기록을 지운다
             kernel._env.read_cache.forget_contents()
+        reattached = reattach_skills(kernel, run, in_use)
+        if reattached:
+            after = int(self._estimate(kernel, session.conversation) * ratio)
         session.last_input_tokens = after  # 다음 한도 검사는 압축 뒤 추정으로 본다(다음 호출이 실제 값으로 바꾼다)
         detail = json.dumps({"before": size, "after_est": after, "threshold": threshold, "shrunk": shrunk,
-                             "stage1_only": stage1_only, "summary_cost_usd": summary_cost, "filled": added})
+                             "stage1_only": stage1_only, "summary_cost_usd": summary_cost, "filled": added,
+                             "skills_reattached": reattached})
         kernel._observer.note_event(run.run_id, "auto_compact", detail)  # 내용은 기록하지 않는다
 
     def _summarize(self, kernel: Any, run: Any) -> tuple[float | None, int] | None:
@@ -221,5 +255,5 @@ class Compactor:
         return cost, added
 
 
-__all__ = ["SUMMARY_HEAD", "Compactor", "effective_threshold", "fill_missing", "required_items",
-           "shrink_tool_results"]
+__all__ = ["REATTACH_HEAD", "SUMMARY_HEAD", "Compactor", "effective_threshold", "fill_missing", "has_skill_body",
+           "reattach_skills", "required_items", "shrink_tool_results"]

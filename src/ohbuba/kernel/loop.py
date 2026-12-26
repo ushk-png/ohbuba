@@ -69,7 +69,14 @@ from ohbuba.kernel import (
     stopreason,
     supervisor_hooks,
 )
-from ohbuba.kernel.compact import CAPTURE_HEAD, SUMMARY_HEAD, Compactor, images_to_text
+from ohbuba.kernel.compact import (
+    CAPTURE_HEAD,
+    REATTACH_HEAD,
+    SUMMARY_HEAD,
+    Compactor,
+    has_skill_body,
+    images_to_text,
+)
 from ohbuba.kernel.context import MAX_CONCURRENT_CONVERSATIONS, ConversationContext
 from ohbuba.kernel.exit import (
     AUTO_SUMMARY_TITLE,
@@ -234,7 +241,7 @@ NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 �
 PROMISE_MAX_CHARS = 200
 CHECK_RETRY_HEAD = "[완료 검사 실패]"
 # 사용자 역할로 들어가지만 코드가 붙인 글(꼬리 상태, 재촉, 완료 검사 재시도). 문맥을 줄일 때 턴의 시작으로 보지 않는다.
-CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD, NOTICE_HEAD, SUPERVISOR_NOTE_HEAD)
+CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD, NOTICE_HEAD, SUPERVISOR_NOTE_HEAD, REATTACH_HEAD)
 # 끝맺음: "-겠습니다"(만들겠습니다, 진행하겠습니다, 드리겠습니다), "-ㄹ게요"(할게요, 만들게요, 드릴게요), "진행합니다", "시작합니다".
 # "-겠습니다" 가운데 일을 약속하지 않는 말(알겠습니다 등)은 뺀다.
 PROMISE_ENDINGS = ("겠습니다", "진행합니다", "시작합니다")
@@ -724,6 +731,8 @@ class Kernel:
             remote=lambda: self._turn_remote(),
             message=lambda: self._session.turn_message,
             previous_answer=self._previous_answer,
+            in_context=lambda name: has_skill_body(self._session.conversation, name),
+            used=self._note_task_skill,
         )
         self._env.skills = self._skills
         # 사용자 도구(2-E 도구): 예약 실행은 지정한 도구만(schedule_ok인 것만), 해시가 바뀌면 그 도구의 허용 규칙을 지운다
@@ -1318,6 +1327,7 @@ class Kernel:
             self._env.read_cache.clear()  # 새 대화는 앞 대화에서 읽은 파일 본문을 갖고 있지 않다
             session.pending_answer = ""
             session.history_block = ""
+            session.task_skills.clear()
             session.requirements = ()  # 요구사항 목록은 대화 소속: 새 대화로 넘기지 않는다(2F-51)
             session.carried_open_requirements = ()  # 이어 보여 주던 열린 항목도 떠나는 대화의 것
             session.requirements_user_turns = 0  # user_texts를 비웠으므로 기준 수도 처음부터
@@ -1562,6 +1572,10 @@ class Kernel:
         self._skills.proposed = self._skills.proposed or kept
         return "\n".join(lines).rstrip()
 
+    def _note_task_skill(self, name: str) -> None:
+        if name not in self._session.task_skills:
+            self._session.task_skills.append(name)
+
     def _picked_skill_text(self, user_message: str, run: _RunState) -> str:
         """사용자가 `/스킬 <이름>`으로 고르거나 메시지에 이름을 그대로 적은 스킬의 본문(코드가 붙인 머리글 포함)."""
         ctx = self._skills
@@ -1574,7 +1588,7 @@ class Kernel:
         lowered = user_message.lower()
         for item in sorted(store.entries(), key=lambda i: i["name"]):
             name = item["name"]
-            if len(name) >= 3 and item.get("enabled") and name not in names and name not in ctx.loaded \
+            if len(name) >= 3 and item.get("enabled") and name not in names and not ctx.has_body(name) \
                     and re.search(rf"(?<![a-z0-9_./\\-]){re.escape(name)}(?![a-z0-9_-]|[./\\][a-z0-9])", lowered):
                 # 경로·파일 이름 안의 낱말(src/review/x, review.md)은 스킬 이름으로 보지 않는다(점검 A 낮음 5-13)
                 names.append(name)
@@ -1964,6 +1978,7 @@ class Kernel:
     def _accept(self, user_message: str, run: _RunState, images: tuple[str, ...] = ()) -> None:
         session = self._session
         user_message = redact(user_message)  # 모델 입력에 비밀 값이 들어가지 않게
+        session.task_skills.clear()
         self._gate.turn_external_seen = False  # 2F-27 후속: 턴마다 다시 센다
         self._gate.new_run()  # A2 5.5·6.2: 카나리와 자동 통과 상한은 실행마다 다시 센다
         self._gate.mode_hint()  # A2 6.6: '중위험까지 확인'이면 기본값으로 바꾸기를 세션당 한 번 제안
