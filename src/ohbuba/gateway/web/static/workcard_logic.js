@@ -3,6 +3,7 @@
 (function (root) {
   "use strict";
   var NOW_MAX = 7;  // "지금 할 일" 줄 수 상한
+  var DONE_FOLD = 8;  // 끝낸 일이 이보다 많으면 상세에 [접기/펴기]를 둔다
   var SIMILAR_MIN = 3;  // "비슷한 카드" 칩을 붙이는 최소 점수(제목 낱말 하나가 겹치면 3점)
   var COUNT_LABELS = [["done", "한 일"], ["todo", "할 일"], ["blocked", "막힘"], ["suggested", "완료로 보임"], ["next", "다음 한 걸음"]];
 
@@ -13,6 +14,10 @@
   function progress(t) {
     var xs = items(t), done = xs.filter(isDone).length;
     return { done: done, total: xs.length, text: xs.length ? done + "/" + xs.length : "" };
+  }
+  function shownItems(t, folded) {  // 상세의 할 일 줄: 저장 순서 그대로의 번호(인덱스). 접으면 끝낸 일만 뺀다
+    var xs = items(t), fold = folded && progress(t).done > DONE_FOLD;
+    return xs.map(function (c, i) { return i; }).filter(function (i) { return !(fold && isDone(xs[i])); });
   }
   function allChecked(t) { var p = progress(t); return p.total > 0 && p.done === p.total; }
   function nextIndex(t) {  // 지정된 항목이 열려 있으면 그것, 아니면 첫 미완료 항목(서버 next_step_index와 같다)
@@ -192,7 +197,7 @@
   }
 
   var L = {
-    NOW_MAX: NOW_MAX, active: active, progress: progress, allChecked: allChecked, nextIndex: nextIndex,
+    NOW_MAX: NOW_MAX, DONE_FOLD: DONE_FOLD, shownItems: shownItems, active: active, progress: progress, allChecked: allChecked, nextIndex: nextIndex,
     isBlocked: isBlocked, statusKey: statusKey, sortCards: sortCards, filterCards: filterCards, nowList: nowList,
     doneLines: doneLines, groupDone: groupDone, changeDetail: changeDetail, dayKey: dayKey, todayBriefing: todayBriefing, relTime: relTime, splitLines: splitLines,
     linkedCard: linkedCard, changeText: changeText, newChanges: newChanges, latestChangeAt: latestChangeAt,

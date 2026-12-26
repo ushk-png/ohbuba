@@ -13,7 +13,7 @@ function boot(staticDir, opts) {
   const doc = { activeElement: null, hidden: false, listeners: {} };
 
   function match(el, sel) {
-    return sel.split(",").some(function (part) {
+    return sel.split(/,(?=(?:[^']*'[^']*')*[^']*$)/).some(function (part) {
       part = part.trim();
       let m;
       if ((m = part.match(/^\[data-([\w-]+)\]$/))) return m[1] in el.dataset;
@@ -45,6 +45,10 @@ function boot(staticDir, opts) {
     }
     appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); this.children.push(c); c.parentNode = this; return c; }
     append(...cs) { cs.forEach((c) => this.appendChild(typeof c === "string" ? doc.createTextNode(c) : c)); }
+    replaceWith(c) {
+      const p = this.parentNode; if (!p) return;
+      p.children[p.children.indexOf(this)] = c; c.parentNode = p; this.parentNode = null;
+    }
     insertBefore(c) { return this.appendChild(c); }
     removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parentNode = null; return c; }
     remove() { if (this.parentNode) this.parentNode.removeChild(this); }

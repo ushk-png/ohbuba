@@ -166,9 +166,9 @@ def test_detail_screen_shows_the_new_names_and_changes_without_the_create_entry(
       S.buttons('관련 사항 등록', d())[0].fire('click'); await S.tick();
       r.posts = S.posts.map(p => [p.op, p.kind, p.value]);
       return r;""", state)
-    for word in ("관련 사항", "메모·관련 사항", "진행 내역", "지금까지 한 일", "AI가 바꾼 것", "AI가 적음", "내가 할 일이에요"):
+    for word in ("연결된 대화·파일·링크", "수행한 작업 내역", "내 메모", "AI가 바꾼 것", "AI가 적음", "내가 할 일이에요"):
         assert word in out["text"], word
-    for gone in ("관련 자료", "활동 기록", "만든 곳", "작업카드를 만들었어요", "외부 글이 있어요"):
+    for gone in ("메모·관련 사항", "진행 내역", "지금까지 한 일", "관련 자료", "활동 기록", "만든 곳", "작업카드를 만들었어요", "외부 글이 있어요"):
         assert gone not in out["text"], gone
     assert out["banner"] == 0 and out["ext"] >= 2  # 띠는 없고 줄마다 "외부" 알약은 남는다
     assert len(out["changes"]) == 1 and "할 일 추가 “검토”" in out["changes"][0] and out["undo"] == 1
