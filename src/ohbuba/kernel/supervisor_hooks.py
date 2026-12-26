@@ -22,7 +22,8 @@ from ohbuba.kernel.work_contract import Requirement
 
 NOTICE_KINDS = ("nudge", "seed", "open_notice",  # 기존 재촉, 시드 알림, 열린 항목 알림
                 "meta_same_call", "meta_same_error", "meta_plan_stall", "meta_no_progress",
-                "meta_compaction")  # 하네스 묶음 1-1a(kernel/meta_notice.py)
+                "meta_compaction",  # 하네스 묶음 1-1a(kernel/meta_notice.py)
+                "meta_evidence", "failure_summary")  # 하네스 묶음 1-1b
 LIMIT_KINDS = ("time", "cost", "steps")
 STOP_STATUS = "supervisor_stop"  # 실행 상태 이름(runs.status). 사용자에게 보이는 문구가 아니다
 STOP_NEXT = "이어서 하려면 `/재개` 또는 `이어서 해줘`라고 입력하세요."  # 정지 보고의 기존 이어 가기 문구와 같다

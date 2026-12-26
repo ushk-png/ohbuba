@@ -71,6 +71,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("supervisor.meta.notice.plan_stall", bool, True, "알림: 계획 항목 정체. 끄면 모델과 화면에 알리지 않고 기록만 합니다"),
     _s("supervisor.meta.notice.no_progress", bool, True, "알림: 진척 부진. 끄면 모델과 화면에 알리지 않고 기록만 합니다"),
     _s("supervisor.meta.notice.compaction", bool, True, "알림: 압축 품질 의심. 끄면 모델과 화면에 알리지 않고 기록만 합니다"),
+    _s("supervisor.meta.notice.evidence", bool, True, "알림: 완료 근거 불일치. 끄면 모델에게 알리지 않고 기록만 합니다"),
     _s("supervisor.plan_check.enabled", bool, False,
        "계획 검토(경고용): 계획을 세운 직후 원문 요청에서 빠진 금지·범위·산출물을 다른 맥락의 모델이 한 번 확인해 알립니다. 작업은 멈추지 않고, 켜면 모델 호출 비용이 늘어납니다"),
     _s("supervisor.plan_check.min_requirements", int, 4, "계획 검토를 부르는 요구사항 수 문턱(이 수 이상이거나 요청이 길면 부름)", min=1, max=100),

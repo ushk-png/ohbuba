@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     pinned INTEGER NOT NULL DEFAULT 0,
     deleted_ts REAL,                         -- 휴지통에 들어간 시각(없으면 NULL)
     model TEXT NOT NULL DEFAULT '',          -- 이 대화에서 마지막으로 쓴 모델(이어갈 때 되돌린다)
-    effort TEXT NOT NULL DEFAULT ''
+    effort TEXT NOT NULL DEFAULT '',
+    carry TEXT NOT NULL DEFAULT ''          -- 이어가기에서 앞에 넣는 작업 상태(가린 글)
 );
 CREATE INDEX IF NOT EXISTS conversations_last ON conversations(last_ts);
 CREATE TABLE IF NOT EXISTS search_log (
@@ -167,7 +168,7 @@ class SessionLog:
             if "channel" not in have:
                 self._db.execute("ALTER TABLE messages ADD COLUMN channel TEXT NOT NULL DEFAULT ''")
             conv_have = {r["name"] for r in self._db.execute("PRAGMA table_info(conversations)")}
-            for col in ("model", "effort"):
+            for col in ("model", "effort", "carry"):
                 if col not in conv_have:
                     self._db.execute(f"ALTER TABLE conversations ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
 
@@ -294,6 +295,14 @@ class SessionLog:
         """이 대화에서 쓴 모델을 적어 둔다(이어갈 때 되돌리는 데 쓴다). 대화가 없으면 아무것도 하지 않는다."""
         with self._db:
             self._db.execute("UPDATE conversations SET model = ?, effort = ? WHERE id = ?", (model or "", effort or "", cid))
+
+    def set_carry(self, cid: str, carry: str) -> None:
+        with self._db:
+            self._db.execute("UPDATE conversations SET carry = ? WHERE id = ?", (redact(carry), cid))
+
+    def carry(self, cid: str) -> str:
+        row = self._db.execute("SELECT carry FROM conversations WHERE id = ?", (cid,)).fetchone()
+        return row["carry"] if row else ""
 
     def conversation(self, cid: str) -> dict[str, Any] | None:
         row = self._db.execute("SELECT * FROM conversations WHERE id = ?", (cid,)).fetchone()

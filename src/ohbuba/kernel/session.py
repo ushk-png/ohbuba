@@ -11,6 +11,7 @@ from ohbuba.context import Plan, profile_documents, system_prompt_template
 from ohbuba.errors import ConfigError
 from ohbuba.gateway.events import new_session_id
 from ohbuba.kernel.work_contract import Requirement
+from ohbuba.supervisor.evidence_rules import Records
 from ohbuba.tools.workspace import Workspace
 
 PROFILES = ("coder", "general")
@@ -41,6 +42,7 @@ class Session:
     plan: Plan | None = None
     requirements: tuple[Requirement, ...] = ()
     plan_status: str = "open"  # open / done / partial
+    records: Records = field(default_factory=Records)  # 이 대화의 도구 기록(근거 대조·실패 요약). 새 대화에서 비운다
     user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(인용 검증의 기준)
     # 요청 출처 판정 전용(2-C): 이번 작업의 사용자 메시지. 새 메시지에서만 기록하고 `/재개`에서는 바꾸지 않으며 다음 새 메시지로는 넘어가지 않는다
     turn_message: str = ""
