@@ -58,6 +58,7 @@
   function chanChips(item) {
     var box = el("span", "sb-chans");
     channelList(item).forEach(function (c) {
+      if (c === "web") return;  // 웹에서 보는 목록이라 "웹"은 표시하지 않는다
       var chip = el("span", "sb-chan");
       chip.appendChild(svgIcon(CHAN_ICON[c] || CHAN_ICON.web, 12));
       chip.appendChild(document.createTextNode(CHAN[c] || c));
