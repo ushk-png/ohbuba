@@ -82,6 +82,7 @@ def _norm_lines(text: str) -> list[str]:
 
 class FilesEdit:
     name = "files_edit"
+    extra_folders = "write"  # 설정의 접근 폴더를 받는다
     action_class = ActionClass.WORKSPACE_WRITE
     approval_scope = Scope.REVERSIBLE
     sensitive_params = ("path",)
@@ -127,14 +128,21 @@ class FilesEdit:
             )
 
         # 2) 코드를 고치는 순간부터 작업 복사본에서 일한다
-        nongit = not ws.in_git()
-        if nongit:
+        folder = ws.extra_folder(args["path"])  # 접근 폴더에는 작업 복사본이 없으므로 git이 아닌 폴더처럼 백업하고 바로 쓴다
+        nongit = folder is not None or not ws.in_git()
+        if folder is not None:
+            ws.resolve(args["path"], extra="write")  # 읽기만 폴더와 .git 안은 여기서 거절
+            if "nongit_edit" not in env.approved_risks or env.backup is None or env.backup.cfg.mode == "block":
+                raise ToolError("접근 폴더의 파일을 고칠 수 없음", "git이 아닌 폴더 편집이 막혀 있거나 확인을 받지 못했습니다.",
+                                "재시도하지 말고 사용자에게 알리세요.")
+        elif nongit:
             if "nongit_edit" not in env.approved_risks or env.backup is None or env.backup.cfg.mode == "block":
                 ws.ensure_worktree(env.session_id)  # 설정이 막거나 승인이 없으면 기존처럼 막힌다(오류 문구도 같다)
         else:
             ws.ensure_worktree(env.session_id)
-        path = ws.resolve(args["path"])
+        path = ws.resolve(args["path"], extra="write")
         shown = ws.display(path)
+        backup = env.backup.scoped(Path(folder.path)) if folder is not None else env.backup
 
         if not ws.fs.is_file(path):
             if ws.fs.is_dir(path):
@@ -151,7 +159,7 @@ class FilesEdit:
             if _adds_marks(new_lines, [], []):
                 raise _redaction_error(shown)
             return self._write(env, path, shown, [], new_lines, start, end, crlf=False, bom=False,
-                               trailing=True, created=True, nongit=nongit)
+                               trailing=True, created=True, backup=backup if nongit else None)
 
         data = ws.fs.read_bytes(path)
         if b"\x00" in data[:8192]:
@@ -198,7 +206,7 @@ class FilesEdit:
         elif applied_here:  # 끼워 넣기를 이미 한 상태
             return ToolResult(True, f"[{shown}] 변경 없음: 이미 적용된 수정입니다(파일은 그대로).")
         result = self._write(env, path, shown, lines, new_lines, start, end, crlf=crlf, bom=bom,
-                             trailing=trailing, created=False, nongit=nongit)
+                             trailing=trailing, created=False, backup=backup if nongit else None)
         if note:
             result = ToolResult(True, note + result.text, meta={"corrected": True})
         return result
@@ -225,15 +233,15 @@ class FilesEdit:
         )
 
     def _write(self, env: ToolEnv, path: Path, shown: str, lines: list[str], new_lines: list[str],
-               start: int, end: int, *, crlf: bool, bom: bool, trailing: bool, created: bool, nongit: bool = False) -> ToolResult:
+               start: int, end: int, *, crlf: bool, bom: bool, trailing: bool, created: bool, backup: Any = None) -> ToolResult:
         result = lines[:start - 1] + new_lines + lines[end:]
         body = "\n".join(result) + ("\n" if result and trailing else "")
         if crlf:
             body = body.replace("\n", "\r\n")
         data = (BOM if bom else b"") + body.encode("utf-8")
         ws = env.workspace
-        if nongit:  # 되돌릴 방법이 없으므로 쓰기 직전에 원본을 백업한다(첫 수정만)
-            env.backup.prepare(path)
+        if backup is not None:  # 되돌릴 방법이 없으므로 쓰기 직전에 원본을 백업한다(첫 수정만)
+            backup.prepare(path)
         ws.fs.write_bytes(path, data)
         env.read_cache.invalidate(path)
         env.artifacts.record(shown, "생성" if created else "수정")

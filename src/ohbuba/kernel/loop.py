@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ohbuba import locks, prefetch, telegram_limits, workbench, worktree
+from ohbuba import folders, locks, prefetch, telegram_limits, workbench, worktree
 from ohbuba.apps.aliases import block as build_app_block
 from ohbuba.attachments.names import uploads_root
 from ohbuba.checks.constraints import constraints_from
@@ -713,6 +713,7 @@ class Kernel:
         self._env.memory = self._memory
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._memory_block = ""
+        self._folder_block = ""
         # 스킬(2-E): 예약 실행은 지정한 스킬만, 사용자 없는 실행은 초안·검토 카드가 없다
         allowed = frozenset(skills_allowed or ()) if (unattended is not None or skills_allowed is not None) else None
         self._skills = SkillContext(
@@ -1413,6 +1414,9 @@ class Kernel:
             parts.append(self._skills.block)
         if self._app_block:
             parts.append(self._app_block)
+        self._folder_block = folders.prompt_block()
+        if self._folder_block:
+            parts.append(self._folder_block)
         self._session.system_prompt = "\n\n".join(parts)
 
     def _refresh_skill_block(self) -> None:
@@ -1971,6 +1975,9 @@ class Kernel:
         if asked and workbench.register_only(asked):  # "작업카드로 등록해줘"뿐이면 앞의 사용자 글을 그대로 가져온다
             asked = workbench.request_from(asked, self._earlier_user_texts())
         self._env.user_request = asked
+        block = folders.prompt_block()  # 설정에서 접근 폴더가 바뀌면 다음 요청부터 모델에게 알린다
+        if block != self._folder_block or (block and block not in session.system_prompt):
+            self._compose_prompt()
         if pasted is not None:
             safe_prefix, paste_body = pasted
             safe_msg = safe_prefix or workbench.PASTE_USER_PROMPT
@@ -2513,7 +2520,7 @@ class Kernel:
             if getattr(prepared.tool, "approval", "none") != "each" or not isinstance(raw, str):
                 continue
             try:
-                folder = self._env.workspace.display(self._env.workspace.resolve(raw).parent)
+                folder = self._env.workspace.display(self._env.workspace.resolve(raw, extra="write").parent)
             except ToolError:
                 continue
             groups.setdefault((call.name, folder), []).append((call.id, prepared))
