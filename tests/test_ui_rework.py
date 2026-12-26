@@ -113,10 +113,10 @@ def test_model_api_rejects_remote_and_bad_values_and_lists_supported_efforts(tmp
     assert status == 200 and ok["result"] == "applied" and ok["effort"] == "high" and "캐시" in ok["cache_note"]
 
 
-def test_unverified_default_model_disables_the_effort_select():
-    """grok-4.7의 추론 강도 지원은 확인하지 못했으므로 선언을 비워 두고, 화면은 이유와 함께 선택 상자를 끈다."""
+def test_default_model_offers_efforts_and_the_screen_disables_the_select_without_them():
+    """grok-4.7은 실측 뒤 강도를 열었다. 선언이 빈 모델이면 화면이 선택 상자를 끈다."""
     spec = provider.model_catalog("xai")[0]
-    assert spec.name == "grok-4.7" and spec.reasoning == () and spec.reasoning_note
+    assert spec.name == "grok-4.7" and spec.reasoning == ("low", "medium", "high", "xhigh")
     assert "es.disabled = remote || !spec.reasoning.length" in APP_JS and "다음 작업부터 적용" in APP_JS
 
 

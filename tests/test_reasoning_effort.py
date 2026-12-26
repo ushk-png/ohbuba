@@ -1,4 +1,4 @@
-"""하네스 1-1c: 추론 강도 선택. 닫혀 있으면 값을 보내지 않고, 열리면 예약 실행만 medium이다. 가짜 모델."""
+"""하네스 1-1c: 추론 강도 선택. 선언에 없으면 값을 보내지 않고, 열려 있으면 예약 실행만 medium이다. 가짜 모델."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ SPEC = provider.GROK.models[0]
 
 
 @pytest.fixture()
-def opened(monkeypatch):
-    spec = replace(SPEC, reasoning=SPEC.reasoning_closed)
+def closed(monkeypatch):
+    spec = replace(SPEC, reasoning=())
     monkeypatch.setattr(provider, "model_catalog", lambda name: [spec])
 
 
@@ -32,29 +32,29 @@ def _sent(tmp_path, *, scheduled=False, effort="", config=None):
     return rig.model.requests[0].reasoning_effort
 
 
-def test_declared_values_are_closed():
-    assert SPEC.name == "grok-4.7" and SPEC.reasoning == ()
-    assert SPEC.reasoning_closed == ("low", "medium", "high", "xhigh")  # "none"은 400 오류라 없다
-    assert provider.check_model_choice("xai", SPEC.name, "high") is not None
+def test_declared_values_are_open():
+    assert SPEC.name == "grok-4.7" and SPEC.reasoning == ("low", "medium", "high", "xhigh")  # "none"은 400 오류라 없다
+    assert provider.check_model_choice("xai", SPEC.name, "high") is None
+    assert provider.check_model_choice("xai", SPEC.name, "none") is not None
 
 
 @pytest.mark.parametrize("scheduled", [False, True])
-def test_closed_catalog_sends_no_effort(tmp_path, scheduled):
+def test_closed_catalog_sends_no_effort(tmp_path, closed, scheduled):
     assert _sent(tmp_path, scheduled=scheduled, config={"scheduled": "medium"}) == ""
 
 
 @pytest.mark.parametrize(("scheduled", "effort", "sent"), [
     (False, "", ""), (True, "", "medium"), (False, "low", "low"), (True, "xhigh", "xhigh"),
 ])
-def test_opened_catalog(tmp_path, opened, scheduled, effort, sent):
+def test_opened_catalog(tmp_path, scheduled, effort, sent):
     assert _sent(tmp_path, scheduled=scheduled, effort=effort) == sent
 
 
-def test_scheduled_start_follows_settings(tmp_path, opened):
+def test_scheduled_start_follows_settings(tmp_path):
     assert _sent(tmp_path, scheduled=True, config={"scheduled": "low"}) == "low"
 
 
-def test_change_applies_from_the_next_message(tmp_path, opened):
+def test_change_applies_from_the_next_message(tmp_path):
     rig = make_rig(tmp_path, [text_response("하나"), text_response("둘")])
     rig.kernel.handle("하나")
     rig.kernel.choose_model(rig.kernel.model_name, "low")
@@ -63,5 +63,5 @@ def test_change_applies_from_the_next_message(tmp_path, opened):
 
 
 def test_labels_and_protection():
-    assert set(SPEC.reasoning_closed) <= set(provider.REASONING_LABELS)
+    assert set(SPEC.reasoning) <= set(provider.REASONING_LABELS)
     assert is_protected_key("reasoning.scheduled")

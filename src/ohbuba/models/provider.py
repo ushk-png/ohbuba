@@ -18,7 +18,6 @@ class ModelSpec:
     context_tokens: int | None  # 컨텍스트 한도(확인되지 않았으면 None)
     reasoning: tuple[str, ...] = ()  # 이 모델이 실제로 지원하는 추론 강도(공급자 값). 확인하지 못했으면 비워 둔다
     reasoning_note: str = ""  # 비어 있을 때 화면에 보여 줄 이유
-    reasoning_closed: tuple[str, ...] = ()  # 선언했지만 아직 닫아 둔 강도. 확인되면 reasoning으로 옮긴다(화면과 요청은 reasoning만 본다)
 
 
 @dataclass(frozen=True)
@@ -37,9 +36,8 @@ class ProviderSpec:
 
 GROK = ProviderSpec(
     name="xai", kind="llm", auth="oauth",
-    models=(ModelSpec("grok-4.7", "large", None, (),
-                      "이 로그인 경로에서 추론 강도가 적용되는지 아직 실제 모델로 확인하지 않아 고를 수 없습니다",
-                      reasoning_closed=("low", "medium", "high", "xhigh")),),  # "none"은 400 오류라 넣지 않는다
+    # 구독 로그인 경로에서 low와 high를 실측했다(reports/harness-reasoning-check). medium과 xhigh는 공급자 문서 근거. "none"은 넣지 않는다
+    models=(ModelSpec("grok-4.7", "large", None, ("low", "medium", "high", "xhigh")),),
     price_table="budget.prices_usd_per_mtok",
     cache="요청 머리글 x-grok-conv-id(세션마다 하나로 고정). 유지 시간은 공급자 정책",
     builtin_search=True,
