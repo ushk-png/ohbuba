@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from ohbuba.skills import steps
 from ohbuba.skills.meta import SkillMeta, list_line
 from ohbuba.skills.store import SkillStore
 
@@ -63,12 +64,15 @@ def has_body(text: str, name: str) -> bool:
     return start in text and end in text
 
 
-def load_text(name: str, version: object, body: str, refs: dict[str, str], *, apps: str = "") -> str:
+def load_text(name: str, version: object, body: str, refs: dict[str, str], *, apps: str = "",
+              must: tuple[str, ...] = ()) -> str:
     """skill_load 결과: 코드가 만든 이름 머리글 + 알림 + 본문(+ 참고 파일)."""
     used = [f"쓰는 외부 앱: {apps}"] if apps else []
     start, end = _markers(name)
     parts = [f"{start}{version} (승인됨) ===", NOTICE, *used, "", body.strip()]
     for rel in sorted(refs):
         parts += ["", f"--- 참고 파일 {rel} ---", refs[rel].strip()]
+    if must:
+        parts += ["", steps.block(name, must)]
     parts.append(end)
     return "\n".join(parts)

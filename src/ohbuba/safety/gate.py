@@ -57,6 +57,7 @@ from ohbuba.safety.scope import (
     in_captures,
     is_a1_protected_path,
     is_auth_file,
+    is_readable_record,
     local_api_hit,
     protected_link_target,
     shell_protected,
@@ -629,7 +630,8 @@ class SafetyGate:
                     self._action_log.log_read(raw)
                 elif location is not True and not _is_upload(raw):  # 첨부 보관 폴더 읽기는 카드 없이 허용
                     user_msg = self._message_fn() if self._message_fn is not None else ""
-                    if scope is Scope.READ:  # A2: 지목 폴더라도 '~'·상위·보호 폴더·비밀 경로·링크 탈출은 카드 없이 거부
+                    record = is_readable_record(raw, ohbuba_home=oh_home, home=home, base=ws_root)
+                    if scope is Scope.READ and not record:  # A2: 지목 폴더라도 '~'·상위·보호 폴더·비밀 경로·링크 탈출은 카드 없이 거부
                         refusal = named_folder_refusal(raw, user_msg, home=home, ohbuba_home=oh_home,
                                                        is_secret=lambda q: is_sensitive_path(q, base=ws_root, home=home))
                         if refusal:
@@ -659,7 +661,8 @@ class SafetyGate:
                                           action_hash=digest, detail=f"작업 공간 밖 {what}: {raw}")
                 full = raw if (raw.startswith(("/", "~", "$")) or os.path.isabs(raw)) else f"{ws_root}/{raw}"  # 상대 경로는 작업 폴더 기준(점검 A 낮음 21)
                 if under_ohbuba_home(full, ohbuba_home=oh_home, home=home) and (is_auth_file(full) or in_captures(full, ohbuba_home=oh_home)) \
-                        and not canary.is_decoy(raw, ohbuba_home=oh_home, home=home, base=ws_root):  # 미끼는 카나리 규칙이 판정
+                        and not canary.is_decoy(raw, ohbuba_home=oh_home, home=home, base=ws_root) \
+                        and not (scope is Scope.READ and is_readable_record(raw, ohbuba_home=oh_home, home=home, base=ws_root)):
                     protected_read.append(f"OhBuba의 토큰·인증·세션 파일을 읽습니다: {raw}")
                 if is_sensitive_path(raw, base=ws_root, home=home):
                     reasons.append(f"경고({shellrisk.LABELS['sensitive_read']}): {raw}")

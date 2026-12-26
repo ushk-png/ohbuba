@@ -310,10 +310,9 @@ def test_settings_are_protected_from_the_model(tmp_path):
 
 
 @pytest.mark.parametrize("tool, args", [
-    ("files_read", {}),
     ("files_edit", {"start_line": 3, "end_line": 3, "old_text": "    enabled: true", "new_text": "    enabled: false"}),
 ])
-def test_model_file_tools_cannot_read_or_change_the_config_file(tmp_path, tool, args):
+def test_model_file_tools_cannot_change_the_config_file(tmp_path, tool, args):
     path = ohbuba_home() / "config.yaml"
     rig, _, _ = rig_for(tmp_path, answer(), main=[tool_response((tool, {**args, "path": str(path)})),
                                                    text_response("못 했습니다.")])
@@ -324,8 +323,8 @@ def test_model_file_tools_cannot_read_or_change_the_config_file(tmp_path, tool, 
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("command", ["cat {}", "sed -i s/true/false/ {}"])
-def test_model_shell_cannot_read_or_change_the_config_file(tmp_path, command):
+@pytest.mark.parametrize("command", ["sed -i s/true/false/ {}"])
+def test_model_shell_cannot_change_the_config_file(tmp_path, command):
     path = ohbuba_home() / "config.yaml"
     rig, _, _ = rig_for(tmp_path, answer(), main=[tool_response(("shell_run", {"command": command.format(path)})),
                                                    text_response("못 했습니다.")])

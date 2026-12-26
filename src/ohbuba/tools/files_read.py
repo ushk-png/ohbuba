@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ohbuba.attachments.names import is_upload_path, label_of_stored
+from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
@@ -74,6 +78,43 @@ def shown_upload(path: Any) -> str:
     return f"{label}({prefix})"
 
 
+DB_ROWS = 100  # 표마다 보이는 최근 행 수
+DB_CELL = 300  # 값 하나의 글자 수
+
+
+def database_lines(path: Path, shown: str) -> list[str]:
+    """기록 DB(state.db)를 읽기 전용으로 열어 글로 푼다: 표 목록(시작 줄) 뒤에 표마다 최근 행부터."""
+    sections: list[tuple[str, list[str]]] = []
+    try:
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as db:
+            db.text_factory = lambda data: data.decode("utf-8", "replace")
+            names = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+            for name in names:
+                if name.startswith("sqlite_") or "_fts" in name:  # 검색 색인의 내부 표
+                    continue
+                table = '"' + name.replace('"', '""') + '"'
+                total = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
+                try:
+                    rows = db.execute(f"SELECT * FROM {table} ORDER BY rowid DESC LIMIT {DB_ROWS}").fetchall()
+                except sqlite3.OperationalError:  # rowid가 없는 표
+                    rows = db.execute(f"SELECT * FROM {table} LIMIT {DB_ROWS}").fetchall()
+                body = [f"## {name} ({total}행, 최근 {len(rows)}행) 열: {', '.join(columns)}"]
+                for row in rows:
+                    cells = [f"<{len(v)}바이트>" if isinstance(v, bytes) else v for v in row]
+                    body.append(json.dumps(
+                        [v[:DB_CELL] + "…" if isinstance(v, str) and len(v) > DB_CELL else v for v in cells],
+                        ensure_ascii=False))
+                sections.append((name, body))
+    except sqlite3.Error as exc:
+        raise ToolError(f"기록 DB를 읽지 못함: {shown}", type(exc).__name__, "잠시 뒤 다시 읽거나 사용자에게 알리세요.") from exc
+    head, at = ["표 목록(start_line으로 그 표부터 읽습니다):"], len(sections) + 2
+    for name, body in sections:
+        head.append(f"- {name}: {at}번째 줄")
+        at += len(body)
+    return [*head, *(line for _, body in sections for line in body)]
+
+
 def read_signature(path: Any, args: dict[str, Any], mtime_ns: int) -> dict[str, Any]:
     """같은 도구·같은 경로·같은 범위·같은 파일 상태(크기, 수정 시각)의 읽기는 같은 표지를 갖는다(2F-44 C).
 
@@ -126,9 +167,10 @@ class FilesRead:
         if is_upload_path(path):  # 읽은 첨부는 산출물 장부에 이름, 해시, 시각으로 남긴다
             env.artifacts.record(shown_upload(path), f"첨부 읽음 {datetime.now(UTC):%Y-%m-%dT%H:%MZ}")
         ranged = "start_line" in args or "end_line" in args
+        record_db = path == (ohbuba_home() / "state.db").resolve()
         mtime = ws.fs.mtime_ns(path)
-        seen = read_signature(path, args, mtime)  # 2F-44 C: 같은 읽기를 세는 표지(기록만, 읽기 결과는 바꾸지 않는다)
-        if not ranged and env.read_cache.is_unchanged(path, mtime):
+        seen = {} if record_db else read_signature(path, args, mtime)  # 2F-44 C: 같은 읽기를 세는 표지(기록만, 읽기 결과는 바꾸지 않는다)
+        if not ranged and not record_db and env.read_cache.is_unchanged(path, mtime):
             reread = env.read_cache.note_read(path) > 0
             return ToolResult(
                 True,
@@ -137,7 +179,7 @@ class FilesRead:
                 meta={"reread": reread, "cache_hit": True, **seen},
             )
 
-        lines, encoding = text_lines(ws.fs.read_bytes(path), shown)
+        lines, encoding = (database_lines(path, shown), "utf-8") if record_db else text_lines(ws.fs.read_bytes(path), shown)
         note = encoding_note(encoding)
         total = len(lines)
         reread = env.read_cache.note_read(path) > 0
@@ -171,7 +213,7 @@ class FilesRead:
             next_line = start + max(cut.kept_lines - 1, 0)  # 머리말 한 줄을 뺀 만큼 보였다
             text = f"{cut.text}\n(다음은 start_line={next_line}부터 읽으면 이어집니다)"
             return ToolResult(True, text, truncated=True, meta={"reread": reread, **seen})
-        if start == 1 and end == total:
+        if start == 1 and end == total and not record_db:  # 새 기록은 WAL에 쌓여 수정 시각이 그대로일 수 있다
             env.read_cache.mark_full(path, mtime)
         return ToolResult(True, full, meta={"reread": reread, **seen})
 
