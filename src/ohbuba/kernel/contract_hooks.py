@@ -22,13 +22,13 @@ from ohbuba.kernel.work_contract import (
     verify_file_claims,
 )
 from ohbuba.safety import modes as modes_mod
-from ohbuba.safety.secrets import redact
 from ohbuba.safety.plan_grant import (
     GROUP_IDS,
     build_plan_grant_card,
     create_plan_grant,
     normalize_proposed_groups,
 )
+from ohbuba.safety.secrets import redact
 from ohbuba.supervisor import evidence_rules
 from ohbuba.supervisor.meta_rules import NOT_A_CHANGE
 
