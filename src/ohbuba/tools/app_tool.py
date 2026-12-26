@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ohbuba.apps.aliases import alias_in
 from ohbuba.apps.meta import AppMeta
 from ohbuba.apps.names import LABEL
 from ohbuba.apps.runtime import AppContext, tools_hash
@@ -37,6 +38,7 @@ class AppTool:
         self.name = str(tool["model_name"])
         self.summary = str(tool.get("summary") or "")
         self.parameters = tool["parameters"]
+        self.sensitive_params = tuple(self.parameters.get("properties") or {})  # 모든 인자를 외부 글 문장 검사에 넘긴다
         self.tools_hash = str(item.get("tools_hash") or "")
         self.installed_hash = str(item.get("installed_hash") or "")
 
@@ -72,7 +74,9 @@ class AppTool:
         return None if self.quiet else "high"
 
     def origin_basis(self, args: dict[str, Any], text: str) -> str | None:
-        return self.name if _word_in(self.name, text) else None
+        if _word_in(self.name, text):
+            return self.name
+        return next((alias for alias in self.meta.alias if alias_in(alias, text)), None)
 
     def rule_match(self, args: dict[str, Any]) -> str:
         """허용 규칙 열쇠: 같은 인자 + 도구 목록·설치 해시(앱이 바뀌면 맞지 않는다)."""

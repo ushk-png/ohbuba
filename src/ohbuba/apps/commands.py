@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from ohbuba.apps import installer
+from ohbuba.apps import aliases, installer
 from ohbuba.apps.meta import LATEST, MODEL_LABELS, parse, with_default_model
 from ohbuba.apps.names import COMMAND, LABEL, META_FILE, QUIET_PREFIX
 from ohbuba.apps.review import install_card, tools_card
@@ -82,6 +82,8 @@ def _show(ctx: AppContext, name: str) -> str:
     lines = [f"{name} ({item.get('package')} {item.get('version')}) [{_state(item)}]", f"설명: {meta.description}",
              "MCP 실행 명령: " + " ".join(meta.command), "모델: " + MODEL_LABELS[meta.model]
              + (f" · {meta.model_name}" if meta.model_name else ""),
+             *([f"별칭: {', '.join(meta.alias)}"] if meta.alias else []),
+             *([f"언제 쓰는 앱: {meta.use_when}"] if meta.use_when else []),
              f"설치 {item.get('installed_at', '')} · 파일 sha256 {str(item.get('file_sha256', ''))[:16]}…"]
     for t in item.get("tools") or []:
         lines.append(f"  {t['model_name']}: {t['summary']}" + (" (켜짐)" if t.get("enabled") else "") + (" (묻지 않음)" if t.get("quiet") else "")
@@ -111,6 +113,9 @@ def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
     meta, problems = parse(text)
     if meta is None:
         return f"{META_FILE} 검사에서 멈췄습니다: " + "; ".join(problems)
+    clashes = aliases.overlap_problems(meta, ctx)
+    if clashes:
+        return f"{META_FILE} 검사에서 멈췄습니다: " + "; ".join(clashes)
     resolved = ""
     if meta.version == LATEST:  # 최신 버전을 PyPI에서 읽어 정확한 버전으로 바꿔 적는다(카드와 기록에는 정한 버전만)
         resolved = installer.latest_version(meta.package)
