@@ -65,6 +65,7 @@ class TelegramRuntime:
     def _stop_adapter(self) -> None:
         if self.adapter is None:
             return
+        self.gateway.close_phone_window("텔레그램 연결 끊김")
         try:
             self.adapter.stop()
         except Exception:
@@ -87,6 +88,8 @@ class TelegramRuntime:
                 return self.state()
             tg = config.raw["channels"]["telegram"]
             token, _ = self._store().load(TELEGRAM_TOKEN)
+            if self.adapter is not None and token and token != self.token:
+                self.gateway.close_phone_window("봇 토큰 변경")
             wanted = bool(tg.get("enabled")) and bool(token) and bool(tg.get("allowed_user_ids"))
             if self.paused_for_pairing:
                 return self.state()

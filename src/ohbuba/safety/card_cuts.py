@@ -22,7 +22,7 @@ from ohbuba.safety.paths import resolve_home
 
 _INSTALL_OR_SCHEDULE = frozenset({"package_install", "global_install", "schedule"})
 _PUSH_RULES = frozenset({"a2_shell_push_or_send_card", "a2_push_precheck_failed_card", "a2_push_strong_tag_card",
-                         "a2_push_auto_pass_off_card"})
+                         "a2_push_auto_pass_off_card"})  # 텔레그램 외부 행동 규칙은 넣지 않는다(자동 모드에서도 카드)
 _TAG_RULES = frozenset({"a2_strong_tag_outbound_or_secret_card", "a2_weak_tag_send_or_secret_card"})
 _NETWORK_RULE = "a2_shell_network_card"
 _A2_CARD_RULES = frozenset(r.name for r in A2_RULES if r.verdict is VerdictKind.CARD)

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import tempfile
 import threading
 from collections.abc import Callable, Iterable
@@ -64,10 +65,11 @@ HELP_TEXT = "\n".join([  # 명령마다 한 줄 설명(점검 B D7)
     "/예약: 예약 보기와 관리",
     "/스킬: 스킬 보기와 관리",
     "/도구: 사용자 도구 보기와 관리",
-    "/new: 대화를 비우고 새로 시작(작업 중이면 먼저 /stop)",
+    "/new: 텔레그램 대화를 새로 시작(컴퓨터 대화는 그대로, 작업 중이면 먼저 /stop)",
     "/stop: 지금 하는 작업 멈추기(/중지와 같음)",
     "/models: 쓸 수 있는 모델 이름 보기",
     "/model: 지금 모델 보기, /model 모델이름 으로 바꾸기(작업 중에는 바꾸지 않음)",
+    "/승인 자동: 컴퓨터에서 허용 창을 연 동안 이 텔레그램 대화를 자동 모드로(끄기: /승인 자동 끄기)",
     "/잠금: 이 채팅 잠그기(컴퓨터에서 `ohbuba connect telegram`으로만 다시 열림)",
     "/폴더: 텔레그램에서 읽을 수 있는 폴더 보기·추가·삭제(추가는 확인 버튼을 눌러야 적용)",
     "/분량: 답 한 번에 보낼 글자 수 보기·바꾸기(늘리기는 확인 버튼, 최대 4,000자)",
@@ -135,6 +137,7 @@ class _CardMessages:
 
 class TelegramAdapter(ChannelAdapter):
     name = "telegram"
+    own_only = True  # 폰에서 시킨 작업의 진행·카드·안내만 받는다
     lock_state: Callable[[], bool] | None = None  # 없으면 잠금 값을 다시 읽지 않는다
 
     def __init__(self, api: BotApi, *, clock: Clock | None = None, allowed_user_ids: Iterable[str | int] = (),
@@ -163,6 +166,7 @@ class TelegramAdapter(ChannelAdapter):
         self.on_paired = on_paired
         self.on_lock = on_lock
         self.on_allowed_change: Callable[[set[str]], None] | None = None
+        self.schedule_cards_fn: Callable[[], bool] | None = None  # 예약 카드를 받는가(설정을 그때그때 읽는다)
         self.typing_every_sec = typing_every_sec
         self.max_backoff_sec = max_backoff_sec  # 받기 실패 뒤 다시 시도 간격의 상한(시험은 짧게 넣는다)
         self.bot_username: str | None = None
@@ -234,6 +238,14 @@ class TelegramAdapter(ChannelAdapter):
         self._thread = threading.Thread(target=self._loop, name="ohbuba-telegram", daemon=True)
         self._thread.start()
 
+    def schedule_cards(self) -> bool:
+        return bool(self.schedule_cards_fn and self.schedule_cards_fn())
+
+    def _disconnected(self) -> None:
+        close = getattr(getattr(self, "_inbox", None), "close_phone_window", None)
+        if close is not None:
+            close("텔레그램 연결 끊김")
+
     def stop(self) -> None:
         self._stop.set()
         self._stop_typing()
@@ -254,6 +266,7 @@ class TelegramAdapter(ChannelAdapter):
                 failures += 1
                 self.status = "error"
                 self.errors.append(f"poll:{exc.code}")
+                self._disconnected()
                 if exc.code in (401, 403):  # Telegram이 토큰을 거부했다: 다시 시도해도 소용없다
                     self.status = "token_invalid"
                     return
@@ -262,6 +275,7 @@ class TelegramAdapter(ChannelAdapter):
                 failures += 1
                 self.status = "error"
                 self.errors.append(f"poll:{type(exc).__name__}")
+                self._disconnected()
                 self._stop.wait(self.poll_backoff(failures))
 
     def poll_backoff(self, failures: int) -> float:
@@ -296,7 +310,9 @@ class TelegramAdapter(ChannelAdapter):
         uid, chat_id = str(user.get("id")), int(chat["id"])
         text = str(msg.get("text") or msg.get("caption") or "").strip()
         forwarded = any(key in msg for key in _FORWARD_KEYS)  # A2 6.1: 전달 메시지는 요청이 아니라 외부 글
-        typed = "text" in msg and not forwarded and not msg.get("via_bot")
+        quoted = any(k in msg for k in ("quote", "external_reply")) \
+            or any("blockquote" in str(e.get("type", "")) for e in msg.get("entities") or () if isinstance(e, dict))
+        typed = "text" in msg and not forwarded and not msg.get("via_bot") and not quoted
         if uid not in self._allowed:
             if self.pairing is not None and text.startswith("/start"):
                 return self._try_pair(uid, chat_id, text)
@@ -308,7 +324,8 @@ class TelegramAdapter(ChannelAdapter):
         if text and not text.startswith("/") and self._pending_confirm(uid):
             return self._confirm_input(uid, chat_id, text)
         if text.startswith("/") and not forwarded:
-            return self._command(uid, chat_id, text, typed=typed)
+            with self._scope():
+                return self._command(uid, chat_id, text, typed=typed)
         if forwarded and text:  # 강한 꼬리표 외부 글로 감싼다(커널이 요청 판정에서 빼고 실행에 꼬리표를 붙인다)
             from ohbuba.workbench import EXTERNAL_MARK, EXTERNAL_PASTE_END, EXTERNAL_PASTE_START
 
@@ -324,12 +341,18 @@ class TelegramAdapter(ChannelAdapter):
             self._say(chat_id, UNSUPPORTED_TEXT)
             return "unsupported"
         date = msg.get("date")
-        result = self._submit(Event(USER_MESSAGE, self._session, self.name, user_id=uid,
-                                    payload={"text": text, "attachments": tuple(attachments)},
-                                    ts=float(date) if isinstance(date, (int, float)) else None))
+        with self._scope():
+            result = self._submit(Event(USER_MESSAGE, self._session, self.name, user_id=uid,
+                                        payload={"text": text, "attachments": tuple(attachments)},
+                                        ts=float(date) if isinstance(date, (int, float)) else None))
         if result in ("run", "queued"):
             self._start_typing(chat_id)
         return result
+
+    def _scope(self) -> Any:
+        """메시지와 명령은 텔레그램 전용 대화에서 처리한다(게이트웨이에 연결되지 않은 시험용 어댑터는 그대로)."""
+        scope = getattr(self._inbox, "channel_scope", None)
+        return scope(self.name) if scope is not None else contextlib.nullcontext()
 
     def _ignore(self) -> str:
         self.ignored += 1
@@ -363,6 +386,14 @@ class TelegramAdapter(ChannelAdapter):
             self._last_lock_notice = now
             self._say(chat_id, LOCKED_TEXT, even_locked=True)
 
+    def send_file(self, filename: str, data: bytes) -> None:
+        """결과 파일 하나를 연결된 폰에 보낸다. 승인과 검사는 부른 쪽(도구와 게이트)이 이미 끝냈다."""
+        self.refresh_lock()
+        if self.locked:
+            raise TelegramError(0, "잠금 중")
+        for uid in self.allowed_user_ids:
+            self.api.send_document(int(uid), filename, data)
+
     def refresh_lock(self) -> None:
         """저장된 잠금 값이 바뀌었으면 따른다. 읽지 못하면 지금 상태를 둔다."""
         if self.lock_state is None:
@@ -382,6 +413,9 @@ class TelegramAdapter(ChannelAdapter):
 
     def _enter_lock(self) -> None:
         self.locked = True
+        close = getattr(self._inbox, "close_phone_window", None)
+        if close is not None:
+            close("/잠금")
         self._confirm.clear()
         self._status_msgs.clear()
         self._pending_status = None
@@ -418,6 +452,8 @@ class TelegramAdapter(ChannelAdapter):
             self._last_lock_notice = self._clock.time()
             self._say(chat_id, LOCKED_NOW_TEXT, even_locked=True)
             return "locked"
+        if name == "승인":  # 폰에서는 자동 모드 켜기·끄기만. 컴퓨터에서 연 허용 창이 있어야 켜진다
+            return self._phone_auto(chat_id, args.strip(), typed=typed)
         if name == "start":
             self._say(chat_id, ALREADY_PAIRED_TEXT)
             return "command"
@@ -443,6 +479,16 @@ class TelegramAdapter(ChannelAdapter):
         reply = entry.obj(args.strip(), channel=self.name, user_id=uid)  # 명령 처리기(C4 channel_commands)
         if reply:
             self._say(chat_id, str(reply))
+        return "command"
+
+    def _phone_auto(self, chat_id: int, args: str, *, typed: bool) -> str:
+        switch = getattr(self._inbox, "set_phone_auto", None)
+        if not typed:
+            self._say(chat_id, ENGLISH_TYPED_ONLY_TEXT)
+        elif args not in ("자동", "자동 끄기") or switch is None:
+            self._say(chat_id, "이 채팅에서는 /승인 자동 과 /승인 자동 끄기만 씁니다. 그 밖의 승인 설정은 컴퓨터에서 합니다.")
+        else:
+            self._say(chat_id, switch(args == "자동"))
         return "command"
 
     def _limit_command(self, chat_id: int, name: str, args: str, *, typed: bool) -> str:
@@ -703,7 +749,9 @@ class TelegramAdapter(ChannelAdapter):
         card = view.card
         left = max(0, round((view.expires_at - self._clock.time()) / 60))
         lines = []
-        if view.conversation_label:  # 일하는 대화가 둘 이상일 때만(2F-54 PR 4)
+        if view.schedule:
+            lines.append(f"[예약: {view.schedule}]")
+        elif view.conversation_label:  # 일하는 대화가 둘 이상일 때만(2F-54 PR 4)
             lines.append(f"[대화: {view.conversation_label}]")
         if card.mismatch:
             lines.append(f"⚠ {card.mismatch}")

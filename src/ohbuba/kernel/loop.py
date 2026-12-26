@@ -134,6 +134,7 @@ from ohbuba.tools.base import (
 )
 from ohbuba.tools.files_read import mark_prefetched_full
 from ohbuba.tools.screen_capture import prune_old
+from ohbuba.tools.telegram_send import TelegramSendFile
 from ohbuba.tools.user_tool import ToolContext, build_user_tools
 from ohbuba.tools.web_fetch import normalize_url
 
@@ -670,6 +671,7 @@ class Kernel:
         self.history_settings = HistorySettings.from_raw(config.raw)
         self._history_index: dict[str, list[str]] = {}  # 채널 → /기록 목록의 번호별 대화 id(그 채널에 목록을 보여 준 직후에만 유효, 2F-54 PR 8a-2)
         self.conversation_origin: str | None = None  # 새 대화를 시작한 채널(웹 화면 안내용, /정리 처리 중에만 값이 있다)
+        self.phone_sender: Callable[[str, bytes], None] | None = None  # 텔레그램으로 파일 보내기(웹 실행이 넣는다)
         self.conversation_listeners: list[Callable[[str, str], None]] = []  # (대화 id, 이유): 웹 화면이 비운다
         self._model_name = config.model_name  # 현재 대화가 쓰는 모델과 추론 강도(새 대화는 설정의 기본 모델로 돌아간다)
         self._reasoning = ""
@@ -1003,6 +1005,8 @@ class Kernel:
         `skills.tools_enabled`가 꺼져 있으면 사용자 도구와 도구 초안 도구를 넣지 않는다. 말 명령이 처음부터 꺼져 있으면
         ohbuba_command도 뺀다. 대화 중에 끄거나 해시가 바뀐 도구는 목록에 남아도 호출할 때 실행하지 않는다."""
         user = [*build_user_tools(self._user_tools), *build_app_tools(self._apps)]
+        if self._active_context() is self.channel_contexts.get("telegram"):
+            user.append(TelegramSendFile(lambda: self.phone_sender))  # 켜져 있는지는 게이트가 부를 때마다 본다
         self._tools = self._base_tools.with_extra(user) if user else self._base_tools
         hidden: set[str] = set()
         if not bool(self._config.raw.get("commands", {}).get("natural_language", True)):
@@ -1208,6 +1212,33 @@ class Kernel:
         ctx.tools = self._base_tools
         return ctx
 
+    # ---------------------------------------------------------------- 채널 전용 대화(텔레그램)
+    @property
+    def channel_contexts(self) -> dict[str, ConversationContext]:
+        return self.__dict__.setdefault("_channel_ctx", {})
+
+    def channel_context(self, channel: str) -> ConversationContext:
+        """그 채널만 쓰는 대화. 처음 부를 때 만든다. 컴퓨터 화면이 보는 대화는 바꾸지 않고, 동시 대화 수에도 넣지 않는다."""
+        with self._list_lock:
+            ctx = self.channel_contexts.get(channel)
+            if ctx is None:
+                ctx = self._new_context()
+                self.channel_contexts[channel] = ctx
+                with self.use_context(ctx):  # 도는 대화의 스킬 상태를 지우지 않게 `_reset_conversation`을 거치지 않는다
+                    self._refresh_skill_block()
+                    self._rebuild_tools()
+                    self._load_memory_prefix()
+                self.__dict__["_contexts"].append(ctx)
+                self._notify_new_id(None, ctx.session.conversation_id)
+            return ctx
+
+    def _notify_new_id(self, old: str | None, new: str) -> None:
+        for listener in list(self.conversation_id_listeners):
+            try:
+                listener(old, new)
+            except Exception:  # noqa: BLE001 - 허브 쪽 오류가 대화 바꾸기를 막지 않는다
+                pass
+
     def _switch_conversation(self, cid: str, reason: str, *, restore_model: tuple[str, str] | None = None,
                              history_block: str = "", keep_plan: bool = False) -> None:
         """대화를 바꾼다. 작업이 실행 중이면 ConversationBusy. 멈춰 둔 작업은 이전 대화의 것이라 버린다.
@@ -1222,9 +1253,14 @@ class Kernel:
                 self.__dict__["_ctx"] = live  # 이미 열려 있는 대화: 보는 대화만 바꾼다(내용은 그대로)
                 self._notify_conversation(cid, reason)
                 return
+            pinned = {id(c) for c in self.channel_contexts.values()}
+            own = [c for c in self.contexts if id(c) not in pinned]  # 컴퓨터 쪽 대화
+            bound = getattr(self.__dict__.setdefault("_bound", threading.local()), "ctx", None)
+            if bound is None and id(current) in pinned:  # 컴퓨터 화면이 폰 대화를 보는 중: 폰 대화는 두고 컴퓨터 쪽을 바꾼다
+                current = next((c for c in own if c.run is None), own[0])
             target, created = current, False
             if current.run is not None:
-                if len(self.contexts) >= self._max_contexts:
+                if len(own) >= self._max_contexts:
                     raise ConversationBusy()
                 target, created = self._new_context(), True
             old_cid = target.session.conversation_id
@@ -1233,13 +1269,12 @@ class Kernel:
             if created:
                 self.__dict__["_contexts"].append(target)
                 self.__dict__["_ctx"] = target
+            elif bound is None:
+                self.__dict__["_ctx"] = target
             if created or target is not self.contexts[0]:
-                for listener in list(self.conversation_id_listeners):
-                    try:
-                        listener(None if created else old_cid, cid)
-                    except Exception:  # noqa: BLE001 - 허브 쪽 오류가 대화 바꾸기를 막지 않는다
-                        pass
-            self._notify_conversation(cid, reason)
+                self._notify_new_id(None if created else old_cid, cid)
+            if id(target) not in pinned or target is self.__dict__["_ctx"]:  # 화면이 안 보는 폰 대화가 바뀌면 화면은 그대로
+                self._notify_conversation(cid, reason)
 
     def _notify_conversation(self, cid: str, reason: str) -> None:
         for listener in list(self.conversation_listeners):

@@ -1239,6 +1239,26 @@
     $("approval-desc").textContent = v === "auto" ? "자동 모드: 고위험 작업도 카드 없이 알림만 하고 실행합니다. 이 세션에서만 켜지고 다시 시작하면 꺼집니다." : (MODE_HINT[v] || "");
     renderApproval();
   }
+  var PHONE_WARNING = "텔레그램 자동 모드 허용 창을 엽니다. 닫을 때까지 열려 있습니다. 그동안 텔레그램에서 /승인 자동을 치면, 폰에서 시킨 작업이 카드 없이 실행됩니다.\n\n텔레그램 계정을 빼앗기면 이 컴퓨터를 원격으로 조종당할 수 있습니다. 텔레그램 2단계 인증을 켜 두세요.\n\n열까요?";
+  var phoneOpen = false;
+  function syncPhoneWindow(open, channels) {  // 여는 버튼은 텔레그램이 연결돼 있을 때만, 열려 있음 표시는 늘 보인다
+    if (open === undefined) return;
+    phoneOpen = open;
+    var b = $("btn-phone-window");
+    b.hidden = !(open || (channels && channels.telegram === "connected"));
+    b.textContent = open ? "텔레그램 자동 모드 허용 창 닫기" : "텔레그램 자동 모드 허용 창 열기";
+    $("phone-window-banner").hidden = !open;
+  }
+  function postPhoneWindow(body) {
+    connectPost("/api/phone-window", body).then(function (r) {
+      if (r.error) settingsNote("실패: " + r.error); else syncPhoneWindow(r.open, { telegram: "connected" });
+    });
+  }
+  $("btn-phone-window").onclick = function () {
+    if (!phoneOpen && !window.confirm(PHONE_WARNING)) return;
+    postPhoneWindow(phoneOpen ? { op: "close" } : { op: "open", confirm: true });
+  };
+  $("btn-phone-window-close").onclick = function () { postPhoneWindow({ op: "close" }); };
   $("btn-auto-off").onclick = function () {
     modeTouchedAt = Date.now();
     connectPost("/api/approvals/level", { mode: "off_auto" }).then(function () { loadSettings(); });
@@ -1420,6 +1440,10 @@
     "ui.font_size": ["글자 크기", "화면 글자 크기입니다. 이 브라우저에만 저장됩니다.", { small: "작게", normal: "보통", large: "크게" }],
     "ui.enter_to_send": ["Enter로 보내기", "PC에서 Enter 키로 메시지를 보냅니다. 이 브라우저에만 저장됩니다."],
     "approvals.approve_high_risk_remote": ["고위험 카드를 폰에서 눌러 승인하기", "켜면 폰(Telegram)에 뜬 고위험 승인 카드를 폰에서 눌러 승인할 수 있습니다. 폰에서 시킨 고위험 작업을 알림 후 진행할지는 '원격 요청의 고위험 허용'이 따로 정합니다."],
+    "channels.telegram.outbound": ["텔레그램에서 외부 행동", "deny면 텔레그램에서 시킨 일은 푸시·발송을 하지 않습니다. card면 승인 카드를 거쳐 합니다. 이 컴퓨터에서만 바꿉니다."],
+    "channels.telegram.read_all": ["텔레그램에서 작업 공간 밖 읽기", "켜면 이 컴퓨터처럼 읽습니다. 비밀 경로는 계속 거부합니다. 끄면 /폴더로 허용한 폴더만 읽습니다."],
+    "channels.telegram.schedule_cards": ["예약 카드를 텔레그램으로 받기", "예약 실행의 승인 카드를 폰에서도 봅니다. 폰 계정이 탈취되면 예약 작업의 카드를 승인할 수 있습니다. 끄려면 이 항목을 끄세요."],
+    "channels.telegram.send_files": ["텔레그램으로 파일 보내기", "외부 행동이 card일 때만 동작합니다. 보낼 때마다 승인 카드가 뜨고, 파일은 텔레그램 서버를 거칩니다(형식 제한 없음, 10MB 이하)."],
     "approvals.confirm_hash_chars": ["원격 확인 코드 자리수", "Telegram의 외부 행동 카드에서 해시 앞자리를 입력받을 길이입니다(0이면 버튼만). 이 컴퓨터에서만 바꿉니다."],
     "approvals.confirm_timeout_sec": ["확인 코드 입력 대기(초)", "해시 입력을 기다리는 시간입니다."],
     "approvals.wait_counts_toward_run_limit": ["승인 대기를 실행 시간에 넣기", "켜면 승인을 기다린 시간도 한 번 실행의 시간 한도(기본 30분)에 들어갑니다."],
@@ -2197,7 +2221,7 @@
   window.addEventListener("hashchange", openScheduleFromHash);
   setInterval(loadModel, 5000);
   refreshFiles();  // 화면을 다시 열어도 만든 파일이 보인다
-  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
+  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); syncPhoneWindow(s.phone_window_open, s.channels); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
   loadSettings();
   loadModel();
   init();

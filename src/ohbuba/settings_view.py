@@ -56,6 +56,8 @@ _PLAIN = frozenset({
 })
 
 _SECURITY = frozenset({
+    "channels.telegram.outbound", "channels.telegram.read_all", "channels.telegram.send_files",
+    "channels.telegram.schedule_cards",
     "approvals.approve_high_risk_remote", "approvals.auto.confirm_by_speech", "approvals.auto.keep_across_restart",
     "approvals.auto.pause_after_high_risk", "approvals.batch.enabled", "approvals.batch.max_items",
     "approvals.card.diff_max_lines", "approvals.card.show_diff", "approvals.confirm_hash_chars",
@@ -93,6 +95,18 @@ _SECURITY = frozenset({
 CONFIRM_TTL_SEC = 600
 RECENT_MAX = 20
 FIXED_TEXT = "이 설정은 지금 쓰이는 곳이 없어 기본값으로 고정돼 있어요. 바꿀 수 없어요."
+
+
+_PHONE_RISK = "텔레그램 계정을 빼앗긴 사람도 같은 일을 할 수 있게 됩니다. 텔레그램 2단계 인증을 켜 두세요."
+# 켤 때 확인 카드에 덧붙이는 경고(텔레그램 제약을 푸는 설정)
+WARNINGS = {
+    "approvals.approve_high_risk_remote": "경고: 폰에서 고위험 카드를 승인할 수 있게 됩니다. " + _PHONE_RISK,
+    "approvals.remote.allow_high_risk_requests": "경고: 폰에서 시킨 고위험 작업이 알림 후 진행될 수 있습니다. " + _PHONE_RISK,
+    "channels.telegram.outbound": "경고: 폰에서 시킨 일이 승인 카드를 거쳐 밖으로 푸시·발송할 수 있게 됩니다. " + _PHONE_RISK,
+    "channels.telegram.read_all": "경고: 폰에서 시킨 일이 작업 공간 밖 파일을 읽고 그 내용이 텔레그램 서버를 거칠 수 있습니다. " + _PHONE_RISK,
+    "channels.telegram.send_files": "경고: 작업 공간 파일이 텔레그램 서버를 거쳐 폰으로 갈 수 있습니다. " + _PHONE_RISK,
+    "channels.telegram.schedule_cards": "경고: 폰 계정이 탈취되면 예약 작업의 카드를 승인할 수 있습니다.",
+}
 
 
 def kind_of(key: str) -> str:
@@ -216,11 +230,12 @@ class SettingsChanges:
                 card_id = uuid.uuid4().hex[:12]
                 self._expire()
                 self._pending[card_id] = {"changes": dict(changes), "before": before, "ts": self._clock()}
+                warnings = [WARNINGS[k] for k, v in changes.items() if k in WARNINGS and v not in (False, "deny", None)]
                 return {"status": 200, "confirm": {
                     "id": card_id,
                     "items": [{"key": k, "before": plain_value(before[k]), "after": plain_value(changes[k])} for k in changes
                               if before[k] != changes[k]],
-                    "note": "보안과 관련된 설정이라 한 번 더 확인해요. 바꾸면 위 값으로 바로 저장돼요."}}
+                    "note": " ".join(["보안과 관련된 설정이라 한 번 더 확인해요. 바꾸면 위 값으로 바로 저장돼요.", *warnings])}}
             return self._apply(changes, before, who="사용자 단추")
 
     def confirm(self, card_id: Any) -> dict[str, Any]:
