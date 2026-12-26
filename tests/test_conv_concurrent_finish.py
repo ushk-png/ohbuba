@@ -30,7 +30,7 @@ from ohbuba.tools.doc_read import DocRead
 from ohbuba.tools.files_read import FilesRead
 from ohbuba.tools.files_search import FilesSearch
 from ohbuba.tools.workspace import Workspace
-from test_conv_concurrent_two import Router, config, hub_rig, pump, rig_with_router, start_first
+from test_conv_concurrent_two import config, hub_rig, rig_with_router, start_first
 
 
 # ------------------------------------------------------------------ 화면 이동(history)

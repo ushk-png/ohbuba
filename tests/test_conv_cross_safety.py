@@ -9,7 +9,6 @@ import time
 from types import SimpleNamespace
 
 import httpx
-import pytest
 
 from fakes import make_rig
 from ohbuba.config import Config
