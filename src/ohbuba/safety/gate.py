@@ -110,7 +110,7 @@ def _creates_file(name: str, args: dict[str, Any], env: Any) -> bool:
     if name != "files_edit" or args.get("start_line") != 1 or args.get("end_line") != 0 or args.get("old_text"):
         return False
     try:
-        return not env.workspace.resolve(str(args.get("path", ""))).exists()
+        return not env.workspace.resolve(str(args.get("path", "")), extra="write").exists()
     except (ToolError, ValueError, OSError):
         return False
 
@@ -453,6 +453,11 @@ class SafetyGate:
                                   for w, r in linked)
                 return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
                                              detail=f"protected_link: 링크가 보호 항목을 가리켜 거부함: {shown}")
+            extra_mode = getattr(tool, "extra_folders", None)
+            extra = ws.extra_folder(str(args.get("path", "."))) if extra_mode else None
+            if extra is not None and extra_mode == "write" and not extra.write:  # 카드를 띄워도 도구가 거절하므로 묻지 않는다
+                return Verdict(False, f"오류: 읽기만 허용한 접근 폴더라 바꿀 수 없습니다: {args.get('path')}\n"
+                                      "다음: 셸로도 바꾸지 말고, 필요하면 사용자에게 설정에서 쓰기를 켜 달라고 알리세요.", scope=scope.value)
             if self._touches_a1_protected(tool, args, ws_root=ws_root, home=home, oh_home=oh_home):
                 return self._security_denied(name, scope, run_id=run_id, canonical=canonical, digest=digest,
                                              detail="a1_protected: 판정 규칙·비밀 경로 목록·장부·휴지통·승인 해시 기록 접근 거부")
@@ -550,7 +555,7 @@ class SafetyGate:
                                       detail=f"작업 공간 밖 경로를 다룸: {outside}")
 
             if name == "files_edit" and self._nongit is not None and self._nongit.mode != "block" \
-                    and env.backup is not None and not ws.in_git():
+                    and env.backup is not None and (extra is not None or not ws.in_git()):
                 edit_card = self._nongit_edit_reasons(args, env)
                 tags.add("nongit_edit")
                 if edit_card is not None and edit_card[3] == "new":
@@ -605,6 +610,10 @@ class SafetyGate:
                 if not isinstance(raw, str):
                     continue
                 location = self._inside_workspace(raw, env, home=home)
+                if extra is not None and (extra_mode == "write" or self._channel_kind() is not Channel.TELEGRAM):
+                    location = True  # 사용자가 설정에서 더한 폴더. 텔레그램 읽기는 지금의 허용 폴더 규칙을 그대로 따른다
+                    if scope is Scope.READ:
+                        self._rs().outside_seen = True  # 작업 공간 밖 글을 본 실행: 빌드·받기를 카드 없이 넘기지 않는 것은 그대로
                 if location is not True and not _is_upload(raw) and scope is Scope.READ:
                     self._count_outside(raw, home)  # A2 6.2: 한 실행의 밖 읽기 파일 수·크기
                     self._rs().outside_seen = True
@@ -988,7 +997,7 @@ class SafetyGate:
             return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False,
                            tags=frozenset(tags), scope=scope.value, why="신뢰 대상")
 
-        card = self._card(tool, args, preview, reasons, digest, in_git=env.workspace.in_git())
+        card = self._card(tool, args, preview, reasons, digest, in_git=env.workspace.in_git() and extra is None)
         card = replace(card, risk=risk_level, scope=scope.value, protected=bool(protected), warning=warning,
                        nongit=nongit_card, user_tool=bool(getattr(tool, "user_tool", False)) and not protected)
         if warning:  # 경고는 모든 채널에서 이유 목록의 맨 위에 보인다
@@ -2052,8 +2061,10 @@ class SafetyGate:
         """비git 폴더 편집에 카드가 필요하면 (경고, 이유 목록, 미리보기)를, 필요 없으면 None을 돌려준다."""
         cfg = self._nongit
         try:
-            path = env.workspace.resolve(args["path"])
-            status, why = env.backup.plan(path)
+            path = env.workspace.resolve(args["path"], extra="write")
+            folder = env.workspace.extra_folder(path)
+            backup = env.backup.scoped(Path(folder.path)) if folder is not None else env.backup
+            status, why = backup.plan(path)
         except (ToolError, ValueError, KeyError):
             return None  # 경로 오류는 도구가 알려 준다
         problem = status in ("secret", "too_big", "session_full")

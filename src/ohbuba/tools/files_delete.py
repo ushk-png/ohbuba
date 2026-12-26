@@ -14,6 +14,7 @@ git 저장소에서는 작업 복사본의 파일을 지운다(원본은 패치�
 from __future__ import annotations
 
 import shutil
+from pathlib import Path
 from typing import Any
 
 from ohbuba.config import ohbuba_home
@@ -29,6 +30,7 @@ NON_GIT_WARNING = "이 폴더는 git 저장소가 아니라서 삭제하면 되�
 
 class FilesDelete:
     name = "files_delete"
+    extra_folders = "write"  # 설정의 접근 폴더를 받는다
     action_class = ActionClass.WORKSPACE_WRITE
     approval_scope = Scope.IRREVERSIBLE
     approval = "each"
@@ -45,7 +47,7 @@ class FilesDelete:
 
     def preview(self, args: dict[str, Any], env: ToolEnv) -> ActionPreview:
         ws = env.workspace
-        path = ws.resolve(args["path"])
+        path = ws.resolve(args["path"], extra="write")
         if not ws.fs.is_file(path):
             raise ToolError(
                 f"지울 파일이 없음: {ws.display(path)}",
@@ -53,8 +55,10 @@ class FilesDelete:
                 "files_search로 경로를 확인하세요.",
             )
         size = len(ws.fs.read_bytes(path))
-        if not ws.in_git():
-            if env.backup is not None and env.backup.plan(path)[0] in ("backup", "done"):
+        folder = ws.extra_folder(path)
+        if folder is not None or not ws.in_git():
+            backup = self._backup(env, folder)
+            if backup is not None and backup.plan(path)[0] in ("backup", "done"):
                 return ActionPreview(  # 지우기 전에 원본을 백업하므로 되돌릴 수 있다
                     command_text=f"파일 삭제: {ws.display(path)}",
                     impact=f"파일 1개({size}바이트)를 이 폴더에서 지웁니다. 지우기 전에 원본을 백업해 둡니다.",
@@ -64,7 +68,7 @@ class FilesDelete:
             return ActionPreview(
                 command_text=f"파일 삭제: {ws.display(path)}",
                 impact=f"파일 1개({size}바이트)를 이 폴더에서 바로 지웁니다.",
-                reversible="아니요. git 저장소가 아니라서 되돌릴 방법이 없습니다.",
+                reversible="아니요. git 저장소가 아니라서 되돌릴 방법이 없습니다.",  # 접근 폴더 포함
                 reason="코드가 본 사실: 파일 삭제. 삭제는 항상 개별 승인 대상입니다.",
                 warning=NON_GIT_WARNING,
             )
@@ -74,6 +78,12 @@ class FilesDelete:
             reversible="작업 복사본이 git이므로 커밋된 파일이면 되돌릴 수 있습니다. 커밋 전에 만든 파일은 못 되돌립니다.",
             reason="코드가 본 사실: 파일 삭제. 삭제는 항상 개별 승인 대상입니다.",
         )
+
+    @staticmethod
+    def _backup(env: ToolEnv, folder: Any) -> Any:
+        if env.backup is None or folder is None:
+            return env.backup
+        return env.backup.scoped(Path(folder.path))
 
     @staticmethod
     def _own(path: Any, shown: str, env: ToolEnv) -> bool:
@@ -86,7 +96,7 @@ class FilesDelete:
     def goes_to_trash(self, args: dict[str, Any], env: ToolEnv) -> bool:
         """이 삭제가 휴지통 이동(복원 가능)으로 실행되는가. 휴지통 이동이 실패하면 카드 없이 영구 삭제하지 않는다."""
         ws = env.workspace
-        path = ws.resolve(args["path"])
+        path = ws.resolve(args["path"], extra="write")
         return ws.fs.is_file(path) and not self._own(path, ws.display(path), env)
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
@@ -94,8 +104,11 @@ class FilesDelete:
         in_git = ws.in_git()
         if in_git:
             ws.ensure_worktree(env.session_id)
-        path = ws.resolve(args["path"])
+        path = ws.resolve(args["path"], extra="write")
         shown = ws.display(path)
+        folder = ws.extra_folder(path)
+        if folder is not None:
+            in_git = False  # 접근 폴더는 작업 복사본 밖이라 지우기 전에 백업한다
         if not ws.fs.is_file(path):
             raise ToolError(
                 f"지울 파일이 없음: {shown}",
@@ -128,8 +141,9 @@ class FilesDelete:
                                          "\n다음: 같은 삭제를 다시 시도하지 말고 사용자에게 알리세요.", keep_full=True)
             # 사용자가 카드에서 영구 삭제를 승인했다: 아래 기존 삭제로 이어 간다
         saved = False
-        if not in_git and env.backup is not None:  # 되돌릴 방법이 없으므로 지우기 직전에 원본을 백업한다(files_edit와 같은 보관소)
-            saved = env.backup.prepare(path) in ("backup", "done")
+        backup = self._backup(env, folder)
+        if not in_git and backup is not None:  # 되돌릴 방법이 없으므로 지우기 직전에 원본을 백업한다(files_edit와 같은 보관소)
+            saved = backup.prepare(path) in ("backup", "done")
         ws.fs.delete(path)
         env.read_cache.invalidate(path)
         env.artifacts.record(shown, "삭제")

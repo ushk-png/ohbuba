@@ -341,7 +341,7 @@ def _written_texts(session: Session) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for raw in getattr(session, "written_paths", ()):
         try:
-            path = session.workspace.resolve(raw)
+            path = session.workspace.resolve(raw, extra="write")
             data = path.read_bytes()
         except (OSError, ValueError, OhbubaError):
             continue  # 지워졌거나 읽을 수 없는 파일은 볼 것이 없다

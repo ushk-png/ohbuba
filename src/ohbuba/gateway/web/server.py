@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from ohbuba import telegram_lock
+from ohbuba import folders, telegram_lock
 from ohbuba.attachments.names import clean_name, extension
 from ohbuba.attachments.store import BLOCKED_EXT
 from ohbuba.clock import Clock, SystemClock
@@ -31,6 +31,7 @@ from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.gateway.web.denial_log import DenialLog
 from ohbuba.safety import portshare
 from ohbuba.safety.audit import AuditLog
+from ohbuba.safety.paths import short_home
 from ohbuba.safety.scope import register_server_port, unregister_server_port
 from ohbuba.safety.secrets import add_known, forget_known
 
@@ -598,7 +599,7 @@ CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(
 # 설정·승인 값을 바꾸는 POST(2F-8 R2). 모두 이 컴퓨터에서만 되는 경로라 원격은 각 처리기가 CSRF와 상관없이 거부한다
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
                              "/api/approvals/level", "/api/stopcard", "/api/phone-window", "/api/config/confirm",
-                             "/api/config/cancel", "/api/config/undo", "/api/notice-mark"})
+                             "/api/config/cancel", "/api/config/undo", "/api/notice-mark", "/api/folders"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -928,6 +929,13 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._run_info()
             elif path == "/api/config":
                 self._config_get()
+            elif path == "/api/folders":  # 접근 폴더 목록: 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                elif not self._csrf_ok({"csrf": self.headers.get("X-OhBuba-CSRF")}):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                else:
+                    self._json(HTTPStatus.OK, folders.view())
             elif path == "/api/connections":
                 if not self._local():  # 연결 조회는 loopback만. 원격은 비밀 관련 필드를 주지 않는다
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
@@ -1106,6 +1114,27 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": why})
                 return
             self._config_reply(result)
+
+        def _folders_post(self, data: dict[str, Any]) -> None:
+            if not self._local():
+                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                return
+            op, path, write = str(data.get("op", "")), data.get("path"), data.get("write") is True
+            if not isinstance(path, str):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "폴더 경로를 적어 주세요."})
+                return
+            try:
+                folders.change(op, path, write=write, config_path=server.config_path)
+            except (folders.FolderError, OhbubaError) as exc:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(getattr(exc, "what", exc))})
+                return
+            except OSError as exc:
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"설정 파일을 쓰지 못했습니다({type(exc).__name__})."})
+                return
+            if server._audit is not None:
+                server._audit.write("config", tool="web", ok=True,
+                                    detail=f"접근 폴더 {op}{' (쓰기)' if write else ''}: {short_home(path, home=os.path.expanduser('~'))}")
+            self._json(HTTPStatus.OK, folders.view())
 
         def _config_action(self, path: str, data: dict[str, Any]) -> None:
             """확인 카드의 [바꾸기]·[취소]와 [원래대로]. 화면은 번호만 보내고, 값은 서버가 카드를 만들 때 계산해 둔 것을 쓴다."""
@@ -1451,6 +1480,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._approval_level(data, local)
             elif path == "/api/config":
                 self._config_post(data)
+            elif path == "/api/folders":  # 접근 폴더 더하기·빼기·쓰기: 쿠키·Origin(문지기) + 이 컴퓨터 + CSRF
+                self._folders_post(data)
             elif path in ("/api/config/confirm", "/api/config/cancel", "/api/config/undo"):
                 self._config_action(path, data)
             elif path.startswith("/api/connect"):
