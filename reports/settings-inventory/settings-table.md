@@ -200,3 +200,4 @@
 | 191 | 알림: 진척 부진 | `supervisor.meta.notice.no_progress` | 끄면 모델과 화면에 알리지 않고 기록만 한다 | True /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘)·보안 성격 |
 | 192 | 알림: 압축 품질 의심 | `supervisor.meta.notice.compaction` | 끄면 모델과 화면에 알리지 않고 기록만 한다 | True /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘)·보안 성격 |
 | 193 | 알림: 완료 근거 불일치 | `supervisor.meta.notice.evidence` | 끄면 모델에게 알리지 않고 기록만 한다 | True /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘)·보안 성격 |
+| 194 | 예약 실행의 추론 강도 | `reasoning.scheduled` | 예약 실행의 값(선택이 닫혀 있으면 안 보냄) | medium / {low,medium,high,xhigh} | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘)·보안 성격 |

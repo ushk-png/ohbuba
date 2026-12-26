@@ -368,6 +368,7 @@ class _RunState:
     scope_nudged: bool = False
     req_check_nudged: bool = False
     stop_reason_detail: str = ""
+    effort: str = ""  # 이 실행의 모델 호출에 보낼 추론 강도(시작할 때 정한다. 빈 값이면 보내지 않음)
     meta: meta_notice.State = field(default_factory=meta_notice.State)  # 하네스 묶음: 알림·반응·압축 비교
 
     def warn(self, text: str) -> None:
@@ -997,6 +998,13 @@ class Kernel:
             return "pending"
         self._apply_model(model, effort)
         return "applied"
+
+    def _call_effort(self) -> str:
+        """지금 대화의 모델 호출에 보낼 추론 강도. 고른 값이 없으면 예약 실행만 시작값을 보낸다(대화는 공급자 기본)."""
+        from ohbuba.models.provider import effective_effort
+
+        start = self._config.reasoning_scheduled if self._session.kind == "scheduled" else ""
+        return effective_effort(self._config.provider, self._model_name, self._reasoning, start=start)
 
     def _apply_model(self, model: str, effort: str) -> None:
         self._model_name, self._reasoning, self._pending_model = model, effort, None
@@ -1641,6 +1649,7 @@ class Kernel:
             started=self._clock.monotonic() - (resume.elapsed if resume else 0.0),
             wait_base=self._approval_wait(),
             nudge_allowed=nudge and resume is None,
+            effort=self._call_effort(),
         )
         stall_notice.begin_run(self, run)  # 감독 4단계: 실행 시작 때의 감사 줄 위치를 기억한다
         if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
@@ -2296,7 +2305,7 @@ class Kernel:
                 tools=assembled.tools,
                 conv_id=session.conv_id,
                 model=self._model_name,
-                reasoning_effort=self._reasoning,
+                reasoning_effort=run.effort,
                 purpose="retry" if run.retry_next else ("nudge" if run.nudge_next else "chat"),
                 timeout_sec=self._call_timeout(run),
                 web_search=self._config.web_search_enabled,
@@ -3149,7 +3158,7 @@ class Kernel:
         try:
             response = self._model.complete(ModelRequest(
                 messages=messages, tools=[], conv_id=session.conv_id, model=self._model_name,
-                reasoning_effort=self._reasoning, purpose="review", timeout_sec=timeout,
+                reasoning_effort=self._call_effort(), purpose="review", timeout_sec=timeout,
             ))
         except (ModelError, ProviderPause) as exc:  # ProviderPause는 ModelError가 아니다(점검 B C2)
             self._observer.end_run(run_id, "model_error")

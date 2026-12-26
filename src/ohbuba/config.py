@@ -170,6 +170,11 @@ class Config:
         web = (self.raw.get("tools") or {}).get("web") or {}
         return bool(web.get("search_enabled", True))
 
+    @property
+    def reasoning_scheduled(self) -> str:
+        """예약 실행의 추론 강도 시작값."""
+        return str((self.raw.get("reasoning") or {}).get("scheduled") or "medium")
+
     def price_table(self) -> PriceTable | None:
         budget = self.raw.get("budget")
         if not isinstance(budget, dict):

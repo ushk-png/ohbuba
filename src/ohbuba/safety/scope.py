@@ -71,6 +71,7 @@ PROTECTED_CONFIG_KEYS: tuple[str, ...] = (
     "approvals.",  # 승인 수준과 승인 기본값, 승인 우회 설정 전부
     "approval_channel",
     "model.",  # 기본 모델과 공급자(모델의 도구가 바꾸지 못한다, Rev 2.13)
+    "reasoning.",  # 추론 강도 시작값(비용에 닿음, 하네스 1-1c)
     "memory.save_mode",
     "memory.enabled",
     "budget.",  # 하루 예산

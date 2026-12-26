@@ -18,6 +18,7 @@ class ModelSpec:
     context_tokens: int | None  # 컨텍스트 한도(확인되지 않았으면 None)
     reasoning: tuple[str, ...] = ()  # 이 모델이 실제로 지원하는 추론 강도(공급자 값). 확인하지 못했으면 비워 둔다
     reasoning_note: str = ""  # 비어 있을 때 화면에 보여 줄 이유
+    reasoning_closed: tuple[str, ...] = ()  # 선언했지만 아직 닫아 둔 강도. 확인되면 reasoning으로 옮긴다(화면과 요청은 reasoning만 본다)
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,8 @@ class ProviderSpec:
 GROK = ProviderSpec(
     name="xai", kind="llm", auth="oauth",
     models=(ModelSpec("grok-4.7", "large", None, (),
-                      "추론 강도를 지원하는지 아직 확인하지 못해 고를 수 없습니다(공급자 문서로 확인한 값만 이 선언에 적습니다)"),),
+                      "이 로그인 경로에서 추론 강도가 적용되는지 아직 실제 모델로 확인하지 않아 고를 수 없습니다",
+                      reasoning_closed=("low", "medium", "high", "xhigh")),),  # "none"은 400 오류라 넣지 않는다
     price_table="budget.prices_usd_per_mtok",
     cache="요청 머리글 x-grok-conv-id(세션마다 하나로 고정). 유지 시간은 공급자 정책",
     builtin_search=True,
@@ -46,7 +48,7 @@ GROK = ProviderSpec(
     error_classes={"401": "permanent", "400": "permanent", "403": "permanent", "429": "transient", "5xx": "transient"},
 )
 
-REASONING_LABELS = {"minimal": "아주 낮음", "low": "낮음", "medium": "보통", "high": "높음"}  # 화면 이름. 내부 값은 공급자 이름
+REASONING_LABELS = {"minimal": "아주 낮음", "low": "낮음", "medium": "보통", "high": "높음", "xhigh": "아주 높음"}  # 화면 이름. 내부 값은 공급자 이름
 
 
 def model_catalog(provider: str) -> list[ModelSpec]:
@@ -63,6 +65,13 @@ def check_model_choice(provider: str, model: str, effort: str) -> str | None:
     if effort and effort not in spec.reasoning:
         return "이 모델이 지원하는 추론 강도가 아닙니다"
     return None
+
+
+def effective_effort(provider: str, model: str, chosen: str, *, start: str) -> str:
+    """모델 호출에 실어 보낼 추론 강도. 고른 값이 없으면 start. 선택이 닫혀 있거나 선언에 없는 값이면 빈 값(보내지 않음).
+    빈 값은 공급자 기본(grok-4.7은 high)이다."""
+    value = chosen or start
+    return value if check_model_choice(provider, model, value) is None else ""
 
 
 PROVIDERS = Registry("provider")
