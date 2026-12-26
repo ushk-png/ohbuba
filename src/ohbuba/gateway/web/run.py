@@ -6,6 +6,7 @@ import os
 import signal
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -24,6 +25,7 @@ from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
 from ohbuba.safety.secrets import redact
+from ohbuba.supervisor import cases
 
 REMOTE_CHARS = 80
 
@@ -48,6 +50,28 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     items = [{"id": e.id, "kind": e.kind, "ts": e.ts, "scope": e.scope,
               "text": e.text[:REMOTE_CHARS] + "…" if remote and len(e.text) > REMOTE_CHARS else e.text} for e in entries]
     return {"items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}
+
+
+def notice_api(kernel: Any, adapter: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """알림 집계와 카드의 [무관함]·[실제 문제였음](하네스 묶음 3). 화면은 번호와 고른 값만 보내고, 사례 내용은 기록에서 만든다."""
+    observer = kernel._observer
+    if op == "stats":
+        return 200, {"kinds": observer.notice_stats()}
+    notice_id, mark = data.get("id"), data.get("mark")
+    card = observer.notice_card(notice_id) if type(notice_id) is int else None
+    if card is None or mark not in card["buttons"]:
+        return 400, {"error": "알 수 없는 알림입니다"}
+    case = None
+    if mark == cases.REAL:
+        date = datetime.fromtimestamp(card["ts"]).strftime("%Y-%m-%d")
+        case = cases.build(date, card["run_id"], notice_id, card["kind"], card["signals"])
+    try:
+        cases.save(cases.path_in(ohbuba_home()), card["run_id"], notice_id, case)
+    except (OSError, ValueError) as exc:
+        return 500, {"error": f"사례를 저장하지 못했습니다({type(exc).__name__})"}
+    observer.set_notice_mark(notice_id, card["run_id"], card["kind"], mark)
+    adapter.update_notice_card(notice_id, mark)
+    return 200, {"ok": True, "mark": mark}
 
 
 def approvals_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
@@ -609,6 +633,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.model_fn = lambda op, data, local: model_api(kernel, op, data, local)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)
+    adapter.notice_fn = lambda op, data: notice_api(kernel, adapter, op, data)
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
     adapter.apps_fn = lambda local: apps_api(kernel, local)

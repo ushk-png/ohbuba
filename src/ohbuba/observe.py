@@ -10,6 +10,7 @@ from ohbuba.clock import Clock, SystemClock
 from ohbuba.dbconn import SharedDb
 from ohbuba.models.base import Usage
 from ohbuba.safety.secrets import redact
+from ohbuba.supervisor.cases import MARK_COLUMNS
 from ohbuba.supervisor.meta_rules import LONG_INPUT_TOKENS, input_band
 
 SCHEMA = """
@@ -57,6 +58,14 @@ CREATE TABLE IF NOT EXISTS failure_cases (
     ts REAL NOT NULL,
     wrong_result TEXT NOT NULL,
     catching_check TEXT NOT NULL
+);
+-- 알림 카드의 [무관함]·[실제 문제였음] 표시(하네스 묶음 3). 알림 번호는 events의 meta_card 줄 번호
+CREATE TABLE IF NOT EXISTS notice_marks (
+    notice_id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    mark TEXT NOT NULL,
+    ts REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,20 +200,22 @@ class Observer:
         except Exception:
             pass
 
-    def record_event(self, run_id: int, kind: str, detail: str = "") -> None:
+    def record_event(self, run_id: int, kind: str, detail: str = "") -> int:
         """kind: 'slow_call'(느림, 계속 진행 중) 또는 'time_limit'(멈춤, 코드가 끊음)을 따로 적는다."""
         with self._db:
-            self._db.execute(
+            cur = self._db.execute(
                 "INSERT INTO events (run_id, ts, kind, detail) VALUES (?,?,?,?)",
                 (run_id, self._clock.time(), kind, redact(detail)),
             )
+        return int(cur.lastrowid or 0)
 
-    def note_event(self, run_id: int, kind: str, detail: str = "") -> None:
+    def note_event(self, run_id: int, kind: str, detail: str = "") -> int | None:
         """측정용 이벤트(종류와 번호만). 기록이 실패해도 원래 동작을 막지 않고 운영 로그에 한 줄만 남긴다."""
         try:
-            self.record_event(run_id, kind, detail)
+            return self.record_event(run_id, kind, detail)
         except Exception as exc:  # noqa: BLE001 - 측정 기록 때문에 명령·승인이 실패하면 안 된다
             self._log(f"이벤트 기록 실패({kind}): {type(exc).__name__}")
+            return None
 
     def record_tool_call(self, *, run_id: int, name: str, args_hash: str, ok: bool, truncated: bool,
                          reread: bool, repeat_n: int, latency_sec: float, approval_wait_sec: float | None = None,
@@ -338,10 +349,34 @@ class Observer:
             counts[column] = counts.get(column, 0) + 1
         return out
 
+    # ---- 알림 카드와 표시(하네스 묶음 3)
+    def notice_card(self, notice_id: int) -> dict[str, Any] | None:
+        """알림 번호의 카드 기록: {run_id, ts, kind, buttons, signals}. 없으면 None."""
+        row = self._db.execute(
+            "SELECT run_id, ts, detail FROM events WHERE id = ? AND kind = 'meta_card'", (notice_id,)).fetchone()
+        if row is None:
+            return None
+        return {**json.loads(row["detail"]), "run_id": int(row["run_id"]), "ts": float(row["ts"])}
+
+    def set_notice_mark(self, notice_id: int, run_id: int, kind: str, mark: str) -> None:
+        """알림 번호 하나에 한 건. 마지막 선택이 앞의 선택을 덮어쓴다."""
+        with self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO notice_marks (notice_id, run_id, kind, mark, ts) VALUES (?,?,?,?,?)",
+                (notice_id, run_id, kind, mark, self._clock.time()))
+
+    def notice_stats(self) -> dict[str, dict[str, int]]:
+        """집계 화면: 알림 종류별 발동·반응함·무반응·확인 불가·오탐·실제 문제 수(기록 전체)."""
+        out = self.notice_tally()
+        for row in self._db.execute("SELECT kind, mark, COUNT(*) AS n FROM notice_marks GROUP BY kind, mark"):
+            out.setdefault(row["kind"], {})[MARK_COLUMNS[row["mark"]]] = int(row["n"])
+        return out
+
     # 읽기용 (시험과 보고서)
     def rows(self, table: str, **where: Any) -> list[dict[str, Any]]:
-        if table not in {"runs", "calls", "events", "tool_calls", "failure_cases"}:
+        if table not in {"runs", "calls", "events", "tool_calls", "failure_cases", "notice_marks"}:
             raise ValueError(table)
         clause = " AND ".join(f"{k} = ?" for k in where) or "1"
-        cur = self._db.execute(f"SELECT * FROM {table} WHERE {clause} ORDER BY id", tuple(where.values()))
+        order = "notice_id" if table == "notice_marks" else "id"
+        cur = self._db.execute(f"SELECT * FROM {table} WHERE {clause} ORDER BY {order}", tuple(where.values()))
         return [dict(r) for r in cur.fetchall()]

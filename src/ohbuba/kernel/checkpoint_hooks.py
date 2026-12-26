@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.context import estimate_messages_tokens
-from ohbuba.kernel import meta_notice, stall_notice, supervisor_hooks
+from ohbuba.kernel import meta_notice, notice_cards, stall_notice, supervisor_hooks
 from ohbuba.kernel.work_contract import NOTICE_HEAD
 from ohbuba.models.base import ModelRequest, Usage
 from ohbuba.models.provider import effective_effort
@@ -188,6 +188,7 @@ def check(kernel: Any, run: Any, signals: set[str]) -> None:
             return
         line = f"중간 점검(참고): {menu}" + (f" - {redact(reason)}" if reason else "")
         stall_notice.notify_user(kernel, run, line)
+        notice_cards.open_card(kernel, run, CHECKPOINT, f"중간 점검(참고): {menu}")
         supervisor_hooks.inject_notice(kernel, CHECKPOINT, (
             f"{NOTICE_HEAD} 참고(사용자 요청 아님): 중간 점검 결과는 '{menu}'입니다. {rules.MENU[menu]}"))
         run.review.waiting.append((trigger, run.calls + 1, meta_notice._mark(kernel)))
@@ -229,6 +230,7 @@ def verify(kernel: Any, run: Any, answer: str) -> bool:
         for kind, number, text in findings:
             where = f"(요구사항 {number}번)" if number else ""
             stall_notice.notify_user(kernel, run, f"답 점검(참고): {kind}{where}" + (f" - {redact(text)}" if text else ""))
+        notice_cards.open_card(kernel, run, VERIFY, f"답 점검(참고): {rules.finding_names(findings)}")
         supervisor_hooks.inject_notice(kernel, VERIFY, (
             f"{NOTICE_HEAD} 참고(사용자 요청 아님): 답 점검에서 확인이 더 필요한 점이 나왔습니다: "
             f"{rules.finding_names(findings)}. 이번 한 번만 확인해 보완하고, 바꿀 것이 없어도 전체 답을 다시 쓰세요. "

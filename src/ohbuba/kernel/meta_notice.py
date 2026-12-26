@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from ohbuba.kernel import contract_hooks, limitreview, stall_notice, supervisor_hooks
+from ohbuba.kernel import contract_hooks, limitreview, notice_cards, stall_notice, supervisor_hooks
 from ohbuba.kernel.work_contract import NOTICE_HEAD
 from ohbuba.supervisor import evidence_rules
 from ohbuba.supervisor import meta_rules as rules
@@ -42,6 +42,7 @@ class State:
     judged: set[str] = field(default_factory=set)
     compactions: list[int] = field(default_factory=list)  # 아직 비교하지 않은 압축(그때까지의 호출 수)
     suspects: list[dict[str, Any]] = field(default_factory=list)  # 압축 품질 의심: 문구용 사실, 압축 전 수, 늘어난 항목
+    last_compaction: tuple[dict[str, int], dict[str, int]] | None = None  # 마지막으로 비교한 (직전, 직후) 수
 
 
 def enabled(config: Any, kind: str) -> bool:
@@ -151,6 +152,7 @@ def _compare_compactions(kernel: Any, run: Any, *, final: bool) -> None:
         if result is not None:
             before, after = result
             up = rules.worse(before, after)
+            meta.last_compaction = (before, after)
             data.update(before=before, after=after, suspect=bool(up))
             if up:
                 parts = ", ".join(f"{COUNT_NAMES[k]} {before[k]}→{after[k]}" for k in up)
@@ -193,6 +195,20 @@ def _send(kernel: Any, run: Any, kind: str, facts: dict[str, Any]) -> None:
     if line is not None:
         line = line.format(**facts)
         stall_notice.notify_user(kernel, run, line)
+        notice_cards.open_card(kernel, run, kind, line,
+                               repeats=facts["n"] if kind in (rules.SAME_CALL, rules.SAME_ERROR) else None)
+
+
+def _mismatch_card(kernel: Any, run: Any, wrong: list[int]) -> None:
+    """답의 표에 "근거 불일치"가 남으면 [실제 문제였음] 카드. 같은 근거 글은 한 번만."""
+    reqs = {(r.id, r.evidence) for r in kernel._session.requirements if r.id in wrong}
+    shown = getattr(kernel, "_carded_evidence", set())
+    if reqs <= shown:
+        return
+    kernel._carded_evidence = shown | reqs
+    ids = ", ".join(str(i) for i in wrong[:MAX_REQ_IDS])
+    notice_cards.open_card(kernel, run, rules.EVIDENCE, f"완료 근거가 도구 기록과 맞지 않아요(요구사항 {ids}번).",
+                           buttons=notice_cards.REAL_ONLY)
 
 
 def check(kernel: Any, run: Any) -> set[str]:
@@ -221,6 +237,10 @@ def finish_run(kernel: Any, run: Any) -> None:
         _compare_compactions(kernel, run, final=True)
         _judge_reactions(kernel, run, final=True)
         run.meta.seen.update(_conditions(kernel, run))
+        verdicts = list(contract_hooks.evidence_checks(kernel, kernel._session.requirements).values())
+        wrong = _mismatched(kernel)
+        if wrong and enabled(kernel._config, rules.EVIDENCE):
+            _mismatch_card(kernel, run, wrong)
         observer = kernel._observer
         data: dict[str, Any] = {
             "calls": run.calls,
@@ -228,6 +248,8 @@ def finish_run(kernel: Any, run: Any) -> None:
             "tags": rules.failure_tags(run.meta.seen),
             "reasoning_tokens": observer.run_reasoning_tokens(run.run_id),  # None = 알 수 없음
             "long_input_cost_share": observer.run_long_input_cost_share(run.run_id),  # None = 비용 기록 없음
+            "evidence": {v: verdicts.count(v) for v in (evidence_rules.CONFIRMED, evidence_rules.MISMATCH,
+                                                        evidence_rules.UNKNOWN)},  # 완료 항목의 근거 대조 수
         }
         if kernel._session.plan is not None:
             data["tests_after_edit"] = rules.tests_after_edit(run.meta.steps)

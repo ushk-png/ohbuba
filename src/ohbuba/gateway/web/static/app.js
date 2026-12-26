@@ -197,6 +197,7 @@
     }
     else if (item.type === "stopcard") { node = renderStopCard(item); }
     else if (item.type === "card") { node = renderCard(item); }
+    else if (item.type === "noticecard") { node = el("div", "noticecard"); fillNoticeCard(node, item); }
     else return;
     if (node.classList.contains("card")) cardIcon(node);
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
@@ -553,10 +554,29 @@
     else if (item.state === "applied") button("원래대로", "undo");
     if (row.children.length) node.appendChild(row);
   }
+  var NOTICE_MARKS = { irrelevant: "무관함", real: "실제 문제였음" };
+  function fillNoticeCard(node, item) {  // 알림 카드(하네스 묶음 3). 누르지 않아도 된다. 다시 누르면 마지막 선택으로 바뀐다
+    node.textContent = "";
+    node.appendChild(el("div", "noticecard-text", item.text));
+    var row = el("div", "noticecard-actions"), note = el("span", "hint", "");
+    (item.buttons || []).forEach(function (mark) {
+      var b = el("button", "small" + (item.mark === mark ? " picked" : ""), NOTICE_MARKS[mark] || mark); b.type = "button";
+      b.setAttribute("aria-pressed", item.mark === mark ? "true" : "false");
+      b.onclick = function () {
+        connectPost("/api/notice-mark", { id: item.notice_id, mark: mark }).then(function (r) {
+          if (!r.ok) { note.textContent = r.error || "처리하지 못했어요."; return; }
+          item.mark = r.mark; fillNoticeCard(node, item);
+        }, function () { note.textContent = "처리하지 못했어요."; });
+      };
+      row.appendChild(b);
+    });
+    row.appendChild(note); node.appendChild(row);
+  }
   function applyUpdate(u) {
     var entry = items[u.seq]; if (!entry) return;
     Object.assign(entry.item, u);
     if (entry.item.type === "stopcard") { fillStopCard(entry.node, entry.item); return; }
+    if (entry.item.type === "noticecard") { fillNoticeCard(entry.node, entry.item); return; }
     if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); }
   }
 
@@ -1802,6 +1822,37 @@
     load();
   }
   var restartPending = {};  // 저장했지만 실행 중인 서버에 아직 반영되지 않은 항목(서버가 확인해 알려 줌)
+  var NOTICE_ROWS = [  // [알림 종류, 이름, 끄기 설정 키]
+    ["same_call", "같은 호출 반복", "supervisor.meta.notice.same_call"], ["same_error", "같은 오류 반복", "supervisor.meta.notice.same_error"],
+    ["plan_stall", "계획 항목 정체", "supervisor.meta.notice.plan_stall"], ["no_progress", "진척 부진", "supervisor.meta.notice.no_progress"],
+    ["compaction", "압축 품질 의심", "supervisor.meta.notice.compaction"], ["evidence", "완료 근거 불일치", "supervisor.meta.notice.evidence"],
+    ["checkpoint", "중간 점검", "supervisor.checkpoint.enabled"], ["verify", "답 검증", "supervisor.verify.enabled"]
+  ];
+  var NOTICE_COLUMNS = ["발동", "반응함", "무반응", "오탐", "실제 문제"];
+  function appendNoticeStats(body, values) {  // 알림 집계와 종류별 켜고 끄기(하네스 묶음 3). 스위치는 기존 설정 저장 길을 쓴다
+    var box = el("details", "set-row notice-stats"); box.appendChild(el("summary", "set-name", "알림 집계와 끄기"));
+    var list = el("div", "hint", "불러오는 중…"); box.appendChild(list);
+    NOTICE_ROWS.forEach(function (n) { if (n[2] in values) box.appendChild(settingRow(n[2], values[n[2]], "승인과 안전")); });
+    body.appendChild(box);
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () {
+        return fetch("/api/notice-stats", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
+      })
+      .then(function (r) {
+        list.textContent = "";
+        if (r.error) { list.textContent = r.error; return; }
+        var table = el("table", "notice-table"), head = el("tr");
+        ["알림"].concat(NOTICE_COLUMNS).forEach(function (c) { head.appendChild(el("th", "", c)); });
+        table.appendChild(head);
+        NOTICE_ROWS.forEach(function (n) {
+          var counts = (r.kinds || {})[n[0]] || {}, tr = el("tr");
+          tr.appendChild(el("td", "", n[1]));
+          NOTICE_COLUMNS.forEach(function (c) { tr.appendChild(el("td", "", String(counts[c] || 0))); });
+          table.appendChild(tr);
+        });
+        list.appendChild(table);
+      }, function () { list.textContent = "알림 집계를 받지 못했습니다."; });
+  }
   function appendApprovalTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));
     var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
@@ -1939,7 +1990,7 @@
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
       });
       if (group === "예산과 한도") { appendUsage(box); appendLimitLog(box); }
-      if (group === "승인과 안전") appendApprovalTools(box);
+      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) appendNoticeStats(box, values); }
       if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); appendExternalApps(box); }
       if (group === "대화 기록" && window.OhbubaHistory) window.OhbubaHistory.appendSettingsTools(box);
       if (group === "연결") {
