@@ -1470,7 +1470,7 @@
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
-    ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning."]],  // "예산과 한도"와 헷갈리지 않는 이름
+    ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning.", "plan."]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
     ["화면", ["ui."]],
     ["예약", ["schedule."]],
@@ -1557,6 +1557,7 @@
     "tuning.short_run_calls": ["짧은 작업 기준", "모델 호출이 이보다 적은 작업에는 알림을 보내지 않습니다."],
     "tuning.no_progress_time_ratio": ["진척 부진 기준", "시간 한도의 이 비율이 지나도록 끝낸 항목이 없으면 알립니다(0.5 = 절반)."],
     "supervisor.checkpoint.enabled": ["중간 점검", "긴 작업이 막히거나 한도에 가까우면 다른 맥락의 모델이 확인해 알려 줍니다. 작업은 멈추지 않고, 켜면 비용이 늘어납니다."],
+    "plan.enforce_steps": ["단계 순서 강제", "계획의 완료 표시는 성공한 도구 실행 뒤에 한 단계씩만 받고, 남은 단계가 있으면 답을 한 번 되돌려요. 켜면 시간과 비용이 늘 수 있어요."],
     "supervisor.verify.enabled": ["답 검증", "긴 조사·분석 작업의 첫 답을 다른 맥락의 모델이 한 번 확인하고 보완 기회를 줍니다. 켜면 시간과 비용이 늘어납니다."],
     "supervisor.plan_check.enabled": ["계획 검토(경고)", "계획을 세운 직후, 원문 요청의 금지·범위·산출물이 빠졌는지 다른 맥락의 모델이 한 번 확인해 알려 줍니다. 작업은 멈추지 않고, 켜면 비용이 조금 늘어납니다."],
     "supervisor.plan_check.min_requirements": ["계획 검토: 요구사항 수 문턱", "요구사항이 이 수 이상이면 확인합니다(요청이 긴 경우에도 확인합니다)."],

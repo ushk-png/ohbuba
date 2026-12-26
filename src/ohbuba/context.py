@@ -30,6 +30,7 @@ class TailState:
     instructions: tuple[str, ...] = ()
     decisions: tuple[str, ...] = ()  # 오래된 것부터
     plan: Plan | None = None
+    step_by_step: bool = False  # 단계 순서 강제: 지금 할 단계 하나를 따로 알린다
     artifacts: tuple[str, ...] = ()  # "경로(수정)" 형식, 오래된 것부터
     max_tokens: int = 300
     workbench: str = ""  # 지금 작업의 요약(작업대 Rev 2.39). 자체 상한 300토큰이라 꼬리 예산과 따로 붙인다
@@ -74,6 +75,8 @@ def _tail_lines(tail: TailState, decisions: Sequence[str], artifacts: Sequence[s
         lines.append(f"계획 목표: {tail.plan.goal}")
         if steps:
             lines.append("남은 단계: " + " → ".join(steps))
+            if tail.step_by_step:
+                lines.append(f"지금 할 단계: {steps[0]} (끝내면 plan_set으로 이 단계 하나만 완료 표시)")
     if artifacts:
         lines.append("최근 산출물: " + ", ".join(artifacts))
     return lines

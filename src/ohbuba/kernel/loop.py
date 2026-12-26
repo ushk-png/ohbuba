@@ -62,6 +62,7 @@ from ohbuba.history import HistorySettings, continuation_block, effective_retent
 from ohbuba.kernel import (
     checkpoint_hooks,
     contract_hooks,
+    guards,
     limitreview,
     meta_notice,
     restore,
@@ -358,6 +359,11 @@ class _RunState:
     tool_uses: int = 0
     plan_calls: int = 0
     repeats: dict[str, int] = field(default_factory=dict)
+    failed: dict[str, tuple[str, int]] = field(default_factory=dict)  # 같은 실패 차단: 호출 → (실패 지문, 횟수)
+    work_ok: int = 0  # 성공한 작업 도구 수(계획 도구 제외)
+    step_mark: int = 0  # 마지막 단계 완료 표시 때의 work_ok
+    plan_touched: bool = False
+    plan_first_answer: str | None = None  # 남은 단계 때문에 다시 부른 경우의 처음 답
     reads: dict[str, list[int]] = field(default_factory=dict)  # 2F-44 C: 읽기 표지 → [횟수, 마지막으로 읽은 모델 호출 번호]
     check_failures: list[str] = field(default_factory=list)
     check_retry_base: int | None = None  # 첫 검사 실패 시점의 실행 누적 토큰. 재시도 토큰 상한은 이 값 이후 쓴 토큰과 비교한다
@@ -432,9 +438,26 @@ class _Actions:
     def plan_calls_this_turn(self) -> int:
         return self._k._run.plan_calls if self._k._run else 0
 
+    def step_gate(self, goal: str, steps: list[str], completed: int) -> tuple[str | None, bool]:
+        """단계 순서 강제: (거절 이유, 호출 횟수 상한에서 빼는 한 단계 전진인지). 꺼져 있으면 (None, False)."""
+        k = self._k
+        run = k._run
+        if run is None or not guards.enforcing(k._config.raw):
+            return None, False
+        plan = k._session.plan
+        problem = guards.advance_problem(plan, steps, completed, new_work=run.work_ok > run.step_mark)
+        return problem, problem is None and self.plan_matches(goal, steps) and completed > plan.completed
+
     def set_plan(self, goal: str, steps: list[str], completed: int, *, requirements: Any = None) -> None:
-        if self._k._run:
-            self._k._run.plan_calls += 1
+        run = self._k._run
+        if run:
+            enforced = guards.enforcing(self._k._config.raw)
+            free = enforced and self.plan_matches(goal, steps) and completed > self._k._session.plan.completed
+            if not free:
+                run.plan_calls += 1
+            if enforced and completed > (self._k._session.plan.completed if self._k._session.plan else 0):
+                run.step_mark = run.work_ok
+            run.plan_touched = True
         self._k._session.plan = Plan(goal, tuple(steps), completed)
         if self._k._run:
             self._k._plan_token_mark = self._k._observer.run_tokens(self._k._run.run_id)  # 마지막 계획 저장 시점의 실행 토큰
@@ -2029,6 +2052,7 @@ class Kernel:
             instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
             decisions=tuple(e.text for e in self._ledger.entries(kind="decision")),
             plan=self._session.plan,
+            step_by_step=guards.enforcing(self._config.raw),
             artifacts=artifacts,
             max_tokens=self._config.limit("tail_max_tokens"),
             workbench=workbench.current_brief(self._session.conversation_id),
@@ -2442,7 +2466,7 @@ class Kernel:
             except ModelError as exc:
                 if self._over_limit(run):
                     continue  # 시간 한도에서 끊긴 호출이다: 처음으로 돌아가 한도 재검토(연장 여부 판단)를 거친다. 거기서 멈추면 이유와 함께 끝난다
-                first = run.review.first_answer or run.steps_first_answer
+                first = run.review.first_answer or run.steps_first_answer or run.plan_first_answer
                 if first is not None:  # 보완 호출이 실패했다: 처음 답을 보낸다
                     run.warn("답 보완 호출에 실패해 처음 답을 보냅니다")
                     return self._answer_ending(run, first)
@@ -2540,7 +2564,7 @@ class Kernel:
                 self._attach_capture_images(session)  # 도구 결과를 모두 붙인 뒤에 이미지 메시지를 붙인다(호출·결과 짝 유지)
                 continue
 
-            first = run.review.first_answer or run.steps_first_answer
+            first = run.review.first_answer or run.steps_first_answer or run.plan_first_answer
             if not response.text and first is not None:
                 run.warn("답 보완 호출이 빈 응답이라 처음 답을 보냅니다")
                 return self._answer_ending(run, first)
@@ -2577,6 +2601,8 @@ class Kernel:
             if requested is not None:
                 return requested
             if self._nudge_skill_steps(run, response.text):
+                continue
+            if guards.nudge_open_steps(self, run, response.text):
                 continue
             if checkpoint_hooks.verify(self, run, response.text):  # G: 첫 답 검증(기본 꺼짐, 실행당 한 번)
                 continue
@@ -2633,6 +2659,8 @@ class Kernel:
         """한 응답 안의 같은 도구·같은 폴더 개별 승인 호출을 카드 한 장으로 묶고 호출별 판정을 돌려준다."""
         groups: dict[tuple[str, str], list[tuple[str, Prepared]]] = {}
         for call in calls:
+            if guards.is_blocked(run.failed, self._args_key(call.name, call.arguments)):
+                continue  # 실행하지 않을 호출은 카드에 넣지 않는다
             try:
                 prepared = self._tools.prepare(call.name, call.arguments)
             except ToolError:
@@ -2674,6 +2702,8 @@ class Kernel:
         run.tools_used = True
         audit_from = self._audit.last_id()  # 이 호출에서 막힌 줄이 생기는지 본다
         prepared: Prepared | None = None
+        key = self._args_key(name, raw_args)
+        repeat_blocked = name not in NON_WORK_TOOLS and guards.is_blocked(run.failed, key)
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
         steps = self._limits.limit(run, "steps")
         if not refused and steps is not None and name not in NON_WORK_TOOLS and run.tool_uses >= steps:
@@ -2684,6 +2714,10 @@ class Kernel:
                 "다음: 같은 도구를 다시 부르지 말고, 할 수 있는 일만 하고 하지 못한 일은 답에 적으세요."))
             self._audit.write("denial", run_id=run.run_id, tool=name, args=raw_args, ok=False,
                               detail="예약 실행에서 거부: " + refused)
+        elif repeat_blocked:
+            result = ToolResult(ok=False, keep_full=True, text=guards.BLOCKED_TEXT)
+            run.warn(f"같은 실패 호출 차단: {name}")
+            self._observer.record_event(run.run_id, "repeat_blocked", name)
         else:
             try:
                 prepared = self._tools.prepare(name, raw_args)
@@ -2711,7 +2745,6 @@ class Kernel:
 
         if name not in NON_WORK_TOOLS:
             run.tool_uses += 1
-        key = self._args_key(name, raw_args)
         run.repeats[key] = run.repeats.get(key, 0) + 1
         repeat_n = run.repeats[key]
         text = knowhow_inject.neutralize(redact(result.text))  # 모델 입력에는 가려진 값만 간다
@@ -2752,7 +2785,7 @@ class Kernel:
             self._note_local_read(f"{name}({self._source_label(prepared.args) if prepared else '?'})", text)
             if prepared is not None:  # 비밀 경로에서 읽은 값은 길이와 상관없이 따로 기억한다(2F-55 PR 1)
                 self._gate.note_secret_read(name, prepared.args, result.text, self._env, self._source_label(prepared.args))
-        if repeat_n >= self._config.limit("repeat_warn_at"):
+        if repeat_n >= self._config.limit("repeat_warn_at") and not repeat_blocked:
             text += (
                 f"\n[경고] 같은 도구를 같은 인자로 {repeat_n}번째 호출했습니다. "
                 "결과가 같다면 다른 방법을 쓰거나 사용자에게 알리세요."
@@ -2770,6 +2803,15 @@ class Kernel:
             result_text=result.text, ok=result.ok, blocked=blocked,  # 결과는 반복 경고를 붙이기 전의 글로 견준다
             wrote=executed and result.ok and bool(getattr(prepared.tool, "writes_files", False)),
             test_run=test_run)
+        if not repeat_blocked and name not in NON_WORK_TOOLS:
+            changed = False
+            if executed and result.ok:
+                run.work_ok += 1
+                changed = prepared.tool.action_class is not ActionClass.READ and not (
+                    name == "shell_run" and classify_shell_command(
+                        str(prepared.args.get("command", "")), shell=self._gate._shell,
+                        workspace=str(self._env.workspace.primary), home=os.path.expanduser("~")).is_read_only)
+            guards.note_result(run.failed, key, ok=result.ok, changed=changed, text=result.text)
         if executed:
             command = str(prepared.args.get("command", ""))
             checkpoint_hooks.note_step(

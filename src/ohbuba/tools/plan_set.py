@@ -66,10 +66,15 @@ class PlanSet:
         # 단계 상태만 갱신하는 호출(목표와 단계 구성이 현재 계획과 같음)은 토큰 상한에서 뺀다(긴 작업의 마지막 완료 표시가 막히지 않게)
         matches = getattr(actions, "plan_matches", None)
         status_only = callable(matches) and bool(matches(str(args["goal"]).strip(), [str(s).strip() for s in args["steps"]]))
+        gate = getattr(actions, "step_gate", None)
+        problem, advancing = gate(str(args["goal"]).strip(), [str(s).strip() for s in args["steps"]],
+                                  args.get("completed_steps", 0)) if callable(gate) else (None, False)
+        if problem:
+            raise ToolError("완료 단계를 올릴 수 없음", problem, "단계를 실제로 한 뒤 하나씩 완료 표시하세요.")
         blocked = None if status_only else actions.plan_blocked_reason()
         if blocked:
             raise ToolError("plan_set 토큰 상한에 닿음", blocked, "계획을 더 고치지 말고 작업을 진행하세요.")
-        if actions.plan_calls_this_turn >= env.limits.plan_calls_per_turn:
+        if not advancing and actions.plan_calls_this_turn >= env.limits.plan_calls_per_turn:
             raise ToolError(
                 "plan_set 호출 횟수 상한에 닿음",
                 f"한 요청에서 {env.limits.plan_calls_per_turn}번까지만 호출할 수 있습니다.",
