@@ -226,13 +226,15 @@ def test_memo_is_a_plain_always_visible_box_without_hint_text(status):
 
 def test_next_step_card_keeps_44px_hit_areas_while_the_button_looks_32px():
     css = (STATIC / "app.css").read_text(encoding="utf-8")
-    button = css[css.index(".workbench .wc-top .wc-main-btn{"):].split("}")[0]
+    button = css[css.index(".workbench .wc-focus .wc-main-btn{"):].split("}")[0]
     assert "height:32px" in button and "position:relative" in button
-    assert ".wc-top .wc-main-btn::after{" in css and "top:-7px;bottom:-7px" in css  # 테두리 안 30px + 7px*2 = 44px
+    assert ".wc-focus .wc-main-btn::after{" in css and "top:-7px;bottom:-7px" in css  # 테두리 안 30px + 7px*2 = 44px
     assert "height:44px;transform:translateY(-50%)" in css  # [바꾸기]
+    # 다른 곳의 모양 규칙이 이 카드에 섞이지 않게 이름이 겹치지 않는다(패널 머리의 .wc-top과 겹쳐 가운데로 몰린 일이 있었다)
+    assert "wc-focus" not in (STATIC / "index.html").read_text(encoding="utf-8") and "\n.wc-focus{" not in css
     out = _screen(OPEN + """
-      const top = S.byClass('wc-top', d())[0];
-      return {rows: top.children.map(x => x.className), foot: S.byClass('wc-top-foot', top)[0].children.map(x => x.className),
-              head: S.byClass('wc-top-head', top)[0].children.map(x => x.textContent)};""", _state(_card([("할 일", "open")])))
-    assert out == {"rows": ["wc-top-head", "wc-big", "wc-pick", "wc-top-foot"], "foot": ["wc-progress", "wc-main-btn"],
+      const top = S.byClass('wc-focus', d())[0];
+      return {rows: top.children.map(x => x.className), foot: S.byClass('wc-focus-foot', top)[0].children.map(x => x.className),
+              head: S.byClass('wc-focus-head', top)[0].children.map(x => x.textContent)};""", _state(_card([("할 일", "open")])))
+    assert out == {"rows": ["wc-focus-head", "wc-big", "wc-pick", "wc-focus-foot"], "foot": ["wc-progress", "wc-main-btn"],
                    "head": ["다음 한 걸음", "바꾸기"]}

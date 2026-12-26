@@ -771,16 +771,16 @@ body.wc-expanded .stage{display:none}
 .workbench .wc-main-btn.blocked{border-color:var(--wc-blocked);color:var(--wc-blocked)}
 .workbench .wc-main-btn.waiting{border-color:var(--wc-waiting);color:var(--wc-waiting)}
 /* 다음 한 걸음 카드: 낮게. 버튼은 보이는 높이만 줄이고 눌리는 영역은 ::after로 44px를 지킨다 */
-.wc-next.wc-top{padding:.5rem .7rem;gap:.3rem}
-.wc-top-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
-.wc-top .wc-top-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.wc-top .wc-pick{width:100%}
-.wc-top-foot{display:flex;align-items:center;gap:.7rem}
-.wc-top-foot .wc-progress{flex:1;min-width:0}
-.workbench .wc-top .wc-link{position:relative;min-height:0;line-height:1.3;padding-block:0}
-.workbench .wc-top .wc-main-btn{position:relative;flex:none;min-height:32px;height:32px;padding:0 .9rem;line-height:1;white-space:nowrap}
-.wc-top .wc-link::after{content:"";position:absolute;left:0;right:0;top:50%;height:44px;transform:translateY(-50%)}
-.wc-top .wc-main-btn::after{content:"";position:absolute;left:0;right:0;top:-7px;bottom:-7px}
+.wc-next.wc-focus{padding:.5rem .7rem;gap:.3rem}
+.wc-focus-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.wc-focus .wc-focus-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.wc-focus .wc-pick{width:100%}
+.wc-focus-foot{display:flex;align-items:center;gap:.7rem}
+.wc-focus-foot .wc-progress{flex:1;min-width:0}
+.workbench .wc-focus .wc-link{position:relative;min-height:0;line-height:1.3;padding-block:0}
+.workbench .wc-focus .wc-main-btn{position:relative;flex:none;min-height:32px;height:32px;padding:0 .9rem;line-height:1;white-space:nowrap}
+.wc-focus .wc-link::after{content:"";position:absolute;left:0;right:0;top:50%;height:44px;transform:translateY(-50%)}
+.wc-focus .wc-main-btn::after{content:"";position:absolute;left:0;right:0;top:-7px;bottom:-7px}
 .wc-shead{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 .wc-shead h4{margin:0;font-size:var(--fs-m);color:var(--fg)}
 .wc-todo{display:flex;flex-direction:column;gap:.4rem}

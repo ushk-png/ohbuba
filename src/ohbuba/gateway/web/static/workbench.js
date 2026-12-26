@@ -761,14 +761,14 @@
   }
   function topCard(t) {  // 다음 한 걸음: 1단 라벨과 [바꾸기], 2단 할 일(두 줄까지), 3단 진행과 [이어서 작업하기]
     if (t.status === "done") return null;
-    var ni = L.nextIndex(t), card = el("section", "wc-next wc-top st-" + (t.status === "doing" ? "doing" : "todo"));
-    var head = el("div", "wc-top-head"), pick = null;
+    var ni = L.nextIndex(t), card = el("section", "wc-next wc-focus st-" + (t.status === "doing" ? "doing" : "todo"));
+    var head = el("div", "wc-focus-head"), pick = null;
     head.appendChild(el("div", "wc-label", "다음 한 걸음"));
     card.appendChild(head);
     if (ni !== null) {
       var big = el("p", "wc-big");
       if (t.checklist[ni].external) big.appendChild(pill("ext"));
-      var what = el("span", "wc-top-text", t.checklist[ni].text);
+      var what = el("span", "wc-focus-text", t.checklist[ni].text);
       what.setAttribute("title", t.checklist[ni].text);
       big.appendChild(what);
       card.appendChild(big);
@@ -779,7 +779,7 @@
       head.appendChild(btn("wc-link", "바꾸기", "다음 한 걸음 바꾸기", function () { pick.hidden = !pick.hidden; if (!pick.hidden) pick.focus(); }));
       card.appendChild(pick);
     } else card.appendChild(el("p", "hint", t.checklist.length ? "할 일을 모두 끝냈어요." : "할 일을 넣으면 여기에 보여요."));
-    var foot = el("div", "wc-top-foot");
+    var foot = el("div", "wc-focus-foot");
     foot.appendChild(progressBar(t));
     if (L.active(t)) foot.appendChild(btn("wc-main-btn", "이어서 작업하기", "이 카드를 자료로 붙여 새 대화 시작", function () { continueWork(t); }));
     card.appendChild(foot);
