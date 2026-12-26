@@ -36,8 +36,8 @@ def _basic() -> str:
     rows = []
     for name, desc, meaning, value, changed in BASIC:
         tags = '<div class="set-tags"><span class="ui-chip warn">기본값과 달라요</span><button type="button" class="small">기본값으로</button></div>' if changed else ""
-        rows.append(f'<div class="set-row field"><div class="set-name">{escape(name)}</div><div class="hint">{escape(desc)}</div>'
-                    f'<div class="set-meaning">{escape(meaning)}</div>{tags}<div>{escape(value)}</div></div>')
+        rows.append(f'<div class="set-row field short"><div class="set-name">{escape(name)}</div><div class="hint">{escape(desc)}</div>'
+                    f'<div class="set-meaning">{escape(meaning)}</div>{tags}<div class="set-ctl">{escape(value)}</div></div>')
     return "".join(rows)
 
 
@@ -49,7 +49,7 @@ def _adv() -> str:
             tags = '<div class="set-tags"><span class="ui-chip off">고정(바꿀 수 없음)</span></div>'
         elif kind == "security":
             tags = '<div class="set-tags"><span class="ui-chip warn">보안 설정: 바꿀 때 한 번 더 확인해요</span></div>'
-        rows.append(f'<div class="set-row field"><div class="set-name">{escape(name)}</div><div class="hint">{escape(desc)}</div>{tags}'
+        rows.append(f'<div class="set-row field short"><div class="set-name">{escape(name)}</div><div class="hint">{escape(desc)}</div>{tags}'
                     f'<div>{escape(value)}</div><div class="key-name">{escape(key)}</div></div>')
     return "".join(rows)
 
