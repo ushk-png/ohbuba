@@ -40,6 +40,7 @@ _LIMIT = frozenset({
 })
 
 _PLAIN = frozenset({
+    "tuning.same_call_repeats", "tuning.short_run_calls", "tuning.no_progress_time_ratio",
     "approvals.scope_presets", "attachments.extract_max_chars", "attachments.keep_days", "attachments.max_file_mb",
     "attachments.max_files_per_message", "channels.cli.enabled", "channels.telegram.max_message_parts",
     "channels.telegram.max_send_chars", "channels.web.enabled", "channels.web.port", "config_version",
