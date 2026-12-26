@@ -7,6 +7,7 @@ import json
 import pytest
 
 from fakes import FakeClock
+from gitrepo import git, make_repo
 from ohbuba import config_store, settings_view, telegram_limits, telegram_lock
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ConfigError
@@ -70,6 +71,21 @@ def test_outbound_card_setting_asks_except_in_phone_auto_mode(stack_factory, aut
         return
     cards = wait_for(lambda: s.state()["pending_cards"], "항상 사용자 승인")
     s.req("POST", "/approve", {"card_id": cards[0]["card_id"], "approved": False})
+    wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
+
+
+def test_phone_push_that_passes_every_check_still_gets_a_card_in_high_only(stack_factory, tmp_path):  # noqa: F811
+    ws = make_repo(tmp_path / "ws", {"a.txt": "x\n"})
+    bare = tmp_path / "remote.git"
+    git(tmp_path, "init", "--bare", str(bare))
+    git(ws, "remote", "add", "origin", str(bare))
+    git(ws, "checkout", "-b", "feature")
+    config_store.update({"channels.telegram.outbound": "card"})
+    s = stack_factory([tool_response(("shell_run", {"command": "git push origin feature"})), text_response("끝")])
+    s.tg_say("푸시해 줘")
+    buttons = wait_for(lambda: card_buttons(s), "카드 버튼")
+    assert not git(bare, "branch", "--list", "feature").strip()
+    s.fake.push_callback(USER, next(b for b in buttons if b["text"] == "거절")["callback_data"])
     wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
 
 
