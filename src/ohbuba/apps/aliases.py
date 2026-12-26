@@ -10,6 +10,7 @@ import unicodedata
 from ohbuba.apps.meta import AppMeta
 from ohbuba.apps.names import COMMAND
 from ohbuba.apps.runtime import AppContext
+from ohbuba.apps.store import DRAFTS_DIR
 from ohbuba.command_registry import COMMANDS, slash_heads
 from ohbuba.safety.secrets import redact
 
@@ -53,6 +54,8 @@ def overlap_problems(meta: AppMeta, ctx: AppContext) -> list[str]:
     problems = []
     if fold(meta.name) in aliases:
         problems.append(f"앱 이름 `{meta.name}`이(가) 외부 앱 {aliases[fold(meta.name)]}의 별칭과 겹칩니다")
+    if meta.name == DRAFTS_DIR:  # 설치 폴더(apps/<이름>/)가 초안 폴더와 겹쳐, 지우면 다른 앱의 초안까지 지워진다
+        problems.append(f"앱 이름 `{DRAFTS_DIR}`은(는) 쓸 수 없습니다(설치 초안 폴더 이름과 겹칩니다)")
     builtin = builtin_words(ctx.builtin)
     for alias in meta.alias:
         key = fold(alias)

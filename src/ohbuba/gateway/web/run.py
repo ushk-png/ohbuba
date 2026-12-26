@@ -256,6 +256,8 @@ def apps_api(kernel: Any, local: bool) -> dict[str, Any]:
         row: dict[str, Any] = {"name": item["name"], "state": _state(item), "enabled": bool(item.get("enabled")),
                                "mismatch": item.get("status") == "mismatch"}
         if local:
+            meta = ctx.store.meta(item["name"])
+            row.update({"quiet_all": bool(item.get("quiet_all")), "risk": meta.risk if meta else "high"})
             row.update({"version": item.get("version"), "package": item.get("package"),
                         "approved": bool(item.get("tools_approved_at")), "mismatch_reason": item.get("mismatch_reason", ""),
                         "use_count": int(item.get("use_count") or 0), "fail_count": int(item.get("fail_count") or 0),
@@ -274,12 +276,13 @@ def apps_write(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple
     if not local:
         return 403, {"error": "외부 앱은 이 컴퓨터에서 관리합니다"}
     name = str(data.get("name") or "")
-    words = {"on": "켜기", "off": "끄기", "review": "검토", "delete": "삭제"}
+    words = {"on": "켜기", "off": "끄기", "review": "검토", "delete": "삭제", "quiet_on": "묻지않기", "quiet_off": "묻지않기"}
+    tail = {"delete": " 확인", "quiet_on": " 켜기 확인", "quiet_off": " 끄기"}
     if op not in words or kernel.apps().store.entry(name) is None:
         return 400, {"error": "알 수 없는 요청입니다"}
-    if op == "delete" and data.get("confirm") is not True:
-        return 400, {"error": "삭제 확인이 필요합니다"}
-    return 200, {"line": f"{COMMAND} {words[op]} {name}" + (" 확인" if op == "delete" else "")}
+    if op in ("delete", "quiet_on") and data.get("confirm") is not True:
+        return 400, {"error": "확인이 필요합니다"}
+    return 200, {"line": f"{COMMAND} {words[op]} {name}{tail.get(op, '')}"}
 
 
 def tools_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:

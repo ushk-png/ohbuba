@@ -190,7 +190,14 @@ def _log_cardless(review: Callable[..., Verdict]) -> Callable[..., Verdict]:
     """카드 없이 진행한 모든 검토에 이유 이름을 승인 기록에 남긴다(분류 이름만, 대상·인자 없음)."""
     def run(self: SafetyGate, tool: Any, args: dict[str, Any], env: ToolEnv, **kwargs: Any) -> Verdict:
         verdict = review(self, tool, args, env, **kwargs)
-        if verdict.proceed and verdict.why not in ("card", "logged", PLAIN_READ) and self._approval_log is not None:
+        note = getattr(tool, "pass_note", None)
+        passed = note(args) if callable(note) and verdict.proceed and verdict.why != "card" else None
+        if passed:  # 앱 단위 묻지 않기: 한 줄로 알리고 그 이유를 승인 기록에 남긴다
+            self._notice_passed(tool.name, passed)
+            if self._approval_log is not None:
+                self._approval_log.write(tool=tool.name, target="", tier=verdict.scope, source="", result=CARDLESS,
+                                         channel="", extra={"why": passed})
+        elif verdict.proceed and verdict.why not in ("card", "logged", PLAIN_READ) and self._approval_log is not None:
             self._approval_log.write(tool=tool.name, target="", tier=verdict.scope, source="", result=CARDLESS,
                                      channel="", extra={"why": verdict.why or "분류 통과"})
         return verdict
@@ -1305,6 +1312,15 @@ class SafetyGate:
     def _mode(self) -> str:
         mode = getattr(self._approver, "approval_mode", None)
         return mode if mode in modes.MODES else self._default_mode
+
+    def _notice_passed(self, name: str, why: str) -> None:
+        notice = getattr(self._approver, "notice", None)
+        if not callable(notice):
+            return
+        text = f"묻지 않고 실행합니다({why}): {name}"
+        if self._rs().secret_read or self._rs().canary_rung:  # 알리기만 한다(막거나 카드로 바꾸지 않는다)
+            text += "\n비밀 파일을 읽은 뒤의 외부 앱 실행입니다"
+        notice(text, delay_sec=0.0)
 
     def _plain_read_why(self, tool: Any, args: dict[str, Any], outside: bool, why: str) -> str:
         upload = any(_is_upload(str(args.get(p, ""))) for p in getattr(tool, "path_params", ()))
