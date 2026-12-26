@@ -59,6 +59,7 @@ from ohbuba.fileio import write_private
 from ohbuba.gateway.events import new_session_id
 from ohbuba.history import HistorySettings, continuation_block, effective_retention
 from ohbuba.kernel import (
+    checkpoint_hooks,
     contract_hooks,
     limitreview,
     meta_notice,
@@ -109,6 +110,7 @@ from ohbuba.safety.conversation_memory import ConversationMemory
 from ohbuba.safety.gate import SECURITY_DENIED_TEXT, RequestPolicy, SafetyGate, Verdict
 from ohbuba.safety.modes import AUTO, resolve_mode
 from ohbuba.safety.provenance import Provenance
+from ohbuba.safety.readonly_shell import classify_shell_command
 from ohbuba.safety.rules import RulesConfig, RuleStore
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
@@ -370,6 +372,7 @@ class _RunState:
     stop_reason_detail: str = ""
     effort: str = ""  # 이 실행의 모델 호출에 보낼 추론 강도(시작할 때 정한다. 빈 값이면 보내지 않음)
     meta: meta_notice.State = field(default_factory=meta_notice.State)  # 하네스 묶음: 알림·반응·압축 비교
+    review: checkpoint_hooks.State = field(default_factory=checkpoint_hooks.State)  # 결정 지점 점검·첫 답 검증
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -1712,6 +1715,7 @@ class Kernel:
         except KeyboardInterrupt:
             self._plan_check.finish(run)
             meta_notice.finish_run(self, run)
+            checkpoint_hooks.finish_run(self, run)
             self._observer.end_run(run.run_id, "interrupted")
             raise
         except Exception as exc:  # 버그도 출구를 거쳐 알린다
@@ -1734,6 +1738,7 @@ class Kernel:
         unverified = unverified_notes(self._session, result_files, tk_version=local_tk_version()) if result_files else ()
         self._plan_check.finish(run)  # 와 있는 지적은 답보다 먼저 알린다(기다리지 않는다)
         meta_notice.finish_run(self, run)
+        checkpoint_hooks.finish_run(self, run, ending.text if ending.outcome == "answer" else None)
         self._observer.end_run(run.run_id, ending.run_status)
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
@@ -2283,7 +2288,8 @@ class Kernel:
         session = self._session
         while True:
             self._plan_check.poll(run)
-            meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
+            signals = meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
+            checkpoint_hooks.check(self, run, signals)  # F: 결정 지점 점검(기본 꺼짐)
             assembled = assemble(
                 system_prompt=session.system_prompt,
                 tools=self._tool_defs,
@@ -2324,6 +2330,9 @@ class Kernel:
             except ModelError as exc:
                 if self._over_limit(run):
                     continue  # 시간 한도에서 끊긴 호출이다: 처음으로 돌아가 한도 재검토(연장 여부 판단)를 거친다. 거기서 멈추면 이유와 함께 끝난다
+                if run.review.first_answer is not None:  # G의 보완 호출이 실패했다: 처음 답을 보낸다
+                    run.warn("답 보완 호출에 실패해 처음 답을 보냅니다")
+                    return self._answer_ending(run, run.review.first_answer)
                 self._note_stop(run, "model_error", cause=str(getattr(exc, "kind", "") or type(exc).__name__))
                 return _Ending("error", "model_error", error=exc)
             latency = self._clock.monotonic() - mono_start
@@ -2367,6 +2376,7 @@ class Kernel:
             )
             locks.BUDGET.leave()
             self._record_searches(run, response.searches)
+            checkpoint_hooks.note_searches(run, response.searches)
             if response.searches:
                 self._tag(source_tag.STRONG)  # A2 5.1: 검색 결과는 외부 글이다
             if not run.soft_limit_warned and (
@@ -2417,6 +2427,9 @@ class Kernel:
                 self._attach_capture_images(session)  # 도구 결과를 모두 붙인 뒤에 이미지 메시지를 붙인다(호출·결과 짝 유지)
                 continue
 
+            if not response.text and run.review.first_answer is not None:
+                run.warn("답 보완 호출이 빈 응답이라 처음 답을 보냅니다")
+                return self._answer_ending(run, run.review.first_answer)
             if not response.text:
                 return _Ending(
                     "error",
@@ -2449,12 +2462,18 @@ class Kernel:
             requested = supervisor_hooks.take_requested_stop(self, run)
             if requested is not None:
                 return requested
-            final_text = contract_hooks.finalize_answer_contract(self, run, self._assemble_answer(response.text))
-            return _Ending(
-                "answer", "answered", text=redact(final_text), checks_cleared=True,
-                unverified=session.profile == "general" and not session.read_texts and not session.web_pages,
-                tools_used=run.tools_used,
-            )
+            if checkpoint_hooks.verify(self, run, response.text):  # G: 첫 답 검증(기본 꺼짐, 실행당 한 번)
+                continue
+            return self._answer_ending(run, response.text)
+
+    def _answer_ending(self, run: _RunState, text: str) -> _Ending:
+        session = self._session
+        final_text = contract_hooks.finalize_answer_contract(self, run, self._assemble_answer(text))
+        return _Ending(
+            "answer", "answered", text=redact(final_text), checks_cleared=True,
+            unverified=session.profile == "general" and not session.read_texts and not session.web_pages,
+            tools_used=run.tools_used,
+        )
 
     def _should_nudge(self, run: _RunState, text: str) -> bool:
         """약속만 하고 끝난 턴을 한 번 재촉할지(D2). 도구를 쓸 수 있었고, 이번 요청에 도구가 없었고, 짧은 약속 문장일 때만.
@@ -2613,6 +2632,14 @@ class Kernel:
             result_text=result.text, ok=result.ok, blocked=blocked,  # 결과는 반복 경고를 붙이기 전의 글로 견준다
             wrote=executed and result.ok and bool(getattr(prepared.tool, "writes_files", False)),
             test_run=test_run)
+        if executed:
+            command = str(prepared.args.get("command", ""))
+            checkpoint_hooks.note_step(
+                run, name, "read" if prepared.tool.action_class is ActionClass.READ else "write",
+                self._source_label(prepared.args),
+                shell_read_only=name == "shell_run" and classify_shell_command(
+                    command, shell=self._gate._shell, workspace=str(self._env.workspace.primary),
+                    home=os.path.expanduser("~")).is_read_only)
         self._note_reread(run, name, result, text)
         self._observer.record_tool_call(
             run_id=run.run_id,

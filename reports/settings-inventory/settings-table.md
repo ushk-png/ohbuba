@@ -201,3 +201,5 @@
 | 192 | 알림: 압축 품질 의심 | `supervisor.meta.notice.compaction` | 끄면 모델과 화면에 알리지 않고 기록만 한다 | True /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘)·보안 성격 |
 | 193 | 알림: 완료 근거 불일치 | `supervisor.meta.notice.evidence` | 끄면 모델에게 알리지 않고 기록만 한다 | True /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘)·보안 성격 |
 | 194 | 예약 실행의 추론 강도 | `reasoning.scheduled` | 예약 실행의 값(선택이 닫혀 있으면 안 보냄) | medium / {low,medium,high,xhigh} | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘)·보안 성격 |
+| 195 | 중간 점검 | `supervisor.checkpoint.enabled` | 막히거나 한도에 가까우면 다른 맥락의 모델이 확인해 알림(작업은 안 멈춤) | False /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
+| 196 | 답 검증 | `supervisor.verify.enabled` | 조사·분석형의 첫 답을 한 번 확인하고 보완 기회를 줌 | False /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
