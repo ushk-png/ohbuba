@@ -39,14 +39,6 @@
       <p id="sb-note" class="hint"></p>
     </aside>
     <div id="sb-backdrop" class="sb-backdrop" aria-hidden="true"></div>
-    <section id="conv-view" class="conv-view" hidden>
-      <div class="conv-head"><div><strong id="cv-title"></strong><div id="cv-meta" class="hint"></div></div>
-        <div><button type="button" id="cv-continue" class="primary">이어서 대화</button><button type="button" id="cv-close">현재 대화로 돌아가기</button></div></div>
-      <p class="hint" id="cv-why" role="status" hidden></p>
-      <p class="hint">읽기 전용입니다. 사용자 발화와 답변만 보여 줍니다(도구 호출과 결과는 보여 주지 않습니다).</p>
-      <div id="cv-body"></div>
-      <div id="cv-workcards" class="cv-workcards" hidden></div>
-    </section>
     <div id="stage" class="stage">
     <section id="home" class="home" aria-label="홈" hidden></section>
     <button type="button" id="wc-bar" class="wc-bar" hidden aria-label="연결된 작업카드 열기"></button>
@@ -104,6 +96,18 @@
         </div>
       </div>
     </footer>
+    <section id="conv-view" class="conv-view" hidden aria-label="읽기 전용 대화">
+      <div id="cv-scroll" class="cv-scroll">
+        <div id="cv-body"></div>
+        <div id="cv-workcards" class="cv-workcards" hidden></div>
+      </div>
+      <div class="cv-foot">
+        <p class="hint" id="cv-why" role="status" hidden></p>
+        <div class="conv-head"><div class="cv-about"><strong id="cv-title"></strong><div id="cv-meta" class="hint"></div>
+            <div class="hint">읽기 전용입니다. 사용자 발화와 답변만 보여 줍니다(도구 호출과 결과는 보여 주지 않습니다).</div></div>
+          <div class="cv-actions"><button type="button" id="cv-close">현재 대화로 돌아가기</button><button type="button" id="cv-continue" class="primary">이어서 대화</button></div></div>
+      </div>
+    </section>
     <template id="chat-icons"><svg data-i="ask" class="ic" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 8v5M12 16.5v.01"/></svg><svg data-i="high" class="ic" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 20h19zM12 10v4M12 17.5v.01"/></svg><svg data-i="auto" class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg><svg data-i="info" class="ic notice-ic" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5M12 7.5v.01"/></svg><svg data-i="copy" class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg><svg data-i="again" class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><svg data-i="more" class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><svg data-i="steps" class="ic" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"/></svg></template>
     <template id="home-icons"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.500h7l4 4v13H7z"/><path d="M14 3.500v4h4"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7h11M9 12h11M9 17h11M4.500 7h.01M4.500 12h.01M4.500 17h.01"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 19 1-4L15.500 5.500a2 2 0 0 1 3 3L9 18z"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></template>
     </div>

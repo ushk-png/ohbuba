@@ -234,19 +234,19 @@
         (r.conversation.deleted_ts ? " · 휴지통에 있음" : "") + (r.current ? " · 지금 대화" : "");
       var body = $("cv-body"); body.textContent = "";
       r.messages.forEach(function (m) {
-        var d = el("div", "cv-msg " + m.role); d.dataset.mid = m.id;
-        d.appendChild(el("time", "", new Date(m.ts * 1000).toLocaleString("ko-KR") + " · " + (m.role === "user" ? "사용자" : "답변")));
-        d.appendChild(document.createTextNode(m.text)); body.appendChild(d);
+        var d = window.OhbubaChat.pastNode(m); d.dataset.mid = m.id;  // 평소 대화와 같은 모양. 시각은 올려놓으면 보인다
+        d.title = new Date(m.ts * 1000).toLocaleString("ko-KR"); body.appendChild(d);
       });
       var wc = $("cv-workcards");
       if (wc && window.OhbubaWorkcards) window.OhbubaWorkcards.fill(wc, r.workcards, r.workcards_gone);
       state.view = { busy: !!r.busy, deleted: !!r.conversation.deleted_ts, current: !!r.current };
       setContinue();
       closePanels();  // 가운데에는 하나만 보인다
+      $("conv-view").parentNode.scrollTop = 0;  // 처음 화면이 내려가 있어도 위에서부터 덮는다
       $("conv-view").hidden = false;
       closeDrawer();  // 좁은 화면: 서랍이 읽기 보기를 가리지 않게 닫는다
       var target = focusId ? body.querySelector('[data-mid="' + focusId + '"]') : null;
-      if (target) { target.classList.add("focus"); target.scrollIntoView({ block: "center" }); } else { $("conv-view").scrollTop = 0; }
+      if (target) { target.classList.add("focus"); target.scrollIntoView({ block: "center" }); } else { $("cv-scroll").scrollTop = $("cv-scroll").scrollHeight; }  // 평소 대화처럼 끝부터
     });
   }
   function closeView() { state.viewId = ""; $("conv-view").hidden = true; }

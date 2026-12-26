@@ -619,21 +619,21 @@
   var lastResetAt = 0, pastPending = null;
   function drawPast(messages) {  // 지난 대화를 읽기용으로 다시 그린다(저장된 기록이 그대로. 새 항목이 아니라서 번호를 두지 않는다)
     var note = el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."); noticeIcon(note); chat.appendChild(note);
-    messages.forEach(function (m) {
-      if (m.role === "user") chat.appendChild(el("div", "msg me", m.text));
-      else {
-        var n = el("div", "msg bot"), body = el("div", "body", m.text);
-        if (m.html) body.innerHTML = m.html;  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
-        n.appendChild(body); chat.appendChild(n);
-      }
-    });
+    messages.forEach(function (m) { chat.appendChild(pastNode(m)); });
     scrollDown();
+  }
+  function pastNode(m) {  // 저장된 메시지 한 개의 모양. 이어 가는 대화와 읽기 전용 보기가 같이 쓴다
+    if (m.role === "user") return el("div", "msg me", m.text);
+    var n = el("div", "msg bot"), body = el("div", "body", m.text);
+    if (m.html) body.innerHTML = m.html;  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
+    n.appendChild(body); return n;
   }
   window.OhbubaChat = { hasMessages: function () { return !!chat.querySelector(".msg"); }, say: function (text) { setProgress(text); },
     showIfEmpty: function (messages) { if (!chat.querySelector(".msg")) drawPast(messages); },
     showPast: function (messages, startedAt) {  // 대화 바꾸기(reset)가 이미 왔으면 바로, 아직이면 오는 대로 그린다
     if (lastResetAt >= startedAt) drawPast(messages); else pastPending = messages;
   } };
+  window.OhbubaChat.pastNode = pastNode;
   var progressNode = null;
   function setProgress(text) {
     if (!progressNode) { progressNode = el("div", "notice"); chat.appendChild(progressNode); }
