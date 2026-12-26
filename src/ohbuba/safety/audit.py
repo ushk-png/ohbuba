@@ -159,6 +159,11 @@ class AuditLog:
         return self._db.execute("SELECT * FROM audit WHERE id > ? AND kind = 'denial' ORDER BY id",
                                 (int(last_id),)).fetchall()
 
+    def denied_after(self, last_id: int, run_id: int) -> bool:
+        """last_id보다 뒤에 이 실행의 거부 줄이 있는가."""
+        return self._db.execute("SELECT 1 FROM audit WHERE id > ? AND kind = 'denial' AND run_id = ? LIMIT 1",
+                                (int(last_id), int(run_id))).fetchone() is not None
+
     def rows(self, kind: str | None = None) -> list[sqlite3.Row]:
         if kind:
             return self._db.execute("SELECT * FROM audit WHERE kind = ? ORDER BY id", (kind,)).fetchall()

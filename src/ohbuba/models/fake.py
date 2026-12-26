@@ -14,21 +14,21 @@ Step = ModelResponse | Callable[[ModelRequest], ModelResponse]
 
 def text_response(text: str, *, input_tokens: int = 100, output_tokens: int = 10,
                   cached_tokens: int | None = 0, searches: tuple[SearchCall, ...] = (),
-                  search_calls: int | None = None) -> ModelResponse:
-    usage = Usage(input_tokens, output_tokens, cached_tokens, search_calls)
+                  search_calls: int | None = None, reasoning_tokens: int | None = None) -> ModelResponse:
+    usage = Usage(input_tokens, output_tokens, cached_tokens, search_calls, reasoning_tokens)
     return ModelResponse(text=text, usage=usage, finish_reason="stop", searches=searches)
 
 
 def tool_response(*calls: tuple[str, dict[str, Any] | str], input_tokens: int = 100,
                   output_tokens: int = 10, cached_tokens: int | None = 0,
-                  searches: tuple[SearchCall, ...] = (), search_calls: int | None = None) -> ModelResponse:
+                  searches: tuple[SearchCall, ...] = (), search_calls: int | None = None, reasoning_tokens: int | None = None) -> ModelResponse:
     """tool_response(("files_read", {"path": "a.txt"}), ...). 인자가 str이면 JSON 원문으로 쓴다."""
     tool_calls = tuple(
         ToolCall(id=f"call_{i}", name=name,
                  arguments=args if isinstance(args, str) else json.dumps(args))
         for i, (name, args) in enumerate(calls)
     )
-    usage = Usage(input_tokens, output_tokens, cached_tokens, search_calls)
+    usage = Usage(input_tokens, output_tokens, cached_tokens, search_calls, reasoning_tokens)
     return ModelResponse(text=None, tool_calls=tool_calls, usage=usage, finish_reason="tool_calls",
                          searches=searches)
 

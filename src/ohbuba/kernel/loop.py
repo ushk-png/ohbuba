@@ -61,6 +61,7 @@ from ohbuba.history import HistorySettings, continuation_block, effective_retent
 from ohbuba.kernel import (
     contract_hooks,
     limitreview,
+    meta_notice,
     restore,
     stall_notice,
     stopreason,
@@ -366,6 +367,7 @@ class _RunState:
     scope_nudged: bool = False
     req_check_nudged: bool = False
     stop_reason_detail: str = ""
+    meta: meta_notice.State = field(default_factory=meta_notice.State)  # 하네스 묶음: 알림·반응·압축 비교
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -1683,6 +1685,7 @@ class Kernel:
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._plan_check.finish(run)
+            meta_notice.finish_run(self, run)
             self._observer.end_run(run.run_id, "interrupted")
             raise
         except Exception as exc:  # 버그도 출구를 거쳐 알린다
@@ -1703,6 +1706,7 @@ class Kernel:
         result_files = run_result_files(self._session)
         unverified = unverified_notes(self._session, result_files, tk_version=local_tk_version()) if result_files else ()
         self._plan_check.finish(run)  # 와 있는 지적은 답보다 먼저 알린다(기다리지 않는다)
+        meta_notice.finish_run(self, run)
         self._observer.end_run(run.run_id, ending.run_status)
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
@@ -2252,6 +2256,7 @@ class Kernel:
         session = self._session
         while True:
             self._plan_check.poll(run)
+            meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
             assembled = assemble(
                 system_prompt=session.system_prompt,
                 tools=self._tool_defs,
@@ -2265,6 +2270,7 @@ class Kernel:
             if stop is not None:
                 return stop
             if self._compactor.maybe_compact(self, run):  # 한도 검사를 지난 뒤에만 압축(요약도 모델 호출이다). 다시 조립·검사한다
+                meta_notice.on_compaction(run)
                 continue
 
             request = ModelRequest(
@@ -2300,6 +2306,7 @@ class Kernel:
 
             slow = latency >= self._config.slow_call_sec
             run.calls += 1
+            run.meta.inputs[run.calls] = response.usage.input_tokens
             if not response.tool_calls:
                 stall_notice.check_signals(self, run)  # 감독 4단계: 진척 신호(기록만). 도구가 있으면 도구 처리 뒤에 본다
             run.last_input_tokens = response.usage.input_tokens
@@ -2481,6 +2488,7 @@ class Kernel:
         stall_approvals = stall_notice.approvals_mark(self)
         self._exec_sec = 0.0
         run.tools_used = True
+        audit_from = self._audit.last_id()  # 이 호출에서 막힌 줄이 생기는지 본다
         prepared: Prepared | None = None
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
         steps = self._limits.limit(run, "steps")
@@ -2568,6 +2576,14 @@ class Kernel:
             run.warn(f"반복 호출 {name} ×{repeat_n}")
             self._observer.record_event(run.run_id, "repeat_call", f"{name} x{repeat_n}")
         self._limits.note_step(run, name, raw_args, prepared, result, text)
+        blocked = (verdict is not None and not verdict.proceed) or self._audit.denied_after(audit_from, run.run_id)
+        executed = prepared is not None and not blocked
+        meta_notice.add_step(
+            self, run, tool=name if prepared is not None else meta_notice.UNKNOWN_TOOL, args_key=key,
+            result_text=result.text, ok=result.ok, blocked=blocked,  # 결과는 반복 경고를 붙이기 전의 글로 견준다
+            wrote=executed and result.ok and bool(getattr(prepared.tool, "writes_files", False)),
+            test_run=executed and name == "shell_run"
+            and bool(_TEST_COMMAND.search(str(prepared.args.get("command", "")))))
         self._note_reread(run, name, result, text)
         self._observer.record_tool_call(
             run_id=run.run_id,

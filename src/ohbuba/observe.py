@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ from ohbuba.clock import Clock, SystemClock
 from ohbuba.dbconn import SharedDb
 from ohbuba.models.base import Usage
 from ohbuba.safety.secrets import redact
+from ohbuba.supervisor.meta_rules import LONG_INPUT_TOKENS, input_band
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -91,6 +93,7 @@ class Observer:
                 ("redos", "INTEGER NOT NULL DEFAULT 0"),
                 ("review_used", "INTEGER NOT NULL DEFAULT 0"),
                 ("review_fixes", "INTEGER NOT NULL DEFAULT 0"),
+                ("summary", "TEXT"),  # 실행 요약(JSON): 태그, 추론 토큰, 20만 이상 호출의 비용 비중 등
             ):
                 if column not in runs:
                     self._db.execute(f"ALTER TABLE runs ADD COLUMN {column} {ddl}")
@@ -104,6 +107,10 @@ class Observer:
                 self._db.execute("ALTER TABLE calls ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'")
             if "attempt" not in calls:
                 self._db.execute("ALTER TABLE calls ADD COLUMN attempt INTEGER")
+            if "reasoning_tokens" not in calls:  # 이전 줄과 값을 안 준 호출은 NULL(알 수 없음)
+                self._db.execute("ALTER TABLE calls ADD COLUMN reasoning_tokens INTEGER")
+            if "input_band" not in calls:
+                self._db.execute("ALTER TABLE calls ADD COLUMN input_band TEXT")
             tool_cols = {r["name"] for r in self._db.execute("PRAGMA table_info(tool_calls)")}
             for column, ddl in (("approval_wait_sec", "REAL"), ("exec_sec", "REAL"), ("fail_reason", "TEXT")):
                 if column not in tool_cols:  # 2F-14: 이전 줄은 비워 둔다(알 수 없음)
@@ -158,8 +165,8 @@ class Observer:
                 self._db.execute(
                     "INSERT INTO calls (run_id, session_id, conv_id, purpose, model, started_at,"
                     " latency_sec, input_tokens, output_tokens, cached_tokens, tool_calls, slow,"
-                    " cost_usd, search_calls, usage_known, status, attempt)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " cost_usd, search_calls, usage_known, status, attempt, reasoning_tokens, input_band)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         run_id, session_id, conv_id, purpose, model, started_at, latency_sec,
                         usage.input_tokens, usage.output_tokens, usage.cached_tokens,
@@ -167,7 +174,7 @@ class Observer:
                         # 입력 토큰이 없으면 환산 비용을 계산할 수 없다. 실패한 시도의 토큰은 보고값이 아니다
                         # 출력 토큰만 없으면 비용은 입력분만 들어간 하한이라 미집계로 함께 센다(점검 A 낮음 5-14)
                         int(status == "ok" and usage.input_tokens is not None and usage.output_tokens is not None),
-                        status, attempt,
+                        status, attempt, usage.reasoning_tokens, input_band(usage.input_tokens),
                     ),
                 )
         except Exception as exc:
@@ -300,6 +307,36 @@ class Observer:
         row = self._db.execute(
             "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE session_id = ?", (session_id,)).fetchone()
         return float(row["s"] or 0) if row is not None else 0.0
+
+    def set_run_summary(self, run_id: int, summary: str) -> None:
+        with self._db:
+            self._db.execute("UPDATE runs SET summary = ? WHERE id = ?", (redact(summary), run_id))
+
+    def run_reasoning_tokens(self, run_id: int) -> int | None:
+        """실행의 추론 토큰 합. 성공한 호출 가운데 하나라도 값이 없으면 None(알 수 없음)."""
+        row = self._db.execute(
+            "SELECT COUNT(*) AS n, COUNT(reasoning_tokens) AS known, SUM(reasoning_tokens) AS total"
+            " FROM calls WHERE run_id = ? AND status = 'ok'", (run_id,)).fetchone()
+        return int(row["total"]) if row["n"] and row["known"] == row["n"] else None
+
+    def run_long_input_cost_share(self, run_id: int) -> float | None:
+        """실행 비용 가운데 입력 20만 토큰 이상 호출의 몫. 비용 기록이 없으면 None."""
+        row = self._db.execute(
+            "SELECT SUM(cost_usd) AS total, SUM(CASE WHEN input_tokens >= ? THEN cost_usd ELSE 0 END) AS long"
+            " FROM calls WHERE run_id = ?", (LONG_INPUT_TOKENS, run_id)).fetchone()
+        return float(row["long"]) / float(row["total"]) if row["total"] else None
+
+    def notice_tally(self) -> dict[str, dict[str, int]]:
+        """알림 종류별 발동 수와 반응 수(기록 전체)."""
+        rows = self._db.execute(
+            "SELECT kind, detail FROM events WHERE kind IN ('meta_notice', 'meta_reaction') ORDER BY id").fetchall()
+        out: dict[str, dict[str, int]] = {}
+        for row in rows:
+            data = json.loads(row["detail"])
+            column = "발동" if row["kind"] == "meta_notice" else data["result"]
+            counts = out.setdefault(data["kind"], {})
+            counts[column] = counts.get(column, 0) + 1
+        return out
 
     # 읽기용 (시험과 보고서)
     def rows(self, table: str, **where: Any) -> list[dict[str, Any]]:

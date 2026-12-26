@@ -58,6 +58,7 @@ class _Run:
     plan_mark: Any = None
     plan_seen: bool = False  # 이 실행에서 계획 상태를 처음 봤는가(처음 본 계획은 실행 전부터 있던 것이라 0회부터 센다)
     plan_calls_at_change: int = 0
+    stalled: int | None = None  # 계획 항목이 STALL_CALLS 이상 그대로면 그 호출 수
     audit_cursor: int = 0  # 마지막으로 본 감사 줄 번호(실행 시작 때 값부터)
     audit_started: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -246,7 +247,19 @@ def after_tool(kernel: Any, run: Any, name: str, approvals_before: int) -> None:
     check_signals(kernel, run)
 
 
+def notify_user(kernel: Any, run: Any, text: str) -> None:
+    """고정 문구 한 줄을 진행 줄과 답 끝 "주의"에 남긴다."""
+    _progress(kernel._approver, text)
+    _warn(run, text)
+
+
 # ---------------------------------------------------------------- 진척 신호
+def stalled_calls(run: Any) -> int | None:
+    """마지막 check_signals 기준으로 계획 항목이 정체 중이면 그 모델 호출 수."""
+    run_id = _run_id(run)
+    return None if run_id is None else _state(run_id).stalled
+
+
 def _plan_mark(kernel: Any) -> tuple[Any, ...] | None:
     session = kernel._session
     plan = getattr(session, "plan", None)
@@ -275,6 +288,7 @@ def check_signals(kernel: Any, run: Any) -> None:
         state = _state(run_id)
         calls = int(getattr(run, "calls", 0) or 0)
         mark = _plan_mark(kernel)
+        state.stalled = None
         if not state.plan_seen:
             state.plan_seen = True
             state.plan_mark = mark
@@ -285,6 +299,7 @@ def check_signals(kernel: Any, run: Any) -> None:
             state.plan_mark = mark
             state.plan_calls_at_change = calls
         elif calls - state.plan_calls_at_change >= STALL_CALLS:
+            state.stalled = calls - state.plan_calls_at_change
             _write_signal(kernel, run_id, state, STALL_SIGNAL, f"{STALL_SIGNAL}:{calls - state.plan_calls_at_change}")
 
         waited = max(0.0, float(kernel._approval_wait()) - float(getattr(run, "wait_base", 0.0) or 0.0))

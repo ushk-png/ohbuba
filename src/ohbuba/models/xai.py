@@ -134,11 +134,13 @@ def parse_usage(usage: dict[str, Any] | None) -> Usage:
     details = usage.get("input_tokens_details") or {}
     server_tools = usage.get("server_side_tool_usage_details") or {}
     searches = server_tools.get("web_search_calls")
+    reasoning = (usage.get("output_tokens_details") or {}).get("reasoning_tokens")
     return Usage(
         input_tokens=usage.get("input_tokens"),
         output_tokens=usage.get("output_tokens"),
         cached_tokens=details.get("cached_tokens"),
         search_calls=searches if isinstance(searches, int) and not isinstance(searches, bool) else None,
+        reasoning_tokens=reasoning if isinstance(reasoning, int) and not isinstance(reasoning, bool) else None,
     )
 
 
