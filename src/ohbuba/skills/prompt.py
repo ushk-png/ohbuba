@@ -53,11 +53,22 @@ def build_block(store: SkillStore, *, allowed: frozenset[str] | None = None,
     return HEADER + "\n" + "\n".join(rows), notes, snapshot, names_only or bool(dropped)
 
 
+def _markers(name: str) -> tuple[str, str]:
+    return f"=== 스킬 `{name}` v", f"=== 스킬 `{name}` 끝 ==="
+
+
+def has_body(text: str, name: str) -> bool:
+    """글에 load_text가 붙인 스킬 본문이 처음부터 끝까지 남아 있는가."""
+    start, end = _markers(name)
+    return start in text and end in text
+
+
 def load_text(name: str, version: object, body: str, refs: dict[str, str], *, apps: str = "") -> str:
     """skill_load 결과: 코드가 만든 이름 머리글 + 알림 + 본문(+ 참고 파일)."""
     used = [f"쓰는 외부 앱: {apps}"] if apps else []
-    parts = [f"=== 스킬 `{name}` v{version} (승인됨) ===", NOTICE, *used, "", body.strip()]
+    start, end = _markers(name)
+    parts = [f"{start}{version} (승인됨) ===", NOTICE, *used, "", body.strip()]
     for rel in sorted(refs):
         parts += ["", f"--- 참고 파일 {rel} ---", refs[rel].strip()]
-    parts.append(f"=== 스킬 `{name}` 끝 ===")
+    parts.append(end)
     return "\n".join(parts)
