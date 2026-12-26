@@ -91,6 +91,7 @@ _SECURITY = frozenset({
     "supervisor.plan_check.min_request_chars", "supervisor.plan_check.min_requirements",
     "supervisor.meta.notice.same_call", "supervisor.meta.notice.same_error",
     "supervisor.meta.notice.plan_stall", "supervisor.meta.notice.no_progress", "supervisor.meta.notice.compaction",
+    "supervisor.meta.notice.evidence",
     "tools.shell.delete_exempt_session_created",
 })
 

@@ -121,6 +121,7 @@ from ohbuba.skills.runtime import PICKED_LEAD as PICKED_SKILL_LEAD
 from ohbuba.skills.runtime import SkillContext
 from ohbuba.skills.store import SkillSettings, SkillStore
 from ohbuba.skills.toolstore import ToolStore
+from ohbuba.supervisor.evidence_rules import Records
 from ohbuba.supervisor.plan_check import NOTE_HEAD as SUPERVISOR_NOTE_HEAD
 from ohbuba.supervisor.plan_check import PlanCheck
 from ohbuba.tools.app_tool import build_app_tools
@@ -1302,6 +1303,7 @@ class Kernel:
             session.requirements = ()  # 요구사항 목록은 대화 소속: 새 대화로 넘기지 않는다(2F-51)
             session.carried_open_requirements = ()  # 이어 보여 주던 열린 항목도 떠나는 대화의 것
             session.requirements_user_turns = 0  # user_texts를 비웠으므로 기준 수도 처음부터
+            session.records = Records()  # 도구 기록(근거 대조·실패 요약)도 대화의 것
             self._rules.clear_session()  # '이번 대화 허용' 규칙은 떠나는 대화의 것만 지운다(규칙 저장소가 지금 대화 번호를 안다). 폴더·전역 규칙은 그대로(2F-51, 2F-54 PR 1c)
             self._gate.forget_conversation(session.conversation_id)  # 떠나는 대화의 실행 상태도 버린다
             if not keep_plan:
@@ -1356,6 +1358,8 @@ class Kernel:
         block = continuation_block(log, cid) if log is not None else ""
         conv = log.conversation(cid) if log is not None else None
         saved = (conv["model"], conv["effort"]) if conv else None
+        carry = log.carry(cid) if log is not None else ""
+        block = "\n\n".join(part for part in (carry, block) if part)  # 작업 상태를 지난 대화 인용 앞에 둔다
         self._switch_conversation(cid, "continue", restore_model=saved, history_block=block)
 
     def persist_history_migration(self) -> None:
@@ -1607,6 +1611,15 @@ class Kernel:
             if run is not None:
                 run.warn("세션 기록을 건너뜀: 기록 중 오류(본 작업은 계속함)")
 
+    def _save_carry(self, run: _RunState) -> None:
+        """이어가기에서 앞에 넣을 작업 상태를 이 대화에 적어 둔다(기록을 끄면 적지 않는다)."""
+        if self._session_log is None or not self.history_settings.enabled:
+            return
+        try:
+            self._session_log.set_carry(self._session.conversation_id, contract_hooks.carry_state(self))
+        except Exception:  # noqa: BLE001
+            run.warn("작업 상태 기록을 건너뜀: 기록 중 오류(본 작업은 계속함)")
+
     def _index_turn(self, run: _RunState) -> None:
         if self._session_log is None:
             return
@@ -1682,6 +1695,10 @@ class Kernel:
                 self._session.citation_optional = citation_optional_for(message, uploads)
                 self._memory.note_user_message(self._session.user_texts[-1])
                 contract_hooks.seed_requirements(self, run, message)
+            else:  # /재개·/계속: 대화는 그대로 두고 실패 요약만 끝에 붙인다
+                summary = contract_hooks.failure_notice(self)
+                if summary:
+                    supervisor_hooks.inject_notice(self, "failure_summary", summary)
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._plan_check.finish(run)
@@ -1701,6 +1718,7 @@ class Kernel:
         if ending.unchecked_answer:
             ending = replace(ending, unchecked_answer=hide_upload_paths(ending.unchecked_answer))
         self._log_message(run, "assistant", ending.text)
+        self._save_carry(run)
         self._index_turn(run)
         patch, patch_error = self._collect_patch()
         result_files = run_result_files(self._session)
@@ -2578,12 +2596,14 @@ class Kernel:
         self._limits.note_step(run, name, raw_args, prepared, result, text)
         blocked = (verdict is not None and not verdict.proceed) or self._audit.denied_after(audit_from, run.run_id)
         executed = prepared is not None and not blocked
+        test_run = executed and name == "shell_run" and bool(_TEST_COMMAND.search(str(prepared.args.get("command", ""))))
+        contract_hooks.record_evidence(self, name, prepared, result, blocked=blocked, test_run=test_run,
+                                       error_key=None if result.ok else limitreview.error_key(result.text))
         meta_notice.add_step(
             self, run, tool=name if prepared is not None else meta_notice.UNKNOWN_TOOL, args_key=key,
             result_text=result.text, ok=result.ok, blocked=blocked,  # 결과는 반복 경고를 붙이기 전의 글로 견준다
             wrote=executed and result.ok and bool(getattr(prepared.tool, "writes_files", False)),
-            test_run=executed and name == "shell_run"
-            and bool(_TEST_COMMAND.search(str(prepared.args.get("command", "")))))
+            test_run=test_run)
         self._note_reread(run, name, result, text)
         self._observer.record_tool_call(
             run_id=run.run_id,
@@ -2661,6 +2681,8 @@ class Kernel:
                 detail += f" url={call.url}"
             if call.pattern:
                 detail += f" pattern={call.pattern}"
+            self._session.records.searched = True
+            self._session.records.add_text(" ".join((call.url or "", *call.sources)))
             if call.sources:
                 detail += f" 결과 주소 {len(call.sources)}개: " + ", ".join(call.sources)
             self._audit.write("web_search", run_id=run.run_id, tool="web_search", args=subject, detail=detail)

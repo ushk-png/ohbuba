@@ -17,9 +17,9 @@ INPUT_BANDS = ((50_000, "<50k"), (100_000, "50k-100k"), (LONG_INPUT_TOKENS, "100
 LONG_BAND = ">=200k"
 
 # 알림 종류(설정 supervisor.meta.notice.<종류>)
-SAME_CALL, SAME_ERROR, PLAN_STALL, NO_PROGRESS, COMPACTION = (
-    "same_call", "same_error", "plan_stall", "no_progress", "compaction")
-KINDS = (SAME_CALL, SAME_ERROR, PLAN_STALL, NO_PROGRESS, COMPACTION)
+SAME_CALL, SAME_ERROR, PLAN_STALL, NO_PROGRESS, COMPACTION, EVIDENCE = (
+    "same_call", "same_error", "plan_stall", "no_progress", "compaction", "evidence")
+KINDS = (SAME_CALL, SAME_ERROR, PLAN_STALL, NO_PROGRESS, COMPACTION, EVIDENCE)
 TAG_NAMES = {SAME_ERROR: "같은 오류 반복", SAME_CALL: "같은 호출 반복", PLAN_STALL: "계획 항목 정체",
              NO_PROGRESS: "비용 대비 진척 부진"}
 NO_TAG = "없음"

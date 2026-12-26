@@ -12,8 +12,9 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from ohbuba.kernel import limitreview, stall_notice, supervisor_hooks
+from ohbuba.kernel import contract_hooks, limitreview, stall_notice, supervisor_hooks
 from ohbuba.kernel.work_contract import NOTICE_HEAD
+from ohbuba.supervisor import evidence_rules
 from ohbuba.supervisor import meta_rules as rules
 
 HINT = " 원인 가설 2~3개를 적고 가장 싼 확인부터 하세요."
@@ -77,6 +78,11 @@ def _mark(kernel: Any) -> tuple[Any, ...]:
     return (steps, tuple((r.id, r.status) for r in kernel._session.requirements))
 
 
+def _mismatched(kernel: Any) -> list[int]:
+    checks = contract_hooks.evidence_checks(kernel, kernel._session.requirements)
+    return [i for i, v in checks.items() if v == evidence_rules.MISMATCH]
+
+
 def _conditions(kernel: Any, run: Any) -> dict[str, dict[str, Any]]:
     """지금 참인 신호와 그 사실."""
     found: dict[str, dict[str, Any]] = {}
@@ -96,6 +102,9 @@ def _conditions(kernel: Any, run: Any) -> dict[str, dict[str, Any]]:
         found[rules.NO_PROGRESS] = {"pct": int(rules.NO_PROGRESS_TIME_RATIO * 100)}
     if run.meta.suspects:
         found[rules.COMPACTION] = run.meta.suspects[0]
+    wrong = _mismatched(kernel)
+    if wrong:
+        found[rules.EVIDENCE] = {"ids": ", ".join(str(i) for i in wrong[:MAX_REQ_IDS])}
     return found
 
 
@@ -117,6 +126,9 @@ def notice_text(kind: str, facts: dict[str, Any], requirements: str = "") -> str
         body = f"계획 항목 정체: 모델 호출 {facts['n']}번 동안 계획 항목 상태가 바뀌지 않았습니다."
     elif kind == rules.NO_PROGRESS:
         body = f"진척 부진: 시간 한도의 {facts['pct']}%가 지났는데 이번 실행에서 완료된 항목이 0개입니다."
+    elif kind == rules.EVIDENCE:
+        body = (f"근거 불일치: 완료로 적은 요구사항 {facts['ids']}번의 근거에 있는 값(파일, 통과한 시험 수, 주소)이 "
+                "도구 기록과 맞지 않습니다. 실제로 확인해 근거를 고치거나 상태를 바꾸세요.")
     else:
         body = f"압축 품질 의심: 대화 압축 직후 5번의 호출에서 직전보다 늘었습니다({facts['parts']})."
     hint = HINT if kind in (rules.SAME_CALL, rules.SAME_ERROR, rules.PLAN_STALL) else ""
@@ -158,6 +170,8 @@ def _judge_reactions(kernel: Any, run: Any, *, final: bool) -> None:
             result = rules.compaction_reaction(meta.steps, run.calls, sent_call, mark["before"], mark["risen"])
         elif kind == rules.PLAN_STALL:
             result = rules.state_reaction(run.calls, sent_call, _mark(kernel) != mark)
+        elif kind == rules.EVIDENCE:
+            result = rules.state_reaction(run.calls, sent_call, not _mismatched(kernel))
         else:
             result = rules.state_reaction(run.calls, sent_call, _progress_counts(kernel)[1] > 0)
         if result is None:
@@ -169,7 +183,8 @@ def _judge_reactions(kernel: Any, run: Any, *, final: bool) -> None:
 
 
 def _send(kernel: Any, run: Any, kind: str, facts: dict[str, Any]) -> None:
-    text = notice_text(kind, facts, _requirement_note(kernel))
+    # 근거 불일치는 문구에 해당 번호가 있어 남은 요구사항 줄을 붙이지 않는다
+    text = notice_text(kind, facts, "" if kind == rules.EVIDENCE else _requirement_note(kernel))
     supervisor_hooks.inject_notice(kernel, NOTICE_KIND_PREFIX + kind, text)
     mark: Any = facts if kind == rules.COMPACTION else _mark(kernel)
     run.meta.sent[kind] = (run.calls + 1, mark)  # 다음 모델 호출이 이 알림을 처음 본다

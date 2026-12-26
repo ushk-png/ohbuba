@@ -104,6 +104,7 @@ def format_requirements_table(
     *,
     include_disclaimer: bool = True,
     plan_grant_runs: int = 0,
+    checks: dict[int, str] | None = None,
 ) -> str:
     """코드가 만드는 요구사항 완료 대조표. 미완료·부분 완료 건수를 첫 줄에 적는다."""
     if not requirements:
@@ -117,11 +118,15 @@ def format_requirements_table(
     ]
     if include_disclaimer:
         lines.append(DISCLAIMER_LINE)
-    lines.append("| 번호 | 요구사항 | 상태 | 근거 |")
-    lines.append("| --- | --- | --- | --- |")
+    # checks: 완료 항목의 근거를 도구 기록과 맞춰 본 결과(번호 → 표시). 있을 때만 열을 더한다
+    lines.append("| 번호 | 요구사항 | 상태 | 근거 |" + (" 대조 |" if checks else ""))
+    lines.append("| --- | --- | --- | --- |" + (" --- |" if checks else ""))
     for r in requirements:
         ev = _escape_cell(r.evidence) if r.evidence else "-"
-        lines.append(f"| {r.id} | {_escape_cell(r.text)} | {r.status} | {ev} |")
+        row = f"| {r.id} | {_escape_cell(r.text)} | {r.status} | {ev} |"
+        if checks:
+            row += f" {checks.get(r.id, '-') if r.status == 'done' else '-'} |"
+        lines.append(row)
     if plan_grant_runs > 0:
         lines.append(f"계획 단위 허용으로 실행한 명령: {plan_grant_runs}건")
     return "\n".join(lines)
@@ -144,6 +149,7 @@ def format_stop_report(
     pending_approvals: int = 0,
     longest_wait_sec: float = 0.0,
     plan_grant_runs: int = 0,
+    checks: dict[int, str] | None = None,
     how_to_continue: str = "이어서 하려면 `/계속` 또는 `이어서 해줘`라고 입력하세요.",
 ) -> str:
     """코드가 생성하는 정지 보고(모델 호출 0회). 명령 문자열·파일 내용·전체 경로를 넣지 않는다."""
@@ -158,7 +164,7 @@ def format_stop_report(
         done_n = sum(1 for r in requirements if r.status == "done")
         rem_n = len(requirements) - done_n
         lines.append(f"- 남은 일: 미완료·미표시 요구사항 {rem_n}개 (전체 {len(requirements)}개 중 완료 {done_n}개)")
-        lines.append(format_requirements_table(requirements, include_disclaimer=True))
+        lines.append(format_requirements_table(requirements, include_disclaimer=True, checks=checks))
     elif remaining_steps > 0:
         lines.append(f"- 남은 일: 계획 단계 {remaining_steps}개 남음")
     else:
