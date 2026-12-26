@@ -597,7 +597,7 @@ CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(
 # 설정·승인 값을 바꾸는 POST(2F-8 R2). 모두 이 컴퓨터에서만 되는 경로라 원격은 각 처리기가 CSRF와 상관없이 거부한다
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
                              "/api/approvals/level", "/api/stopcard", "/api/phone-window", "/api/config/confirm",
-                             "/api/config/cancel", "/api/config/undo"})
+                             "/api/config/cancel", "/api/config/undo", "/api/notice-mark"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -914,6 +914,16 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     login = server.web_login
                     self._json(HTTPStatus.OK, login.status() if login is not None else {"state": "idle", "error": None})
+            elif path == "/api/notice-stats":  # 알림 집계(하네스 묶음 3): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                elif not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                elif adapter.notice_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "알림 집계를 쓸 수 없습니다"})
+                else:
+                    status, body = adapter.notice_fn("stats", {})
+                    self._json(status, body)
             elif path == "/api/runinfo":  # 설정의 읽기 전용 실행 정보(E4): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
                 self._run_info()
             elif path == "/api/config":
@@ -1294,6 +1304,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                                          local=local, choice=str(data.get("choice", "")),
                                          reason=str(data.get("reason", ""))[:300])
                 self._json(HTTPStatus.OK, result)
+            elif path == "/api/notice-mark":  # 알림 카드의 표시(사례 파일을 쓴다): 이 컴퓨터에서만, CSRF 확인
+                if not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 눌러 주세요")
+                elif adapter.notice_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "알림 표시를 쓸 수 없습니다"})
+                else:
+                    status, body = adapter.notice_fn("mark", data)
+                    self._json(status, body)
             elif path == "/unstage":
                 adapter.unstage(str(data.get("id", "")))
                 self._json(HTTPStatus.OK, {"result": "ok"})

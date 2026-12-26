@@ -52,6 +52,8 @@ class WebAdapter(ChannelAdapter):
         self.apps_write_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 외부 앱 단추
         self.stopcard_fn: Callable[[str, str], dict[str, Any]] | None = None  # 멈춤 제안 카드 단추(2F-50 PR-2): (카드 번호, 동작)
         self._stop_seq: dict[str, int] = {}
+        self.notice_fn: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 알림 표시·집계(run.py)
+        self._notice_seq: dict[int, int] = {}  # 알림 번호 → 화면 항목 번호
         self.connected_fn: Callable[[bool], dict[str, Any]] | None = None  # 사이드바 '연결된 도구' 전체 목록(읽기, 2F-10B)
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)
         self.result_files: list[dict[str, str]] = []  # 마지막 실행이 만든 파일: {"path", "kind"}(kernel.exit.Response.files)
@@ -163,6 +165,11 @@ class WebAdapter(ChannelAdapter):
         if seq is not None:
             self._update(seq, **changes)
 
+    def update_notice_card(self, notice_id: int, mark: str) -> None:
+        seq = self._notice_seq.get(notice_id)
+        if seq is not None:
+            self._update(seq, mark=mark)
+
     def add_user_message(self, text: str, who: str) -> None:
         self._emit("item", {"type": "user", "text": text, "who": who})
 
@@ -190,7 +197,12 @@ class WebAdapter(ChannelAdapter):
             cid, viewed = payload.get("conversation_id"), self.viewed_conversation()
             if cid and viewed and cid != viewed:
                 return  # 다른 대화의 진행은 보고 있는 대화의 본문에 섞이지 않는다(목록의 "실행 중"으로만 보인다)
-            if payload.get("work"):
+            if payload.get("notice_card"):
+                card = payload["notice_card"]
+                self._notice_seq[card["notice_id"]] = self._emit("item", {
+                    "type": "noticecard", "notice_id": card["notice_id"], "kind": card["kind"],
+                    "text": redact(card["text"]), "buttons": list(card["buttons"]), "mark": ""})
+            elif payload.get("work"):
                 self._emit("item", {"type": "work", "text": text})
             elif payload.get("ack"):  # 작업 전 "이렇게 이해했고 이렇게 하겠습니다" 한 문장(모델이 쓴 문장)
                 self._emit("item", {"type": "assistant", "text": text, "html": to_html(text), "status": "",

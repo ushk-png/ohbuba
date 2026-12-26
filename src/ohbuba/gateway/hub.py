@@ -740,6 +740,10 @@ class Gateway:
         self._last_work = text
         self._send("web", PROGRESS, {"text": text, "persist": True, "work": True})
 
+    def notice_card(self, card: dict[str, Any]) -> None:
+        """알림 카드([무관함]·[실제 문제였음])는 웹 화면에만 보낸다(하네스 묶음 3)."""
+        self._send("web", PROGRESS, {"text": card["text"], "notice_card": card})
+
     # ---------------------------------------------------------------- 진행 상황 (U6)
     def progress_event(self, kind: str, text: str) -> None:
         now = self._clock.monotonic()
