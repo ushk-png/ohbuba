@@ -146,19 +146,48 @@
     });
     return out;
   }
-  var CHANGE_MAX = 3, CHANGE_TEXT = 30;
+  var CHANGE_TEXT = 30;
   function cut(text) { text = String(text || ""); return text.length > CHANGE_TEXT ? text.slice(0, CHANGE_TEXT - 1) + "…" : text; }
-  function changeDetail(change, task) {  // 무엇을 바꿨는지: 변경 묶음이 가진 줄 번호로 지금 카드의 글을 찾는다(저장 형식 그대로)
+  function findLine(task, key, id) { return (task[key] || []).filter(function (x) { return x.id === id; })[0]; }
+  // "AI가 바꾼 것"에 보이는 종류: 끝낸 일·새 할 일·막힘·완료로 보임(과 합치기). 만든 일과 다음 한 걸음만 옮긴 묶음은 숨긴다(저장은 그대로)
+  var SUMMARY = [["todo", "할 일 ", "개 추가"], ["done", "", "개 끝냄"], ["blocked", "막힘 ", "개"], ["suggested", "", "개 완료로 보임"]];
+  function shownChanges(task) {
+    return (task.changes || []).filter(function (c) {
+      return c.kind === "merge" || (c.kind !== "create" && SUMMARY.some(function (p) { return (c.counts || {})[p[0]]; }));
+    });
+  }
+  function changeSummary(change) {  // 한 번의 기록을 한 줄로
+    if (change.kind === "merge") return "카드를 합침 “" + cut(change.from_title) + "”";
+    var c = change.counts || {};
+    return SUMMARY.filter(function (p) { return c[p[0]]; }).map(function (p) { return p[1] + c[p[0]] + p[2]; }).join(" · ");
+  }
+  function changeDetail(change, task) {  // 펼치면 보이는 줄: 변경 묶음이 가진 줄 번호로 지금 카드의 글을 찾는다(저장 형식 그대로)
     var out = [], added = change.added || {};
-    function find(key, id) { return (task[key] || []).filter(function (x) { return x.id === id; })[0]; }
     function push(label, e) { out.push(label + " “" + cut(e.text) + "”" + (e.external || e.external_text ? " (외부)" : "")); }
     [["checklist", "할 일 추가"], ["log", "한 일 추가"], ["blocked", "막힘 추가"]].forEach(function (p) {
-      (added[p[0]] || []).forEach(function (id) { var e = find(p[0], id); if (e) push(p[1], e); });
+      (added[p[0]] || []).forEach(function (id) { var e = findLine(task, p[0], id); if (e) push(p[1], e); });
     });
-    (change.suggested || []).forEach(function (s) { var e = find("checklist", s.id); if (e) push("완료로 보임", e); });
-    if (change.next_step) out.push("다음 한 걸음을 바꿈");
-    if (change.kind === "merge") out.unshift("카드를 합침 “" + cut(change.from_title) + "”");
-    return { lines: out.slice(0, CHANGE_MAX), more: Math.max(0, out.length - CHANGE_MAX) };
+    (change.suggested || []).forEach(function (s) { var e = findLine(task, "checklist", s.id); if (e) push("완료로 보임", e); });
+    return out;
+  }
+  function undoPreview(change, task) {  // 되돌리면 사라지는 것 한 줄. 규칙은 서버 _undo와 같다(체크했거나 고친 할 일은 남는다)
+    if (change.kind === "merge") return "되돌리면 합쳐 온 줄이 지워지고 “" + cut(change.from_title) + "” 카드가 다시 나와요";
+    var added = change.added || {}, gone = [], kept = 0;
+    ["checklist", "log", "blocked"].forEach(function (key) {
+      (added[key] || []).forEach(function (id) {
+        var e = findLine(task, key, id);
+        if (!e) return;
+        if (key === "checklist" && (isDone(e) || e.by === "user")) kept += 1; else gone.push(e);
+      });
+    });
+    var marks = (change.suggested || []).map(function (s) { return findLine(task, "checklist", s.id); })
+      .filter(function (e) { return e && e.state === "suggested_done"; });
+    function names(xs) { return "‘" + cut(xs[0].text) + "’" + (xs.length > 1 ? " 외 " + (xs.length - 1) + "줄" : " 줄"); }
+    var parts = [];
+    if (gone.length) parts.push(names(gone) + "이 지워" + (marks.length ? "지고" : "져요"));
+    if (marks.length) parts.push(names(marks) + "의 완료로 보임 표시가 없어져요");
+    var text = parts.length ? "되돌리면 " + parts.join(", ") : "되돌려도 지워지는 줄이 없어요";
+    return kept ? text + " (체크했거나 고친 할 일은 남아요)" : text;
   }
   function newChanges(tasks, seenAt) {  // 아직 알리지 않은 AI 변경 묶음(되돌린 것·사용자의 합치기는 빼고 시간순)
     var out = [];
@@ -199,7 +228,7 @@
   var L = {
     NOW_MAX: NOW_MAX, DONE_FOLD: DONE_FOLD, shownItems: shownItems, active: active, progress: progress, allChecked: allChecked, nextIndex: nextIndex,
     isBlocked: isBlocked, statusKey: statusKey, sortCards: sortCards, filterCards: filterCards, nowList: nowList,
-    doneLines: doneLines, groupDone: groupDone, changeDetail: changeDetail, dayKey: dayKey, todayBriefing: todayBriefing, relTime: relTime, splitLines: splitLines,
+    doneLines: doneLines, groupDone: groupDone, shownChanges: shownChanges, changeSummary: changeSummary, changeDetail: changeDetail, undoPreview: undoPreview, dayKey: dayKey, todayBriefing: todayBriefing, relTime: relTime, splitLines: splitLines,
     linkedCard: linkedCard, changeText: changeText, newChanges: newChanges, latestChangeAt: latestChangeAt,
     similarCard: similarCard, SIMILAR_MIN: SIMILAR_MIN,
     GROUPS: GROUPS, groupKey: groupKey, groupCards: groupCards, cardLine: cardLine,

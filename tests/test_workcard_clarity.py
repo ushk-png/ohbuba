@@ -102,6 +102,32 @@ def test_messages_with_content_are_not_register_only(text):
     assert not workbench.register_only(text)
 
 
+@pytest.mark.parametrize("text", [
+    "이작업 작업카드 등록해줘", "이 작업 작업카드 등록해 줘", "이대화 작업카드 등록 해줘", "이일 작업카드로 만들어줘",
+    "이거 작업 카드로 등록 해 주세요", "이걸 작업카드에 등록해줘", "이건 할 일에 넣어줘", "방금 한 거 작업카드로 등록해줘",
+    "지금 한 일 작업카드에 올려 줘", "지금한거 작업카드 등록해줘", "위 내용 작업카드로 만들어 줘", "위내용 작업창에 넣어 줘",
+    "위에서 한 일 작업카드 등록해줘", "카드로 등록 해주세요", "카드로 등록해 줘", "작업카드 등록 해줘", "할일로 넣어 줘",
+    "작업창에 올려 놔줘", "이거를 작업카드로 등록해 주라", "방금 했던 거 작업카드에 추가해줘", "이것도 할 일에 추가해 주세요"])
+def test_register_only_with_pointing_words_and_voice_spacing(text):
+    assert workbench.register_only(text)
+
+
+@pytest.mark.parametrize("text", [
+    "설정 화면 고치는 일 작업카드로 등록해줘", "지금 한 일 중 로그인 오류를 작업카드로 만들어줘", "이작업 끝나면 메일 보내기 작업카드 등록해줘",
+    "위에서 말한 예산안 검토 할 일에 넣어줘", "한 시 회의 할 일에 넣어줘", "교통 카드 등록해줘", "신용카드로 결제해줘", "카드 만들어줘",
+    "이거 등록해줘", "지금 한 일 뭐야", "위 내용 정리해줘", "방금 한 거 다시 해줘", "일 좀 해줘", "작업카드 보여줘", "이 일 어떻게 해"])
+def test_sentences_with_content_or_without_a_target_are_not_register_only(text):
+    assert not workbench.register_only(text)
+
+
+def test_the_users_own_words_reach_the_card_and_are_refused_as_a_title(home, tmp_path):
+    said = "이작업 작업카드 등록해줘"
+    _, task = _run(tmp_path, TOPIC, said)
+    assert task["request"] == TOPIC
+    with pytest.raises(workbench.WorkbenchError):
+        workbench.ai_create(title=said)
+
+
 def test_a_title_made_of_the_request_words_is_refused_and_a_topic_title_passes(home, tmp_path):
     rig = make_rig(tmp_path, [tool_response(("workbench_create", {"title": "작업카드 등록"})), tool_response(CREATE),
                               text_response("끝")])
@@ -143,9 +169,9 @@ def test_lines_from_one_record_are_grouped_and_changes_say_what_changed():
                        "suggested": [{"id": "c1"}], "next_step": {"prev_item": None}}}
     out = _node("return {g: L.groupDone(D.lines).map(e => e.text), d: L.changeDetail(D.change, D), first: D.lines[0].text};", card)
     assert out["g"] == ["하나 · 둘", "외부", "내 줄"] and out["first"] == "하나"  # 원본은 그대로
-    assert out["d"]["lines"][0] == "할 일 추가 “아들이 요즘 하는 게임 물어보기”"
-    assert out["d"]["lines"][1] == "한 일 추가 “" + "가" * 29 + "…”"
-    assert len(out["d"]["lines"]) == 3 and out["d"]["more"] == 1
+    assert out["d"][0] == "할 일 추가 “아들이 요즘 하는 게임 물어보기”"
+    assert out["d"][1] == "한 일 추가 “" + "가" * 29 + "…”"
+    assert len(out["d"]) == 3  # 사라진 줄(gone)과 다음 한 걸음 이동은 보이지 않는다
 
 
 def test_detail_screen_shows_the_new_names_and_changes_without_the_create_entry():
@@ -173,3 +199,23 @@ def test_detail_screen_shows_the_new_names_and_changes_without_the_create_entry(
     assert out["banner"] == 0 and out["ext"] >= 2  # 띠는 없고 줄마다 "외부" 알약은 남는다
     assert len(out["changes"]) == 1 and "할 일 추가 “검토”" in out["changes"][0] and out["undo"] == 1
     assert out["posts"] == [["link_add", "urls", "https://example.com/b"]]
+
+
+def test_change_history_shows_only_work_kinds_one_line_each_and_what_undo_removes():
+    card = {"checklist": [{"id": "c1", "text": "게임 물어보기", "state": "open", "by": "ai"},
+                          {"id": "c2", "text": "체크한 일", "state": "done", "by": "ai"},
+                          {"id": "c3", "text": "고르기", "state": "suggested_done", "by": "ai"}],
+            "log": [{"id": "l1", "text": "후보를 정함"}], "blocked": [],
+            "changes": [{"id": "k", "kind": "create", "counts": {"todo": 3}},
+                        {"id": "n", "kind": "update", "counts": {"next": 1}, "next_step": {"prev_item": None}},
+                        {"id": "u", "kind": "update", "counts": {"todo": 2, "done": 1, "next": 1},
+                         "added": {"checklist": ["c1", "c2"], "log": ["l1"]}},
+                        {"id": "s", "kind": "update", "counts": {"suggested": 1}, "suggested": [{"id": "c3"}]},
+                        {"id": "m", "kind": "merge", "by": "user", "from_title": "옛 카드"}]}
+    out = _node("const c = L.shownChanges(D); return {ids: c.map(x => x.id), sum: c.map(L.changeSummary),"
+                " undo: c.map(x => L.undoPreview(x, D))};", card)
+    assert out["ids"] == ["u", "s", "m"]  # 만든 일과 다음 한 걸음만 옮긴 묶음은 숨긴다
+    assert out["sum"] == ["할 일 2개 추가 · 1개 끝냄", "1개 완료로 보임", "카드를 합침 “옛 카드”"]
+    assert out["undo"][0] == "되돌리면 ‘게임 물어보기’ 외 1줄이 지워져요 (체크했거나 고친 할 일은 남아요)"
+    assert out["undo"][1] == "되돌리면 ‘고르기’ 줄의 완료로 보임 표시가 없어져요"
+    assert "“옛 카드” 카드가 다시 나와요" in out["undo"][2]
