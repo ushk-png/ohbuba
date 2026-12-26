@@ -1296,7 +1296,10 @@ class Kernel:
                 self.__dict__["_ctx"] = live  # 이미 열려 있는 대화: 보는 대화만 바꾼다(내용은 그대로)
                 self._notify_conversation(cid, "view" if multi else reason)
                 return
-            if live is not None and multi and self.is_working(live):
+            # 대기열까지 보는 것은 화면 쪽(묶이지 않은 스레드)뿐이다. 대화에 묶인 스레드의 /새 같은 명령은 그 명령 자체가
+            # 대기열의 '실행 중' 작업이라, 커널이 도는지만 본다(이전과 같다)
+            screen = multi and getattr(self.__dict__.setdefault("_bound", threading.local()), "ctx", None) is None
+            if live is not None and screen and self.is_working(live):
                 return  # 지금 보는 대화가 도는 중인데 그 대화로 옮기라는 요청: 그대로 둔다
             pinned = {id(c) for c in self.channel_contexts.values()}
             own = [c for c in self.contexts if id(c) not in pinned]  # 컴퓨터 쪽 대화
@@ -1304,7 +1307,7 @@ class Kernel:
             if bound is None and id(current) in pinned:  # 컴퓨터 화면이 폰 대화를 보는 중: 폰 대화는 두고 컴퓨터 쪽을 바꾼다
                 current = next((c for c in own if c.run is None), own[0])
             target, created = current, False
-            if current.run is not None or (multi and self.is_working(current)):
+            if current.run is not None or (screen and self.is_working(current)):
                 idle = next((c for c in own if not self.is_working(c)), None) if multi else None
                 if idle is not None:
                     target = idle  # 상한 2: 도는 대화는 두고 쉬는 다른 대화 자리를 새로 쓴다

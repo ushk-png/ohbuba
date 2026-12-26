@@ -30,7 +30,7 @@ from ohbuba.tools.doc_read import DocRead
 from ohbuba.tools.files_read import FilesRead
 from ohbuba.tools.files_search import FilesSearch
 from ohbuba.tools.workspace import Workspace
-from test_conv_concurrent_two import config, hub_rig, rig_with_router, start_first
+from test_conv_concurrent_two import config, hub_rig, pump, rig_with_router, start_first
 
 
 # ------------------------------------------------------------------ 화면 이동(history)
@@ -113,6 +113,18 @@ def test_a_queued_task_counts_as_running_and_its_context_is_not_reused(tmp_path)
     before = rig.kernel.contexts[0].session.conversation_id
     rig.kernel.new_conversation()
     assert rig.kernel.contexts[0].session.conversation_id == before and len(rig.kernel.contexts) == 2
+
+
+def test_a_command_running_as_that_conversations_own_task_resets_it_in_place(tmp_path):
+    rig, _, gateway, workers = hub_rig(tmp_path)
+    rig.kernel.conversation_working = gateway.is_working
+    second_context_count: list[int] = []
+    workers._handler = lambda task: (rig.kernel.new_conversation(), second_context_count.append(len(rig.kernel.contexts)))
+    gateway.queue.submit(QueuedTask("web", "u", "/새"))
+    assert pump(workers, lambda: second_context_count)
+    with rig.kernel.use_context(rig.kernel.contexts[0]):  # 묶인 스레드
+        rig.kernel.new_conversation()
+    assert second_context_count == [1] and len(rig.kernel.contexts) == 1
 
 
 def test_status_is_shown_per_conversation_and_a_running_one_cannot_be_deleted(tmp_path):
