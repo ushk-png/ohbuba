@@ -15,9 +15,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from ohbuba.errors import ToolError
 from ohbuba.skills import hints as hints_mod
-from ohbuba.skills.meta import NAME_RE, SkillMeta, parse, summary_problem, with_version
+from ohbuba.skills.meta import (
+    DESC_MAX,
+    NAME_RE,
+    SkillMeta,
+    parse,
+    split_front,
+    summary_problem,
+    with_version,
+)
 
 REGISTRY_NAME = "registry.json"
 SKILLS_DIR = "skills"
@@ -26,6 +36,7 @@ TRASH_DIR = "skill_trash"
 SKILL_FILE = "SKILL.md"
 REF_DIR = "references"
 VERSIONS_DIR = "versions"
+JUNK_NAMES = ("thumbs.db", "desktop.ini")  # 운영체제가 만드는 파일: 스킬 내용으로 치지 않는다
 FILE_MAX = 100 * 1024  # 초안 파일 하나
 BODY_MAX = 20 * 1024  # 승인된 SKILL.md
 REF_MAX = 20 * 1024
@@ -132,7 +143,7 @@ def read_tree(root: Path, *, skip: tuple[str, ...] = (VERSIONS_DIR,), hidden: bo
         rel = path.relative_to(root).as_posix()
         if rel.split("/")[0] in skip or path.is_symlink() or not path.is_file():
             continue
-        if not hidden and any(p.startswith(".") for p in rel.split("/")):
+        if not hidden and (path.name.lower() in JUNK_NAMES or any(p.startswith(".") for p in rel.split("/"))):
             continue
         out[rel] = path.read_bytes().decode("utf-8", errors="replace")
     return out
@@ -740,7 +751,7 @@ class SkillStore:
             raise ToolError("가져올 SKILL.md가 없음", f"{_short(folder)}에 SKILL.md가 없습니다.", "경로를 확인하세요.")
         extra = sorted(str(f.relative_to(folder)).replace("\\", "/") for f in folder.rglob("*")
                        if (f.is_file() or f.is_symlink()) and not any(part.startswith(".") for part in f.relative_to(folder).parts)
-                       and not (f.name == SKILL_FILE and f.parent == folder)
+                       and not (f.name == SKILL_FILE and f.parent == folder) and not _left_out(f)
                        and not (f.parent == folder / REF_DIR and f.suffix == ".md" and not f.is_symlink()))
         if extra:  # 실행 파일이나 다른 파일이 든 폴더는 가져오지 않는다(스킬은 .md만)
             raise ToolError("스킬에 넣을 수 없는 파일이 있음", "스킬은 SKILL.md와 references/*.md만 담습니다: " + ", ".join(extra[:5]),
@@ -751,9 +762,47 @@ class SkillStore:
             for ref in sorted(refs.glob("*.md")):
                 if ref.is_file() and not ref.is_symlink():
                     files[f"{REF_DIR}/{ref.name}"] = ref.read_text(encoding="utf-8")
+        source_hash = tree_hash(files)
+        files[SKILL_FILE], adjusted = _fill_meta(files[SKILL_FILE], self.settings.summary_max_chars)
         meta, _ = parse(files[SKILL_FILE], self.builtin)
         mode = "edit" if meta is not None and self.entry(meta.name) is not None else "new"
-        return self.write_draft(files, mode=mode, requested=True, source=_short(folder), source_hash=tree_hash(files))
+        draft = self.write_draft(files, mode=mode, requested=True, source=_short(folder), source_hash=source_hash)
+        if adjusted:  # 검토 카드가 무엇을 채웠는지 보인다
+            draft.meta["adjusted"] = adjusted
+            write_private_text(self.drafts_dir / f"{draft.id}.meta.json", json.dumps(draft.meta, ensure_ascii=False))
+        return draft
+
+
+def _left_out(path: Path) -> bool:
+    """가져올 때 두고 오는 파일: 라이선스 고지와 운영체제가 만든 파일."""
+    if path.name.lower() in JUNK_NAMES:
+        return True
+    return path.stem.upper() in ("LICENSE", "LICENCE", "NOTICE") and path.suffix.lower() in ("", ".txt", ".md")
+
+
+def _fill_meta(text: str, summary_max: int) -> tuple[str, list[str]]:
+    """가져온 SKILL.md의 길거나 빠진 description·summary를 채운다. (새 글, 채운 것). 긴 설명 원문은 본문에 남긴다."""
+    data, body, _ = split_front(text)
+    if data is None:
+        return text, []
+    notes: list[str] = []
+    desc = data.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        desc = next((x.strip() for x in body.splitlines() if x.strip() and not x.lstrip().startswith("#")), "")
+        if desc:
+            data["description"] = desc = desc[:DESC_MAX]
+            notes.append("description을 본문 첫 줄로 채움")
+    elif len(desc) > DESC_MAX:
+        body = f"{body.rstrip()}\n\n## 원래 설명\n{desc.strip()}\n"
+        data["description"] = desc = " ".join(desc.split())[:DESC_MAX]
+        notes.append(f"description을 {DESC_MAX}자로 줄임(원문은 본문 끝)")
+    if summary_problem(data.get("summary"), summary_max) and isinstance(desc, str) and desc.strip():
+        data["summary"] = " ".join(desc.split())[:summary_max].strip()
+        notes.append("summary(목록 한 줄)를 description에서 만듦")
+    if not notes:
+        return text, []
+    head = yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=10_000)
+    return f"---\n{head}---\n{body}", notes
 
 
 def _short(path: Path) -> str:

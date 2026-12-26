@@ -129,7 +129,7 @@ def test_row_shows_running_text_label_and_channel_names():
       {id:"e", title:"채널 없음", status:"", channels:[], kind:"chat", last_ts:1},
       {id:"f", title:"오류", status:"error", channels:["web"], kind:"chat", last_ts:1}]''')
     a, b, c, d, e, f = out
-    assert a["states"] == ["실행 중"] and "실행 중" in a["text"] and a["chans"] == ["Telegram", "웹"]
+    assert a["states"] == ["실행 중"] and "실행 중" in a["text"] and a["chans"] == ["Telegram"]
     assert b["states"] == ["승인 대기"] and f["states"] == ["오류로 끝남"]
     assert c["states"] == [] and c["chans"] == ["CLI"]
     assert d["chans"] == ["예약"]  # kind가 scheduled면 예약 표시

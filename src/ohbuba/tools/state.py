@@ -8,7 +8,10 @@ from pathlib import Path
 
 @dataclass
 class ReadCache:
-    """수정 시각이 같으면 같은 파일을 다시 읽지 않기 위한 기록."""
+    """수정 시각이 같으면 같은 파일을 다시 읽지 않기 위한 기록.
+
+    "이미 읽은 내용"이라고 답해도 되는 것은 그 본문이 지금 대화에 있을 때뿐이다.
+    대화에서 내용을 빼는 쪽(압축, 새 대화)이 여기의 기록도 지운다."""
 
     _full: dict[Path, int] = field(default_factory=dict)
     _reads: dict[Path, int] = field(default_factory=dict)
@@ -27,6 +30,15 @@ class ReadCache:
 
     def invalidate(self, path: Path) -> None:
         self._full.pop(path, None)
+
+    def forget_contents(self) -> None:
+        """대화에서 본문이 빠졌을 수 있다(압축): 다음 읽기는 내용을 다시 준다. 읽은 횟수는 남긴다."""
+        self._full.clear()
+
+    def clear(self) -> None:
+        """새 대화: 아무것도 읽지 않은 상태로."""
+        self._full.clear()
+        self._reads.clear()
 
 
 @dataclass

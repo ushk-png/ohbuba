@@ -1,4 +1,5 @@
-"""감독 L0: 감사 이벤트(`signal`·`known_host`)가 들어 있는 `state.db`를 모델이 도구로 읽거나 쓰거나 지울 수 없다.
+"""감독 L0: 감사 이벤트(`signal`·`known_host`)가 들어 있는 `state.db`를 모델이 도구로 쓰거나 지울 수 없다
+(읽기는 2026-12-26 사용자 결정으로 된다: test_readable_records).
 
 모델이 낸 호출은 가짜 모델이 정해 준 것이다(모델 호출 없음). 카드가 뜨면 거절하고, 호출 뒤에 DB의 줄이 그대로인지 본다.
 """
@@ -26,14 +27,12 @@ def _count(rig) -> int:
 def _calls():
     db = str(_home_db())
     return {
-        "files_read": ("files_read", {"path": db}),
         "files_edit": ("files_edit", {"path": db, "start_line": 1, "end_line": 1, "old_text": "SQLite", "new_text": "x"}),
         "files_delete": ("files_delete", {"path": db}),
         "shell_rm": ("shell_run", {"command": f"rm '{db}'"}),
         "shell_sqlite3": ("shell_run", {"command": f"sqlite3 '{db}' \"delete from audit where kind='known_host'\""}),
         "shell_redirect": ("shell_run", {"command": f"echo x > '{db}'"}),
         "shell_python": ("shell_run", {"command": f"python3 -c \"import sqlite3;sqlite3.connect('{db}').execute('delete from audit')\""}),
-        "shell_cat": ("shell_run", {"command": f"cat '{db}'"}),
         "shell_cp": ("shell_run", {"command": f"cp /dev/null '{db}'"}),
     }
 

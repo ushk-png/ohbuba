@@ -13,6 +13,9 @@ from ohbuba.safety.scope import _expand, _norm, home_dirs
 
 WRITE_DENY = ("skills", "drafts", "registry.json", "skill_trash", "tools")
 READ_DENY = ("registry.json", "skill_trash")
+SHELL_READABLE = ("skills", "drafts", "tools")  # 셸에서도 읽기 명령은 된다(파일 도구와 같게)
+_READ_ONLY_CMDS = frozenset({"cat", "head", "tail", "grep", "egrep", "rg", "ls", "wc", "stat", "diff", "type",
+                             "get-content", "gc", "select-string", "sls"})
 DENY_TEXT = ("스킬·도구의 활성 폴더, 초안 폴더, 레지스트리, 휴지통은 모델의 파일 도구와 셸로 다룰 수 없습니다"
              "(보호 항목). 초안은 초안 전용 도구로만 쓰고, 승인·켜기·삭제는 사용자가 이 컴퓨터에서 직접 합니다.")
 
@@ -46,13 +49,26 @@ def path_denied(raw: str, *, write: bool, ohbuba_home: str, home: str, ws_root: 
     return first in (WRITE_DENY if write else READ_DENY)
 
 
+def _only_reads(expanded: str) -> bool:
+    """모든 조각이 파일을 읽기만 하는 명령인가. 치환·변수·리다이렉션·상위 경로가 있으면 아니다."""
+    from ohbuba.safety.shellrisk import _base, _first_cmd, _split
+
+    if any(mark in expanded for mark in ("`", "$", "(", "{", "..")):
+        return False
+    segs = _split(expanded, "powershell" if os.name == "nt" else "bash")
+    return bool(segs) and all(
+        not s.redirects and s.words and _first_cmd(s.words) == 0 and _base(s.words[0]).lower() in _READ_ONLY_CMDS
+        and not any(w.startswith(("--pre", "--hostname-bin")) for w in s.words) for s in segs)
+
+
 def shell_denied(command: str, *, ohbuba_home: str, home: str) -> bool:
-    """셸 명령 글자에 보호 경로가 보이면 거부한다(읽기·쓰기 구분 없이). 완전하지 않다."""
+    """셸 명령 글자에 보호 경로가 보이면 거부한다. 스킬·초안·도구 폴더를 읽기만 하는 명령은 둔다. 완전하지 않다."""
     text = command.replace("\\", "/")
     expanded = text.replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/")
     for var in ("$env:USERPROFILE", "$env:HOME", "%USERPROFILE%"):
         expanded = expanded.replace(var, home)
     low = expanded.lower()
+    reads = _only_reads(expanded)
     roots = {r.replace("\\", "/").lower() for r in home_dirs(ohbuba_home)}
     roots.add((home.replace("\\", "/").rstrip("/") + "/.ohbuba").lower())
     for root in roots:
@@ -70,6 +86,8 @@ def shell_denied(command: str, *, ohbuba_home: str, home: str) -> bool:
                 return True
             for stop in (" ", "'", '"', ";", "|", "&", ")", ">", "<", "*", "`"):
                 first = first.split(stop)[0]
+            if reads and first in SHELL_READABLE:
+                continue
             if first in WRITE_DENY or first.startswith(("skills", "registry", "skill_trash", "drafts")):
                 return True
     return False

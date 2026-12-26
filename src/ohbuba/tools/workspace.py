@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from ohbuba import folders
 from ohbuba import worktree as wt
 from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
 from ohbuba.gitutil import GitRunner, SubprocessGit
+from ohbuba.safety.pathcheck import is_within
 from ohbuba.tools.fs import FileSystem, RealFileSystem
 
 
@@ -73,10 +75,25 @@ class Workspace:
                 pass
         return real
 
-    def resolve(self, raw: str, *, allow_outside: bool = False, allow_uploads: bool = False) -> Path:
+    def extra_folder(self, raw: str | Path) -> folders.Folder | None:
+        """raw가 작업 공간 밖이면서 설정의 접근 폴더 안이면 그 폴더. 가장 안쪽 폴더의 설정을 따른다."""
+        try:
+            candidate = Path(os.path.expanduser(str(raw)))
+            real = self._remap(self.fs.resolve(candidate if candidate.is_absolute() else self.primary / candidate))
+        except (OSError, ValueError, RuntimeError):
+            return None
+        if self._inside(real):
+            return None
+        found = [f for f in folders.active()
+                 if str(Path(f.path).resolve()) == f.path and is_within(real, f.path)]  # 폴더가 링크로 바뀌면 쓰지 않는다
+        return max(found, key=lambda f: len(f.path), default=None)
+
+    def resolve(self, raw: str, *, allow_outside: bool = False, allow_uploads: bool = False,
+                extra: str | None = None) -> Path:
         """모델이 준 경로를 실제 경로로 바꾼다. 작업 공간 밖이면 거절한다.
 
-        allow_outside는 사용자가 승인 카드로 허락한 읽기에만 켠다(게이트가 정함)."""
+        allow_outside는 사용자가 승인 카드로 허락한 읽기에만 켠다(게이트가 정함).
+        extra는 접근 폴더도 받는 호출만 켠다("read" 또는 "write"). 기본은 작업 공간만이다."""
         if not raw or not raw.strip():
             raise ToolError(
                 "경로가 비어 있음", "path는 빈 문자열일 수 없습니다.", "읽을 파일의 경로를 지정하세요."
@@ -87,6 +104,23 @@ class Workspace:
         real = self._remap(self.fs.resolve(candidate))
         if allow_uploads and is_upload_path(real):
             return real  # 첨부 보관 폴더는 읽기만 허용(쓰기·삭제 도구는 이 값을 켜지 않는다)
+        folder = self.extra_folder(real) if extra else None
+        if folder is not None:
+            if extra == "read":
+                return real
+            if not folder.write:
+                raise ToolError(
+                    f"읽기만 허용한 폴더라 바꿀 수 없음: {raw}",
+                    "설정의 접근 폴더에서 이 폴더는 쓰기가 꺼져 있습니다.",
+                    "재시도하거나 셸로 바꾸지 말고, 필요하면 사용자에게 설정에서 쓰기를 켜 달라고 알리세요.",
+                )
+            if ".git" in (p.casefold() for p in real.parts[len(Path(folder.path).parts):]):
+                raise ToolError(
+                    f"접근 폴더의 .git 안은 바꿀 수 없음: {raw}",
+                    "git 훅과 설정은 다음 git 명령 때 실행될 수 있습니다.",
+                    "재시도하지 말고 사용자에게 알리세요.",
+                )
+            return real
         if not allow_outside and not self._inside(real):
             raise ToolError(
                 f"작업 공간 밖의 경로는 읽을 수 없음: {raw}",

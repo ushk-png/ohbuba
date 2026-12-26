@@ -74,7 +74,8 @@ def _scheduled(kernel: Any) -> bool:
 def _eligible(kernel: Any, run: Any) -> bool:
     if getattr(kernel._approver, "stop_requested", False) is True or kernel._limits.hit(run) is not None:
         return False
-    return rules.eligible(kernel._observer.spend_usd_for_run(run.run_id), run.calls)
+    return rules.eligible(kernel._observer.spend_usd_for_run(run.run_id), run.calls,
+                          meta_rules.tuning(kernel._config.raw).short_run_calls)
 
 
 def _near(kernel: Any, run: Any) -> bool:
@@ -151,7 +152,8 @@ def _judge(kernel: Any, run: Any, *, final: bool) -> None:
     for entry in list(run.review.waiting):
         trigger, sent_call, mark = entry
         if trigger in (meta_rules.SAME_CALL, meta_rules.SAME_ERROR):
-            again = meta_rules.recurred(trigger, run.meta.steps, sent_call, kernel._limits.grace.repeat_errors)
+            again = meta_rules.recurred(trigger, run.meta.steps, sent_call, kernel._limits.grace.repeat_errors,
+                                        meta_rules.tuning(kernel._config.raw).same_call_repeats)
             result = meta_rules.reaction(run.calls, sent_call, again)
         else:
             result = meta_rules.state_reaction(run.calls, sent_call, meta_notice._mark(kernel) != mark)

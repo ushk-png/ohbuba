@@ -105,7 +105,7 @@ def test_scope_badge_in_the_page_releases_with_one_click_and_no_confirm():
     assert "confirm(" not in body and 'preset: ""' in body
 
 
-def test_shell_reading_the_settings_file_is_refused_for_the_agent_in_every_mode(tmp_path, monkeypatch):
+def test_shell_can_read_but_not_change_the_settings_file_in_every_mode(tmp_path, monkeypatch):
     from ohbuba.config import ohbuba_home
     from ohbuba.models.fake import tool_response as tr
 
@@ -116,7 +116,11 @@ def test_shell_reading_the_settings_file_is_refused_for_the_agent_in_every_mode(
         rig, approver = _rig(tmp_path / mode, monkeypatch, [tr(call), text_response("끝")], {"a.txt": "x\n"}, mode=mode)
         rig.kernel.handle("정리해줘")
         text = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
-        assert "mode: high_only" not in text, mode
+        assert "mode: high_only" in text, mode  # 읽기는 설정 변경이 아니다(2026-12-26 사용자 결정)
+        write = ("shell_run", {"command": f"echo x >> {ohbuba_home() / 'config.yaml'}"})
+        rig, approver = _rig(tmp_path / f"w-{mode}", monkeypatch, [tr(write), text_response("끝")], {"a.txt": "x\n"}, mode=mode)
+        rig.kernel.handle("정리해줘")
+        assert (ohbuba_home() / "config.yaml").read_text(encoding="utf-8") == "approvals:\n  mode: high_only\n", mode
 
 
 def _delete_calls(n):

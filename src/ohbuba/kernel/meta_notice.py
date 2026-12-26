@@ -88,7 +88,8 @@ def _conditions(kernel: Any, run: Any) -> dict[str, dict[str, Any]]:
     """지금 참인 신호와 그 사실."""
     found: dict[str, dict[str, Any]] = {}
     steps = run.meta.steps
-    call = rules.same_call(steps)
+    tuned = rules.tuning(kernel._config.raw)
+    call = rules.same_call(steps, tuned.same_call_repeats)
     if call is not None:
         found[rules.SAME_CALL] = {"tool": call[0], "n": call[1]}
     error = rules.same_error(steps, kernel._limits.grace.repeat_errors)
@@ -99,8 +100,9 @@ def _conditions(kernel: Any, run: Any) -> dict[str, dict[str, Any]]:
     if stalled is not None and done < items:
         found[rules.PLAN_STALL] = {"n": stalled}
     limits = kernel._limits
-    if rules.progress_stalled(limits.used(run, "time"), limits.limit(run, "time"), items, done):
-        found[rules.NO_PROGRESS] = {"pct": int(rules.NO_PROGRESS_TIME_RATIO * 100)}
+    if rules.progress_stalled(limits.used(run, "time"), limits.limit(run, "time"), items, done,
+                              tuned.no_progress_time_ratio):
+        found[rules.NO_PROGRESS] = {"pct": int(tuned.no_progress_time_ratio * 100)}
     if run.meta.suspects:
         found[rules.COMPACTION] = run.meta.suspects[0]
     wrong = _mismatched(kernel)
@@ -166,7 +168,8 @@ def _judge_reactions(kernel: Any, run: Any, *, final: bool) -> None:
         if kind in meta.judged:
             continue
         if kind in (rules.SAME_CALL, rules.SAME_ERROR):
-            again = rules.recurred(kind, meta.steps, sent_call, kernel._limits.grace.repeat_errors)
+            again = rules.recurred(kind, meta.steps, sent_call, kernel._limits.grace.repeat_errors,
+                                   rules.tuning(kernel._config.raw).same_call_repeats)
             result = rules.reaction(run.calls, sent_call, again)
         elif kind == rules.COMPACTION:
             result = rules.compaction_reaction(meta.steps, run.calls, sent_call, mark["before"], mark["risen"])
@@ -221,7 +224,8 @@ def check(kernel: Any, run: Any) -> set[str]:
             if kind not in run.meta.seen:
                 run.meta.seen.add(kind)
                 _event(kernel, run, "meta_signal", {"kind": kind, "call": run.calls})
-            if (kind not in run.meta.sent and not rules.is_short_run(run.calls + 1)
+            if (kind not in run.meta.sent
+                    and not rules.is_short_run(run.calls + 1, rules.tuning(kernel._config.raw).short_run_calls)
                     and enabled(kernel._config, kind)):
                 _send(kernel, run, kind, facts)
         return set(found)
@@ -244,7 +248,7 @@ def finish_run(kernel: Any, run: Any) -> None:
         observer = kernel._observer
         data: dict[str, Any] = {
             "calls": run.calls,
-            "short": rules.is_short_run(run.calls),
+            "short": rules.is_short_run(run.calls, rules.tuning(kernel._config.raw).short_run_calls),
             "tags": rules.failure_tags(run.meta.seen),
             "reasoning_tokens": observer.run_reasoning_tokens(run.run_id),  # None = 알 수 없음
             "long_input_cost_share": observer.run_long_input_cost_share(run.run_id),  # None = 비용 기록 없음
