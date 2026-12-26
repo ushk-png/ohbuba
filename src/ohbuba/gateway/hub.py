@@ -51,7 +51,7 @@ WAIT_OTHER_TEXT = "다른 대화가 실행 중이라 순서를 기다려요."  #
 BUSY_TEXT = "작업 중입니다. 대기열이 가득 차서 이 메시지는 받지 못했습니다. 잠시 뒤에 다시 보내세요."
 INTERNAL_ERROR_TEXT = "내부 오류로 이 작업을 끝냈습니다. 다음 작업은 계속합니다. 되풀이되면 터미널에서 `ohbuba doctor`로 점검하세요."
 POLL_SEC = 0.05
-PHONE_AUTO_MINUTES = 60  # 임의로 정한 값(사용자 확인 전): 텔레그램에서 켠 자동 모드가 저절로 꺼지는 시간
+PHONE_AUTO_HOURS = 10  # 사용자가 확정한 값: 텔레그램에서 켠 자동 모드가 저절로 꺼지는 시간
 NO_PASSWORD_TEXT = "자동 모드 암호가 아직 없습니다. 컴퓨터에서 먼저 암호를 정하세요(ohbuba telegram auto-password set)."
 
 
@@ -257,7 +257,7 @@ class Gateway:
         self.approval_mode = modes_mod.DEFAULT_MODE  # 이 세션의 승인 모드. 웹 서버·CLI가 설정의 시작 값을 넣는다(자동은 저장하지 않는다)
         self.approval_default = modes_mod.DEFAULT_MODE
         self._phone_auto = ""  # 자동 모드를 켠 텔레그램 대화 번호(/new로 바뀌면 꺼진다)
-        self._phone_auto_until = 0.0  # 켠 뒤 PHONE_AUTO_MINUTES가 지나면 꺼진다(메모리에만 둔다)
+        self._phone_auto_until = 0.0  # 켠 뒤 PHONE_AUTO_HOURS가 지나면 꺼진다(메모리에만 둔다)
         self.mode_recorder: Any = None  # 2F-35: (종류, 내용)을 감사 기록에 남기는 함수. CLI·웹 실행이 감사 기록을 만든 뒤 넣는다
         self._scopes: dict[str, tuple[str, str]] = {}  # 대화 번호 → (사용자가 고른 작업 범위, 허용할 테스트 명령). 메모리에만, 다시 시작하면 해제
         self.progress_listeners: list[Any] = []
@@ -558,10 +558,10 @@ class Gateway:
         return bool(self._phone_auto)
 
     def _expire_phone_auto(self) -> None:
-        """켠 뒤 PHONE_AUTO_MINUTES가 지났으면 끄고 텔레그램에 알린다."""
+        """켠 뒤 PHONE_AUTO_HOURS가 지났으면 끄고 텔레그램에 알린다."""
         if self._phone_auto and self._clock.time() >= self._phone_auto_until:
-            self.stop_phone_auto(f"{PHONE_AUTO_MINUTES}분 지남")
-            self.notify(f"자동 모드를 켠 지 {PHONE_AUTO_MINUTES}분이 지나 껐습니다. 이제 고위험만 확인입니다. "
+            self.stop_phone_auto(f"{PHONE_AUTO_HOURS}시간 지남")
+            self.notify(f"자동 모드를 켠 지 {PHONE_AUTO_HOURS}시간이 지나 껐습니다. 이제 고위험만 확인입니다. "
                         "다시 켜려면 /승인 자동", "telegram")
 
     def phone_auto_gate(self) -> str:
@@ -603,34 +603,41 @@ class Gateway:
                 self.notify("텔레그램에서 자동 모드 암호를 연속으로 틀려 켜기를 막았습니다.", "web")
             return blocked_text(telegram_auto_password.blocked_left(now))
         if result == telegram_auto_password.LOCK:
-            self._lock_telegram()
-            return "암호를 계속 틀려 텔레그램을 잠갔습니다. 푸는 것은 이 컴퓨터에서만 됩니다(ohbuba telegram unlock)."
+            if self._lock_telegram():
+                return "암호를 계속 틀려 텔레그램을 잠갔습니다. 푸는 것은 이 컴퓨터에서만 됩니다(ohbuba telegram unlock)."
+            telegram_auto_password.block_now(now)  # 못 잠갔으니 추측 기회를 새로 주지 않고 차단 시간을 건다
+            return (f"잠그지 못했습니다. {telegram_auto_password.BLOCK_SEC // 60}분 동안 암호 입력을 막았습니다. "
+                    "컴퓨터에서 확인하세요.")
         if result == telegram_auto_password.WRONG:
             self._record_mode("mode_refused", "텔레그램 자동 모드 켜기 거절: 암호가 맞지 않음 | 채널: telegram")
             return "암호가 맞지 않습니다."
         self._phone_auto = self.conversation_fn()
-        self._phone_auto_until = now + PHONE_AUTO_MINUTES * 60
+        self._phone_auto_until = now + PHONE_AUTO_HOURS * 3600
         self._record_mode("mode_change", "텔레그램 자동 모드 켬 | 채널: telegram")
         self.notify("텔레그램 대화의 자동 모드가 켜졌습니다. 끄려면 [텔레그램 자동 모드 끄기]를 누르세요.", "web")
         return ("이 텔레그램 대화를 자동 모드로 바꿨습니다. 승인 카드 없이 삭제·전송도 실행합니다. "
                 "텔레그램 계정을 가진 사람도 같은 일을 시킬 수 있습니다. 설정·승인·예산·보안 변경은 여전히 거부합니다. "
-                f"{PHONE_AUTO_MINUTES}분이 지나거나 새 대화를 시작하거나 다시 시작하면 꺼집니다. 끄기: /승인 자동 끄기")
+                f"{PHONE_AUTO_HOURS}시간이 지나거나 새 대화를 시작하거나 다시 시작하면 꺼집니다. 끄기: /승인 자동 끄기")
 
-    def _lock_telegram(self) -> None:
-        """암호를 연이어 틀려 채널을 잠근다(풀기는 기존대로 컴퓨터에서만)."""
+    def _lock_telegram(self) -> bool:
+        """암호를 연이어 틀려 채널을 잠근다(풀기는 기존대로 컴퓨터에서만). 잠갔으면 True, 못 잠갔으면 False."""
         from ohbuba import telegram_lock
 
         self.stop_phone_auto("암호를 연속으로 틀림")
-        self._record_mode("mode_refused", "텔레그램 잠금: 자동 모드 암호 차단 반복 | 채널: telegram")
-        self.notify("텔레그램에서 자동 모드 암호를 계속 틀려 텔레그램을 잠갔습니다. 푸는 것은 이 컴퓨터에서만 됩니다.", "web")
         try:
             telegram_lock.lock()
-        except Exception:  # noqa: BLE001  설정을 못 써도 켜지는 일은 없다(암호 관문은 그대로)
-            return
+        except Exception:  # noqa: BLE001  잠금을 못 써도 숨기지 않는다: 알리고 입력을 막는다
+            self._record_mode("mode_refused", "텔레그램 잠금 실패: 자동 모드 암호 차단 반복 | 채널: telegram")
+            self.notify("텔레그램에서 자동 모드 암호를 계속 틀렸지만 텔레그램을 잠그지 못했습니다. "
+                        f"암호 입력을 {telegram_auto_password.BLOCK_SEC // 60}분 막았습니다. 컴퓨터에서 확인하세요.", "web")
+            return False
+        self._record_mode("mode_refused", "텔레그램 잠금: 자동 모드 암호 차단 반복 | 채널: telegram")
+        self.notify("텔레그램에서 자동 모드 암호를 계속 틀려 텔레그램을 잠갔습니다. 푸는 것은 이 컴퓨터에서만 됩니다.", "web")
         for adapter in list(self._adapters.values()):
             refresh = getattr(adapter, "refresh_lock", None)
             if callable(refresh):
                 refresh()
+        return True
 
     def _record_mode(self, kind: str, detail: str) -> None:
         """승인 모드의 바뀜·거절을 감사 기록에 한 줄 남긴다(2F-35). 못 남겨도 모드 바꾸기는 막지 않는다."""

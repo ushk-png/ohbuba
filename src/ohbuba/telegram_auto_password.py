@@ -111,6 +111,16 @@ def check(password: str | None, now: float) -> str:
         return result
 
 
+def block_now(now: float) -> None:
+    """잠그지 못했을 때: 차단 시간을 건다. 틀린 횟수는 0, 차단 횟수는 한 번 더 틀리면 다시 잠금을 시도하도록 둔다."""
+    from ohbuba import config_store
+
+    with config_store.WRITE_LOCK:
+        state = load()
+        if state.has_password:
+            _save(replace(state, failures=0, blocked_until=now + BLOCK_SEC, blocks=MAX_BLOCKS - 1))
+
+
 def set_password(password: str, now: float) -> None:
     """컴퓨터에서 정한다. 빈 값은 저장하지 않는다(관문이 무의미해진다). 틀린 횟수와 차단은 새로 시작한다."""
     if not password:

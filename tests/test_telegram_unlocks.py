@@ -151,7 +151,7 @@ def test_phone_defaults_to_high_only_and_auto_is_switched_from_the_phone():
     set_pw()
     assert gw.approval_mode == modes.HIGH_ONLY and not gw.phone_auto_on()
     gw.set_phone_auto(True, password=PW)
-    clock.advance(30 * 60)  # 켠 뒤 60분이 지나면 꺼진다(기본값 변경: 시험 test_telegram_auto_password에서 따로 본다)
+    clock.advance(30 * 60)  # 켠 뒤 10시간이 지나면 꺼진다(12시간 시험을 30분으로 바꾼 것은 10시간과 충돌하지 않아 그대로 둔다. 만료는 test_telegram_auto_password에서 따로 본다)
     assert gw.phone_auto_on() and gw.approval_mode == modes.AUTO
     gw.set_phone_auto(False)
     assert gw.approval_mode == modes.HIGH_ONLY

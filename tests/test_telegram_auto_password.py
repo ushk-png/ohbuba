@@ -15,7 +15,7 @@ from fakes import FakeClock
 from ohbuba import telegram_auto_password as tap
 from ohbuba import telegram_lock
 from ohbuba.config import ohbuba_home
-from ohbuba.gateway.hub import PHONE_AUTO_MINUTES, Gateway
+from ohbuba.gateway.hub import PHONE_AUTO_HOURS, Gateway
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import modes
 from ohbuba.safety.scope import is_auth_file
@@ -110,18 +110,27 @@ def test_hub_refuses_to_turn_on_without_the_right_password():
     assert PW not in " ".join(notes) and "틀림" not in " ".join(notes)
 
 
-def test_turning_off_needs_no_password_and_expires_after_the_time_limit():
-    gw, notes = hub()
+def test_turning_off_needs_no_password():
+    gw, _ = hub()
     set_pw()
     gw.set_phone_auto(True, PW)
     gw.set_phone_auto(False)
     assert not gw.phone_auto_on()
-    gw.set_phone_auto(True, PW)
-    gw._clock.advance(PHONE_AUTO_MINUTES * 60 - 1)
-    assert gw.phone_auto_on()
-    gw._clock.advance(2)
+
+
+def test_auto_mode_expires_after_exactly_ten_hours_and_telegram_is_told():
+    assert PHONE_AUTO_HOURS == 10  # 사용자가 확정한 값: 상수를 바꿔도 이 시험이 알려 준다
+    gw, notes = hub()
+    sent = []
+    gw.notify = lambda text, channel=None, **kw: sent.append((channel, text))
+    set_pw()
+    assert "10시간이 지나거나" in gw.set_phone_auto(True, PW)
+    gw._clock.advance(10 * 3600 - 1)  # 10시간 직전: 아직 켜져 있다
+    assert gw.phone_auto_on() and gw.approval_mode == modes.AUTO
+    gw._clock.advance(2)  # 10시간이 지났다
     assert not gw.phone_auto_on() and gw.approval_mode != modes.AUTO
-    assert any(f"{PHONE_AUTO_MINUTES}분 지남" in n for n in notes)
+    assert any("10시간 지남" in n for n in notes)
+    assert any(c == "telegram" and "10시간이 지나 껐습니다" in t for c, t in sent)
 
 
 def test_hub_blocks_after_three_wrong_then_locks_telegram_after_two_blocks_and_records_it():
@@ -140,6 +149,45 @@ def test_hub_blocks_after_three_wrong_then_locks_telegram_after_two_blocks_and_r
     for word in ("거절", "차단", "잠금"):
         assert word in text
     assert PW not in text
+
+
+def three_blocks_then_lock(gw):
+    for _ in range(3):
+        gw.set_phone_auto(True, "x")
+    gw._clock.advance(tap.BLOCK_SEC + 1)
+    return [gw.set_phone_auto(True, "x") for _ in range(3)][-1]
+
+
+def test_a_failed_lock_is_not_hidden_and_the_guessing_does_not_restart(monkeypatch):
+    gw, notes = hub()
+    sent = []
+    gw.notify = lambda text, channel=None, **kw: sent.append(text)
+    set_pw()
+
+    def broken(*_a, **_k):
+        raise OSError("설정을 쓰지 못함")
+
+    monkeypatch.setattr(telegram_lock, "lock", broken)
+    reply = three_blocks_then_lock(gw)
+    assert "잠그지 못했습니다" in reply and "15분" in reply and "컴퓨터에서 확인" in reply and "잠갔습니다" not in reply
+    assert not telegram_lock.is_locked() and not gw.phone_auto_on()
+    assert "막았습니다" in gw.set_phone_auto(True, PW) and not gw.phone_auto_on()  # 맞는 암호도 바로는 안 된다
+    state = tap.load()
+    assert state.blocked_until == gw._clock.time() + tap.BLOCK_SEC and state.failures == 0
+    assert state.blocks == tap.MAX_BLOCKS - 1  # 횟수를 0으로 돌려 추측을 새로 시작하게 두지 않는다
+    assert any("잠금 실패" in n for n in notes) and any("잠그지 못했" in t for t in sent)
+    assert not any("텔레그램을 잠갔습니다" in t for t in sent)
+    gw._clock.advance(tap.BLOCK_SEC + 1)  # 차단이 끝난 뒤 또 3번 틀리면 다시 잠금을 시도한다
+    assert "잠그지 못했습니다" in [gw.set_phone_auto(True, "x") for _ in range(3)][-1]
+
+
+def test_a_lock_that_works_keeps_the_old_behavior():
+    gw, notes = hub()
+    set_pw()
+    reply = three_blocks_then_lock(gw)
+    assert "잠갔습니다" in reply and telegram_lock.is_locked()
+    assert tap.load().blocks == 0 and tap.load().blocked_until == 0.0
+    assert any("잠금:" in n for n in notes) and not any("잠금 실패" in n for n in notes)
 
 
 def test_success_clears_counts_and_a_restart_keeps_the_block():
