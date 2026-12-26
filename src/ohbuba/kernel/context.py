@@ -49,6 +49,7 @@ class ConversationContext:
     plan_token_mark: int = 0
     cloned_dirs: list[str] = field(default_factory=list)
     memory_block: str = ""  # 이 대화의 시스템 지시에 붙인 기억 묶음
+    app_block: str = ""  # 이 대화의 "연결된 외부 앱" 안내(도구 목록과 함께 만든다)
     skill_notes: list[str] = field(default_factory=list)
     tools: Any = None  # 이 대화의 도구 묶음(내장 + 이 대화의 사용자 도구)
     tool_defs: list[dict[str, Any]] = field(default_factory=list)

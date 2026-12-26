@@ -46,6 +46,7 @@ class SkillContext:
     proposed: bool = False  # 이번 작업에서 저장 제안을 했나
     picked: list[str] = field(default_factory=list)  # 사용자가 /스킬 <이름>이나 말로 직접 고른 스킬(모델이 고른 것보다 우선)
     pending_picks: list[str] = field(default_factory=list)  # 다음 사용자 메시지에 붙일 스킬
+    app_state: Callable[[str], str] = lambda name: "설치 안 됨"  # 외부 앱의 지금 상태(커널이 넣는다)
 
     def new_conversation(self) -> None:
         self.loaded.clear()
@@ -83,7 +84,8 @@ class SkillContext:
         refs = {k: v for k, v in files.items() if k.startswith(REF_DIR + "/") and k.endswith(".md")}
         self.loaded.append(name)
         store.note_use(name)
-        return load_text(name, item.get("version"), body, refs)
+        apps = ", ".join(f"{a}({self.app_state(a)})" for a in (meta.apps if meta is not None else ()))
+        return load_text(name, item.get("version"), body, refs, apps=apps)
 
     def find(self, keyword: str, limit: int = FIND_LIMIT) -> list[SkillMeta]:
         """skill_find: 스냅샷의 이름·description·not_for·summary에서 키워드를 찾는다(모델 호출 없음).

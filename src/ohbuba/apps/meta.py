@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,9 +36,12 @@ MODEL_LABELS = {"none": "쓰지 않음", "ollama": "이 컴퓨터의 Ollama", "r
                 "xai_key": "xAI API 키(별도 요금)"}
 RISKS = ("medium", "high")
 TIMEOUT_DEFAULT = 600
-KEYS = ("name", "description", "package", "version", "extras", "mcp", "env", "set_env", "model", "model_name", "model_env", "risk")
+KEYS = ("name", "description", "package", "version", "extras", "mcp", "env", "set_env", "model", "model_name", "model_env", "risk", "alias", "use_when")
 MCP_KEYS = ("command", "timeout_sec")
 MODEL_ENV_KEYS = ("base_url", "api_key", "model")
+ALIAS_RE = re.compile(r"^[가-힣A-Za-z0-9-]{2,12}$")  # 사용자가 앱을 부르는 다른 이름
+ALIAS_MAX = 3
+USE_WHEN_MAX = 80
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,8 @@ class AppMeta:
     model_env: tuple[tuple[str, str], ...] = ()  # (역할, 환경변수 이름): base_url, api_key, model
     extras: tuple[str, ...] = ()
     risk: str = "medium"
+    alias: tuple[str, ...] = ()
+    use_when: str = ""
     raw: dict[str, Any] = field(default_factory=dict, compare=False)
 
     def model_env_name(self, role: str) -> str:
@@ -78,6 +84,18 @@ def _extra_names(raw: Any, problems: list[str]) -> tuple[str, ...]:
         if item not in names:
             names.append(item)
     return tuple(names)
+
+
+def _aliases(raw: Any, problems: list[str]) -> tuple[str, ...]:
+    """alias 목록(1~3개, 각 2~12자). NFC로 맞추고, 대소문자만 다른 것은 같은 것으로 본다."""
+    if raw is None:
+        return ()
+    names = [unicodedata.normalize("NFC", a) for a in raw if isinstance(a, str)] if isinstance(raw, list) else []
+    if not isinstance(raw, list) or not 1 <= len(raw) <= ALIAS_MAX or len(names) != len(raw) \
+            or not all(ALIAS_RE.fullmatch(a) for a in names):
+        problems.append(f"alias는 2~12자(한글·영문·숫자·-) 낱말 {ALIAS_MAX}개 이하의 목록이어야 합니다")
+        return ()
+    return tuple({a.casefold(): a for a in names}.values())
 
 
 def with_default_model(text: str) -> str:
@@ -188,8 +206,13 @@ def parse(text: str) -> tuple[AppMeta | None, list[str]]:
     risk = _text(data.get("risk")) or "medium"
     if risk not in RISKS:
         problems.append("risk는 medium 또는 high여야 합니다(외부 앱은 읽기 전용으로 다루지 않습니다)")
+    alias = _aliases(data.get("alias"), problems)
+    use_when_raw = data.get("use_when")
+    use_when = _text(use_when_raw)
+    if use_when_raw is not None and (not isinstance(use_when_raw, str) or len(use_when) > USE_WHEN_MAX or "\n" in use_when):
+        problems.append(f"use_when은 한 줄, {USE_WHEN_MAX}자 이하여야 합니다")
     if problems:
         return None, problems
     return AppMeta(name=name, description=desc, package=package, version=version, command=command, timeout_sec=timeout,
                    env=tuple(env_raw), set_env=tuple(set_env), model=model, model_name=model_name,
-                   model_env=tuple(model_env), extras=extras, risk=risk, raw=data), []
+                   model_env=tuple(model_env), extras=extras, risk=risk, alias=alias, use_when=use_when, raw=data), []

@@ -53,9 +53,10 @@ def build_block(store: SkillStore, *, allowed: frozenset[str] | None = None,
     return HEADER + "\n" + "\n".join(rows), notes, snapshot, names_only or bool(dropped)
 
 
-def load_text(name: str, version: object, body: str, refs: dict[str, str]) -> str:
+def load_text(name: str, version: object, body: str, refs: dict[str, str], *, apps: str = "") -> str:
     """skill_load 결과: 코드가 만든 이름 머리글 + 알림 + 본문(+ 참고 파일)."""
-    parts = [f"=== 스킬 `{name}` v{version} (승인됨) ===", NOTICE, "", body.strip()]
+    used = [f"쓰는 외부 앱: {apps}"] if apps else []
+    parts = [f"=== 스킬 `{name}` v{version} (승인됨) ===", NOTICE, *used, "", body.strip()]
     for rel in sorted(refs):
         parts += ["", f"--- 참고 파일 {rel} ---", refs[rel].strip()]
     parts.append(f"=== 스킬 `{name}` 끝 ===")
