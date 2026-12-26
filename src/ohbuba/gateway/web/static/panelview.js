@@ -169,7 +169,18 @@
   var KIND_PILL = { "확인됨": ["on", "확인됨"] };
   function memoryItems(r, h) {
     var editable = !!r.editable;
-    return (r.items || []).map(function (it) {
+    var tips = (r.knowhow || []).map(function (it) {
+      var date = String(it.ts || "").slice(0, 10), scope = it.scope === "project" ? "프로젝트" : "사용자";
+      var when = it.tool ? [it.tool, it.program, it.code && it.code !== "-" ? "종료 코드 " + it.code : ""].filter(Boolean).join(" · ") + " 실패 때" : "대화를 시작할 때";
+      var acts = [{ text: "삭제", fn: function () { h.del(it); } }];
+      return {
+        id: it.id, group: "knowhow", chip: "노하우", title: it.text, desc: [when, date].filter(Boolean).join(" · "),
+        pillLabel: "종류", pill: ["on", "노하우"], actions: acts, detailActions: acts,
+        rows: [["내용", it.text], ["붙는 때", when], ["범위", scope], ["날짜", date], ["번호", "#" + it.id]],
+        fields: [it.text, "노하우", when, scope, date, it.id]
+      };
+    });
+    return tips.concat((r.items || []).map(function (it) {
       var scope = it.scope === "project" ? "project" : "user";
       var date = String(it.ts || "").slice(0, 10);
       var acts = [{ text: "삭제", fn: function () { h.del(it); } }];  // 서버 답이 되돌리는 방법을 함께 알린다
@@ -181,7 +192,7 @@
         rows: [["내용", it.text], ["범위", scope === "project" ? "프로젝트" : "사용자"], ["날짜", date], ["번호", "#" + it.id]],
         fields: [it.text, it.kind, scope === "project" ? "프로젝트" : "사용자", date, it.id]
       };
-    });
+    }));
   }
 
   // ---------------------------------------------------------------- 예약 항목

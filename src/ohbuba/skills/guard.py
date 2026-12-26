@@ -39,6 +39,8 @@ def _parts_under(raw: str, ohbuba_home: str, home: str, ws_root: str) -> str | N
 
 def path_denied(raw: str, *, write: bool, ohbuba_home: str, home: str, ws_root: str) -> bool:
     first = _parts_under(raw, ohbuba_home, home, ws_root)
+    if first == "safety" and raw.replace("\\", "/").rstrip("/").lower().endswith("knowhow.jsonl"):
+        return True  # 노하우는 승인 카드와 웹 삭제로만 바뀐다
     if first is None:
         return False
     return first in (WRITE_DENY if write else READ_DENY)
@@ -64,6 +66,8 @@ def shell_denied(command: str, *, ohbuba_home: str, home: str) -> bool:
             if not tail.startswith("/"):
                 continue
             first = tail[1:].split("/")[0]
+            if tail.startswith("/safety/knowhow.jsonl"):
+                return True
             for stop in (" ", "'", '"', ";", "|", "&", ")", ">", "<", "*", "`"):
                 first = first.split(stop)[0]
             if first in WRITE_DENY or first.startswith(("skills", "registry", "skill_trash", "drafts")):
