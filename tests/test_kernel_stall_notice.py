@@ -196,15 +196,15 @@ def _denials(rig):
 def test_auto_rule_denial_notifies_once_without_reason_or_args(tmp_path, sched):
     approver = RecordingApprover(True)
     rig = make_rig(tmp_path, [
-        tool_response(("files_read", {"path": str(__import__("ohbuba.config", fromlist=["ohbuba_home"]).ohbuba_home() / "state.db")})),
-        tool_response(("files_read", {"path": str(__import__("ohbuba.config", fromlist=["ohbuba_home"]).ohbuba_home() / "state.db")})),
+        tool_response(("files_read", {"path": str(__import__("ohbuba.config", fromlist=["ohbuba_home"]).ohbuba_home() / "approvals" / "rules.yaml")})),
+        tool_response(("files_read", {"path": str(__import__("ohbuba.config", fromlist=["ohbuba_home"]).ohbuba_home() / "approvals" / "rules.yaml")})),
         text_response("끝"),
     ], approver=approver)
     rig.kernel.handle("설정 읽어줘")
     notes = _notices(approver)
     assert _denials(rig), "자동 규칙 거부가 기록되어야 한다"
     assert notes == ["자동 규칙이 동작 하나를 막았어요(files_read). 작업은 계속해요."]
-    assert "config" not in notes[0] and "~" not in notes[0]
+    assert "rules" not in notes[0] and "~" not in notes[0]
 
 
 def test_user_rejection_does_not_notify(tmp_path, sched):
@@ -404,7 +404,7 @@ def test_denial_notice_is_once_per_run_across_auto_and_timeout(tmp_path, sched):
     from ohbuba.config import ohbuba_home
     rig = make_rig(tmp_path, [
         tool_response(EDIT),
-        tool_response(("files_read", {"path": str(ohbuba_home() / "state.db")})),
+        tool_response(("files_read", {"path": str(ohbuba_home() / "approvals" / "rules.yaml")})),
         text_response("끝"),
     ], approver=approver, workspace_root=ws)
     rig.kernel.handle("고쳐")
@@ -434,7 +434,7 @@ def test_denial_notices_stay_in_final_status_after_later_steps(tmp_path, sched):
     from ohbuba.config import ohbuba_home
     approver = RecordingApprover(True)
     rig = make_rig(tmp_path, [
-        tool_response(("files_read", {"path": str(ohbuba_home() / "state.db")})),
+        tool_response(("files_read", {"path": str(ohbuba_home() / "approvals" / "rules.yaml")})),
         tool_response(("files_list", {"path": "."})),
         text_response("끝"),
     ], approver=approver)
@@ -496,7 +496,7 @@ def test_denial_scan_reads_only_rows_after_last_id(tmp_path, sched, monkeypatch)
     approver = RecordingApprover(True)
     rig = make_rig(tmp_path, [
         tool_response(("files_list", {"path": "."})),
-        tool_response(("files_read", {"path": str(ohbuba_home() / "state.db")})),
+        tool_response(("files_read", {"path": str(ohbuba_home() / "approvals" / "rules.yaml")})),
         tool_response(("files_list", {"path": "."})),
         text_response("끝"),
     ], approver=approver)
