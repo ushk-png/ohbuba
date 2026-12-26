@@ -260,6 +260,10 @@
   function closePanels() { if (window.OhbubaPanels) window.OhbubaPanels.closeMain(); }  // 판을 닫는 코드는 app.js 한 곳에 있다
 
   // ------------------------------------------------------------ 검색
+  function hitSub(h) {  // 검색 결과 줄: 웹은 날짜만, 다른 채널은 이름을 덧붙인다
+    return new Date(h.ts * 1000).toLocaleDateString("ko-KR") + (h.channel === "web" ? "" : " · " + (CHAN[h.channel] || "-")) +
+      (h.kind === "scheduled" ? " · 예약" : "");
+  }
   function filters() {
     var days = $("sb-days").value, p = { op: "search", q: state.query, channel: $("sb-channel").value, trash: $("sb-trash").checked ? "1" : "" };
     if (days === "custom") { p.from = $("sb-from").value; p.to = $("sb-to").value; } else if (days) p.days = days;
@@ -276,7 +280,7 @@
       r.items.forEach(function (h) {
         var b = el("button", "sb-hit"); b.type = "button";
         b.appendChild(el("span", "sb-title", (h.deleted ? "🗑 " : "") + h.title));
-        b.appendChild(el("span", "sb-sub", new Date(h.ts * 1000).toLocaleDateString("ko-KR") + " · " + (CHAN[h.channel] || "-") + (h.kind === "scheduled" ? " · 예약" : "")));
+        b.appendChild(el("span", "sb-sub", hitSub(h)));
         var snip = el("span", "sb-sub"); snip.appendChild(document.createTextNode(h.before)); snip.appendChild(el("mark", "", h.match)); snip.appendChild(document.createTextNode(h.after));
         b.appendChild(snip); b.onclick = function () { openView(h.conversation_id, h.message_id); }; list.appendChild(b);
       });
