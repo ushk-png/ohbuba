@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import re
+import time
 import zipfile
 from xml.etree import ElementTree as ET
 
@@ -11,6 +12,7 @@ from ohbuba.attachments.errors import AttachmentError
 
 MAX_UNZIPPED = 50 * 1024 * 1024  # 압축을 풀었을 때 합계 한도
 MAX_ENTRIES = 2000
+PDF_SECONDS = 120  # PDF 글자 추출 시간 상한(쪽 사이에서 본다). 한 메시지 5개면 최대 10분
 _NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _NS_S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -108,11 +110,17 @@ def pdf(data: bytes) -> tuple[str, str]:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             raise AttachmentError("암호가 걸린 PDF는 읽지 않습니다.")
-        pages = [(page.extract_text() or "") for page in reader.pages]
+        total, pages = len(reader.pages), []
+        deadline = time.monotonic() + PDF_SECONDS
+        for page in reader.pages:
+            if time.monotonic() > deadline:
+                break
+            pages.append(page.extract_text() or "")
         text = "\n\n".join(pages)
+        summary = f"{total}쪽" if len(pages) == total else f"{total}쪽 중 앞 {len(pages)}쪽만 읽음(시간 상한)"
         if not text.strip():
-            return "", f"{len(pages)}쪽, 글자 없음(스캔본일 수 있음. 글자 인식은 하지 않음)"
-        return text, f"{len(pages)}쪽"
+            return "", f"{summary}, 글자 없음(스캔본일 수 있음. 글자 인식은 하지 않음)"
+        return text, summary
     except AttachmentError:
         raise
     except Exception as exc:  # 손상된 PDF

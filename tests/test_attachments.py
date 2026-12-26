@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from fakes import ScriptedApprover, make_rig
-from ohbuba.attachments import images, store
+from ohbuba.attachments import extract, images, store
 from ohbuba.attachments.errors import AttachmentError
 from ohbuba.attachments.intake import FIRST_NOTICE, Intake
 from ohbuba.attachments.names import clean_name, is_upload_path, uploads_root
@@ -117,15 +117,124 @@ L = Limits()
 # ------------------------------------------------------------------ 거부 규칙
 
 
-@pytest.mark.parametrize("name", ["run.exe", "evil.docm", "sheet.xlsm", "pack.zip", "script.py", "tool.sh", "noext"])
-def test_disallowed_types_are_refused(tmp_path, name):
-    with pytest.raises(AttachmentError, match="받지 않는"):
+BLOCKED = ["exe", "msi", "com", "scr", "dll", "bat", "cmd", "app", "pkg", "dmg", "apk"]
+EXE_HEADS = [b"MZ\x90\x00", b"\x7fELF\x02\x01", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
+             b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe\x00\x00\x00\x02", b"\xbe\xba\xfe\xca\x02\x00\x00\x00"]
+
+
+def nothing_stored() -> bool:
+    return not uploads_root().exists() or not any(uploads_root().rglob("*"))
+
+
+@pytest.mark.parametrize("name", [f"run.{e}" for e in BLOCKED] + ["RUN.EXE", "evil.exe.", "a.txt.exe"])
+def test_executable_extensions_are_refused(tmp_path, name):
+    with pytest.raises(AttachmentError, match="실행 파일"):
         process(drop(tmp_path, name, b"data"), "s1", L)
-    assert not uploads_root().exists() or not any(uploads_root().rglob("*"))
+    assert nothing_stored()
+
+
+@pytest.mark.parametrize("head", EXE_HEADS)
+@pytest.mark.parametrize("name", ["notes.txt", "data.bin", "noext", "photo.png", "doc.pdf", "pack.zip"])
+def test_executable_headers_are_refused_whatever_the_extension(tmp_path, name, head):
+    with pytest.raises(AttachmentError, match="실행 파일"):
+        process(drop(tmp_path, name, head + b"rest of the file"), "s1", L)
+    assert nothing_stored()
+
+
+@pytest.mark.parametrize("name", ["a.csv", "a.json", "a.py", "a.txt", "tool.sh", "a.js", "a.ps1", "noext", "Makefile"])
+def test_other_text_files_are_accepted_and_read_like_txt(tmp_path, name):
+    s = process(drop(tmp_path, name, "이름,점수\r\n가,1".encode()), "s1", L)
+    assert s.kind == "text" and s.text == "이름,점수\n가,1" and "2줄" in s.summary
+    assert s.text_path.read_text(encoding="utf-8") == s.text
+
+
+def test_a_java_class_header_is_not_taken_for_a_mac_program():
+    assert not store.is_executable("class", b"\xca\xfe\xba\xbe\x00\x00\x00\x3d")  # 뒤 값이 판 번호(61)
+
+
+@pytest.mark.parametrize("data", [b"", b"plain", "한글\t표\r\n".encode(), b"\xef\xbb\xbfbom", b"\x1b[31mred\x1b[0m\x0c"])
+def test_readable_text_accepts(data):
+    assert store.readable_text(data)
+
+
+@pytest.mark.parametrize("data", [b"a\x00b", b"abc\x01", b"a\x7f", "한글".encode("cp949"), b"\xff\xfea\x00",
+                                  b"x" * 20000 + b"\x00"])
+def test_readable_text_refuses(data):
+    assert not store.readable_text(data)
 
 
 @pytest.mark.parametrize(("name", "data"), [
-    ("fake.png", b"MZ\x90\x00 this is an exe"),
+    ("a.bin", b"abc\x00\x01\x02"), ("a.heic", b"\x00\x00\x00\x18ftypheic"), ("a.pptx", b"PK\x03\x04\x00\x00"),
+    # 압축 파일과 매크로 문서는 글로 읽히는 내용이어도 열지 않는다
+    *[(f"a.{e}", b"looks like text") for e in ("zip", "7z", "rar", "tar", "gz", "docm", "xlsm", "pptm")],
+])
+def test_unreadable_and_archive_or_macro_files_are_only_stored(tmp_path, name, data):
+    s = process(drop(tmp_path, name, data), "s1", L)
+    assert s.kind == "file" and s.text is None and s.text_path is None and s.path.read_bytes() == data
+    assert list(s.path.parent.iterdir()) == [s.path]  # 풀거나 글자를 뽑은 파일이 없다
+    note = store.render_for_model([s])
+    assert "저장만 함" in note and str(s.path) not in note and "files_read" not in note
+
+
+def test_user_is_told_when_only_stored_and_model_gets_no_contents(tmp_path):
+    notes = Notes()
+    text, imgs = Intake(DEFAULTS, "s1", notes).prepare(task(drop(tmp_path, "a.hwp", b"SECRETBODY\x00")))
+    assert "SECRETBODY" not in text and "a.hwp" in text and imgs == ()
+    assert any(t.startswith("저장만 했어요, 내용은 읽지 못해요: a.hwp. 한글에서") for t, _ in notes.items)
+
+
+def test_big_image_is_stored_but_not_sent_to_the_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "MODEL_IMAGE_MAX_BYTES", 10)
+    s = process(drop(tmp_path, "p.png", png_bytes()), "s1", L)
+    assert s.kind == "image" and not s.model_image and "그림이 커서" in store.render_for_model([s])
+
+
+def test_default_limit_is_100mb():
+    assert Limits().max_file_bytes == Limits.from_raw({}).max_file_bytes == Limits.from_raw(DEFAULTS).max_file_bytes == 100 * 1024 * 1024
+    assert Limits.from_raw({"attachments": {"max_file_mb": 10, "allowed": ["txt"]}}).max_file_bytes == 10 * 1024 * 1024
+
+
+@pytest.mark.parametrize(("extra", "accepted"), [(0, True), (1, False)])
+def test_100mb_boundary_with_a_faked_size(tmp_path, monkeypatch, extra, accepted):
+    att = drop(tmp_path, "big.txt", b"small")
+    real = Path.stat
+
+    def stat(self, **kw):
+        out = real(self, **kw)
+        if str(self) != att.path:
+            return out
+        return SimpleNamespace(st_size=100 * 1024 * 1024 + extra, st_mode=out.st_mode)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    if accepted:
+        assert process(att, "s1", L).text == "small"
+    else:
+        with pytest.raises(AttachmentError, match="최대 100MB"):
+            process(att, "s1", L)
+
+
+def test_pdf_extraction_stops_at_the_time_limit(monkeypatch):
+    pypdf = pytest.importorskip("pypdf")
+    clock = [0.0]
+
+    class Page:
+        def extract_text(self):
+            clock[0] += 60  # 쪽마다 1분 걸리는 가짜 PDF
+            return "쪽"
+
+    class Reader:
+        is_encrypted = False
+
+        def __init__(self, _):
+            self.pages = [Page() for _ in range(10_000)]
+
+    monkeypatch.setattr(pypdf, "PdfReader", Reader)
+    monkeypatch.setattr(extract.time, "monotonic", lambda: clock[0])
+    text, summary = extract.pdf(b"%PDF-")
+    assert summary == "10000쪽 중 앞 3쪽만 읽음(시간 상한)" and text.count("쪽") == 3
+
+
+@pytest.mark.parametrize(("name", "data"), [
     ("fake.pdf", b"just text, not pdf"),
     ("fake.docx", b"not a zip at all"),
     ("fake.jpg", png_bytes()),
@@ -214,9 +323,9 @@ def test_cleanup_removes_only_expired_files(tmp_path):
     assert cleanup(30, now=now) == 0
 
 
-def test_dotdot_only_name_is_refused_as_typeless(tmp_path):
-    with pytest.raises(AttachmentError, match="받지 않는"):
-        process(drop(tmp_path, "..txt", b"hello"), "s1", L)
+def test_dotdot_only_name_becomes_a_plain_name(tmp_path):
+    stored = process(drop(tmp_path, "..txt", b"hello"), "s1", L)
+    assert stored.name == "txt" and stored.path.parent == uploads_root() / "s1"
 
 
 # ------------------------------------------------------------------ 글자 추출(형식별 1개)

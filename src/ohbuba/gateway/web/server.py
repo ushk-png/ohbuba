@@ -21,7 +21,8 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ohbuba import telegram_lock
-from ohbuba.attachments.store import format_hint
+from ohbuba.attachments.names import clean_name, extension
+from ohbuba.attachments.store import BLOCKED_EXT
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow, FlowResult
 from ohbuba.errors import OhbubaError
@@ -744,9 +745,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "파일 첨부가 꺼져 있습니다"})
                 return
             name = unquote(self.headers.get("X-File-Name") or "")
-            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-            if not name or ext not in limits.allowed:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": f"받지 않는 형식입니다(허용: {', '.join(limits.allowed)}). {format_hint(ext)}"})
+            if not name or extension(clean_name(name)) in BLOCKED_EXT:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "실행 파일은 받지 않습니다" if name else "파일 이름이 없습니다"})
                 return
             try:
                 length = int(self.headers.get("Content-Length") or -1)
@@ -1190,7 +1190,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             state["agent"] = server.agent_state()
             state["lan"] = server.lan
             lim = adapter.attach_limits
-            state["attachments"] = {"enabled": lim.enabled, "allowed": list(lim.allowed), "max_file_mb": lim.max_file_bytes // (1024 * 1024),
+            state["attachments"] = {"enabled": lim.enabled, "max_file_mb": lim.max_file_bytes // (1024 * 1024),
                                     "max_files": lim.max_files, "keep_days": lim.keep_days}
             return state
 
