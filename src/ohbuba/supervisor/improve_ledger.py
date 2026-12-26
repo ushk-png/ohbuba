@@ -68,7 +68,7 @@ def load(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _write(path: Path, rows: Iterable[dict[str, Any]]) -> None:
+def write_rows(path: Path, rows: Iterable[dict[str, Any]]) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     write_private(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
@@ -123,7 +123,7 @@ def add_signals(path: Path, run_id: int, rows: Sequence[dict[str, Any]]) -> None
         before = load(path)
         after = [r for r in before if r.get("run_id") != run_id] + list(rows)
         if after != before:
-            _write(path, after)
+            write_rows(path, after)
 
 
 def record_run(kernel: Any, run_id: int) -> None:
@@ -248,5 +248,5 @@ def save_entry(path: Path, entry: dict[str, Any]) -> int:
         rows = load(path)
         number = entry["number"] or max((r.get("number", 0) for r in rows), default=0) + 1
         rows = [r for r in rows if r.get("number") != number] + [{**entry, "number": number}]
-        _write(path, rows)
+        write_rows(path, rows)
     return number

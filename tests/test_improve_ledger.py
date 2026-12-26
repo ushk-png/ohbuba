@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -150,6 +149,6 @@ def test_screen_data_skips_runs_marked_irrelevant(tmp_path):
     path = il.signals_path(ohbuba_home())
     for run_id in (1, 2, 3):
         il.add_signals(path, run_id, [_sig(run_id, "same_call")])
-    marks = [{"run_id": 1, "kind": "same_call", "mark": cases.IRRELEVANT}]
-    kernel = SimpleNamespace(_observer=SimpleNamespace(rows=lambda table: marks))
-    assert improve_api(kernel, "list", {})[1]["candidates"] == []
+    rig = make_rig(tmp_path, [])
+    rig.observer.set_notice_mark(1, 1, "same_call", cases.IRRELEVANT)
+    assert improve_api(rig.kernel, "list", {})[1]["candidates"] == []

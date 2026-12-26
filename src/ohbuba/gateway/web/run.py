@@ -21,11 +21,12 @@ from ohbuba.gateway.telegram.api import TelegramError
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
+from ohbuba.kernel import improve_flow
 from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
 from ohbuba.safety.secrets import redact
-from ohbuba.supervisor import cases, improve_ledger
+from ohbuba.supervisor import cases
 
 REMOTE_CHARS = 80
 
@@ -74,13 +75,11 @@ def notice_api(kernel: Any, adapter: Any, op: str, data: dict[str, Any]) -> tupl
     return 200, {"ok": True, "mark": mark}
 
 
-def improve_api(kernel: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    """감독관 개선 후보(상위 3개)와 개선 장부. 읽기만 한다(11-1)."""
-    home = ohbuba_home()
-    irrelevant = [(r["run_id"], r["kind"]) for r in kernel._observer.rows("notice_marks") if r["mark"] == cases.IRRELEVANT]
-    entries = [e for e in improve_ledger.load(improve_ledger.ledger_path(home)) if not improve_ledger.entry_problems(e)]
-    return 200, {"candidates": improve_ledger.candidates(home, irrelevant),
-                 "ledger": [{**e, "kind_name": improve_ledger.NAMES[e["kind"]]} for e in entries]}
+def improve_api(kernel: Any, op: str, data: dict[str, Any], config_path: Path | None = None) -> tuple[int, dict[str, Any]]:
+    """감독관 개선 후보·제안·장부(11-1~11-4). 단추는 server.py가 이 컴퓨터와 CSRF를 확인한 뒤에만 온다."""
+    if op == "list":
+        return 200, improve_flow.view(kernel)
+    return improve_flow.act(kernel, op, data, config_path)
 
 
 def approvals_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
@@ -646,7 +645,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)
     adapter.notice_fn = lambda op, data: notice_api(kernel, adapter, op, data)
-    adapter.improve_fn = lambda op, data: improve_api(kernel, op, data)
+    adapter.improve_fn = lambda op, data: improve_api(kernel, op, data, config_path)
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
     adapter.apps_fn = lambda local: apps_api(kernel, local)

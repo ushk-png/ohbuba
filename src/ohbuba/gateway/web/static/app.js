@@ -1937,15 +1937,25 @@
         list.appendChild(table);
       }, function () { list.textContent = "알림 집계를 받지 못했습니다."; });
   }
-  function appendImprovements(body) {  // 감독관 개선 후보와 장부(11-1). 그리기는 improveview.js
-    var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "감독관 개선 후보"));
+  function appendImprovements(body) {  // 감독관 개선 후보·제안·장부. 그리기는 improveview.js
+    var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "감독관 개선"));
     var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
-    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
-      .then(function () {
-        return fetch("/api/improvements", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
-      })
-      .then(function (r) { window.OhbubaImprove.render(list, r); },
-        function () { list.textContent = "개선 후보를 받지 못했습니다."; });
+    var handlers = {
+      act: function (payload) {
+        Array.prototype.forEach.call(list.querySelectorAll("button"), function (b) { b.disabled = true; });
+        settingsNote("처리 중…");
+        connectPost("/api/improvements", payload).then(function (x) { settingsNote(x.error ? "실패: " + x.error : x.message || ""); load(); });
+      }
+    };
+    function load() {
+      (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+        .then(function () {
+          return fetch("/api/improvements", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
+        })
+        .then(function (r) { window.OhbubaImprove.render(list, r, handlers); },
+          function () { list.textContent = "개선 목록을 받지 못했습니다."; });
+    }
+    load();
   }
   function appendApprovalTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));

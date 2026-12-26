@@ -124,7 +124,7 @@ from ohbuba.skills.runtime import PICKED_LEAD as PICKED_SKILL_LEAD
 from ohbuba.skills.runtime import SkillContext
 from ohbuba.skills.store import SkillSettings, SkillStore
 from ohbuba.skills.toolstore import ToolStore
-from ohbuba.supervisor import improve_ledger
+from ohbuba.supervisor import improve_ledger, improve_memo
 from ohbuba.supervisor.evidence_rules import Records
 from ohbuba.supervisor.plan_check import NOTE_HEAD as SUPERVISOR_NOTE_HEAD
 from ohbuba.supervisor.plan_check import PlanCheck
@@ -539,6 +539,7 @@ class Kernel:
     _plan_token_mark = _ctx_property("plan_token_mark", "활성 대화의 plan_token_mark")
     _cloned_dirs = _ctx_property("cloned_dirs", "활성 대화의 cloned_dirs")
     _memory_block = _ctx_property("memory_block", "활성 대화의 memory_block")
+    _experience_block = _ctx_property("experience_block", "활성 대화의 experience_block")
     _skill_notes = _ctx_property("skill_notes", "활성 대화의 skill_notes")
     _app_block = _ctx_property("app_block", "활성 대화의 app_block")
     _tools = _ctx_property("tools", "활성 대화의 tools")
@@ -714,6 +715,7 @@ class Kernel:
         self._env.memory = self._memory
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._memory_block = ""
+        self._experience_block = ""
         # 스킬(2-E): 예약 실행은 지정한 스킬만, 사용자 없는 실행은 초안·검토 카드가 없다
         allowed = frozenset(skills_allowed or ()) if (unattended is not None or skills_allowed is not None) else None
         self._skills = SkillContext(
@@ -1400,16 +1402,19 @@ class Kernel:
         else:
             block, notes = build_block(self._memory.store, budget)
         self._memory_block = block
+        self._experience_block = improve_memo.block(improve_memo.path_in(ohbuba_home()))  # 승인한 경험 메모(11-2)
         self._compose_prompt()
         self._prefix_notes = [*notes, *getattr(self, "_skill_notes", [])]
         self._skill_notes = []
         return block
 
     def _compose_prompt(self) -> None:
-        """시스템 지시 = 기본 지시 + 기억 블록 + 스킬 목록 블록 + 외부 앱 안내 블록(모두 고정 앞부분)."""
+        """시스템 지시 = 기본 지시 + 기억 블록 + 경험 메모 + 스킬 목록 블록 + 외부 앱 안내 블록(모두 고정 앞부분)."""
         parts = [self._base_prompt]
         if self._memory_block:
             parts.append(self._memory_block)
+        if self._experience_block:
+            parts.append(self._experience_block)
         if self._skills.block:
             parts.append(self._skills.block)
         if self._app_block:
