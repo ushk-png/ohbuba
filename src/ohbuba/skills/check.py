@@ -103,7 +103,7 @@ def ask(kernel: Any, files: dict[str, str], neighbors: list[dict[str, str]]) -> 
     session = k._session
     model = getattr(k._model, "_inner", k._model)  # 복구 래퍼의 재시도로 호출이 늘지 않게 한 번만
     request = ModelRequest(messages=messages, tools=[], conv_id=session.conv_id, model=k._model_name,
-                           reasoning_effort=k._reasoning, purpose=PURPOSE, timeout_sec=TIMEOUT_SEC, web_search=False)
+                           reasoning_effort=k._call_effort(), purpose=PURPOSE, timeout_sec=TIMEOUT_SEC, web_search=False)
     run_id = k._observer.start_run(session.session_id)
     started, wall = k._clock.monotonic(), k._clock.time()
     try:

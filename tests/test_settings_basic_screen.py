@@ -31,7 +31,7 @@ def table_kinds() -> dict[str, str]:
 # ------------------------------------------------------------------ 분류가 조사 보고서의 표와 같다
 def test_classification_matches_the_inventory_table_and_loses_no_setting():
     table = table_kinds()
-    assert len(table) == len(ALL_KEYS) == 193 and set(table) == set(ALL_KEYS)  # 지운 설정 0개, 표와 스키마가 같은 키
+    assert len(table) == len(ALL_KEYS) == 194 and set(table) == set(ALL_KEYS)  # 지운 설정 0개, 표와 스키마가 같은 키
     names = {"기본 화면": "basic", "말로 조정(한도류)+고급": "limit", "고급(접힘)": "plain", "고급(접힘)·보안 성격": "security"}
     for key, label in table.items():
         want = "fixed" if key in settings_view.FIXED_KEYS else names[label]
@@ -303,7 +303,7 @@ def test_advanced_section_lists_every_other_setting_once_in_groups():
     """
     out, _ = run_ui(code)
     assert out["dup"] == 0 and len(out["hidden"]) == 3 and len(out["basic"]) == 8
-    assert out["seen"] == 193 - 8 - 3 == 182  # 기본 8 + 화면에서 뺀 3 + 고급 182 = 193
+    assert out["seen"] == 194 - 8 - 3 == 183  # 기본 8 + 화면에서 뺀 3 + 고급 183 = 194
 
 
 def test_search_covers_name_description_and_key_and_has_a_clear_button():

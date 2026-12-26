@@ -1358,7 +1358,7 @@
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
-    ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context"]],  // "예산과 한도"와 헷갈리지 않는 이름
+    ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning."]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
     ["화면", ["ui."]],
     ["예약", ["schedule."]],
@@ -1386,6 +1386,7 @@
     "skills.folder_skills": ["폴더별 스킬(준비 중)", "아직 동작하지 않는 자리입니다. 바꿀 필요가 없습니다."],
     "skills.versions_kept": ["스킬 이전 버전 보관 수", "스킬마다 남겨 두는 지난 버전의 수입니다."],
     "skills.trash_days": ["삭제한 스킬 보관 일수", "삭제한 스킬·도구를 휴지통에 두는 일수입니다."],
+    "reasoning.scheduled": ["예약 실행의 추론 강도", "예약 실행에서 쓰는 강도입니다. 모델의 강도 선택이 닫혀 있으면 아직 쓰이지 않습니다.", { low: "낮음", medium: "보통", high: "높음", xhigh: "아주 높음" }],
     "supervisor.meta.notice.same_call": ["알림: 같은 호출 반복", "같은 호출이 같은 결과로 3번 반복되면 모델에게 알리고 화면에 한 줄을 보여요. 끄면 기록만 합니다."],
     "supervisor.meta.notice.same_error": ["알림: 같은 오류 반복", "같은 오류가 되풀이되면 모델에게 알리고 화면에 한 줄을 보여요. 끄면 기록만 합니다."],
     "supervisor.meta.notice.plan_stall": ["알림: 계획 항목 정체", "계획 항목이 오래 그대로면 모델에게 알리고 화면에 한 줄을 보여요. 끄면 기록만 합니다."],
