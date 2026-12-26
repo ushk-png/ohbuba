@@ -26,6 +26,7 @@
     },
       function (e) { setOffline(true); throw e; });
   }
+  function ask(message, okText) { return window.OhbubaUI.confirm(message, okText); }  // 가운데 확인 창(ui.js)
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function scrollDown() { chat.scrollTop = chat.scrollHeight; }
 
@@ -497,8 +498,9 @@
       c.remember_scopes.forEach(function (sc) {
         var b = el("button", "small", NAMES[sc] || sc);
         b.onclick = function () {
-          if (sc === "global" && !window.confirm("모든 폴더에서 같은 요청을 묻지 않게 됩니다. 계속할까요?")) return;
-          decide(c, true, confirmInput ? confirmInput.value : "", sc, "", "", excludedOf(checks));
+          function go() { decide(c, true, confirmInput ? confirmInput.value : "", sc, "", "", excludedOf(checks)); }
+          if (sc !== "global") return go();
+          ask("모든 폴더에서 같은 요청을 묻지 않게 됩니다. 계속할까요?").then(function (ok) { if (ok) go(); });
         };
         rules.appendChild(b);
       });
@@ -619,21 +621,21 @@
   var lastResetAt = 0, pastPending = null;
   function drawPast(messages) {  // 지난 대화를 읽기용으로 다시 그린다(저장된 기록이 그대로. 새 항목이 아니라서 번호를 두지 않는다)
     var note = el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."); noticeIcon(note); chat.appendChild(note);
-    messages.forEach(function (m) {
-      if (m.role === "user") chat.appendChild(el("div", "msg me", m.text));
-      else {
-        var n = el("div", "msg bot"), body = el("div", "body", m.text);
-        if (m.html) body.innerHTML = m.html;  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
-        n.appendChild(body); chat.appendChild(n);
-      }
-    });
+    messages.forEach(function (m) { chat.appendChild(pastNode(m)); });
     scrollDown();
+  }
+  function pastNode(m) {  // 저장된 메시지 한 개의 모양. 이어 가는 대화와 읽기 전용 보기가 같이 쓴다
+    if (m.role === "user") return el("div", "msg me", m.text);
+    var n = el("div", "msg bot"), body = el("div", "body", m.text);
+    if (m.html) body.innerHTML = m.html;  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
+    n.appendChild(body); return n;
   }
   window.OhbubaChat = { hasMessages: function () { return !!chat.querySelector(".msg"); }, say: function (text) { setProgress(text); },
     showIfEmpty: function (messages) { if (!chat.querySelector(".msg")) drawPast(messages); },
     showPast: function (messages, startedAt) {  // 대화 바꾸기(reset)가 이미 왔으면 바로, 아직이면 오는 대로 그린다
     if (lastResetAt >= startedAt) drawPast(messages); else pastPending = messages;
   } };
+  window.OhbubaChat.pastNode = pastNode;
   var progressNode = null;
   function setProgress(text) {
     if (!progressNode) { progressNode = el("div", "notice"); chat.appendChild(progressNode); }
@@ -940,8 +942,10 @@
     $("btn-restart").onclick = requestRestart;
     $("tg-users").onclick = function (e) {
       var b = e.target; if (!b.dataset || !b.dataset.uid) return;
-      if (!window.confirm("이 사용자를 허용 목록에서 지울까요?")) return;
-      connectPost("/api/connect/telegram/users/remove", { user_id: b.dataset.uid }).then(showConnectResult);
+      var uid = b.dataset.uid;
+      ask("이 사용자를 허용 목록에서 지울까요?", "지우기").then(function (ok) {
+        if (ok) connectPost("/api/connect/telegram/users/remove", { user_id: uid }).then(showConnectResult);
+      });
     };
     chat.addEventListener("click", function (e) {  // 코드 블록 복사
       var b = e.target; if (!b.classList || !b.classList.contains("copy")) return;
@@ -1090,8 +1094,9 @@
   }
   function confirmDisconnect(channel) {
     var label = channel === "telegram" ? "Telegram 연결과 저장된 토큰을 지울까요?" : "웹 화면 연결을 끌까요?";
-    if (!window.confirm(label)) return;
-    connectPost("/api/connect/disconnect", { channel: channel, confirm: true }).then(showConnectResult);
+    ask(label).then(function (ok) {
+      if (ok) connectPost("/api/connect/disconnect", { channel: channel, confirm: true }).then(showConnectResult);
+    });
   }
   function runDoctor() {
     api("/api/connect/doctor").then(function (r) {
@@ -1218,7 +1223,7 @@
     Object.keys(POPS).forEach(function (k) { $(k).hidden = k !== id; $(POPS[k]).setAttribute("aria-expanded", String(k === id)); });
   }
   Object.keys(POPS).forEach(function (k) { $(POPS[k]).onclick = function () { openPop($(k).hidden ? k : ""); }; });
-  document.addEventListener("pointerdown", function (e) { if (!(e.target.closest && e.target.closest(".pop-wrap, .home-pills"))) openPop(""); });
+  document.addEventListener("pointerdown", function (e) { if (!(e.target.closest && e.target.closest(".pop-wrap, .home-pills, .oh-confirm-back"))) openPop(""); });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Tab" && !$("guide").hidden) { trapFocus(e, $("guide")); return; }
     if (e.key !== "Escape") return;
@@ -1307,8 +1312,8 @@
     });
   }
   $("btn-phone-window").onclick = function () {
-    if (!phoneOpen && !window.confirm(PHONE_WARNING)) return;
-    postPhoneWindow(phoneOpen ? { op: "close" } : { op: "open", confirm: true });
+    if (phoneOpen) return postPhoneWindow({ op: "close" });
+    ask(PHONE_WARNING).then(function (ok) { if (ok) postPhoneWindow({ op: "open", confirm: true }); });
   };
   $("btn-phone-window-close").onclick = function () { postPhoneWindow({ op: "close" }); };
   $("btn-auto-off").onclick = function () {
@@ -1319,8 +1324,12 @@
     var v = $("approval-level").value;
     modeTouchedAt = Date.now();
     if (v === "auto") {  // 경고 화면을 거친다. 취소하면 이전 선택으로 돌아간다. 서버도 로컬·확인 여부를 다시 검사한다
-      if (!window.confirm(AUTO_WARNING)) { $("approval-level").value = levelNow; describeLevel(); return; }
-      connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) settingsNote("실패: " + r.error); loadSettings(); });
+      $("approval-level").value = levelNow; describeLevel();  // 확인하기 전에는 이전 선택을 보인다. 켜지면 loadSettings가 다시 그린다
+      ask(AUTO_WARNING).then(function (ok) {
+        if (!ok) return;
+        modeTouchedAt = Date.now();
+        connectPost("/api/approvals/auto", { confirm: true }).then(function (r) { if (r.error) settingsNote("실패: " + r.error); loadSettings(); });
+      });
       return;
     }
     setLevel(v, $("approval-save").checked);  // 다른 모드를 고르면 자동 모드는 바로 꺼진다
@@ -1643,21 +1652,29 @@
   }
   function saveChange(key, value) {
     if (LOCAL_PREFS[key]) { prefs[LOCAL_PREFS[key]] = value; savePrefs(); applyPrefs(); $("connect-note").textContent = "이 브라우저에 저장했습니다."; return; }
-    if (key === "limits.grace.level_scheduled" && value === 3 && !window.confirm("수준 3은 사용자가 없을 때도 한도를 최대 3번, 비용은 최대 3배까지 늘릴 수 있습니다. 예약별·전체 하루 상한은 그대로 넘지 못합니다. 켤까요?")) { loadSettings(); return; }
-    if (key === "limits.grace.level_interactive" && value === 3 && !window.confirm("\"넉넉\"은 시간·비용 한도를 최대 4번, 4배까지 자동으로 늘릴 수 있습니다. 켤까요?")) { loadSettings(); return; }
-    if (key === "safety.remote_restore" && value === true && !window.confirm("Telegram이나 같은 와이파이의 다른 기기에서도 /백업 복원을 할 수 있게 됩니다. 복원은 현재 파일을 옛 원본으로 덮어씁니다. 그때도 확인 카드가 뜨고, 고위험 원격 승인 규칙은 그대로입니다. 켤까요?")) { loadSettings(); return; }
-    if (key === "history.allow_lan" && value === true && !window.confirm("기록에는 비밀이 섞일 수 있습니다. 같은 네트워크의 다른 기기에서도 대화 기록을 읽을 수 있게 할까요?")) { loadSettings(); return; }
-    var changes = {}; changes[key] = value;
-    return connectPost("/api/config", { changes: changes }).then(function (r) {
-      var note = $("connect-note"); note.textContent = r.error || r.message || "";
-      if (r.confirm) { showConfirmCard(r.confirm); note.textContent = ""; loadSettings(); return r; }  // 보안 성격: 확인해야 적용된다
-      if (r.recent && settingsData) settingsData.recent = r.recent;
-      if (r.restart) addRestartButton(note);
-      if ((r.change_ids || []).length === 1) addUndoButton(note, r.change_ids[0]);
-      (r.pending_keys || []).forEach(function (k) { restartPending[k] = true; });
-      (r.applied_keys || []).forEach(function (k) { delete restartPending[k]; });
-      loadSettings();
-      return r;
+    var warning = "";
+    if (key === "limits.grace.level_scheduled" && value === 3) warning = "수준 3은 사용자가 없을 때도 한도를 최대 3번, 비용은 최대 3배까지 늘릴 수 있습니다. 예약별·전체 하루 상한은 그대로 넘지 못합니다. 켤까요?";
+    if (key === "limits.grace.level_interactive" && value === 3) warning = "\"넉넉\"은 시간·비용 한도를 최대 4번, 4배까지 자동으로 늘릴 수 있습니다. 켤까요?";
+    if (key === "safety.remote_restore" && value === true) warning = "Telegram이나 같은 와이파이의 다른 기기에서도 /백업 복원을 할 수 있게 됩니다. 복원은 현재 파일을 옛 원본으로 덮어씁니다. 그때도 확인 카드가 뜨고, 고위험 원격 승인 규칙은 그대로입니다. 켤까요?";
+    if (key === "history.allow_lan" && value === true) warning = "기록에는 비밀이 섞일 수 있습니다. 같은 네트워크의 다른 기기에서도 대화 기록을 읽을 수 있게 할까요?";
+    function send() {
+      var changes = {}; changes[key] = value;
+      return connectPost("/api/config", { changes: changes }).then(function (r) {
+        var note = $("connect-note"); note.textContent = r.error || r.message || "";
+        if (r.confirm) { showConfirmCard(r.confirm); note.textContent = ""; loadSettings(); return r; }  // 보안 성격: 확인해야 적용된다
+        if (r.recent && settingsData) settingsData.recent = r.recent;
+        if (r.restart) addRestartButton(note);
+        if ((r.change_ids || []).length === 1) addUndoButton(note, r.change_ids[0]);
+        (r.pending_keys || []).forEach(function (k) { restartPending[k] = true; });
+        (r.applied_keys || []).forEach(function (k) { delete restartPending[k]; });
+        loadSettings();
+        return r;
+      });
+    }
+    if (!warning) return send();
+    return ask(warning).then(function (ok) {
+      if (!ok) { loadSettings(); return; }
+      return send();
     });
   }
   function serverMeta(key) { return ((settingsData || {}).meta || {})[key] || {}; }
@@ -1825,11 +1842,15 @@
           }
           if ((sk.versions || []).length) {
             var rb = el("button", "small", "이전 버전으로 되돌리기");
-            rb.onclick = function () { var v = window.prompt("되돌릴 버전(보관: " + sk.versions.join(", ") + ")", String(sk.versions[sk.versions.length - 1])); if (v) act({ op: "rollback", name: sk.name, version: Number(v) }); };
+            rb.onclick = function () {
+              window.OhbubaUI.prompt("되돌릴 버전(보관: " + sk.versions.join(", ") + ")", String(sk.versions[sk.versions.length - 1])).then(function (v) {
+                if (v) act({ op: "rollback", name: sk.name, version: Number(v) });
+              });
+            };
             acts.appendChild(rb);
           }
           var del = el("button", "small", "삭제");
-          del.onclick = function () { if (window.confirm("스킬 " + sk.name + "을(를) 지웁니다. 휴지통에 7일 보관한 뒤 영구 삭제합니다. 계속할까요?")) act({ op: "delete", name: sk.name }); };
+          del.onclick = function () { ask("스킬 " + sk.name + "을(를) 지웁니다. 휴지통에 7일 보관한 뒤 영구 삭제합니다. 계속할까요?", "삭제").then(function (ok) { if (ok) act({ op: "delete", name: sk.name }); }); };
           acts.appendChild(del); item.appendChild(acts); list.appendChild(item);
         });
       });
@@ -1875,11 +1896,15 @@
           }
           if ((t.versions || []).length) {
             var rb = el("button", "small", "되돌리기");
-            rb.onclick = function () { var v = window.prompt("되돌릴 버전(보관: " + t.versions.join(", ") + ")", String(t.versions[t.versions.length - 1])); if (v) act({ op: "rollback", name: t.name, version: Number(v) }); };
+            rb.onclick = function () {
+              window.OhbubaUI.prompt("되돌릴 버전(보관: " + t.versions.join(", ") + ")", String(t.versions[t.versions.length - 1])).then(function (v) {
+                if (v) act({ op: "rollback", name: t.name, version: Number(v) });
+              });
+            };
             acts.appendChild(rb);
           }
           var del = el("button", "small", "삭제");
-          del.onclick = function () { if (window.confirm("도구 " + t.name + "을(를) 지웁니다. 휴지통에 보관한 뒤 영구 삭제하고 이 도구의 허용 규칙도 지웁니다. 계속할까요?")) act({ op: "delete", name: t.name }); };
+          del.onclick = function () { ask("도구 " + t.name + "을(를) 지웁니다. 휴지통에 보관한 뒤 영구 삭제하고 이 도구의 허용 규칙도 지웁니다. 계속할까요?", "삭제").then(function (ok) { if (ok) act({ op: "delete", name: t.name }); }); };
           acts.appendChild(del); item.appendChild(acts); list.appendChild(item);
         });
       });
@@ -1891,7 +1916,7 @@
     var list = el("div", "skill-list", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
     var handlers = {
       act: function (data) { settingsAct(list, "/api/apps", data, load); },
-      confirm: function (text) { return window.confirm(text); },
+      confirm: ask,
       add: function () {  // 입력창에 채우기만 한다(보내야 설치가 시작된다)
         closePanel("panel-settings");
         var at = input.value ? input.value.length + 1 : 0;
@@ -1950,8 +1975,9 @@
         });
         var clear = el("button", "small", "규칙 " + rules.length + "개 모두 지우기");
         clear.onclick = function () {
-          if (window.confirm("허용 규칙 " + rules.length + "개를 모두 지웁니다. 지운 뒤에는 같은 요청에 다시 카드가 뜹니다. 계속할까요?"))
-            connectPost("/api/approvals/rules", { op: "clear", count: rules.length }).then(function (x) { if (x.error) settingsNote("실패: " + x.error); load(); });
+          ask("허용 규칙 " + rules.length + "개를 모두 지웁니다. 지운 뒤에는 같은 요청에 다시 카드가 뜹니다. 계속할까요?", "모두 지우기").then(function (ok) {
+            if (ok) connectPost("/api/approvals/rules", { op: "clear", count: rules.length }).then(function (x) { if (x.error) settingsNote("실패: " + x.error); load(); });
+          });
         };
         list.appendChild(clear);
       });
@@ -2012,6 +2038,7 @@
     var sent = saveChange(key, numeric ? Number(text) : text);
     if (!sent) return;
     return sent.then(function (r) {
+      if (!r) return;  // 확인 창에서 취소
       if (r.error) return refuse(r.error);
       fieldNote[key] = { text: r.confirm ? "확인 카드에서 [바꾸기]를 눌러야 저장돼요." : "저장됨" };
       renderSettings();
@@ -2044,10 +2071,10 @@
     } else if (typeof value === "boolean") {
       ctl = el("input", "switch"); ctl.type = "checkbox"; ctl.checked = value; ctl.setAttribute("role", "switch");
       ctl.onchange = function () {
-        if (key === "skills.tools_enabled" && ctl.checked && !window.confirm(TOOLS_WARNING)) { ctl.checked = false; return; }
-        if (key === "approvals.rules.global_rules" && ctl.checked &&
-            !window.confirm("모든 폴더에서 같은 요청을 묻지 않게 됩니다. 켤까요?")) { ctl.checked = false; return; }  // 경고만 하고 막지는 않는다
-        saveChange(key, ctl.checked);
+        var warning = !ctl.checked ? "" : key === "skills.tools_enabled" ? TOOLS_WARNING
+          : key === "approvals.rules.global_rules" ? "모든 폴더에서 같은 요청을 묻지 않게 됩니다. 켤까요?" : "";  // 경고만 하고 막지는 않는다
+        if (!warning) return saveChange(key, ctl.checked);
+        ask(warning, "켜기").then(function (ok) { if (ok) saveChange(key, true); else ctl.checked = false; });
       };
       var lab = el("label", "row set-ctl"); lab.appendChild(ctl); lab.appendChild(onOffChip(value)); row.appendChild(lab);
       row.className += " short";
@@ -2200,8 +2227,9 @@
         var label = el("label", "set-switch"), box2 = el("input"); box2.type = "checkbox"; box2.checked = f.write;
         label.appendChild(box2); label.appendChild(document.createTextNode(" 쓰기 허용"));
         box2.onchange = function () {
-          if (box2.checked && !window.confirm(f.shown + " 폴더의 파일을 어부바가 고치고 지울 수 있게 됩니다. 계속할까요?")) { box2.checked = false; return; }
-          send({ op: "write", path: f.path, write: box2.checked }, function () { box2.checked = !box2.checked; });
+          function apply(write) { send({ op: "write", path: f.path, write: write }, function () { box2.checked = !write; }); }
+          if (!box2.checked) return apply(false);
+          ask(f.shown + " 폴더의 파일을 어부바가 고치고 지울 수 있게 됩니다. 계속할까요?").then(function (ok) { if (ok) apply(true); else box2.checked = false; });
         };
         var del = el("button", "small", "빼기"); del.type = "button";
         del.onclick = function () { send({ op: "remove", path: f.path }); };
@@ -2395,7 +2423,7 @@
       history: function (it) { schView.close(); openHistory(it.id); },
       confirmFile: function (it) { schView.close(); confirmFile(it); },
       remove: function (it) {  // 기존 확인 절차 그대로
-        if (window.confirm("예약 '" + it.name + "'을(를) 지울까요? 실행 기록은 남습니다.")) schCall({ op: "delete", id: it.id }).then(loadSchedules);
+        ask("예약 '" + it.name + "'을(를) 지울까요? 실행 기록은 남습니다.", "지우기").then(function (ok) { if (ok) schCall({ op: "delete", id: it.id }).then(loadSchedules); });
       }
     }));
   }

@@ -264,7 +264,7 @@ def test_panel_size_collapse_sheet_touch_and_motion_rules():
     assert "background:transparent" in main_btn and "border:1px solid var(--accent)" in main_btn and "min-height:44px" in main_btn
 
 
-BANDS = {"blocked": "#D39A91", "doing": "#9AA5C8", "waiting": "#E6D096", "todo": "#E1DDD6", "done": "#93BFA7"}
+BANDS = {"blocked": "#D39A91", "doing": "#9AA5C8", "waiting": "#E6D096", "todo": "#B9A7DB", "done": "#93BFA7"}
 
 
 def test_cards_are_white_with_a_left_band_of_the_fixed_color_per_status():

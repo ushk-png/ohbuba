@@ -55,5 +55,42 @@
     return words.every(function (w) { return hay.indexOf(w) >= 0; });
   }
 
-  window.OhbubaUI = { node: node, chip: chip, tag: tag, optionCard: optionCard, pageHead: pageHead, matches: matches };
+  // 화면 가운데에 뜨는 확인·입력 창. window.confirm·prompt는 브라우저가 위쪽에 띄워서 직접 만든다(글은 textContent로만).
+  // 처음 초점은 취소(확인 창)·입력 칸(입력 창)이다. Esc와 바깥 누르기는 취소이고, Tab은 창 안에서만 돈다
+  function dialog(message, okText, initial) {
+    return new Promise(function (resolve) {
+      var asking = initial !== undefined, before = document.activeElement;
+      var back = node("div", "oh-confirm-back"), box = node("div", "oh-confirm");
+      box.setAttribute("role", asking ? "dialog" : "alertdialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", message);
+      var actions = node("div", "oh-actions"), no = node("button", "", "취소"), yes = node("button", "primary", okText || "확인");
+      var field = asking ? node("input") : null;
+      no.type = "button"; yes.type = "button";
+      var stops = (field ? [field] : []).concat(no, yes);
+      function done(ok) {
+        document.removeEventListener("keydown", key, true); back.remove();
+        if (before && before.focus) before.focus();
+        resolve(asking ? (ok ? field.value : null) : ok);
+      }
+      function key(e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+        else if (e.key === "Tab") {
+          e.preventDefault(); e.stopPropagation();
+          var at = stops.indexOf(document.activeElement), next = at + (e.shiftKey ? -1 : 1);
+          stops[(next + stops.length) % stops.length].focus();
+        } else if (e.key === "Enter" && e.target === field && !e.isComposing) { e.preventDefault(); e.stopPropagation(); done(true); }
+      }
+      no.onclick = function () { done(false); }; yes.onclick = function () { done(true); };
+      back.onclick = function (e) { if (e.target === back) done(false); };
+      document.addEventListener("keydown", key, true);
+      actions.appendChild(no); actions.appendChild(yes);
+      box.appendChild(node("p", "", message));
+      if (field) { field.type = "text"; field.value = String(initial); box.appendChild(field); }
+      box.appendChild(actions); back.appendChild(box); document.body.appendChild(back);
+      (field || no).focus();
+    });
+  }
+  function confirmBox(message, okText) { return dialog(message, okText); }  // → true·false
+  function promptBox(message, initial) { return dialog(message, "확인", initial === undefined ? "" : initial); }  // → 글·null
+
+  window.OhbubaUI = { confirm: confirmBox, prompt: promptBox, node: node, chip: chip, tag: tag, optionCard: optionCard, pageHead: pageHead, matches: matches };
 })();

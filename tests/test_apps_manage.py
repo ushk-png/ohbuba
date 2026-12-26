@@ -157,7 +157,7 @@ def _view(data, confirm="true"):
       const box = document.createElement("div"), acts = [], asked = [];
       let added = 0;
       OhbubaApps.render(box, {json.dumps(data)}, {{ act: function (d) {{ acts.push(d); }},
-        confirm: function (t) {{ asked.push(t); return {confirm}; }}, add: function () {{ added += 1; }} }});
+        confirm: function (t) {{ asked.push(t); return Promise.resolve({confirm}); }}, add: function () {{ added += 1; }} }});
       const rows = walk(box, []).filter(function (e) {{ return e.className === "skill-row"; }}).map(function (r) {{
         const buttons = walk(r, []).filter(function (e) {{ return e.tagName === "BUTTON"; }});
         const off = buttons.map(function (b) {{ return [b.textContent, b.disabled]; }});
@@ -165,7 +165,7 @@ def _view(data, confirm="true"):
         return {{ text: r.textContent, buttons: off }};
       }});
       walk(box, []).filter(function (e) {{ return e.tagName === "BUTTON" && e.textContent === "외부 앱 추가"; }}).forEach(function (b) {{ b.click(); }});
-      done({{ rows: rows, acts: acts, asked: asked, added: added, text: box.textContent }});
+      setTimeout(function () {{ done({{ rows: rows, acts: acts, asked: asked, added: added, text: box.textContent }}); }}, 0);
     """, ("appsview.js",))
     assert html == []
     return value
