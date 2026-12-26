@@ -734,7 +734,7 @@ class Kernel:
             remote=lambda: self._turn_remote(),
             message=lambda: self._session.turn_message,
             previous_answer=self._previous_answer,
-            in_context=lambda name: has_skill_body(self._session.conversation, name),
+            in_context=lambda name, version=None: has_skill_body(self._session.conversation, name, version),
             used=self._note_task_skill,
         )
         self._env.skills = self._skills
@@ -1590,7 +1590,7 @@ class Kernel:
         ctx.pending_picks.clear()
         for item in sorted(store.entries(), key=lambda i: i["name"]):
             name = item["name"]
-            if len(name) >= 3 and item.get("enabled") and name not in names and not ctx.has_body(name) \
+            if len(name) >= 3 and item.get("enabled") and name not in names and not ctx.has_body(name, current=True) \
                     and skill_mentioned(name, user_message):  # 경로·파일 이름 안의 낱말과 "쓰지 말라"는 뺀다
                 names.append(name)
         texts = []
@@ -2029,6 +2029,10 @@ class Kernel:
         if picked:
             content = f"{content}\n\n{picked}"
             self._gate.turn_external_seen = True  # 2F-27 후속: 사용자가 고른 스킬 글도 외부 글이다
+        fresh = [n for n in self._skills.new_since_start() if not self._skills.has_body(n)]
+        if fresh:
+            content = (f"{content}\n\n[시스템 알림] 이 대화를 시작한 뒤 승인하거나 켠 스킬: {', '.join(fresh)}. "
+                       "지금 일에 맞으면 skill_load로 불러오세요. 사용자 요청이 아닙니다.")
         if session.history_block:  # 이어가기: 인용 블록은 이번 한 번만, 사용자 글 앞에 붙는다(기록·출처 판정에는 들어가지 않는다)
             content = f"{session.history_block}\n\n{content}"
             session.history_block = ""

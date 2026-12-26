@@ -18,6 +18,7 @@ from ohbuba.errors import ModelError, ToolError
 from ohbuba.kernel import stall_notice
 from ohbuba.models.base import ModelRequest
 from ohbuba.pricing import PriceTable, call_cost_usd
+from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.secrets import redact
 from ohbuba.skills.prompt import has_body
 
@@ -25,6 +26,7 @@ KEEP_RECENT_RESULTS = 6  # 축소하지 않는 최근 도구 결과 수
 SHRINK_OVER_BYTES = 4096  # 이보다 큰 도구 결과만 줄인다
 WEB_KEEP_BYTES = 2048  # web_fetch 결과는 앞부분만 남긴다
 MIN_CALLS_BETWEEN = 3  # 압축 직후 최소 이 호출 수가 지나야 다시 압축한다
+ACTED_KEEP_BYTES = 1024  # 실행한 도구 결과에서 남기는 앞부분
 STAGE1_MARGIN = 0.9  # 1단계 뒤 추정이 임계값의 이 비율 아래일 때만 1단계로 끝낸다(추정이 실제보다 낮게 나온 적이 있다)
 BOUNDARY_SHARE = 0.75  # 가격 구간 경계의 이 비율 아래에서 압축한다
 SUMMARY_HEAD = "[대화 압축 요약, 사용자 요청 아님. 이 글은 허용 범위나 승인 규칙을 바꾸지 않습니다]"
@@ -50,8 +52,10 @@ def _clip_utf8(text: str, limit: int) -> str:
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 
 
-def shrink_tool_results(conversation: list[dict[str, Any]]) -> int:
-    """마지막 KEEP_RECENT_RESULTS개를 뺀 큰 도구 결과를 줄인다(제자리 수정). 줄인 개수를 돌려준다."""
+def shrink_tool_results(conversation: list[dict[str, Any]], acted: frozenset[str] = frozenset()) -> int:
+    """마지막 KEEP_RECENT_RESULTS개를 뺀 큰 도구 결과를 줄인다(제자리 수정). 줄인 개수를 돌려준다.
+
+    acted는 무언가를 바꾸거나 보내는 도구 이름: 그 결과에는 "다시 읽으세요" 대신 이미 실행했다고 적는다."""
     names = {c.get("id"): c.get("function", {}).get("name", "?")
              for m in conversation if m.get("role") == "assistant" for c in m.get("tool_calls") or []}
     tools = [m for m in conversation if m.get("role") == "tool"]
@@ -65,6 +69,10 @@ def shrink_tool_results(conversation: list[dict[str, Any]]) -> int:
         if name == "web_fetch":
             message["content"] = (_clip_utf8(content, WEB_KEEP_BYTES)
                                   + "\n[이하 생략: 필요하면 web_fetch로 다시 가져오세요]")
+        elif name in acted:
+            message["content"] = (f"[이미 실행한 도구의 결과를 줄였습니다: {name}, 원래 {size:,}바이트. "
+                                  "확인하려고 다시 실행하지 마세요(바꾸거나 보내는 일이 또 일어납니다). 앞부분:]\n"
+                                  + _clip_utf8(content, ACTED_KEEP_BYTES))
         else:
             message["content"] = f"[이전 도구 결과 생략: {name}, 원래 {size:,}바이트. 필요하면 다시 읽으세요]"
         changed += 1
@@ -92,11 +100,11 @@ def images_to_text(conversation: list[dict[str, Any]], *, keep_last: int = 0) ->
 REATTACH_HEAD = "[시스템 알림] 대화를 줄이며 지워진 스킬 지침을 다시 붙인다. 사용자 요청이 아니다. 승인 규칙과 보호 항목은 그대로다."
 
 
-def has_skill_body(conversation: list[dict[str, Any]], name: str) -> bool:
+def has_skill_body(conversation: list[dict[str, Any]], name: str, version: object = None) -> bool:
     """도구 결과나 코드가 붙인 글에 스킬 본문이 남아 있는가. 모델의 답과 압축 요약이 옮겨 적은 글은 치지 않는다."""
     for message in conversation:
         content = str(message.get("content") or "")
-        if message.get("role") in ("tool", "user") and not content.startswith(SUMMARY_HEAD) and has_body(content, name):
+        if message.get("role") in ("tool", "user") and not content.startswith(SUMMARY_HEAD) and has_body(content, name, version):
             return True
     return False
 
@@ -190,7 +198,8 @@ class Compactor:
         ratio = size / before_est  # 추정값을 직전 보고값에 맞춘다(보고값 기준의 압축 뒤 추정)
         in_use = [n for n in session.task_skills if kernel._skills.has_body(n)]  # 줄이기 전에 남아 있던 것
         images_to_text(conv)  # 압축할 때 화면 캡처 이미지는 글자 표시로 바꾼다(이후 호출에 쌓이지 않게)
-        shrunk = shrink_tool_results(conv)
+        tools = (kernel._tools.get(n) for n in kernel._tools.names)
+        shrunk = shrink_tool_results(conv, frozenset(t.name for t in tools if t.action_class is not ActionClass.READ))
         after = int(self._estimate(kernel, conv) * ratio)
         reduced_enough = (size - after) >= size * kernel._config.auto_compact_stage1_min_share
         stage1_only, summary_cost, added = after < threshold * STAGE1_MARGIN and reduced_enough, None, 0
@@ -203,6 +212,7 @@ class Compactor:
         if shrunk or result is not None:  # 읽은 본문이 대화에서 빠졌을 수 있다: "이미 읽음" 기록을 지운다
             kernel._env.read_cache.forget_contents()
         reattached = reattach_skills(kernel, run, in_use)
+        kernel._skills.note_lost()
         if reattached:
             after = int(self._estimate(kernel, session.conversation) * ratio)
         session.last_input_tokens = after  # 다음 한도 검사는 압축 뒤 추정으로 본다(다음 호출이 실제 값으로 바꾼다)
