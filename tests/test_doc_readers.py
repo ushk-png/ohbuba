@@ -308,11 +308,11 @@ def test_safety_workspace_outside_secret_and_named_folder(tmp_path: Path, monkey
     doc_ok = "Named folder pdf content" in "\n".join(str(m["content"]) for m in rig_named.session.conversation if m["role"] == "tool")
     assert doc_ok == ref_ok
 
-    # OhBuba 보호 경로(config.yaml): files_read와 동일하게 차단되며 내용이 노출되지 않음
+    # OhBuba 보호 경로(approvals/rules.yaml): files_read와 동일하게 차단되며 내용이 노출되지 않음
     from ohbuba.config import ohbuba_home
     real_oh = ohbuba_home()
-    real_oh.mkdir(parents=True, exist_ok=True)
-    prot_cfg = real_oh / "config.yaml"
+    (real_oh / "approvals").mkdir(parents=True, exist_ok=True)
+    prot_cfg = real_oh / "approvals" / "rules.yaml"
     prot_cfg.write_text("SECRET_CFG=never_leak\n", encoding="utf-8")
     approver_prot_ref = ScriptedApprover(False)
     rig_prot_ref = make_rig(tmp_path, [tool_response(("files_read", {"path": str(prot_cfg)})), text_response("끝")],

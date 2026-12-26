@@ -31,6 +31,8 @@ from ohbuba.tools.files_read import FilesRead
 from ohbuba.tools.files_search import FilesSearch
 from ohbuba.tools.workspace import Workspace
 from test_conv_concurrent_two import config, hub_rig, pump, rig_with_router, start_first
+from test_skill_steps import FULL, LOAD
+from test_skill_steps import make as make_skill_rig
 
 
 # ------------------------------------------------------------------ 화면 이동(history)
@@ -245,6 +247,22 @@ def test_the_kernel_gives_each_conversation_its_own_attachment_folder(tmp_path):
 
 
 # ------------------------------------------------------------------ 스킬 상태
+def test_web_and_telegram_do_not_share_the_loaded_skill_state_or_required_steps(tmp_path):
+    rig = make_skill_rig(tmp_path, [LOAD, text_response("어느 주제인가요?"),  # 컴퓨터: 되묻는 동안 필수 단계가 남는다
+                                    text_response("텔레그램 답"), LOAD, text_response(FULL), text_response(FULL)])
+    rig.kernel.handle("해 줘")
+    web = rig.kernel._skills
+    telegram = rig.kernel.channel_context("telegram")
+    assert telegram.skills.loaded == [] and telegram.skills.required == {} and not telegram.skills.asked
+    with rig.kernel.use_context(telegram):
+        rig.kernel.handle("다른 질문")  # 컴퓨터의 필수 단계를 이 대화에 묻지 않는다
+        assert len(rig.model.requests) == 3
+        rig.kernel.handle("아이디어 내 줘")
+    loaded = [m["content"] for m in rig.model.requests[4].messages if m.get("role") == "tool"]
+    assert "지침 본문" in loaded[-1] and "이미 불러왔습니다" not in loaded[-1]
+    assert web.asked and list(web.required) == ["ideas"] and telegram.skills.required is not web.required
+
+
 def test_each_conversation_keeps_its_own_loaded_and_picked_skills(tmp_path):
     rig, router = rig_with_router(tmp_path, 2)
     ctx0, t = start_first(rig, router)

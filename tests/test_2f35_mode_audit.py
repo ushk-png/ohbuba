@@ -159,14 +159,13 @@ def test_state_poll_with_mode_still_needs_the_session():
         server.stop()
 
 
-# ---------------------------------------------------------------- 모델의 도구는 감사 기록을 바꾸지 못한다
+# ---------------------------------------------------------------- 모델의 도구는 감사 기록을 바꾸지 못한다(읽기는 된다: 2026-12-26 사용자 결정)
 @pytest.mark.parametrize("call", [
     lambda p: ("files_edit", {"path": p, "start_line": 1, "end_line": 0, "old_text": "", "new_text": "x"}),
-    lambda p: ("files_read", {"path": p}),
     lambda p: ("shell_run", {"command": f"sqlite3 {p} \"delete from audit\""}),
     lambda p: ("shell_run", {"command": f"rm {p}"}),
 ])
-def test_agent_tools_cannot_read_or_change_the_audit_database(tmp_path, monkeypatch, call):
+def test_agent_tools_cannot_change_the_audit_database(tmp_path, monkeypatch, call):
     use_fixture_identity(monkeypatch)
     ws = make_repo(tmp_path / "ws", {"a.txt": "x\n"})
     db = ohbuba_home() / "state.db"
@@ -178,7 +177,7 @@ def test_agent_tools_cannot_read_or_change_the_audit_database(tmp_path, monkeypa
     assert db.exists() and _rows(rig.audit) == ["high_only -> auto | 채널: web"]
     assert any(SECURITY_DENIED_TEXT in str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
     text = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
-    assert "mode_change" not in text  # 읽은 내용이 모델에게 새지도 않는다
+    assert "mode_change" not in text
 
 
 # ---------------------------------------------------------------- 화면: 모든 창에 현재 모드가 보인다

@@ -260,7 +260,8 @@ class ToolRegistry:
             raise ToolError(
                 f"알 수 없는 도구: {name}",
                 f"사용할 수 있는 도구: {', '.join(self._tools)}",
-                "목록에 있는 도구만 호출하세요.",
+                "새로 승인하거나 켠 도구와 앱은 새 대화부터 보입니다. 사용자에게 새 대화를 시작해 달라고 알리세요."
+                if name.startswith(("user_", "app_")) else "목록에 있는 도구만 호출하세요.",
             )
         try:
             args = json.loads(raw_arguments or "{}")

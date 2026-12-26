@@ -69,8 +69,8 @@ def test_a_conversations_files_tool_cannot_read_the_other_sessions_upload_folder
     env = build(tmp_path)
     ws = env.k._session.workspace
     with pytest.raises(ToolError):
-        ws.resolve(str(stored), uploads_session=env.k._session.session_id)
-    assert ws.resolve(str(stored), uploads_session="sid-B") == stored.resolve()
+        ws.resolve(str(stored), allow_uploads=True, uploads_session=env.k._session.session_id)
+    assert ws.resolve(str(stored), allow_uploads=True, uploads_session="sid-B") == stored.resolve()
 
 
 def test_run_web_hands_intake_a_function_not_the_first_sessions_number():

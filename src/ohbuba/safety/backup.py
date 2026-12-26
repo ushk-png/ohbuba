@@ -78,11 +78,19 @@ class BackupStore:
 
     def __init__(self, home: Path, session_id: str, workspace: Path, cfg: BackupConfig) -> None:
         self.cfg = cfg
+        self.home = home
+        self._scoped: dict[Path, BackupStore] = {}
         self.workspace = workspace
         self.session_dir = home / "backups" / session_id
         self.root = self.session_dir / workspace_hash(workspace)
         self.session_id = session_id
         self._done: set[str] = set()  # 이미 백업했거나 새로 만든 파일(첫 원본만 보존)
+
+    def scoped(self, folder: Path) -> BackupStore:
+        """작업 폴더 밖 접근 폴더의 파일용. 같은 세션 백업 목록에 폴더별로 적는다(`/백업 복원`이 그대로 되돌린다)."""
+        if folder not in self._scoped:
+            self._scoped[folder] = BackupStore(self.home, self.session_id, folder, self.cfg)
+        return self._scoped[folder]
 
     # --- 판단 -------------------------------------------------------------
     def rel(self, path: Path) -> str:

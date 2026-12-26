@@ -16,7 +16,8 @@
 - 기록에는 비밀이 섞일 수 있습니다. 저장 전에 비밀을 가리고, 색인에도 가려진 본문만 넣습니다.
 - Telegram에서는 `/기록`을 지원하지 않고 웹 화면 안내만 돌려줍니다.
 - 웹 기록 API는 이 컴퓨터에서만 열립니다. `history.allow_lan`을 켜면 같은 네트워크의 기기가 읽을 수는 있지만(바꾸기는 불가) 켤 때 확인 창이 뜹니다.
-- `history.` 설정은 보호 항목이라 모델이 바꿀 수 없고, 모델의 파일 도구는 `state.db`도 읽거나 고칠 수 없습니다.
+- `history.` 설정은 보호 항목이라 모델이 바꿀 수 없습니다.
+- 모델은 `state.db`, `config.yaml`, `apps/registry.json`을 **읽을 수 있고 바꿀 수 없습니다**(2026-12-26 결정). `state.db`를 읽으면 지난 대화와 도구 인자가 모델 제공자에게 전송됩니다(저장할 때 비밀 값은 가립니다). 파일 읽기는 표마다 최근 100행을 글로 보여 주고, 셸은 `cat`류와 `sqlite3 -readonly -safe`만 통과합니다. 키·토큰·인증 파일, 승인 규칙, `safety/`, `trash/`, `captures/`는 읽기도 막습니다.
 
 ## 설정 (`history.`, 설정 화면의 "대화 기록")
 `enabled`(기본 켬) · `title_chars`(40) · `trash_days`(7) · `retention_days`(0=자동 정리 안 함. 지난 대화는 휴지통을 거쳐 지우고 고정한 대화는 뺌) · `allow_lan`(꺼짐) · `scheduled_group_collapsed`(켬). 옛 `memory.session_retention_days`는 읽기만 하고 처음 읽을 때 `history.retention_days`로 값을 옮깁니다. `config_version`은 13입니다.

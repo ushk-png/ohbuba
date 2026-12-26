@@ -159,6 +159,11 @@ class AuditLog:
         return self._db.execute("SELECT * FROM audit WHERE id > ? AND kind = 'denial' ORDER BY id",
                                 (int(last_id),)).fetchall()
 
+    def denial_details(self, run_id: int) -> list[str]:
+        """이 실행의 거부 줄에 적힌 이유(개선 후보 수집)."""
+        rows = self._db.execute("SELECT detail FROM audit WHERE kind = 'denial' AND run_id = ?", (run_id,)).fetchall()
+        return [str(r["detail"] or "") for r in rows]
+
     def denied_after(self, last_id: int, run_id: int) -> bool:
         """last_id보다 뒤에 이 실행의 거부 줄이 있는가."""
         return self._db.execute("SELECT 1 FROM audit WHERE id > ? AND kind = 'denial' AND run_id = ? LIMIT 1",

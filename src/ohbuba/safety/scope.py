@@ -188,6 +188,38 @@ def in_captures(raw: str, *, ohbuba_home: str) -> bool:
 _SECRET_PART = re.compile(r"secret|token|session|auth|login|cookie|key|credential", re.I)
 
 
+# 모델이 읽을 수 있는 기록·설정(사용자 결정 2026-12-26: 읽기는 설정·보안 변경이 아니다). 바꾸기는 그대로 보호 항목이다.
+# 키·토큰·인증 파일, 승인 규칙, safety/, trash/, captures/는 여기에 없다(읽기도 계속 막는다).
+_READABLE_RECORDS = ("state.db", "config.yaml", "apps/registry.json")
+
+
+def is_readable_record(raw: str, *, ohbuba_home: str, home: str, base: str | None = None) -> bool:
+    """경로(링크를 푼 실제 경로)가 OhBuba 설정 폴더의 읽을 수 있는 기록·설정 파일인가."""
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    text = _expand(raw, home)
+    if base and not os.path.isabs(text):
+        text = f"{base}/{text}"
+    try:
+        real = _norm(os.path.realpath(text))
+    except (OSError, ValueError):
+        return False
+    return any(real == f"{root}/{name}" for root in home_dirs(ohbuba_home) for name in _READABLE_RECORDS)
+
+
+def _sqlite_read(seg: Any, *, ohbuba_home: str, home: str) -> bool:
+    """`sqlite3 -readonly -safe <state.db> "<질의>"` 한 조각인가. -readonly는 DB 쓰기를, -safe는 파일 읽기·쓰기 함수와
+    셸 실행(.shell, .output, ATTACH, readfile, writefile)을 막는다. 둘 다 있어야 한다."""
+    words = seg.words
+    if seg.redirects or not words or words[0].rsplit("/", 1)[-1] != "sqlite3":
+        return False
+    flags = [w for w in words[1:] if w.startswith("-")]
+    rest = [w for w in words[1:] if not w.startswith("-")]
+    allowed = {"-readonly", "-safe", "-header", "-json", "-csv", "-column", "-line", "-list"}
+    return {"-readonly", "-safe"} <= set(flags) <= allowed and len(rest) == 2 and rest[0].endswith("state.db") \
+        and is_readable_record(rest[0], ohbuba_home=ohbuba_home, home=home)
+
+
 def is_auth_file(raw: str) -> bool:
     """OhBuba 폴더 안의 토큰·인증·세션 파일(읽기도 보호)."""
     path = _norm(raw)
@@ -317,12 +349,15 @@ def shell_protected(command: str, *, shell: str, ohbuba_home: str, home: str, we
     if mentions_home:
         read_only = True
         auth = False
+        substitution = "`" in command or "$(" in command  # 질의 글 안의 명령 치환은 셸이 실행한다
         for seg in segs:
             i = _first_cmd(seg.words)
-            if seg.redirects or i >= len(seg.words) or _base(seg.words[i]) not in _READ_CMDS:
+            reads = i < len(seg.words) and _base(seg.words[i]) in _READ_CMDS and not any(w.startswith("--pre") for w in seg.words)
+            if substitution or seg.redirects or not (reads or _sqlite_read(seg, ohbuba_home=ohbuba_home, home=home)):
                 read_only = False
             for w in seg.words[i + 1:]:
                 if under_ohbuba_home(w, ohbuba_home=ohbuba_home, home=home) and is_auth_file(w) \
+                        and not is_readable_record(w, ohbuba_home=ohbuba_home, home=home) \
                         and not (skip is not None and skip(w)):  # A2 5.5: 미끼 파일은 카나리 규칙이 따로 판정
                     auth = True
         if auth:

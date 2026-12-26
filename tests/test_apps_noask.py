@@ -170,17 +170,18 @@ def test_rejected_review_keeps_it():
 
 
 # ------------------------------------------------------------------ 등록부 보호
-def test_the_registry_is_protected_from_the_models_file_tools_and_shell(tmp_path):
+def test_the_registry_can_be_read_but_not_changed_by_the_model(tmp_path):
     ctx = installed_ctx()
     registry = ctx.store.root / "registry.json"
     assert is_auth_file(str(registry)) and not is_auth_file("/x/project/registry.json")
     home = str(ohbuba_home())
-    for command in (f"cat {registry}", f"echo x > {registry}"):
-        assert shell_protected(command, shell="posix", ohbuba_home=home, home=str(tmp_path)), command
-    for tool, args in ((FilesRead(), {"path": str(registry)}),
-                       (FilesEdit(), {"path": str(registry), "old_text": "a", "new_text": "b"})):
-        verdict, approver, _ = review(tmp_path / tool.name, tool, args, mode="auto")
-        assert not verdict.proceed and verdict.protected, tool.name  # 자동 모드에서도 보안 거부
+    assert shell_protected(f"echo x > {registry}", shell="posix", ohbuba_home=home, home=str(tmp_path))
+    assert not shell_protected(f"cat {registry}", shell="posix", ohbuba_home=home, home=str(tmp_path))  # 읽기는 된다
+    verdict, _, _ = review(tmp_path / "edit", FilesEdit(), {"path": str(registry), "old_text": "a", "new_text": "b"},
+                           mode="auto")
+    assert not verdict.proceed and verdict.protected  # 자동 모드에서도 보안 거부
+    verdict, _, _ = review(tmp_path / "read", FilesRead(), {"path": str(registry)}, mode="auto")
+    assert not verdict.protected  # 보호 항목이 아니라 보통의 읽기(읽기 단계 카드는 허브가 묻지 않고 넘긴다)
 
 
 # ------------------------------------------------------------------ 웹

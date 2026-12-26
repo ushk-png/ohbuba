@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
-from ohbuba import auth
+from ohbuba import auth, folders
 from ohbuba import logs as logs_mod
 from ohbuba import service as service_mod
 from ohbuba.checks.replay import load_cases, run_cases
@@ -161,6 +161,7 @@ def main(
             return run_local_command(args.command, args, SetupContext(out=out, inp=inp, config_path=config_arg))
 
         config = load_config(config_arg)
+        folders.load(config)  # 설정의 접근 폴더
         root = (workspace_arg or Path.cwd()).resolve()
         refuse_unsafe_root(root)
         workspace = Workspace([root])
