@@ -58,6 +58,7 @@ class UserTool:
         self.hash = str(entry.get("hash") or "")
         self.read_confirmed = bool(entry.get("read_confirmed"))
         self.parameters = meta.schema()
+        self.sensitive_params = tuple(self.parameters["properties"])  # 모든 인자를 외부 글 문장 검사에 넘긴다(외부 앱 도구와 같음)
         self.definition_tier = toolrisk.definition_tier(meta, read_confirmed=self.read_confirmed)
         self.approval_scope = TIER_SCOPE[self.definition_tier].value
         self.path_params = tuple(p.name for p in meta.path_params)
