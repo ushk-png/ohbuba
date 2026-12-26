@@ -198,7 +198,7 @@ def test_c11_preset_is_set_only_by_the_user_plan_text_does_not_widen_it_and_ends
     r.say("고쳐줘")
     tools = [c.tool for c in r.cards]
     assert "shell_run" in tools and "files_edit" not in tools  # 계획 문장으로 테스트 범위가 늘지 않고, 수정은 묻지 않는다
-    assert "files_delete" in tools  # 고위험은 언제나 카드
+    assert "files_delete" not in tools  # 셸 출력 뒤 휴지통 삭제는 대상이 글에 없으면 카드 없음(사용자 결정 2026-12-26)
     from ohbuba.gateway.hub import Gateway
     assert Gateway().scope_preset == ""  # 새 세션에는 범위가 없다
 from trashcheck import in_trash  # noqa: E402
