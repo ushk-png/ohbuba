@@ -188,3 +188,50 @@ def test_files_the_os_adds_do_not_turn_a_skill_off(tmp_path):  # 17
     assert store.verify("ideas")
     (store.active_dir("ideas") / "extra.md").write_text("x", encoding="utf-8")
     assert not store.verify("ideas")
+
+
+def searching(tmp_path, *texts):
+    store = SkillStore(ohbuba_home())
+    for text in texts:
+        store.approve(store.write_draft({"SKILL.md": text}, mode="new", requested=True).id)
+    return make_rig(tmp_path, [])
+
+
+SLIDES = md("slides", extra="triggers:\n  - 발표자료\n  - ppt\n")
+MINUTES = "---\nname: meeting-notes\ndescription: 회의 녹취를 회의록으로 적는다\nsummary: 회의록 작성\n---\n지침\n"
+
+
+@pytest.mark.parametrize("message", ["내일 발표 자료 부탁해", "PPT 하나 만들어줘"])
+def test_trigger_phrases_find_the_skill(tmp_path, message):
+    rig = searching(tmp_path, SLIDES, MINUTES)
+    assert [m.name for m in ctx(rig).find(message)][0] == "slides"
+    assert ctx(rig).candidates(message).startswith("- slides:")
+
+
+@pytest.mark.parametrize("message,found", [
+    ("어제 회의 녹취 넘겨줄게", True),
+    ("meeting 잡아줘", True),
+    ("회의 몇 시야?", False),  # 설명 낱말 하나만으로는 붙이지 않는다
+    ("meetings.py 고쳐줘", False),
+    ("meeting-notes 스킬 쓰지 말고 회의 녹취 옮겨줘", False),
+    ("안녕", False),
+])
+def test_candidates_from_the_users_words(tmp_path, message, found):
+    rig = searching(tmp_path, MINUTES)
+    assert bool(ctx(rig).candidates(message)) is found
+
+
+def test_candidate_is_attached_once_per_conversation(tmp_path):
+    from ohbuba.models.fake import text_response
+    rig = searching(tmp_path, SLIDES)
+    rig = make_rig(tmp_path, [text_response("답"), text_response("답")])
+    rig.kernel.handle("ppt 해줘")
+    assert "맞을 수 있는 스킬" in str(rig.model.requests[0].messages[-2:]) and "- slides:" in str(rig.model.requests[0].messages)
+    rig.kernel.handle("ppt 또 해줘")
+    assert str(rig.model.requests[1].messages).count("맞을 수 있는 스킬") == 1
+
+
+def test_too_many_triggers_are_refused():
+    from ohbuba.skills.meta import parse
+    bad = md(extra="triggers:\n" + "  - 가\n" * 9)
+    assert any("triggers" in p for p in parse(bad)[1])

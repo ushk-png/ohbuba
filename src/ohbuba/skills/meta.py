@@ -20,6 +20,8 @@ AUTO_SUMMARY = "한 줄 없음(자동 요약)"  # summary가 없는 예전 승�
 APP_NAME_MAX = 24  # apps.meta.NAME_LEN과 같다
 MUST_MAX = 12  # 필수 단계 수
 MUST_STEP_MAX = 100
+TRIGGER_COUNT = 8  # 예시 문구 수
+TRIGGER_MAX = 40
 NAMES_ONLY_NOTICE = "승인된 스킬이 {n}개를 넘어 모델에게는 목록에 이름만 전달됩니다(skill_find로 찾습니다)."
 
 
@@ -33,6 +35,7 @@ class SkillMeta:
     summary: str = ""  # 프롬프트 목록 한 줄. 예전에 승인한 스킬에는 없을 수 있다
     apps: tuple[str, ...] = ()  # 쓰는 외부 앱 이름(안내에만 쓴다)
     must: tuple[str, ...] = ()  # 필수 단계: 답마다 했는지 뺐는지 적게 한다(skills.steps)
+    triggers: tuple[str, ...] = ()  # 사용자가 이렇게 말하면 이 스킬: 찾기와 후보 붙이기에 쓴다
 
 
 def split_front(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
@@ -130,11 +133,18 @@ def parse(text: str, builtin: frozenset[str] | set[str] = frozenset(),
             isinstance(m, str) and m.strip() and "\n" not in m.strip() and len(m.strip()) <= MUST_STEP_MAX for m in must):
         problems.append(f"must는 한 줄 {MUST_STEP_MAX}자 이하인 단계 {MUST_MAX}개까지의 목록이어야 합니다")
         must = []
+    triggers = data.get("triggers")
+    triggers = [] if triggers is None else triggers
+    if not isinstance(triggers, list) or len(triggers) > TRIGGER_COUNT or not all(
+            isinstance(t, str) and t.strip() and "\n" not in t.strip() and len(t.strip()) <= TRIGGER_MAX for t in triggers):
+        problems.append(f"triggers는 {TRIGGER_MAX}자 이하인 예시 문구 {TRIGGER_COUNT}개까지의 목록이어야 합니다")
+        triggers = []
     if not body.strip():
         problems.append("본문(지침)이 비어 있습니다")
     meta = SkillMeta(str(name or ""), redact(" ".join(str(desc).split())), redact(" ".join(not_for.split())),
                      version, body, redact(" ".join(summary.split())),
-                     tuple(dict.fromkeys(apps)), tuple(redact(m.strip()) for m in must))
+                     tuple(dict.fromkeys(apps)), tuple(redact(m.strip()) for m in must),
+                     tuple(redact(t.strip()) for t in triggers))
     return meta, problems
 
 
