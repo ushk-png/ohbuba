@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from test_workcard_ui import _node, _screen
+import pytest
+
+from ohbuba import workbench
+from test_workcard_ui import STATIC, _node, _screen
 
 OPEN = "S.byClass('wc-open')[0].fire('click'); const d = () => S.ids['wc-detail'];"
 
@@ -97,7 +100,7 @@ def test_enter_during_composition_adds_nothing_and_the_next_enter_adds_once():
         await S.tick();
       }
       for (const name of ['할 일 추가', '한 일 한 줄', '막힌 것 한 줄']) await type(d().querySelector("[data-add='" + name + "']"));
-      await type(d().querySelector("[data-add='http(s) 링크, ~/… 경로, 카드 번호']"));
+      await type(d().querySelector("[data-add='http(s):// 주소']"));
       S.find(n => n.getAttribute('aria-label') === '끝나는 조건 고치기', d())[0].fire('click');
       await type(d().querySelector("[data-add='기준 한 줄 추가']"));
       S.byClass('title', d())[0].fire('click');
@@ -156,3 +159,76 @@ def test_quick_search_ignores_enter_right_after_composition_ends():
       await new Promise(r => setTimeout(r, 130));
       q.fire('keydown', {key: 'Enter'}); return {early, after: S.ids['wc-cmd'].hidden};""", _state(_card()))
     assert out == {"early": False, "after": True}
+
+
+_ADD_LINK = """
+      const sel = S.find(n => n.getAttribute('aria-label') === '관련 사항 종류', d())[0];
+      const click = () => S.buttons('관련 사항 등록', d())[0].fire('click');
+"""
+
+
+def test_related_items_offer_three_kinds_and_each_can_be_added():
+    chats = [{"id": "c1", "title": "이미 연결된 대화", "last_ts": 1}, {"id": "c2", "title": "선물 고민", "last_ts": 2}]
+    state = _state(_card(links={"conversations": [{"value": "c1"}]}), __chats=chats)
+    out = _screen(OPEN + _ADD_LINK + """
+      const fold = S.byClass('wc-f-links', d())[0];
+      fold.open = true; fold.fire('toggle'); await S.tick();
+      const chat = S.byClass('wc-chatpick', d())[0];
+      const r = {kinds: sel.children.map(o => [o.value, o.textContent]), chats: chat.children.map(o => o.value),
+                 labels: chat.children.map(o => o.textContent), hidden: [chat.hidden]};
+      click(); await S.tick(); r.empty = S.posts.length;
+      chat.value = 'c2'; click(); await S.tick();
+      for (const [kind, hint, value] of [['outputs', '~/… 경로', '~/문서/a.md'], ['urls', 'http(s):// 주소', 'https://example.com']]) {
+        sel.value = kind; sel.fire('change');
+        const input = d().querySelector("[data-add='" + hint + "']");
+        r.hidden.push([chat.hidden, input.hidden, input.placeholder]);
+        input.value = value; click(); await S.tick();
+      }
+      r.posts = S.posts.map(p => [p.op, p.kind, p.value]); return r;""", state)
+    assert out["kinds"] == [["conversations", "관련 대화"], ["outputs", "파일"], ["urls", "링크"]]  # "관련 카드"는 없다
+    assert out["chats"] == ["", "c2"] and out["labels"][1].startswith("선물 고민 · ")
+    assert out["empty"] == 0
+    assert out["hidden"] == [False, [True, False, "~/… 경로"], [True, False, "http(s):// 주소"]]
+    assert out["posts"] == [["link_add", "conversations", "c2"], ["link_add", "outputs", "~/문서/a.md"],
+                            ["link_add", "urls", "https://example.com"]]
+
+
+def test_a_refused_link_shows_the_server_message():
+    state = _state(_card(), __reject="링크는 http, https만 됩니다")
+    out = _screen(OPEN + _ADD_LINK + """
+      sel.value = 'urls'; sel.fire('change');
+      d().querySelector("[data-add='http(s):// 주소']").value = 'ftp://x'; click(); await S.tick();
+      return S.ids['wc-toast'].textContent;""", state)
+    assert "링크는 http, https만 됩니다" in out
+
+
+@pytest.mark.parametrize(("kind", "value", "message"), [
+    ("urls", "ftp://example.com", "http, https만"), ("outputs", "/tmp/a.txt", "~/… 형식")])
+def test_the_server_refuses_wrong_link_values(tmp_path, monkeypatch, kind, value, message):
+    monkeypatch.setenv("OHBUBA_HOME", str(tmp_path / "oh"))
+    tid = workbench.apply("create", {"title": "카드"})["tasks"][0]["id"]
+    with pytest.raises(workbench.WorkbenchError, match=message):
+        workbench.apply("link_add", {"id": tid, "kind": kind, "value": value})
+
+
+@pytest.mark.parametrize("status", ["doing", "done"])
+def test_memo_is_a_plain_always_visible_box_without_hint_text(status):
+    out = _screen(OPEN + """
+      const box = S.byClass('wc-notes', d())[0];
+      return {folded: !!box.closest('details'), hint: box.placeholder || '', label: box.getAttribute('aria-label'), rows: box.rows};""",
+                  _state(_card(status=status)))
+    assert out == {"folded": False, "hint": "", "label": "내 메모", "rows": 4}
+
+
+def test_next_step_card_keeps_44px_hit_areas_while_the_button_looks_32px():
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    button = css[css.index(".workbench .wc-top .wc-main-btn{"):].split("}")[0]
+    assert "height:32px" in button and "position:relative" in button
+    assert ".wc-top .wc-main-btn::after{" in css and "top:-7px;bottom:-7px" in css  # 테두리 안 30px + 7px*2 = 44px
+    assert "height:44px;transform:translateY(-50%)" in css  # [바꾸기]
+    out = _screen(OPEN + """
+      const top = S.byClass('wc-top', d())[0];
+      return {rows: top.children.map(x => x.className), foot: S.byClass('wc-top-foot', top)[0].children.map(x => x.className),
+              head: S.byClass('wc-top-head', top)[0].children.map(x => x.textContent)};""", _state(_card([("할 일", "open")])))
+    assert out == {"rows": ["wc-top-head", "wc-big", "wc-pick", "wc-top-foot"], "foot": ["wc-progress", "wc-main-btn"],
+                   "head": ["다음 한 걸음", "바꾸기"]}

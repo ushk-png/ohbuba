@@ -114,7 +114,9 @@ function boot(staticDir, opts) {
   };
   const fetchFn = (url, o) => {
     if (o && o.method === "POST") posts.push(JSON.parse(o.body));
-    const body = url === "/api/connections" ? { csrf: "csrf-1" } : JSON.parse(JSON.stringify(state));
+    let body = url === "/api/connections" ? { csrf: "csrf-1" } : JSON.parse(JSON.stringify(state));
+    if (url.indexOf("/api/conversations") === 0) body = { items: state.__chats || [] };  // 사이드바 기록 목록
+    if (o && o.method === "POST" && state.__reject) body = { error: state.__reject };  // 서버가 거절한 쓰기
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
   };
   const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };

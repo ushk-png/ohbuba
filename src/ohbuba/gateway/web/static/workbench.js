@@ -22,7 +22,8 @@
   };
   var csrf = "", state = { tasks: [], drafts: [], conversation_id: "" }, loaded = false;
   var prefs = loadPrefs(), filter = "", openId = null, seenAt = null, timer = null, toastTimer = null;
-  var briefOpen = false, doneOpen = false, folds = {}, editDone = false, doneFolded = false, logAll = false;  // 접고 편 상태(이 화면을 연 동안만)
+  var briefOpen = false, doneOpen = false, folds = {}, editDone = false, doneFolded = false, logAll = false, linkKind = "conversations";
+  var recentChats = null;  // 관련 대화 선택 목록(사이드바 기록과 같은 자료)  // 접고 편 상태(이 화면을 연 동안만)
   var LOG_FIRST = 5;  // 수행한 작업 내역을 처음에 보이는 건수
   var narrow = window.matchMedia("(max-width:700px)");
   var MIN_W = 300, STAGE_MIN = 360;  // 폭 조절: 작업창 최소, 대화창에 남길 최소
@@ -528,7 +529,7 @@
   }
   function notesBox(t) {  // 내 메모: 늘 보이는 4줄 칸. 쓰다가 1.2초 멈추거나 벗어나면 저장하고, 저장 때 다시 그리지 않는다
     var box = el("textarea", "wc-notes"), saved = t.notes || "", timer = null;
-    box.rows = 4; box.maxLength = 4000; box.value = saved; box.placeholder = "나만 보는 메모";
+    box.rows = 4; box.maxLength = 4000; box.value = saved;
     box.setAttribute("aria-label", "내 메모");
     function save() {
       clearTimeout(timer);
@@ -837,20 +838,58 @@
     });
     if (!any) d.appendChild(el("p", "wc-help", "관련 사항이 아직 없어요."));
     var lk = el("select"); lk.setAttribute("aria-label", "관련 사항 종류");
-    ["urls", "outputs", "tasks"].forEach(function (k) { var o = el("option", null, names[k]); o.value = k; lk.appendChild(o); });
+    [["conversations", "관련 대화"], ["outputs", "파일"], ["urls", "링크"]].forEach(function (x) {  // 관련 카드는 여기서 고르지 않는다
+      var o = el("option", null, x[1]); o.value = x[0]; lk.appendChild(o);
+    });
+    lk.value = linkKind;
     var lrow = el("div", "row"); lrow.appendChild(lk);
-    function addLinks(lines) {
-      return lines.reduce(function (p, v) { return p.then(function () { return post("link_add", { id: t.id, kind: lk.value, value: v }); }); }, Promise.resolve())
+    function addLinks(kind, lines) {
+      return lines.reduce(function (p, v) { return p.then(function () { return post("link_add", { id: t.id, kind: kind, value: v }); }); }, Promise.resolve())
         .catch(function (e) { toast(e.message); });
     }
-    var linkInput = addLine("http(s) 링크, ~/… 경로, 카드 번호", 300, addLinks);
-    lrow.appendChild(linkInput);
+    var pickChat = el("select", "wc-chatpick"); pickChat.setAttribute("aria-label", "관련 대화 고르기");
+    var inputs = {};
+    [["outputs", "~/… 경로"], ["urls", "http(s):// 주소"]].forEach(function (x) {
+      inputs[x[0]] = addLine(x[1], 300, function (lines) { return addLinks(x[0], lines); });
+    });
+    function fillChats() {  // 사이드바 기록과 같은 목록. 이름은 첫 사용자 메시지 앞부분이다
+      var linked = ((t.links || {}).conversations || []).map(function (e) { return e.value; });
+      var picked = pickChat.value;
+      pickChat.textContent = "";
+      var head = el("option", null, recentChats === null ? "대화 목록을 불러오는 중…" : "대화를 고르세요");
+      head.value = ""; pickChat.appendChild(head);
+      (recentChats || []).forEach(function (c) {
+        if (linked.indexOf(c.id) !== -1) return;
+        var d = c.last_ts ? new Date(c.last_ts * 1000) : null;
+        var o = el("option", null, c.title + (d ? " · " + (d.getMonth() + 1) + "월 " + d.getDate() + "일" : ""));
+        o.value = c.id; pickChat.appendChild(o);
+      });
+      pickChat.value = picked;
+    }
+    function loadChats() {
+      if (!d.open || lk.value !== "conversations") return;
+      fetch("/api/conversations?op=list&kind=chat&offset=0&limit=30", { credentials: "same-origin" })
+        .then(function (r) { return r.json(); }).then(function (r) {
+          if (r.error) throw new Error(r.error);
+          recentChats = r.items || []; fillChats();
+        }).catch(function () { toast("대화 목록을 불러오지 못했어요."); });
+    }
+    function showKind() {
+      pickChat.hidden = lk.value !== "conversations";
+      inputs.outputs.hidden = lk.value !== "outputs";
+      inputs.urls.hidden = lk.value !== "urls";
+    }
+    lk.addEventListener("change", function () { linkKind = lk.value; showKind(); loadChats(); });
+    d.addEventListener("toggle", loadChats);
+    lrow.appendChild(pickChat); lrow.appendChild(inputs.outputs); lrow.appendChild(inputs.urls);
     lrow.appendChild(btn("small", "관련 사항 등록", null, function () {
-      var v = linkInput.value.trim();
-      if (!v) { linkInput.focus(); return; }
-      linkInput.value = "";
-      addLinks([v]);
+      var kind = lk.value, field = kind === "conversations" ? pickChat : inputs[kind], v = field.value.trim();
+      if (!v) { field.focus(); return; }
+      field.value = "";
+      addLinks(kind, [v]);
     }));
+    fillChats(); showKind();
+    if (d.open && recentChats === null) loadChats();
     d.appendChild(lrow);
     return d;
   }
@@ -916,7 +955,7 @@
   var shownId = null;
   function renderDetail() {
     var box = $("wc-detail"), t = openId ? find(openId) : null;
-    if (openId !== shownId) { shownId = openId; folds = {}; editDone = false; doneFolded = false; logAll = false; }
+    if (openId !== shownId) { shownId = openId; folds = {}; editDone = false; doneFolded = false; logAll = false; linkKind = "conversations"; }
     root.classList.toggle("detail-open", !!t);
     box.hidden = !t;
     box.textContent = "";
