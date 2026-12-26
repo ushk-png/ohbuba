@@ -72,6 +72,12 @@ SETTINGS: tuple[Setting, ...] = (
     _s("supervisor.meta.notice.no_progress", bool, True, "알림: 진척 부진. 끄면 모델과 화면에 알리지 않고 기록만 합니다"),
     _s("supervisor.meta.notice.compaction", bool, True, "알림: 압축 품질 의심. 끄면 모델과 화면에 알리지 않고 기록만 합니다"),
     _s("supervisor.meta.notice.evidence", bool, True, "알림: 완료 근거 불일치. 끄면 모델에게 알리지 않고 기록만 합니다"),
+    _s("guards.block_repeats", bool, True,
+       "같은 실패 호출 차단: 같은 도구를 같은 인자로 두 번 같은 이유로 실패했고 바뀐 것이 없으면 세 번째는 실행하지 않습니다"),
+    _s("reasoning.raise_on_failure", bool, False,
+       "실패하면 추론 강도 올리기: 고른 강도가 없으면 medium으로 시작하고, 완료 검사 실패나 호출 차단이 생기면 그 실행에서 한 번 올립니다"),
+    _s("escalation.enabled", bool, False,
+       "막히면 강한 추론에 넘기기: 새 맥락에서 가장 높은 추론 강도로 한 번 조언을 받습니다. 켜면 모델 호출 비용이 늘어납니다"),
     _s("plan.enforce_steps", bool, False,
        "단계 순서 강제: 계획의 완료 표시는 성공한 도구 실행 뒤에 한 단계씩만 받고, 남은 단계가 있으면 최종 답을 한 번 되돌립니다. "
        "켜면 모델 호출이 늘 수 있습니다"),
