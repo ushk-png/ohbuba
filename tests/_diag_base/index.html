@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OhBuba</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="theme-system font-normal">
+<div id="app">
+  <header>
+    <button type="button" id="btn-sidebar" class="icon-btn" aria-label="대화 목록 열기·닫기" title="대화 목록"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <h1>OhBuba</h1>
+    <div class="head-buttons">
+      <button type="button" id="agent-state" class="state-pill" title=""><span class="dot"></span><span id="agent-state-label">대기 중</span></button>
+      <span id="agent-state-reason" class="hint" hidden></span>
+      <button type="button" id="btn-settings" class="ghost"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>설정</span></button>
+    </div>
+  </header>
+  <div id="session-ended" class="session-ended" role="alert" hidden><span id="session-ended-text"></span><button type="button" id="session-reload" class="primary">새로 고침</button></div>
+  <main>
+    <aside id="sidebar" class="sidebar" aria-label="대화 기록" hidden>
+      <div class="sb-brand"><span>OhBuba</span>
+        <button type="button" id="sb-close" class="icon-btn" aria-label="대화 목록 닫기" title="대화 목록 닫기"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></svg></button></div>
+      <div class="sb-top"><button type="button" id="sb-new" class="sb-new"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>새 대화</span></button></div>
+      <input id="sb-q" type="search" placeholder="기록 검색" autocomplete="off" aria-label="기록 검색">
+      <nav id="sb-nav" class="sb-nav" aria-label="기능">
+        <button type="button" id="sb-tools" class="sb-nav-item" aria-controls="panel-tools"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a3.5 3.5 0 0 0 4.6 4.6L13 17.2a2 2 0 0 1-2.8-2.8z"/><path d="M14.5 6.5 16.8 4.2M19.1 11.1l1.7-1.7"/><path d="M4 20l4.5-4.5"/></svg><span>연결된 도구</span></button>
+        <button type="button" id="sb-schedule" class="sb-nav-item" aria-controls="panel-schedule"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>예약작업</span><span id="sb-sch-badge" class="badge" hidden></span></button>
+        <button type="button" id="sb-memory" class="sb-nav-item" aria-controls="panel-memory"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h11a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z"/><path d="M5 16.5a3 3 0 0 1 3-3h11"/></svg><span>기억</span></button>
+      </nav>
+      <div id="sb-filters" hidden>
+        <label>기간 <select id="sb-days"><option value="">전체</option><option value="1">오늘</option><option value="7">7일</option><option value="30">30일</option><option value="custom">직접 지정</option></select></label>
+        <div id="sb-range" class="row" hidden><input type="date" id="sb-from" aria-label="시작 날짜"><input type="date" id="sb-to" aria-label="끝 날짜"></div>
+        <label>채널 <select id="sb-channel"><option value="">전체</option><option value="web">웹</option><option value="cli">CLI</option><option value="telegram">Telegram</option><option value="schedule">예약</option></select></label>
+        <label class="row small"><input type="checkbox" id="sb-trash"> 휴지통 포함</label>
+      </div>
+      <div id="sb-list" class="sb-list"></div>
+      <p id="sb-note" class="hint"></p>
+    </aside>
+    <div id="sb-backdrop" class="sb-backdrop" aria-hidden="true"></div>
+    <section id="conv-view" class="conv-view" hidden>
+      <div class="conv-head"><div><strong id="cv-title"></strong><div id="cv-meta" class="hint"></div></div>
+        <div><button type="button" id="cv-continue" class="primary">이어서 대화</button><button type="button" id="cv-close">닫기</button></div></div>
+      <p class="hint">읽기 전용입니다. 사용자 발화와 답변만 보여 줍니다(도구 호출과 결과는 보여 주지 않습니다).</p>
+      <div id="cv-body"></div>
+      <div id="cv-workcards" class="cv-workcards" hidden></div>
+    </section>
+    <div id="stage" class="stage">
+    <section id="home" class="home" aria-label="홈" hidden></section>
+    <button type="button" id="wc-bar" class="wc-bar" hidden aria-label="연결된 작업카드 열기"></button>
+    <div id="chat" role="log" aria-live="polite"></div>
+    <footer>
+      <div id="slash" hidden></div>
+      <div id="files-bar" class="files-bar" hidden></div>
+      <div id="progress-line" hidden><span id="progress-toggle" class="progress-toggle" role="status"></span></div>
+      <div id="phone-window-banner" class="auto-banner" hidden>
+        <span>텔레그램 자동 모드 허용 창이 열려 있습니다(닫을 때까지).</span>
+        <button type="button" id="btn-phone-window-close" class="auto-indicator">허용 창 닫기</button>
+      </div>
+      <div id="auto-banner" class="auto-banner" hidden>
+        <span>자동 모드입니다. 고위험 작업도 묻지 않고 실행합니다(이 세션만).</span>
+        <button type="button" id="btn-auto-off" class="auto-indicator" hidden title="누르면 자동 모드를 끕니다">⚠ 자동 모드 켜짐 → 끄기</button>
+      </div>
+      <button type="button" id="scope-badge" class="small" hidden title="누르면 작업 범위를 바로 해제합니다(확인 없음)"></button>
+      <div class="composer">
+        <div id="chips"></div>
+        <textarea id="input" rows="1" placeholder="무엇을 도와드릴까요?" aria-label="메시지"></textarea>
+        <div class="composer-row">
+          <button type="button" id="btn-attach" class="icon-btn" aria-label="첨부" title="첨부"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.9 1.9 0 0 1-2.6-2.6l8.3-8.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <input type="file" id="file-input" multiple hidden>
+          <div class="pop-wrap">
+            <button type="button" id="approval-chip" class="chip-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="approval-bar"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 19 6v5.5c0 4.5-3 7.500-7 9-4-1.500-7-4.500-7-9V6z"/></svg><span id="approval-chip-label">고위험만 확인</span><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg></button>
+            <div id="approval-bar" class="approval-bar popover" role="dialog" aria-label="승인 방식" hidden>
+              <div id="approval-options" role="radiogroup" aria-label="승인"></div>
+              <label hidden>승인 <select id="approval-level" aria-describedby="approval-desc">
+                <option value="high_only">고위험만 확인 · 되돌릴 수 없는 일만 묻기</option>
+                <option value="medium_up">중위험까지 확인 · 파일 수정·명령도 묻기</option>
+                <option value="auto">자동 모드 · 고위험도 묻지 않고 실행(이 세션만)</option>
+              </select></label>
+              <p id="approval-desc" class="hint approval-desc"></p>
+              <label class="row small"><input type="checkbox" id="approval-save"> 기본값으로 저장</label>
+              <button type="button" id="btn-phone-window" class="small" hidden></button>
+              <label class="scope-row">범위 <select id="scope-preset" aria-describedby="scope-help"><option value="">정하지 않음</option><option value="read">읽기만</option><option value="edit">이 폴더 수정까지</option><option value="edit_test">수정과 테스트까지</option></select></label>
+              <span id="scope-help" class="hint">허용 범위(예: 이 폴더 수정까지는 묻지 않기)</span>
+              <input id="scope-test" placeholder="허용할 테스트·빌드 명령 하나" hidden>
+            </div>
+          </div>
+          <span class="spacer"></span>
+          <div class="pop-wrap">
+            <button type="button" id="model-chip" class="chip-btn quiet" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-bar"><span id="model-chip-label">모델</span><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg></button>
+            <div id="model-bar" class="model-bar popover end" role="dialog" aria-label="모델" hidden>
+              <label>모델 <select id="model-select"></select></label>
+              <label>추론 강도 <select id="effort-select"></select></label>
+              <label>컨텍스트 창 <input id="ctx-size" type="number" min="4096" max="2000000" step="1" inputmode="numeric" aria-describedby="model-scope"></label>
+              <span id="model-note" class="hint" role="status"></span>
+              <button type="button" id="model-apply" class="primary" disabled>적용</button>
+              <span id="model-scope" class="hint model-scope"></span>
+            </div>
+          </div>
+          <button type="button" id="btn-send" class="primary send" aria-label="보내기" title="보내기"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="currentColor" stroke="none"><path d="M7 4.500v15L20 12z"/></svg></button>
+          <button type="button" id="btn-stop-now" class="chip-btn" aria-label="멈추기" title="멈추기" hidden>멈추기</button>
+        </div>
+      </div>
+    </footer>
+    <template id="chat-icons"><svg data-i="ask" class="ic" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 8v5M12 16.5v.01"/></svg><svg data-i="high" class="ic" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 20h19zM12 10v4M12 17.5v.01"/></svg><svg data-i="auto" class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg><svg data-i="info" class="ic notice-ic" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5M12 7.5v.01"/></svg><svg data-i="copy" class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg><svg data-i="again" class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><svg data-i="more" class="ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><svg data-i="steps" class="ic" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"/></svg></template>
+    <template id="home-icons"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.500h7l4 4v13H7z"/><path d="M14 3.500v4h4"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7h11M9 12h11M9 17h11M4.500 7h.01M4.500 12h.01M4.500 17h.01"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 19 1-4L15.500 5.500a2 2 0 0 1 3 3L9 18z"/></svg><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></template>
+    </div>
+    <aside id="panel-tools" class="panel main-panel" aria-label="연결된 도구" hidden>
+      <div class="panel-head"><h2>연결된 도구</h2><button type="button" class="close" data-close="panel-tools">닫기</button></div>
+      <p class="hint">어부바의 내장 도구, 사용자 도구, 스킬, 외부 앱입니다. 보기만 하는 화면이고, 켜기·끄기·삭제는 설정의 '스킬과 도구'에서 합니다.</p>
+      <div id="tools-view"></div>
+    </aside>
+    <aside id="panel-memory" class="panel main-panel" aria-label="기억" hidden>
+      <div class="panel-head"><h2>기억</h2><button type="button" class="close" data-close="panel-memory">닫기</button></div>
+      <p class="hint">모델이 저장한 기억입니다. 참고 자료로만 쓰이며 언제든 지우거나 되돌릴 수 있습니다.</p>
+      <div class="tv pnl">
+        <div class="row"><label>저장 방식 <select id="mem-mode"><option value="auto">저장한 뒤 알림</option><option value="confirm">저장하기 전에 확인</option><option value="off">저장하지 않음</option></select></label>
+          <button type="button" id="mem-undo">마지막 변경 되돌리기</button></div>
+        <div class="tv-search"><span class="tv-search-ic"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0"/><path d="M20 20l-3.5-3.5"/></svg></span><input id="mem-q" placeholder="검색" aria-label="기억 검색" class="tv-input" type="search" autocomplete="off" spellcheck="false"></div>
+        <div id="mem-list"></div>
+        <p id="mem-note" class="hint"></p>
+      </div>
+    </aside>
+    <aside id="panel-schedule" class="panel main-panel schedule" aria-label="예약작업" hidden>
+      <div class="panel-head"><h2>예약작업</h2><button type="button" class="close" data-close="panel-schedule">닫기</button></div>
+      <p class="hint">정한 시각마다 사용자가 없을 때 실행하는 작업입니다. 실행마다 저장한 지시문 그대로 실행하고, 상한(시간·비용·단계)에 닿으면 멈춥니다.</p>
+      <div id="sch-status"></div>
+      <p id="sch-note" class="hint" role="status"></p>
+      <div class="tv pnl">
+        <div class="row"><button type="button" id="sch-new" class="primary">새 예약</button><button type="button" id="sch-refresh">새로 고침</button></div>
+        <div class="tv-search"><span class="tv-search-ic"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0"/><path d="M20 20l-3.5-3.5"/></svg></span><input id="sch-search" placeholder="이름이나 일정으로 찾기" aria-label="예약 작업 찾기" class="tv-input" type="search" autocomplete="off" spellcheck="false"></div>
+        <div id="sch-list"></div>
+      </div>
+      <form id="sch-form" class="sch-form" hidden>
+        <h3 id="sch-form-title">새 예약</h3>
+        <label>이름 <input id="sf-name" autocomplete="off" maxlength="80"></label>
+        <label>일정 <input id="sf-schedule" autocomplete="off" placeholder="예: 평일 09:00 · 매일 21:30 · 매주 월 10:00 · 2시간마다"></label>
+        <label>지시문(실행마다 이 문장 그대로) <textarea id="sf-prompt" rows="4"></textarea></label>
+        <label>1회 시간 상한 <select id="sf-minutes"></select></label>
+        <label>1회 비용 상한 <select id="sf-cost"></select></label>
+        <fieldset class="sf-scope"><legend>확인 없이 할 수 있는 일</legend>
+          <label class="row"><input type="radio" name="sf-scope" value="read" checked> 읽기만(파일 읽기, 검색, git 상태·기록 조회. 셸 명령은 쓰지 않음)</label>
+          <label class="row"><input type="radio" name="sf-scope" value="write"> 파일 수정 포함(작업 폴더 안 수정. git이 아닌 폴더에서는 고친 파일을 git으로 되돌릴 수 없어 저장 전에 한 번 더 확인. 이 폴더가 git이 아니면 예약 실행 중 파일 수정은 승인이 필요해 멈춥니다. 파일 편집과 셸 덮어쓰기(mv/cp, &gt;, &gt;&gt;, sed -i, tee, truncate, dd)만 백업되어 /백업 복원으로 되돌릴 수 있음)</label>
+          <div id="sf-never" hidden><p class="hint" id="sf-never-text"></p><label class="row"><input type="checkbox" id="sf-drop-never"> 이 범위 빼기</label></div>
+        </fieldset>
+        <details><summary>더 보기(비워 두면 기본값)</summary>
+          <label>단계 상한 <input id="sf-steps" type="number" min="1" max="200" inputmode="numeric"></label>
+          <label>알림 <select id="sf-notify"><option value="">기본값</option><option value="always">매번 알림</option><option value="on_issue">문제가 있을 때만</option><option value="digest">하루 요약</option></select></label>
+          <label>기억 <select id="sf-memory"><option value="">기본값</option><option value="read">읽기만</option><option value="off">사용 안 함</option></select></label>
+          <label>범위 밖의 일이 필요할 때 <select id="sf-approval"><option value="">기본값</option><option value="stop">멈추고 알림</option><option value="skip">그 일만 건너뛰고 계속</option><option value="wait">승인을 기다림</option></select></label>
+          <label>시간대 <input id="sf-tz" autocomplete="off" placeholder="Asia/Seoul"></label>
+          <label>만료(이 날짜 뒤로는 실행 안 함) <input id="sf-expires" autocomplete="off" placeholder="2027-01-31"></label>
+        </details>
+        <div class="row"><button type="button" id="sf-preview" class="primary">미리보기</button><button type="button" id="sf-cancel">취소</button></div>
+      </form>
+      <p id="sch-form-note" class="hint warn" role="alert" hidden></p>
+      <div id="sch-preview" class="card sch-card" hidden>
+        <div class="title" id="sp-title"></div>
+        <pre id="sp-body" class="mono"></pre>
+        <div id="sp-nongit-row" class="row warn-box" hidden><span><span id="sp-nongit-text"></span>. [이대로 저장]을 누르면 이 예약이 확인 없이 파일을 고치도록 허용합니다</span></div>
+        <div class="actions"><button type="button" id="sp-cancel">고치기</button><button type="button" id="sp-save" class="primary">이대로 저장</button></div>
+      </div>
+      <div id="sch-history" hidden><h3 id="sh-title"></h3><p id="sh-note" class="hint"></p><ul id="sh-list" class="sch-runs"></ul></div>
+    </aside>
+    <aside id="panel-settings" class="panel settings" aria-label="설정" hidden>
+      <div class="set-side">
+        <button type="button" class="close set-back" data-close="panel-settings"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg><span>대화로 돌아가기</span></button>
+        <h2>설정</h2>
+        <div class="tv-search set-search">
+          <span class="tv-search-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
+          <input type="search" id="set-q" class="tv-input" placeholder="설정 검색(이름·설명·키)" aria-label="설정 검색" autocomplete="off">
+          <button type="button" id="set-q-clear" class="tv-clear" aria-label="검색어 지우기" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <nav id="set-nav" class="set-nav" aria-label="설정 분류"></nav>
+      </div>
+      <div class="set-main" id="set-main">
+      <div class="set-col">
+      <button type="button" id="set-alert" class="set-alert" hidden>승인 요청이 기다리고 있습니다 · 대화로 돌아가 확인하기</button>
+      <h3 id="set-title"></h3>
+      <p class="hint" id="set-intro">바꾼 값은 바로 저장됩니다. 재시작이 필요한 항목은 저장한 뒤 알려 드립니다. <details class="card-more"><summary>자세히</summary>바꾼 값은 바로 config.yaml에 저장되어 다시 켜도 유지됩니다. 실행 중에 바로 적용됐는지, 재시작이 필요한지는 저장한 뒤 아래에 표시합니다. 입력창의 승인 방식만 이 세션에서만 적용되며, "기본값으로 저장"을 켜면 계속 유지됩니다.</details></p>
+      <p id="conn-remote" class="hint" hidden>이 컴퓨터에서 변경하세요.</p>
+      <div id="set-body"></div>
+      <div id="tg-block" class="conn-card" hidden>
+        <h4 class="conn-title">Telegram</h4>
+        <ol class="steps wizard" id="tg-steps"><li data-step="1">1/3 봇 토큰 입력</li><li data-step="2">2/3 봇 확인</li><li data-step="3">3/3 폰과 페어링</li></ol>
+        <p id="tg-state" class="tg-state"></p>
+        <p id="tg-next" class="hint"></p>
+        <p class="hint">이 컴퓨터에서만 입력할 수 있고, 저장 후에는 다시 볼 수 없습니다.</p>
+        <div id="tg-token-row">
+          <label>봇 토큰
+            <input id="tg-token" type="password" autocomplete="off" spellcheck="false">
+          </label>
+          <button type="button" id="tg-save" class="primary">토큰 저장하고 확인</button>
+        </div>
+        <p id="tg-hint" class="hint"></p>
+        <p id="tg-error" class="error-text" role="alert"></p>
+        <button type="button" id="tg-pair" class="primary">페어링 시작</button>
+        <div id="pair-box" hidden>
+          <p id="pair-code" class="mono"></p>
+          <p><a id="pair-link" href="#" rel="noopener noreferrer">폰에서 열기</a></p>
+          <div id="pair-qr" class="phone-qr" hidden></div>
+          <p id="pair-left" class="hint"></p>
+          <button type="button" id="pair-again" hidden>새 코드 받기</button>
+        </div>
+        <h3>허용 사용자</h3>
+        <ul id="tg-users"></ul>
+        <div class="row" id="tg-main">
+          <button type="button" id="tg-reconnect" class="primary" hidden>다시 연결</button>
+          <button type="button" id="tg-lock" hidden>지금 잠그기</button>
+          <button type="button" id="tg-unlock" class="primary" hidden>잠금 풀기</button>
+          <button type="button" id="tg-answer-open" hidden>질문에 답해 풀기</button>
+        </div>
+        <details class="conn-more" id="tg-more">
+          <summary>더 보기</summary>
+          <div class="row" id="tg-more-row">
+            <button type="button" id="tg-retoken">토큰 다시 입력</button>
+            <button type="button" id="tg-questions-open">본인 확인 질문 정하기</button>
+            <button type="button" id="tg-disconnect">연결 끊기</button>
+          </div>
+        </details>
+        <p id="tg-lock-note" class="hint" hidden></p>
+        <form id="tg-qa" hidden autocomplete="off"></form>
+      </div>
+      <div id="web-block" class="conn-card" hidden>
+        <h4 class="conn-title">웹 연결</h4>
+        <label class="row set-switch"><input type="checkbox" id="web-lan" class="switch" role="switch"> <span>같은 와이파이에서 접속</span> <span id="web-lan-chip" class="tv-pill tv-st-off"><span class="tv-dot"></span><span>꺼짐</span></span></label>
+        <div id="lan-box" hidden>
+          <p id="lan-addr" class="mono"></p>
+          <p class="hint">주소는 잠시 뒤 가립니다.</p>
+        </div>
+        <button type="button" id="web-phone">폰에서 열기</button>
+        <div id="phone-box" hidden>
+          <p class="hint">폰 카메라로 QR을 찍거나, 아래 주소를 폰 브라우저에서 여세요. 한 번만 쓸 수 있습니다.</p>
+          <div id="phone-qr" class="phone-qr" hidden></div>
+          <p id="phone-addr" class="mono"></p>
+        </div>
+        <details class="conn-more">
+          <summary>더 보기</summary>
+          <label>포트 <input id="web-port" type="number" min="1" max="65535" inputmode="numeric"></label>
+          <p id="web-port-status" class="set-status" role="status" hidden></p>
+          <button type="button" id="web-disconnect">웹 연결 해제</button>
+        </details>
+        <p id="web-lock-note" class="hint" hidden></p>
+        <p id="web-note" class="hint"></p>
+      </div>
+      <div id="adv-block" hidden>
+        <button type="button" id="btn-doctor">점검</button>
+        <button type="button" id="btn-restart">다시 켜기</button>
+        <pre id="doctor-view"></pre>
+        <dl id="adv-state"></dl>
+      </div>
+      <p id="connect-note" class="hint"></p>
+      <p class="hint" id="attach-info"></p>
+      <button type="button" id="btn-new">새 대화 시작</button>
+      <select id="set-profile" hidden><option value="coder">coder</option><option value="general">general</option></select>
+      <select id="set-theme" hidden><option value="system">기기 설정 따름</option><option value="light">밝게</option><option value="dark">어둡게</option></select>
+      <select id="set-font" hidden><option value="small">작게</option><option value="normal">보통</option><option value="large">크게</option></select>
+      <input type="checkbox" id="set-enter" hidden>
+      </div>
+      </div>
+    </aside>
+    <aside id="workbench" class="workbench collapsed" aria-label="작업창">
+      <button type="button" id="wc-strip" class="wc-strip" aria-controls="wc-body" aria-expanded="false" aria-label="작업창 펼치기" title="작업창 펼치기 (Ctrl/⌘+\)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 2.5 2.5L16 9"/></svg><span id="wc-count" class="wc-count" aria-label="내가 볼 일 개수">0</span></button>
+      <div id="wc-resize" class="wc-resize" role="separator" aria-orientation="vertical" aria-label="작업창 폭 조절(왼쪽·오른쪽 화살표 키, 더블클릭은 기본 크기)" aria-valuemin="300" aria-valuenow="0" aria-valuemax="0" tabindex="0" title="끌어서 폭 조절 · 더블클릭: 기본 크기"></div>
+      <div id="wc-body" class="wc-body tv">
+        <div class="wc-top">
+          <h2>작업</h2>
+          <div class="wc-top-actions">
+            <button type="button" id="wc-find-btn" class="icon-btn" aria-label="검색" aria-expanded="false" aria-controls="wc-find"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></button>
+            <button type="button" id="wc-more-btn" class="icon-btn" aria-label="더 보기" aria-expanded="false" aria-controls="wc-more"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+            <button type="button" id="wc-new-btn" class="wc-new-btn">＋ 새 작업</button>
+            <button type="button" id="wc-collapse" class="icon-btn" aria-controls="wc-body" aria-label="작업창 접기" title="작업창 접기 (Ctrl/⌘+\)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/></svg></button>
+          </div>
+        </div>
+        <div id="wc-find" class="wc-list-head" hidden>
+          <div class="tv-search"><span class="tv-search-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" focusable="false"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span><input type="search" id="wc-q" class="tv-input" placeholder="카드 검색" aria-label="카드 검색" autocomplete="off"></div>
+          <div id="wc-filter" class="tv-chips wc-chips" role="group" aria-label="상태 필터">
+            <span class="tv-chips-label">상태</span>
+            <button type="button" class="tv-chip" data-f="" aria-pressed="true">전체</button><button type="button" class="tv-chip" data-f="doing" aria-pressed="false">진행 중</button><button type="button" class="tv-chip" data-f="blocked" aria-pressed="false">막힘</button><button type="button" class="tv-chip" data-f="waiting" aria-pressed="false">기다리는 중</button><button type="button" class="tv-chip" data-f="todo" aria-pressed="false">할 일</button><button type="button" class="tv-chip" data-f="done" aria-pressed="false">끝남</button>
+          </div>
+        </div>
+        <div id="wc-more" class="wc-more" hidden>
+          <button type="button" id="wc-paste-btn" class="wc-item-btn" aria-label="붙여 넣기" title="다른 에이전트 요약 붙여 넣기"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5h6v3H9z"/><path d="M15 6h2.5v14h-11V6H9"/></svg><span>붙여 넣기</span></button>
+          <button type="button" id="wc-cmd-btn" class="wc-item-btn" aria-label="빠른 이동" title="빠른 이동 (Ctrl/⌘+K)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span>빠른 이동</span></button>
+          <button type="button" id="wc-expand" class="wc-item-btn" aria-pressed="false" aria-label="확대" title="작업창 확대"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg><span>확대</span></button>
+          <label class="small"><input type="checkbox" id="wc-bytopic"> 주제별</label>
+          <label class="small"><input type="checkbox" id="wc-trash"> 휴지통</label>
+        </div>
+        <form id="wc-new" class="wc-form" hidden>
+          <input id="wc-new-title" maxlength="120" placeholder="새 작업 제목" aria-label="새 작업 제목" required>
+          <button type="submit" class="primary">만들기</button>
+        </form>
+        <form id="wc-paste" class="wc-form" hidden>
+          <textarea id="wc-paste-text" maxlength="16000" rows="4" placeholder="다른 에이전트의 요약을 붙여 넣으세요(외부 글로 표시됨)" aria-label="요약 붙여 넣기"></textarea>
+          <div class="row"><span class="hint">외부 글 자료로만 읽습니다(16,000자까지)</span><button type="submit" class="primary">카드로 정리</button></div>
+        </form>
+        <p id="wc-note" class="hint" role="status"></p>
+        <div id="wc-skeleton" class="wc-skeleton" aria-hidden="true"><div></div><div></div><div></div></div>
+        <div id="wc-summary" class="wc-summary" hidden></div>
+        <section id="wc-brief" class="wc-brief" aria-label="오늘 브리핑" hidden></section>
+                <div id="wc-grid" class="wc-grid" aria-label="작업카드 목록"></div>
+        <p id="wc-empty" class="wc-empty" hidden>대화에서 '작업카드 만들어줘'라고 해 보세요.</p>
+        <section id="wc-drafts" class="wc-drafts" aria-label="이전 초안" hidden></section>
+      </div>
+      <section id="wc-detail" class="wc-detail" role="dialog" aria-label="작업카드 상세" hidden></section>
+    </aside>
+  </main>
+  <div id="wc-cmd" class="wc-cmd" role="dialog" aria-modal="true" aria-label="빠른 이동" hidden>
+    <div class="wc-cmd-box"><input id="wc-cmd-q" type="search" placeholder="카드 찾기, 새 카드, 붙여 넣기" aria-label="빠른 이동" aria-controls="wc-cmd-list" autocomplete="off">
+      <ul id="wc-cmd-list" class="wc-cmd-list" role="listbox" aria-label="빠른 이동 결과"></ul></div>
+  </div>
+  <div id="wc-toast" class="wc-toast" role="status" aria-live="polite" hidden></div>
+  <section id="guide" class="guide" role="dialog" aria-modal="true" aria-label="처음 실행 안내" hidden><div id="guide-box" class="guide-box"></div></section>
+</div>
+<script src="/ui.js"></script>
+<script src="/home.js"></script>
+<script src="/toolsview.js"></script>
+<script src="/appsview.js"></script>
+<script src="/panelview.js"></script>
+<script src="/guide.js"></script>
+<script src="/history.js"></script>
+<script src="/app.js"></script>
+<script src="/workcard_logic.js"></script>
+<script src="/steplabel.js"></script>
+<script src="/workbench.js"></script>
+</body>
+</html>
