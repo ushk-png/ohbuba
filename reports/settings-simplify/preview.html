@@ -944,6 +944,7 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 .card.conv-c1{--conv:var(--accent)}.card.conv-c2{--conv:var(--ok)}.card.conv-c3{--conv:var(--warn)}
 .card.conv-mark .conv-line{color:var(--conv);font-weight:600}
 .other-alert{width:auto;margin:.5rem .75rem 0;position:static}
+@media (max-width:700px){.other-alert{margin-right:3rem}}  /* 좁은 화면: 오른쪽 작업창 손잡이에 가리지 않게 */
 .sb-item.multi .sb-state.approval{background:var(--warn-bg);border:1px solid var(--warn);color:var(--warn-fg)}
 
 .pv{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:1rem;max-width:44rem;background:var(--bg);color:var(--fg)}
