@@ -18,6 +18,8 @@ from tools2e_helpers import (  # noqa: I001
 
 from ohbuba.skills import toolrisk
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 PATH_PARAM = {"out": {"type": "string", "kind": "path", "access": "write", "description": "파일"}}
 DELETE_PARAM = {"out": {"type": "string", "kind": "path", "access": "delete", "description": "파일"}}
 
@@ -56,6 +58,7 @@ def _rig(tmp_path, monkeypatch, steps, mode="medium_up", **kw):
     return Rig2C(tmp_path, monkeypatch, steps, mode=mode, config=tools_config(), **kw)
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_s8_agent_call_gets_a_card_in_medium_up_and_runs_after_approval(tmp_path, monkeypatch):
     install(spec("echo-words"), config=tools_config())
     r = _rig(tmp_path, monkeypatch, [use("echo-words", {"text": "안녕"}), text_response("끝")])

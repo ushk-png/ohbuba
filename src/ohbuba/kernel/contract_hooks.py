@@ -58,8 +58,8 @@ def propose_plan_grant(kernel: Any, proposal: Any) -> str:
         return "예약 실행에서는 계획 단위 허용을 만들 수 없습니다(명령마다 확인합니다)."
     if kernel._turn_remote():
         return "원격 채널에서 시작한 작업에서는 계획 단위 허용을 만들 수 없습니다(명령마다 확인합니다)."
-    if kernel._gate._mode() == modes_mod.AUTO:
-        return "자동 모드에서는 계획 단위 승인 카드를 띄우지 않습니다."
+    if kernel._gate._mode() != modes_mod.MEDIUM_UP:
+        return "자동 모드와 고위험만 확인에서는 계획 단위 승인 카드를 띄우지 않습니다."
     if kernel._gate.plan_grant is not None:
         return "이미 이 작업의 계획 단위 허용이 설정되어 있습니다(변경·연장은 할 수 없습니다)."
 

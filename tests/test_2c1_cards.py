@@ -19,6 +19,8 @@ from ohbuba.safety import cardfacts
 from ohbuba.safety.approval import CliApprover
 from ohbuba.safety.approvallog import ApprovalLog, summarize_target
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 def _shell_card(tmp_path, monkeypatch, command, note, approver=None):
     use_fixture_identity(monkeypatch)

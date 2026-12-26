@@ -13,6 +13,8 @@ from ohbuba.models.fake import text_response, tool_response
 from ohbuba.supervisor import cases
 from ohbuba.supervisor import improve_ledger as il
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 def _sig(run_id, kind, date="2026-12-01"):
     return {"date": date, "run_id": run_id, "kind": kind}

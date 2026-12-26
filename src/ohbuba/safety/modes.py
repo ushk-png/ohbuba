@@ -19,9 +19,9 @@ MODES = (HIGH_ONLY, MEDIUM_UP, AUTO)
 DEFAULT_MODE = HIGH_ONLY
 MODE_LABELS = {HIGH_ONLY: "고위험만 확인", MEDIUM_UP: "중위험까지 확인", AUTO: "자동"}
 MODE_HINTS = {
-    HIGH_ONLY: "되돌릴 수 없는 일만 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다.",
-    MEDIUM_UP: "파일 수정과 명령 실행처럼 되돌릴 수 있는 일도 에이전트가 만든 것이면 승인을 받습니다.",
-    AUTO: "승인 없이 진행합니다. 되돌릴 수 없는 일도 알림만 하고 실행합니다(켤 때 경고가 나옵니다).",
+    HIGH_ONLY: "대부분 알림만 하고 실행합니다(삭제·전송 포함). 비밀 유출, 외부 글이 시킨 실행, 설정 변경 같은 일만 묻습니다.",
+    MEDIUM_UP: "되돌릴 수 없거나 밖으로 나가는 일은 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다.",
+    AUTO: "승인 카드를 띄우지 않습니다. 설정·보안 변경처럼 확인이 꼭 필요한 일은 하지 않습니다.",
 }
 # 옛 승인 수준 → 새 모드. "모두 허용"은 자동 모드가 아니라 고위험만 확인으로 옮긴다(자동 모드는 저장하지 않는다)
 LEGACY_LEVELS = {"few": HIGH_ONLY, "always": MEDIUM_UP, "all": HIGH_ONLY}
@@ -59,18 +59,16 @@ def tier_for(scope: str, *, protected_change: bool = False, protected_read: bool
     return Tier.HIGH  # 되돌릴 수 없음·외부·시스템·분류 없음
 
 
-def decide(tier: Tier, user_request: bool, mode: str, *, has_reasons: bool = False) -> Action:
-    """동작표(A-4). `has_reasons`는 게이트가 경고 이유를 찾았는가(읽기 단계의 경고 카드는 중위험까지 확인에서만 뜬다)."""
+def decide(tier: Tier, user_request: bool, mode: str) -> Action:
+    """동작표(A-4). 고위험 카드는 중위험까지 확인에서만 뜬다. 자동 모드의 남은 카드는 게이트가 진행이나 거부로 바꾼다."""
     mode = mode if mode in MODES else DEFAULT_MODE
     if tier is Tier.PROTECTED:
         return Action.NOTICE if user_request else Action.REFUSE
     if user_request:
         return Action.NOTICE if tier is Tier.HIGH else Action.PROCEED
-    if tier is Tier.READ:
-        return Action.CARD if (has_reasons and mode == MEDIUM_UP) else Action.PROCEED
-    if tier is Tier.MEDIUM:
-        return Action.CARD if mode == MEDIUM_UP else Action.PROCEED
-    return Action.NOTICE if mode == AUTO else Action.CARD  # 고위험
+    if tier in (Tier.READ, Tier.MEDIUM):
+        return Action.PROCEED
+    return Action.CARD if mode == MEDIUM_UP else Action.NOTICE  # 고위험
 
 
 def resolve_mode(raw: dict[str, Any]) -> tuple[str, str | None]:
@@ -94,4 +92,4 @@ def resolve_mode(raw: dict[str, Any]) -> tuple[str, str | None]:
 
 def legacy_level(mode: str) -> str:
     """모드를 승인 게이트가 없는 옛 카드(기억 확인, 한도 확인 등)가 쓰는 옛 수준 이름으로."""
-    return {MEDIUM_UP: "always", AUTO: "all"}.get(mode, "few")
+    return "few" if mode == MEDIUM_UP else "all"

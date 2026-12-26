@@ -120,7 +120,7 @@ from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.cardfacts import CardConfig, runs_program, step_phrase
 from ohbuba.safety.conversation_memory import ConversationMemory
 from ohbuba.safety.gate import SECURITY_DENIED_TEXT, RequestPolicy, SafetyGate, Verdict
-from ohbuba.safety.modes import AUTO, resolve_mode
+from ohbuba.safety.modes import AUTO, HIGH_ONLY, resolve_mode
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.readonly_shell import classify_shell_command
 from ohbuba.safety.rules import RulesConfig, RuleStore
@@ -3054,7 +3054,7 @@ class Kernel:
         if getattr(tool, "writes_files", False):
             self._autocommit(run, f"ohbuba: {name} {self._source_label(args)}")
         if name == "shell_run" and result.ok and not verdict.carded \
-                and getattr(self._approver, "approval_mode", None) == AUTO:
+                and getattr(self._approver, "approval_mode", None) in (AUTO, HIGH_ONLY):
             run.auto_installs.extend(shellrisk.package_installs(str(args.get("command", "")), shell=self._gate._shell))
         self._count_receipt(run, name, tool, result)  # 여기까지 온 호출만 실제로 실행됐다(거절·인자 오류는 세지 않는다)
         if name == "shell_run":
@@ -3119,6 +3119,7 @@ class Kernel:
                 reasons=["재시작 전에 시도했지만 완료 표시가 없는 행동입니다. 자동으로 다시 실행하지 않고 묻습니다."],
                 action_hash=intent.action_hash,
                 args=args,
+                decided=True,  # 끊긴 외부 행동의 재실행은 승인 방식으로 넘기지 않는다
             )
             if not self._approver.ask(card):
                 self._audit.finish_intent(intent.id, "declined")

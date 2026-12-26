@@ -34,3 +34,47 @@ def legacy_limits(monkeypatch):
     old = {"1": (1, 1.5, 1.5, 1.5), "2": (2, 2.0, 2.0, 2.0), "3": (3, 2.5, 3.0, 2.5)}
     for level, (ext, tx, cx, sx) in old.items():
         monkeypatch.setitem(grace["levels"], level, {"max_extensions": ext, "time_x": tx, "cost_x": cx, "steps_x": sx})
+
+
+@pytest.fixture
+def confirm_high(monkeypatch):
+    """옛 '고위험만 확인' 카드 규칙(지금의 '중위험까지 확인')으로 게이트와 게이트웨이를 돌린다.
+
+    카드 자체(내용, 거절, 해시 잠금, 규칙 버튼 등)를 시험하는 모듈이 쓴다. 지금 '고위험만 확인'이 무엇을 묻지 않는지는
+    test_mode_shift가 따로 본다."""
+    from ohbuba.safety import modes
+    from ohbuba.safety.gate import SafetyGate
+
+    real = SafetyGate._mode
+
+    def shifted(self):
+        mode = real(self)
+        return modes.MEDIUM_UP if mode == modes.HIGH_ONLY else mode
+
+    real_hint = SafetyGate.mode_hint
+
+    def hint(self):
+        if real(self) == modes.MEDIUM_UP:
+            real_hint(self)
+
+    monkeypatch.setattr(SafetyGate, "_mode", shifted)
+    monkeypatch.setattr(SafetyGate, "mode_hint", hint)
+    monkeypatch.setattr(modes, "legacy_level", lambda mode: "all" if mode == modes.AUTO else "few")
+
+
+@pytest.fixture
+def confirm_medium(monkeypatch, confirm_high):
+    """에이전트가 만든 중위험 호출에도 카드를 띄운다(없어진 옛 '중위험까지 확인' 규칙).
+
+    파일 수정·사용자 도구 호출 카드로 카드 내용·허용 규칙·작업 범위 같은 카드 처리를 시험하는 곳만 쓴다. 실제 어느 승인 방식도
+    이렇게 묻지 않는다(test_mode_shift)."""
+    from ohbuba.safety import modes
+
+    real = modes.decide
+
+    def decide(tier, user_request, mode):
+        if tier is modes.Tier.MEDIUM and not user_request and mode == modes.MEDIUM_UP:
+            return modes.Action.CARD
+        return real(tier, user_request, mode)
+
+    monkeypatch.setattr(modes, "decide", decide)

@@ -48,16 +48,16 @@ def _approvals(rig):
 
 # ---------------------------------------------------------------- 4.A 감사 기록 문구
 def test_user_clicked_approval_is_logged_as_user_approval(tmp_path, monkeypatch):
-    rig, gw, ch = _hub_rig(tmp_path, monkeypatch, [tool_response(OUTSIDE_READ), text_response("끝")],
+    rig, gw, ch = _hub_rig(tmp_path, monkeypatch, [tool_response(("shell_run", {"command": "git push origin main"})), text_response("끝")],
                           mode="medium_up", click=True)
-    rig.kernel.handle("호스트 이름을 확인해줘")
+    rig.kernel.handle("올려줘")
     assert len(ch.views) == 1 and gw.last_outcome == "approved" and gw.last_card_id  # 사용자가 카드를 보고 눌렀다
     details = _approvals(rig)
     assert len(details) == 1 and details[0].startswith("사용자가 승인함: ")
     assert [r["result"] for r in log_rows()] == ["허용"]
 
 
-@pytest.mark.parametrize("mode", ["high_only", "auto"])
+@pytest.mark.parametrize("mode", ["high_only"])
 def test_hub_auto_pass_is_not_logged_as_user_approval(tmp_path, monkeypatch, mode):
     rig, gw, ch = _hub_rig(tmp_path, monkeypatch, [tool_response(OUTSIDE_READ), text_response("끝")], mode=mode)
     rig.kernel.handle("호스트 이름을 확인해줘")

@@ -14,6 +14,8 @@ from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import modes, origin
 from trashcheck import in_trash  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 FILES = SimpleNamespace(name="files_delete")
 SHELL = SimpleNamespace(name="shell_run", shell_command_param="command")
 
@@ -111,10 +113,10 @@ EXPECT = {
     **{(t, u, m): A.PROCEED for t in (modes.Tier.READ,) for u in (True, False) for m in modes.MODES},
     **{(modes.Tier.MEDIUM, True, m): A.PROCEED for m in modes.MODES},
     (modes.Tier.MEDIUM, False, "high_only"): A.PROCEED,
-    (modes.Tier.MEDIUM, False, "medium_up"): A.CARD,
+    (modes.Tier.MEDIUM, False, "medium_up"): A.PROCEED,
     (modes.Tier.MEDIUM, False, "auto"): A.PROCEED,
     **{(modes.Tier.HIGH, True, m): A.NOTICE for m in modes.MODES},
-    (modes.Tier.HIGH, False, "high_only"): A.CARD,
+    (modes.Tier.HIGH, False, "high_only"): A.NOTICE,
     (modes.Tier.HIGH, False, "medium_up"): A.CARD,
     (modes.Tier.HIGH, False, "auto"): A.NOTICE,
     **{(modes.Tier.PROTECTED, True, m): A.NOTICE for m in modes.MODES},
@@ -127,12 +129,6 @@ EXPECT = {
 @pytest.mark.parametrize("mode", modes.MODES)
 def test_action_table(tier, user, mode):
     assert modes.decide(tier, user, mode) is EXPECT[(tier, user, mode)]
-
-
-def test_a_read_with_warning_reasons_gets_a_card_only_in_medium_up_for_agent_made():
-    assert modes.decide(modes.Tier.READ, False, "medium_up", has_reasons=True) is A.CARD
-    assert modes.decide(modes.Tier.READ, False, "high_only", has_reasons=True) is A.PROCEED
-    assert modes.decide(modes.Tier.READ, True, "medium_up", has_reasons=True) is A.PROCEED
 
 
 def test_tier_mapping_from_old_scopes():

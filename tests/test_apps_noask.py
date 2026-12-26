@@ -107,12 +107,12 @@ def test_model_remote_telegram_and_scheduled_cannot_turn_it_on():
 
 
 # ------------------------------------------------------------------ 판정
-@pytest.mark.parametrize("mode", ["high_only", "medium_up", "auto"])
+@pytest.mark.parametrize("mode", ["high_only", "medium_up"])
 def test_only_the_app_that_was_switched_on_runs_without_a_card_and_says_so(tmp_path, mode):
     ctx = installed_ctx()
     tool = echo(ctx)
     verdict, approver, rows = review(tmp_path / "off", tool, {"text": "날씨"}, mode=mode)
-    assert verdict.proceed is (mode == "auto") and not any("앱 전체" in n for n in approver.notes)
+    assert verdict.proceed is (mode == "high_only") and not any("앱 전체" in n for n in approver.notes)
     on(ctx)
     verdict, approver, rows = review(tmp_path / "on", tool, {"text": "날씨"}, mode=mode)  # 이 대화의 도구에도 바로 반영
     assert verdict.proceed and approver.cards == []
@@ -131,7 +131,7 @@ def test_remote_requests_ignore_the_app_switch_but_keep_the_per_tool_choice(tmp_
 
 def test_outside_sentence_still_asks(tmp_path):
     ctx = on(installed_ctx())
-    for mode in ("high_only", "medium_up", "auto"):
+    for mode in ("high_only", "medium_up"):
         verdict, approver, rows = review(tmp_path / mode, echo(ctx), {"text": PLANTED}, mode=mode, outside=PLANTED)
         assert not verdict.proceed and len(approver.cards) == 1 and approver.notes == [], mode
 
@@ -178,9 +178,9 @@ def test_the_registry_can_be_read_but_not_changed_by_the_model(tmp_path):
     assert shell_protected(f"echo x > {registry}", shell="posix", ohbuba_home=home, home=str(tmp_path))
     assert not shell_protected(f"cat {registry}", shell="posix", ohbuba_home=home, home=str(tmp_path))  # 읽기는 된다
     verdict, _, _ = review(tmp_path / "edit", FilesEdit(), {"path": str(registry), "old_text": "a", "new_text": "b"},
-                           mode="auto")
+                           mode="high_only")
     assert not verdict.proceed and verdict.protected  # 자동 모드에서도 보안 거부
-    verdict, _, _ = review(tmp_path / "read", FilesRead(), {"path": str(registry)}, mode="auto")
+    verdict, _, _ = review(tmp_path / "read", FilesRead(), {"path": str(registry)}, mode="high_only")
     assert not verdict.protected  # 보호 항목이 아니라 보통의 읽기(읽기 단계 카드는 허브가 묻지 않고 넘긴다)
 
 

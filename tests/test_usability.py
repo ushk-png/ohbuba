@@ -29,14 +29,14 @@ def test_card_classification_uses_gate_scope_then_risk():
 
 def test_levels_skip_or_show_cards():
     gw = Gateway()
-    gw.approval_mode = "high_only"
+    gw.approval_mode = "medium_up"
     assert gw._auto_allowed(card(scope="reversible")) == "되돌릴 수 있는 작업"
     assert gw._auto_allowed(card(scope="read")) == "읽기 작업"
     assert gw._auto_allowed(card()) is None  # 분류 없음
     assert gw._auto_allowed(card(risk="high")) is None
     assert gw._auto_allowed(card(risk="external")) is None
-    gw.approval_mode = "medium_up"
-    assert gw._auto_allowed(card(scope="read")) is None
+    gw.approval_mode = "high_only"
+    assert gw._auto_allowed(card(risk="high")) is not None
     gw.approval_mode = "auto"
     assert gw._auto_allowed(card(risk="high")) is not None
     assert gw._auto_allowed(card(scope="config", protected=True)) is None  # 보호 항목은 모두 허용에서도 카드

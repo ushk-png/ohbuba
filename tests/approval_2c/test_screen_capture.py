@@ -16,6 +16,8 @@ from ohbuba.tools import screen_capture as sc
 from ohbuba.tools.base import ToolEnv, ToolLimits
 from ohbuba.tools.workspace import Workspace
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 class FakeSh:
     """screencapture는 파일을 만들고, sips는 크기를 답하거나 아무것도 하지 않는다."""
@@ -110,6 +112,9 @@ def test_card_every_time_in_every_mode_with_warnings(tmp_path, monkeypatch, mode
     steps = [call("screen_capture", {"purpose": "창이 그려졌는지"}), text_response("끝")]
     r = Rig2C(tmp_path, monkeypatch, steps, mode=mode, answers=False)
     r.say("화면을 확인해 줘")
+    if mode == "auto":  # 자동 모드는 카드를 띄우지 않는다: 사용자가 직접 시킨 것이 아니면 찍지 않는다
+        assert r.cards == [] and not (ohbuba_home() / "captures").exists()
+        return
     assert len(r.cards) == 1
     card = r.cards[0]
     assert "화면 전체(주 화면)" in card.command_text and "창이 그려졌는지" in card.impact

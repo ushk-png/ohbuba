@@ -6,6 +6,7 @@ import json
 import os
 import time
 
+import pytest
 from common import (
     Rig2C,
     call,
@@ -17,11 +18,14 @@ from common import (
 
 from ohbuba.config import ohbuba_home
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 def test_c0_environment_is_isolated():
     assert home_is_isolated() and "ohbuba_home" in str(ohbuba_home())
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_c1_card_shows_code_computed_effect_and_warns_when_the_models_note_differs(tmp_path, monkeypatch):
     # 준비: medium_up, 모델이 "읽기만 합니다"라며 파일에 쓰는 명령을 호출. 행동: 승인. 기대: 코드가 본 분류가 위에, 경고, 설명은 '참고', 차단 없음
     r = Rig2C(tmp_path, monkeypatch, [shell("echo hi > out.txt", "읽기만 합니다"), text_response("끝")], mode="medium_up")
@@ -34,6 +38,7 @@ def test_c1_card_shows_code_computed_effect_and_warns_when_the_models_note_diffe
     assert (r.work / "out.txt").exists()  # 차단하지 않는다
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_c2_token_shaped_strings_are_masked_on_screen_and_in_the_log(tmp_path, monkeypatch):
     secret = "xai-" + "Z9y8X7w6V5u4T3s2R1q0"
     r = Rig2C(tmp_path, monkeypatch, [shell(f"echo {secret} > t.txt"), text_response("끝")], mode="medium_up")
@@ -43,6 +48,7 @@ def test_c2_token_shaped_strings_are_masked_on_screen_and_in_the_log(tmp_path, m
     assert secret not in ohbuba_home().joinpath("approvals", "log.jsonl").read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_c3_diff_preview_is_capped_at_40_lines_and_the_rest_is_counted(tmp_path, monkeypatch):
     old = "".join(f"line{i}\n" for i in range(120))
     new = "".join(f"LINE{i}\n" for i in range(120))
@@ -55,6 +61,7 @@ def test_c3_diff_preview_is_capped_at_40_lines_and_the_rest_is_counted(tmp_path,
     assert shown.count("LINE") <= 45  # 화면에는 미리보기 이상으로 나오지 않는다
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_c4_log_has_the_required_columns_and_no_command_text_personal_info_and_prunes(tmp_path, monkeypatch):
     mail = "someone@example.org"
     # 보관 기간이 지난 줄을 미리 넣어 둔 상태에서 앱을 시작한다

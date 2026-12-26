@@ -28,6 +28,8 @@ from ohbuba.tools.base import ToolEnv, ToolLimits
 from ohbuba.tools.doc_read import DocLimits, DocRead
 from ohbuba.tools.workspace import Workspace
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "ohbuba"
 WORKER = SRC / "tools" / "_hwp_worker.py"

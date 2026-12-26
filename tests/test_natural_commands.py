@@ -29,6 +29,8 @@ from ohbuba.tools.ohbuba_command import OhbubaCommand
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.schedule_create import ScheduleCreate
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 SEOUL = ZoneInfo("Asia/Seoul")
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=SEOUL)  # 수요일 10:00
 

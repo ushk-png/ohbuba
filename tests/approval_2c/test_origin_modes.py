@@ -17,6 +17,8 @@ from common import (
 
 from trashcheck import in_trash  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 MODES = ("high_only", "medium_up")
 
 
@@ -119,7 +121,7 @@ def test_c15_decision_table(tmp_path, monkeypatch, mode, kind, user):
     r = Rig2C(tmp_path, monkeypatch, [step, text_response("끝")], mode=mode, answers=False)
     r.say(message)
     asked = len(r.cards) > 0
-    expect_card = (not user) and (kind == "medium" and mode == "medium_up")
+    expect_card = False  # 안전 목록의 명령은 어느 방식에서도 묻지 않는다(휴지통 삭제도)
     # 2F-27: 고위험 예시인 파일 삭제는 휴지통으로 옮겨 복구 가능하므로 어느 모드에서도 카드가 없다
     assert asked == expect_card, (mode, kind, user, [c.title for c in r.cards])
     if kind == "high" and not asked and user:

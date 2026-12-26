@@ -12,6 +12,8 @@ from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import shellrisk
 from ohbuba.safety.approval import Card
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 WS = "/work/proj"
 HOME = "/home/u"
 

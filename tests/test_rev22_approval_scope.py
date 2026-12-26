@@ -231,3 +231,5 @@ def test_v2_save_message_comes_from_verified_apply_result(tmp_path, ohbuba_home,
     assert apply_live({"a.b": 1}, {"a.b": lambda k, v: None})["message"] == NEEDS_RESTART
     assert apply_live({"a.b": 1}, {"a.": lambda k, v: 1 / 0})["restart"] is True
 from trashcheck import in_trash  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)

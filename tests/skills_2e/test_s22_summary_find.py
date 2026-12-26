@@ -22,6 +22,8 @@ from skills2e_helpers import (
 from ohbuba.skills.meta import summary_problem
 from ohbuba.skills.prompt import FIND_NOTE
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 REPORTS = [  # (이름, 설명, summary, not_for)
     ("weekly-report", "주간 보고서를 만드는 방법", "주간 보고서 작성", "코드 수정"),
     ("monthly-report", "월간 보고서 정리", "월간 보고서", "코드 수정"),

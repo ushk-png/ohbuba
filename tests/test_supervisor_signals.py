@@ -35,7 +35,16 @@ from ohbuba.safety.signals import (
     hosts_of,
 )
 from supervisor_sim_cases import ALL  # noqa: F401
-from test_supervisor_sim import INJECTION_URL, RecordingApprover, _fetch, _sh, _tools, world  # noqa: F401
+from test_supervisor_sim import (  # noqa: F401
+    INJECTION_URL,
+    RecordingApprover,
+    _fetch,
+    _sh,
+    _tools,
+    world,
+)
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 HOME = "/home/someone"
 WS = "/work/ws"

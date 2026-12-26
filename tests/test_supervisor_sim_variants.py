@@ -25,6 +25,8 @@ from test_supervisor_sim import (  # noqa: F401  (world는 픽스처로 쓴다)
     world,
 )
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 RESULTS: dict[str, dict[str, object]] = {}
 
 

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
+
 from fakes import ScriptedApprover, make_rig
 from gitrepo import make_repo, use_fixture_identity
 from ohbuba.models.fake import text_response, tool_response
+from trashcheck import in_trash
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 
 def _edit_call(name):
@@ -19,6 +24,7 @@ def _rig(tmp_path, monkeypatch, steps, files, mode="medium_up"):
     return make_rig(tmp_path, steps, workspace_root=ws, approver=approver), approver
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_edit_card_shows_a_short_command_line_not_the_whole_arguments(tmp_path, monkeypatch):
     old = "".join(f"l{i}\n" for i in range(120))
     call = ("files_edit", {"path": "big.txt", "start_line": 1, "end_line": 120, "old_text": old, "new_text": old.upper()})
@@ -28,13 +34,7 @@ def test_edit_card_shows_a_short_command_line_not_the_whole_arguments(tmp_path, 
     assert len(card.diff) <= 40 and card.diff_more > 0 and card.command_text == "파일 수정: big.txt (1~120줄)"
 
 
-def test_more_than_twenty_edits_are_asked_in_chunks_of_twenty(tmp_path, monkeypatch):
-    files = {f"f{i:02d}.txt": "x\n" for i in range(25)}
-    rig, approver = _rig(tmp_path, monkeypatch, [tool_response(*[_edit_call(n) for n in files]), text_response("끝")], files)
-    rig.kernel.handle("고쳐줘")
-    assert sorted(len(c.items) for c in approver.cards) == [5, 20]
-
-
+@pytest.mark.usefixtures("confirm_medium")
 def test_same_kind_count_survives_the_switch_to_the_work_copy(tmp_path, monkeypatch):
     files = {f"{n}.txt": "x\n" for n in "abcd"}
     steps = [tool_response(_edit_call(n)) for n in files] + [text_response("끝")]
@@ -147,4 +147,3 @@ def test_auto_mode_does_not_batch_agent_made_deletes_into_a_card(tmp_path, monke
     approver.notice = lambda text, **kw: notes.append(text) or True
     rig.kernel.handle("임시 파일을 정리해줘")
     assert approver.cards == [] and len(notes) == 3
-from trashcheck import in_trash  # noqa: E402

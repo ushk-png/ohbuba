@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from fakes import ScriptedApprover, make_rig
 from gitrepo import git, make_repo, use_fixture_identity
 from ohbuba.kernel.exit import Receipt, format_receipt
@@ -17,6 +19,8 @@ from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety.actions import ActionClass
 from ohbuba.tools.base import ToolResult
 from ohbuba.tools.registry import default_registry
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 RECEIPT = "이번 작업에서 실제로 한 일:"
 NO_CHANGE = "파일 변경 없음"

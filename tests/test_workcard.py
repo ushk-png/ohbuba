@@ -25,6 +25,8 @@ from ohbuba.safety.decision import (
 )
 from ohbuba.tools.base import validate_args
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
@@ -351,7 +353,7 @@ def test_workbench_rule_does_not_cover_other_writes_or_protected_items():
     engine = DecisionEngine()
     plain = engine.evaluate(DecisionInput(action_kind=ActionKind.WORKSPACE_WRITE, target_kind=TargetKind.WORKSPACE,
                                           mode=modes.MEDIUM_UP))
-    assert plain.verdict is VerdictKind.CARD and "workbench_internal_write_allow_log" not in plain.matched_rules
+    assert plain.verdict is VerdictKind.ALLOW_LOG and "workbench_internal_write_allow_log" not in plain.matched_rules
     protected = engine.evaluate(DecisionInput(action_kind=ActionKind.REVERSIBLE_CHANGE,
                                               target_kind=TargetKind.OHBUBA_CREATED, is_workbench_write=True,
                                               is_protected=True))

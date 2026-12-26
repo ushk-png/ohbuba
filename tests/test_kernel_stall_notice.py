@@ -16,6 +16,8 @@ from ohbuba.errors import ModelError
 from ohbuba.kernel import stall_notice as sn
 from ohbuba.models.fake import FakeModel, text_response, tool_response
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 UNRESPONSIVE = "응답이 오래 걸리는 중이에요(3분 넘음). 작업은 아직 진행 중이에요."
 
 

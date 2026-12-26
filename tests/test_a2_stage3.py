@@ -25,6 +25,8 @@ from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import secrets
 from ohbuba.tools.registry import default_registry
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 USER = 4242
 
 
@@ -437,7 +439,9 @@ def _learn_rig(tmp_path, repo, runs=1):
     return make_rig(tmp_path, steps, approver=approver, workspace_root=repo), approver
 
 
-def test_repeated_approvals_get_one_rule_suggestion_at_the_end_and_no_rule_without_approval(tmp_path, repo, home):
+@pytest.mark.usefixtures("confirm_medium")
+def test_repeated_approvals_get_one_rule_suggestion_at_the_end_and_no_rule_without_approval(tmp_path, repo, home, monkeypatch):
+    monkeypatch.setattr("ohbuba.safety.gate.is_session_once_eligible", lambda cls: False)  # 규칙 제안만 본다
     if sys.platform == "win32":
         pytest.skip("POSIX 셸 명령 모양으로 확인한다")
     rig, approver = _learn_rig(tmp_path, repo, runs=2)

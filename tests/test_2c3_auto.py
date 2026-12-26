@@ -93,9 +93,10 @@ def test_auto_runs_agent_high_risk_with_notices_and_logs_them(tmp_path, monkeypa
 def test_auto_pauses_after_the_configured_number_and_stops_when_declined(tmp_path, monkeypatch):
     steps = [tool_response(("files_delete", {"path": f"f{i}.txt"})) for i in range(3)] + [text_response("끝")]
     rig, approver, notes = _auto_rig(tmp_path, monkeypatch, steps, pause=2, answers=False)
+    approver.approval_mode = "high_only"  # 멈추고 묻는 것은 고위험만 확인(자동 모드는 묻지 않고 멈춘다)
     rig.kernel.handle("정리해줘")
     work = rig.session.workspace.primary
-    assert len(notes) == 2 and len(approver.cards) == 1 and "자동 모드" in approver.cards[0].title
+    assert len(notes) == 2 and len(approver.cards) == 1 and "고위험 작업" in approver.cards[0].title
     assert (work / "f2.txt").exists() and not (work / "f0.txt").exists()  # 셋째는 멈춘 뒤 거절돼 실행되지 않았다
 
 
@@ -106,6 +107,7 @@ def test_pause_zero_means_never_pause_and_allowing_resets_the_count(tmp_path, mo
     assert approver.cards == [] and len(notes) == 4
     steps = [tool_response(("files_delete", {"path": f"f{i}.txt"})) for i in range(4)] + [text_response("끝")]
     rig, approver, notes = _auto_rig(tmp_path / "b", monkeypatch, steps, pause=1, answers=True)
+    approver.approval_mode = "high_only"
     rig.kernel.handle("정리해줘")
     work = rig.session.workspace.primary
     assert len(approver.cards) == 1 or len(approver.cards) == 2  # 허용하면 다시 0부터 센다

@@ -111,7 +111,7 @@ def _auto_hub():
 
     gw, ch = Gateway(), DenyChannel()
     gw.connect("local", ch, security=LOCAL, capabilities=Capabilities(blocking_approval=True))
-    gw.approval_mode = gw.approval_default = "auto"
+    gw.approval_mode = gw.approval_default = "high_only"
     return gw, ch
 
 

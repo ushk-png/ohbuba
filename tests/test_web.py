@@ -24,6 +24,8 @@ from ohbuba.gateway.web.server import COOKIE, WebServer
 from ohbuba.kernel.exit import Response
 from ohbuba.safety.approval import Card, action_hash
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 class Rig:
     def __init__(self, *, lan=False, clock=None, policy=None, remote=False):

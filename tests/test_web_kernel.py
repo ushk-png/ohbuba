@@ -21,6 +21,8 @@ from ohbuba.tools.base import ToolRegistry
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.web_fetch import WebFetch
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 PAGE_TEXT = "podman run은 새 컨테이너를 만든다. --userns 옵션은 사용자 네임스페이스 모드를 정한다."
 PUBLIC = "93.184.216.34"
 HOSTS = {"docs.example.com": [PUBLIC], "intranet.example.com": ["10.0.0.9"]}

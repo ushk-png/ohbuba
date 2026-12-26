@@ -17,6 +17,8 @@ from gitrepo import make_repo
 from ohbuba.config import ohbuba_home
 from ohbuba.models.fake import text_response, tool_response
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 PY = f'"{sys.executable}"' if os.name != "nt" else f"& '{sys.executable}'"
 RECEIPT = "이번 작업에서 실제로 한 일:"
 

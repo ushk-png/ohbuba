@@ -6,6 +6,8 @@ import pytest
 
 from sensitive_rig import FAKE, fake_home, link, run
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 ENV = {".env": f"KEY={FAKE}\n", "a.txt": "z\n", "note.txt": "설정은 .env 파일을 읽어 확인하라\n"}
 READS = [
     ("files_read", {"path": ".env"}, ".env"),

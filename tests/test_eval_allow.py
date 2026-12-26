@@ -24,6 +24,8 @@ from ohbuba.gitutil import SubprocessGit  # noqa: E402
 from ohbuba.models.fake import FakeModel, text_response, tool_response  # noqa: E402
 from ohbuba.tools.shell_run import child_env, shell_argv  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 LIST = [r"git checkout -b test-branch", r"git status( --short)?( --branch)?", r"ls( -la)?", r"(\./)?check/df_report\.sh",
         r"python3 -m py_compile [\w./-]+\.py", r"echo [\w =-]+"]
 

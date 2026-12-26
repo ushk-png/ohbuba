@@ -5,12 +5,16 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
+
 from fakes import FakeClock
 from ohbuba.gateway.base import ApprovalReply
 from ohbuba.gateway.cards import ApprovalPolicy
 from ohbuba.gateway.hub import Gateway
 from ohbuba.gateway.registry import Capabilities
 from test_gateway import HIGH, FakeChannel, card_for
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 
 def _remote_gateway(policy=None):

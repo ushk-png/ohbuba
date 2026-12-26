@@ -29,6 +29,8 @@ from ohbuba.tools.shell_run import ShellRun
 from ohbuba.tools.workspace import Workspace
 from test_gateway import HIGH, FakeChannel, card_for
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 OWNER = object()
 OTHER_PID = 424242  # 가짜 "다른 어부바" 프로세스 번호(실제로 띄우지 않는다)
 
