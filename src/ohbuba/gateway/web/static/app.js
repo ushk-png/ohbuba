@@ -2227,8 +2227,9 @@
         var label = el("label", "set-switch"), box2 = el("input"); box2.type = "checkbox"; box2.checked = f.write;
         label.appendChild(box2); label.appendChild(document.createTextNode(" 쓰기 허용"));
         box2.onchange = function () {
-          if (box2.checked && !window.confirm(f.shown + " 폴더의 파일을 어부바가 고치고 지울 수 있게 됩니다. 계속할까요?")) { box2.checked = false; return; }
-          send({ op: "write", path: f.path, write: box2.checked }, function () { box2.checked = !box2.checked; });
+          function apply(write) { send({ op: "write", path: f.path, write: write }, function () { box2.checked = !write; }); }
+          if (!box2.checked) return apply(false);
+          ask(f.shown + " 폴더의 파일을 어부바가 고치고 지울 수 있게 됩니다. 계속할까요?").then(function (ok) { if (ok) apply(true); else box2.checked = false; });
         };
         var del = el("button", "small", "빼기"); del.type = "button";
         del.onclick = function () { send({ op: "remove", path: f.path }); };
