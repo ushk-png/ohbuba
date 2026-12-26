@@ -346,6 +346,6 @@
   }
 
   function closeDrawer() { if (window.matchMedia("(max-width:700px)").matches) $("sidebar").hidden = true; }
-  window.OhbubaHistory = { open: selectRow, closeView: closeView, closeDrawer: closeDrawer, refresh: refresh, appendSettingsTools: appendSettingsTools, init: init };
+  window.OhbubaHistory = { open: selectRow, closeView: closeView, closeDrawer: closeDrawer, refresh: refresh, appendSettingsTools: appendSettingsTools, newChat: newChat, init: init };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();

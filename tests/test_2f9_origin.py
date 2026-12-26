@@ -19,7 +19,7 @@ SECRET_CSRF = "2f9-csrf-marker"
 # server.py do_POST의 모든 경로(1단계 표). 앞의 9개는 CSRF가 없는 경로, 뒤는 2F-8 등에서 CSRF를 넣은 경로
 POST_PATHS = ["/message", "/approve", "/unstage", "/stop", "/command", "/upload", "/api/memory", "/settings",
               "/api/conversations",
-              "/api/schedules", "/api/skills", "/api/tools", "/api/model", "/api/config", "/api/approvals/rules",
+              "/api/schedules", "/api/skills", "/api/tools", "/api/apps", "/api/model", "/api/config", "/api/approvals/rules",
               "/api/approvals/preset", "/api/approvals/auto", "/api/approvals/level",
               "/api/connect/telegram/token", "/api/connect/telegram/pairing", "/api/connect/telegram/users/remove",
               "/api/connect/telegram/unlock", "/api/connect/telegram/reconnect", "/api/connect/web/lan",
@@ -53,7 +53,7 @@ def rig(tmp_path, monkeypatch):
     r.gw.note_choice = recorder("note_choice", None)
     a.memory_fn = recorder("memory_fn", {"ok": True})
     a.schedule_fn = recorder("schedule_fn", (200, {}))
-    for name in ("history_fn", "skills_fn", "tools_fn", "approvals_fn", "model_fn", "workbench_fn"):
+    for name in ("history_fn", "skills_fn", "tools_fn", "approvals_fn", "model_fn", "workbench_fn", "apps_write_fn"):
         setattr(a, name, recorder(name, (200, {})))
     handler = r.server._httpd.RequestHandlerClass
     for name in ("_body", "_upload"):  # 문지기를 지나야만 본문을 읽는다. 읽었다면 처리기가 값을 바꿀 수 있었다는 뜻

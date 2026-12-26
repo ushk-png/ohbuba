@@ -33,6 +33,9 @@ MODEL_REFUSED = f"{LABEL} 명령은 사용자가 직접 입력해야 합니다. 
 MODEL_MARK = "@모델"  # 말 명령으로 시작한 설치(카드에 표시만 바꾼다. 승인 규칙은 같다)
 
 
+NEW_CHAT = "새 대화를 열면 바로 쓸 수 있어요(이 대화에서는 안 보입니다)"  # 설치·검토 승인 결과 끝. 웹은 이 글 뒤에 [새 대화]를 둔다
+LEFTOVER = "앱이 따로 만든 파일은 어부바가 알 수 없어 남을 수 있습니다."
+
 CARD_WHY = {"rejected": "카드를 거절했습니다", "pending": "카드에 답이 없어 만료됐습니다(기본 15분)",
             "changes": "카드에서 수정을 요청했습니다"}
 RETRY_INSTALL = "이 컴퓨터에서 다시 시도하려면 대화창에 설치 요청을 다시 쓰거나 `/외부앱 설치 <app.yaml 경로>`를 입력하세요."
@@ -183,7 +186,7 @@ def review(kernel: Any, name: str) -> str:
     on = [t["model_name"] for t in summaries if t["enabled"]]
     quiet = [t["model_name"] for t in summaries if t["quiet"]]
     return (f"도구 {len(on)}개를 켰습니다: {', '.join(on) or '없음'}. 묻지 않음 {len(quiet)}개, 나머지는 부를 때마다 확인합니다. "
-            "모델의 도구 목록에는 다음 새 대화부터 보입니다.")
+            f"{NEW_CHAT}")
 
 
 def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, telegram: bool = False) -> str:
@@ -226,7 +229,8 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, tele
             return f"{LABEL} {name}을(를) 켰습니다. 모델의 도구 목록에는 다음 새 대화부터 보입니다."
         if sub == "삭제":
             if arg.partition(" ")[2].strip() != "확인":
-                return (f"{LABEL} {name}을(를) 지울까요? 전용 가상환경과 설치 기록, 이 앱 도구의 허용 규칙, 이 앱의 xAI 키(넣었다면)를 지웁니다(휴지통 없음). "
+                return (f"{LABEL} {name}을(를) 지울까요? 전용 가상환경과 설치 기록, 이 앱 도구의 허용 규칙, 이 앱의 xAI 키(넣었다면), "
+                        f"이 앱의 설치 초안과 사용량 기록을 지웁니다(휴지통 없음). {LEFTOVER} "
                         f"지우려면 `{COMMAND} 삭제 {name} 확인`을 입력하세요.")
             ctx.stop(name)
             installer.uninstall(ctx.store, name)
@@ -234,7 +238,7 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, tele
             kernel.drop_app_rules([t.get("model_name", "") for t in item.get("tools") or []])
             if (ctx.store.meta(name) or item.get("meta_text")) and "xai_key" in str(item.get("meta_text") or ""):
                 ctx.secret_store().delete(secret_name(name))
-            return f"{LABEL} {name}을(를) 지웠습니다."
+            return f"{LABEL} {name}을(를) 지웠습니다. {LEFTOVER}"
     except ToolError as exc:
         if sub in ("설치", "업데이트", "검토"):
             return _tool_error(f"{LABEL} {sub}", exc, RETRY_INSTALL)
