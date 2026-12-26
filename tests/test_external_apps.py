@@ -292,6 +292,44 @@ def test_tool_summary_drops_descriptions_and_marks_unsupported_arguments():
     assert "이름" in long["unusable"]
 
 
+def test_tool_summary_accepts_nullable_simple_arguments():
+    got = summarize_tool("ldr", {
+        "name": "quick_research",
+        "description": "빠른 조사",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "search_engine": {"anyOf": [{"type": "null"}, {"type": "string"}], "default": None},
+                "iterations": {"anyOf": [{"type": "integer", "minimum": 1, "maximum": 5}, {"type": "null"}]},
+                "flag": {"type": ["boolean", "null"]},
+                "tags": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+            },
+            "required": ["query"],
+        },
+    })
+    assert got["unusable"] == ""
+    assert got["parameters"] == {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "search_engine": {"type": "string"},
+            "iterations": {"type": "integer", "minimum": 1, "maximum": 5},
+            "flag": {"type": "boolean"},
+            "tags": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["query"],
+    }
+    union = summarize_tool("ldr", {"name": "mix", "inputSchema": {"type": "object", "properties": {
+        "value": {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+    }}})
+    assert "복합" in union["unusable"]
+    nullable_object = summarize_tool("ldr", {"name": "obj", "inputSchema": {"type": "object", "properties": {
+        "value": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+    }}})
+    assert nullable_object["unusable"] and "복합" in nullable_object["unusable"]
+
+
 def _server_tools():
     import importlib.util
 
