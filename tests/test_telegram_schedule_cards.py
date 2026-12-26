@@ -19,6 +19,7 @@ from ohbuba.safety.approval import Card, action_hash
 from ohbuba.schedule.store import Schedule, ScheduleStore
 from ohbuba.secret_store import TELEGRAM_TOKEN, SecretStore
 from ohbuba.telegram_runtime import TelegramRuntime
+from phone_auto import PW, set_pw
 from test_integration import TOKEN, USER, card_buttons, stack_factory, wait_for  # noqa: F401
 from test_telegram_own_conversation import PHONE_CARD
 
@@ -235,7 +236,8 @@ def test_the_model_cannot_read_or_change_the_setting(stack_factory):  # noqa: F8
 # ------------------------------------------------------------------ 연결이 바뀌면 폰 자동 모드를 끈다
 def opened(gw):
     gw.conversation_fn = lambda: "phone"
-    gw.set_phone_auto(True)
+    set_pw()
+    gw.set_phone_auto(True, password=PW)
     assert gw.phone_auto_on()
 
 
