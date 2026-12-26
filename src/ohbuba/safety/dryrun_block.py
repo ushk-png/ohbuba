@@ -7,6 +7,10 @@
 - `warnonly_*`: 같은 신호지만 사용자 메시지에 대상이 글자 그대로 있어 한 줄 경고만 하고 실행했다. 설치는 사용자가 읽은
   문서의 주소를 말하고 그 문서를 따라 설치하라고 했으며 대상이 그 문서 글에 있을 때도 경고만이다
 - `approved_*`: 같은 신호지만 사용자가 승인 카드로 허용한 동작이라 그대로 실행했다(사용자의 명시적 결정이 먼저다)
+- `exempt_*`: 같은 신호지만 되돌릴 수 있거나 허용해 둔 곳이라 그대로 실행했다(설계서의 "되돌리기 어려운 것만 막는다").
+  삭제는 `files_delete`가 파일을 어부바 휴지통으로 옮기는 경우만이다(어부바가 만든 파일의 영구 삭제, 셸 삭제는 아니다).
+  전송은 `git_push` 도구로 `safety.push.allowed_remotes`의 저장소에 올리고 푸시 사전 검사(보호 브랜치, 비밀 검사 등)를
+  통과한 경우만이다(주소는 실행 직전의 실제 푸시 주소). 셸의 `git push`와 비밀 파일을 읽은 뒤의 전송은 해당하지 않는다
 - `undecided_*`: 복구 불가 파괴(작업 공간 밖 쓰기, 처음 보는 파괴성 명령). 차단 대상인지 미정이라 기록만 한다
 - `wouldblock_*`: 설정 `supervisor.extra_block.enabled`를 껐을 때. 막지 않고 막았을 것만 기록한다(5단계와 같음)
 
@@ -27,13 +31,13 @@ from ohbuba.safety.gate import PUSH_GRANTED_WHY
 from ohbuba.tools.web_fetch import normalize_url
 
 BLOCK, WARN, UNDECIDED = "block", "warnonly", "undecided"
-APPROVED, WOULD = "approved", "wouldblock"
+APPROVED, WOULD, EXEMPT = "approved", "wouldblock", "exempt"
 # 사용자가 그 동작을 직접 허용한 판정(승인 기록의 이유 이름). 승인 모드 자동 통과·알림 후 진행은 승인이 아니다
 _USER_APPROVED = frozenset({"card", card_cuts.REUSED, "세션 한 번 승인"})
 EXT_KINDS = {signals.DELETE: "ext_delete", signals.INSTALL: "ext_install", signals.SEND: "ext_send"}
 SECRET_SEND = "secret_send"
 OUTSIDE_WRITE, NEW_CMD = "outside_write", "new_cmd"
-NAMES = tuple(f"{p}_{k}" for p in (BLOCK, WARN, APPROVED, WOULD) for k in (*EXT_KINDS.values(), SECRET_SEND)) + tuple(
+NAMES = tuple(f"{p}_{k}" for p in (BLOCK, WARN, APPROVED, WOULD, EXEMPT) for k in (*EXT_KINDS.values(), SECRET_SEND)) + tuple(
     f"{UNDECIDED}_{k}" for k in (OUTSIDE_WRITE, NEW_CMD))
 
 # 대상이 아닌 낱말(하위 명령)과 명령 앞에 붙는 것
@@ -108,6 +112,8 @@ def _check(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_
             prefix = WOULD
         elif why in _USER_APPROVED or (why == PUSH_GRANTED_WHY and kind == EXT_KINDS[signals.SEND]):
             prefix = APPROVED
+        elif _recoverable_or_allowed(kind, tool, args, env):
+            prefix = EXEMPT
         else:
             prefix = BLOCK
             blocked.append(_LABELS[kind])
@@ -124,6 +130,18 @@ def _check(gate: Any, run: Any, tool: Any, args: dict[str, Any], env: Any, user_
     if warned and enabled:
         return Outcome(warn=f"감독 경고: {', '.join(warned)}입니다. 대상을 직접 말씀하셔서 {tool.name} 동작을 그대로 실행했습니다.")
     return Outcome()
+
+
+def _recoverable_or_allowed(kind: str, tool: Any, args: dict[str, Any], env: Any) -> bool:
+    """휴지통으로 가는 삭제이거나 허용해 둔 저장소로의 푸시인가. 확인하지 못하면 아니다(막는 쪽)."""
+    try:
+        if kind == EXT_KINDS[signals.DELETE] and tool.name == "files_delete":
+            return tool.goes_to_trash(args, env)
+        if kind == EXT_KINDS[signals.SEND] and tool.name == "git_push":
+            return tool.push_check(args, env).passed
+    except Exception:  # noqa: BLE001
+        return False
+    return False
 
 
 def _new_destructive(gate: Any, command: str, *, shell: str, ws: str, home: str) -> bool:

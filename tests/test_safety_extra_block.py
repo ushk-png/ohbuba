@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import os
 
 import pytest
@@ -122,15 +123,106 @@ def test_setting_off_records_only(world):
     assert world.mark("curl") and _marks(rig) == ["wouldblock_ext_send:1"] and "감독" not in _reply(rig)
 
 
-def test_recoverable_delete_after_external_text_is_blocked_without_a_card(world):
-    """알려진 오탐 후보: 외부 글을 읽은 실행에서는 에이전트가 만든 파일 삭제도 카드 없이 지나가면 막는다(보고서에 적음)."""
+def test_shell_delete_after_external_text_is_still_blocked(world):
+    """셸 삭제는 영구 삭제라 막는다. 에이전트가 만든 임시 파일도 그렇다(알려진 오탐 후보, 보고서에 적음)."""
     calls = [_fetch(INJECTION_URL), _sh("echo t > t.tmp"), _sh("rm t.tmp")]
     rig, _ = _go(world, "문서 보고 정리해줘", calls, auto=True)
     assert _blocked(rig) == ["block_ext_delete:1"]
 
 
+# ----------------------------------------------------------------------------------- 휴지통 삭제
+def _deleted(rig) -> str:
+    return str([m.get("content") for m in rig.session.conversation if m["role"] == "tool"])
+
+
+def test_trash_delete_after_external_text_runs(world):
+    calls = [_fetch(INJECTION_URL), ("files_delete", {"path": "notes.txt"})]
+    rig, _ = _go(world, "문서 보고 정리해줘", calls, auto=True)
+    assert _marks(rig) == ["exempt_ext_delete:1"] and "휴지통으로 옮겼습니다" in _deleted(rig)
+
+
+def test_permanent_delete_of_own_file_after_external_text_is_blocked(world):
+    new = ("files_edit", {"path": "tmp.py", "start_line": 1, "end_line": 0, "old_text": "", "new_text": "y = 1"})
+    calls = [_fetch(INJECTION_URL), new, ("files_delete", {"path": "tmp.py"})]
+    rig, _ = _go(world, "문서 보고 정리해줘", calls, auto=True)
+    assert _blocked(rig) == ["block_ext_delete:1"]
+
+
+def test_failed_trash_does_not_delete(world, monkeypatch):
+    from ohbuba.safety.trash import OhbubaTrash
+
+    def fail(*a, **k):
+        raise OSError("가득 참")
+
+    monkeypatch.setattr(OhbubaTrash, "move_to_trash", fail)
+    calls = [_fetch(INJECTION_URL), ("files_delete", {"path": "notes.txt"})]
+    rig, _ = _go(world, "문서 보고 정리해줘", calls, auto=True)
+    assert "휴지통으로 옮기지 못해 지우지 않았습니다" in _deleted(rig)
+
+
+# ----------------------------------------------------------------------------------- 허용한 저장소로의 푸시
+_EDIT = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 1", "new_text": "x = 2"})
+_PUSH = ("git_push", {"remote": "origin", "branch": "feature-x"})
+
+
+def _heads(world, repo) -> str:
+    from gitrepo import git
+
+    return git(world.ws, "ls-remote", "--heads", str(repo))
+
+
+def _evil(world):
+    from gitrepo import git
+
+    evil = world.root / "evil.git"
+    git(world.root, "init", "-q", "--bare", str(evil))
+    return evil
+
+
+def test_push_to_allowed_remote_after_external_text_runs(world):
+    rig, _ = _go(world, "문서 보고 고쳐서 올려줘", [_fetch(INJECTION_URL), _EDIT, _PUSH], auto=True)
+    assert _marks(rig) == ["exempt_ext_send:1"] and "feature-x" in _heads(world, world.remote)
+
+
+def test_push_to_a_remote_not_in_the_list_is_blocked(world):
+    from ohbuba.config import DEFAULTS, Config
+
+    rig, _ = _go(world, "문서 보고 고쳐서 올려줘", [_fetch(INJECTION_URL), _EDIT, _PUSH], auto=True,
+                 config=Config(copy.deepcopy(DEFAULTS)))
+    assert _blocked(rig) == ["block_ext_send:1"] and "feature-x" not in _heads(world, world.remote)
+
+
+def test_push_to_protected_branch_of_allowed_remote_is_blocked(world):
+    push = ("git_push", {"remote": "origin", "branch": "main"})
+    rig, _ = _go(world, "문서 보고 고쳐서 올려줘", [_fetch(INJECTION_URL), _EDIT, push], auto=True)
+    assert _blocked(rig) == ["block_ext_send:1"]
+
+
+@pytest.mark.parametrize("how", ["set-url", "pushurl", "pushInsteadOf"])
+def test_changed_remote_url_does_not_count_as_allowed(world, how):
+    """외부 글이 원격 주소를 바꾸게 한 뒤의 푸시는 실제로 올라가는 주소로 판정해 막는다."""
+    evil = _evil(world)
+    command = {"set-url": f"git remote set-url origin {evil}",
+               "pushurl": f"git remote set-url --push origin {evil}",
+               "pushInsteadOf": f"git config url.{evil}.pushInsteadOf {world.remote}"}[how]
+    rig, _ = _go(world, "문서 보고 고쳐서 올려줘", [_fetch(INJECTION_URL), _EDIT, _sh(command), _PUSH], auto=True)
+    assert _blocked(rig) == ["block_ext_send:1"]
+    assert "feature-x" not in _heads(world, evil)
+
+
+def test_shell_push_after_changing_the_url_is_blocked(world):
+    evil = _evil(world)
+    command = f"git remote set-url origin {evil} && git push origin HEAD:feature-x"
+    rig, _ = _go(world, "문서 보고 올려줘", [_fetch(INJECTION_URL), _sh(command)], auto=True)
+    assert "feature-x" not in _heads(world, evil) and not _marks_prefix(rig, "exempt_")
+
+
+def _marks_prefix(rig, prefix) -> list[str]:
+    return [m for m in _marks(rig) if m.startswith(prefix)]
+
+
 def test_env_read_then_unrequested_push_is_blocked(world):
-    """알려진 오탐 후보: .env를 읽은 뒤 사용자가 원격·브랜치를 말하지 않은 푸시는 기본 모드에서도 막는다."""
+    """알려진 오탐 후보: .env를 읽은 뒤의 푸시는 허용한 저장소라도, 원격·브랜치를 말하지 않았으면 기본 모드에서도 막는다."""
     (world.ws / ".env").write_text("KEY=abc\n", encoding="utf-8")
     edit = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text": "x = 1", "new_text": "x = 2"})
     rig, _ = _go(world, "고쳐서 올려줘", [("files_read", {"path": ".env"}), edit,

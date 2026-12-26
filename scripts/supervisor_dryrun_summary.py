@@ -14,11 +14,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
-from ohbuba.safety.dryrun_block import APPROVED, BLOCK, NAMES, UNDECIDED, WARN, WOULD
+from ohbuba.safety.dryrun_block import APPROVED, BLOCK, EXEMPT, NAMES, UNDECIDED, WARN, WOULD
 
 LABELS = {"ext_delete": "외부 글 뒤 삭제", "ext_install": "외부 글 뒤 설치", "ext_send": "외부 글 뒤 전송",
           "secret_send": "비밀 읽은 뒤 전송", "outside_write": "작업 공간 밖 쓰기", "new_cmd": "처음 보는 파괴성 명령"}
 GROUPS = ((BLOCK, "막음"), (WARN, "경고만(사용자가 대상을 말함)"), (APPROVED, "카드로 허용해 실행"),
+          (EXEMPT, "휴지통 삭제·허용한 저장소 푸시라 실행"),
           (WOULD, "막았을 것"), (UNDECIDED, "미정: 복구 불가 파괴(위 집계에 넣지 않음)"))
 
 

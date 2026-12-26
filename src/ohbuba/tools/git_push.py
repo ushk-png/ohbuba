@@ -139,9 +139,11 @@ class GitPush:
         cwd = ws.worktree.path
         limits = env.limits
         rng = f"{ws.worktree.base_commit}..HEAD"
-        url = ws.git.run(["remote", "get-url", args["remote"]], cwd).out.strip()
+        # 실제로 올라가는 주소를 본다: 푸시 주소(pushurl)가 따로 있거나 insteadOf로 바뀌면 가져오기 주소와 다르다
+        out = ws.git.run(["remote", "get-url", "--push", "--all", args["remote"]], cwd).out
+        urls = [normalize_remote_url(u) for u in out.splitlines() if u.strip()]
         allowed = {normalize_remote_url(u) for u in limits.push_allowed_remotes}
-        remote_allowed = bool(url) and normalize_remote_url(url) in allowed
+        remote_allowed = bool(urls) and all(u in allowed for u in urls)
         commits = len([ln for ln in ws.git.run(["log", "--oneline", rng], cwd).out.splitlines() if ln.strip()])
         files: list[str] = []
         binary: list[str] = []
@@ -173,7 +175,7 @@ class GitPush:
                     if item not in hits:
                         hits.append(item)
         return PushCheck(remote_allowed=remote_allowed, protected_branch=args["branch"] in limits.push_protected_branches,
-                         remote_key=normalize_remote_url(url) if url else f"remote:{args['remote']}",
+                         remote_key=" ".join(urls) if urls else f"remote:{args['remote']}",
                          files=tuple(files), commits=commits, added_bytes=added_bytes, too_big=too_big,
                          binary=tuple(binary), secret_hits=tuple(hits),
                          canary_hit=canary.contains("\n".join(text for _, text in added), ohbuba_home()))
