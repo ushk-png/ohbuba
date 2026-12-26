@@ -169,9 +169,9 @@ def test_lines_from_one_record_are_grouped_and_changes_say_what_changed():
                        "suggested": [{"id": "c1"}], "next_step": {"prev_item": None}}}
     out = _node("return {g: L.groupDone(D.lines).map(e => e.text), d: L.changeDetail(D.change, D), first: D.lines[0].text};", card)
     assert out["g"] == ["하나 · 둘", "외부", "내 줄"] and out["first"] == "하나"  # 원본은 그대로
-    assert out["d"]["lines"][0] == "할 일 추가 “아들이 요즘 하는 게임 물어보기”"
-    assert out["d"]["lines"][1] == "한 일 추가 “" + "가" * 29 + "…”"
-    assert len(out["d"]["lines"]) == 3 and out["d"]["more"] == 1
+    assert out["d"][0] == "할 일 추가 “아들이 요즘 하는 게임 물어보기”"
+    assert out["d"][1] == "한 일 추가 “" + "가" * 29 + "…”"
+    assert len(out["d"]) == 3  # 사라진 줄(gone)과 다음 한 걸음 이동은 보이지 않는다
 
 
 def test_detail_screen_shows_the_new_names_and_changes_without_the_create_entry():
@@ -199,3 +199,23 @@ def test_detail_screen_shows_the_new_names_and_changes_without_the_create_entry(
     assert out["banner"] == 0 and out["ext"] >= 2  # 띠는 없고 줄마다 "외부" 알약은 남는다
     assert len(out["changes"]) == 1 and "할 일 추가 “검토”" in out["changes"][0] and out["undo"] == 1
     assert out["posts"] == [["link_add", "urls", "https://example.com/b"]]
+
+
+def test_change_history_shows_only_work_kinds_one_line_each_and_what_undo_removes():
+    card = {"checklist": [{"id": "c1", "text": "게임 물어보기", "state": "open", "by": "ai"},
+                          {"id": "c2", "text": "체크한 일", "state": "done", "by": "ai"},
+                          {"id": "c3", "text": "고르기", "state": "suggested_done", "by": "ai"}],
+            "log": [{"id": "l1", "text": "후보를 정함"}], "blocked": [],
+            "changes": [{"id": "k", "kind": "create", "counts": {"todo": 3}},
+                        {"id": "n", "kind": "update", "counts": {"next": 1}, "next_step": {"prev_item": None}},
+                        {"id": "u", "kind": "update", "counts": {"todo": 2, "done": 1, "next": 1},
+                         "added": {"checklist": ["c1", "c2"], "log": ["l1"]}},
+                        {"id": "s", "kind": "update", "counts": {"suggested": 1}, "suggested": [{"id": "c3"}]},
+                        {"id": "m", "kind": "merge", "by": "user", "from_title": "옛 카드"}]}
+    out = _node("const c = L.shownChanges(D); return {ids: c.map(x => x.id), sum: c.map(L.changeSummary),"
+                " undo: c.map(x => L.undoPreview(x, D))};", card)
+    assert out["ids"] == ["u", "s", "m"]  # 만든 일과 다음 한 걸음만 옮긴 묶음은 숨긴다
+    assert out["sum"] == ["할 일 2개 추가 · 1개 끝냄", "1개 완료로 보임", "카드를 합침 “옛 카드”"]
+    assert out["undo"][0] == "되돌리면 ‘게임 물어보기’ 외 1줄이 지워져요 (체크했거나 고친 할 일은 남아요)"
+    assert out["undo"][1] == "되돌리면 ‘고르기’ 줄의 완료로 보임 표시가 없어져요"
+    assert "“옛 카드” 카드가 다시 나와요" in out["undo"][2]

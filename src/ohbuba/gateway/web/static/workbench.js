@@ -848,7 +848,7 @@
     return d;
   }
   function changesFold(t) {  // AI가 바꾼 것(되돌리기)과 자동 기록 스위치
-    var changes = (t.changes || []).filter(function (c) { return c.kind !== "create"; }).reverse();  // 만든 일은 대화의 알림에서 되돌린다
+    var changes = L.shownChanges(t).reverse();  // 만든 일은 대화의 알림에서 되돌린다
     var hist = fold("log", "AI가 바꾼 것", "· " + changes.length + "건");
     var sw = el("label", "wc-switch"), cb = el("input"); cb.type = "checkbox"; cb.setAttribute("role", "switch");
     cb.checked = t.auto_record !== false;
@@ -859,14 +859,24 @@
     hist.appendChild(sw);
     hist.appendChild(el("p", "wc-help", "켜 두면 이 카드와 연결된 대화에서 끝낸 일·새 할 일·막힘이 생길 때 AI가 답하기 전에 적어요. 꺼도 직접 시키면 적어요."));
     if (!changes.length) hist.appendChild(el("p", "hint", "AI가 바꾼 것이 아직 없어요."));
-    changes.forEach(function (c) {
-      var line = el("div", "wc-change"), body = el("div", "b"), what = L.changeDetail(c, t);
-      if (c.by !== "user") line.appendChild(pill("ai"));
-      (what.lines.length ? what.lines : [L.changeText(c, t.title)]).forEach(function (x) { body.appendChild(el("div", null, x)); });
-      body.appendChild(el("div", "hint", (what.more ? "외 " + what.more + "건 · " : "") + L.relTime(c.at, nowSec())));
-      line.appendChild(body);
-      if (c.undone_at) line.appendChild(el("span", "hint", "되돌림"));
-      else line.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
+    changes.forEach(function (c) {  // 한 번의 기록이 한 줄 요약이고, 펴면 바뀐 줄이 보인다
+      var line = el("div", "wc-change"), head = el("div", "h"), key = "chg-" + c.id;
+      if (c.by !== "user") head.appendChild(pill("ai"));
+      var det = el("details", "b"), sum = el("summary", null, L.changeSummary(c));
+      det.open = !!folds[key];
+      det.addEventListener("toggle", function () { folds[key] = det.open; });
+      det.appendChild(sum);
+      L.changeDetail(c, t).forEach(function (x) { det.appendChild(el("div", null, x)); });
+      det.appendChild(el("div", "hint", L.relTime(c.at, nowSec())));
+      head.appendChild(det);
+      line.appendChild(head);
+      var foot = el("div", "f");
+      if (c.undone_at) foot.appendChild(el("span", "hint", "되돌림"));
+      else {
+        foot.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
+        foot.appendChild(el("span", "hint wc-undo-what", L.undoPreview(c, t)));
+      }
+      line.appendChild(foot);
       hist.appendChild(line);
     });
     return hist;

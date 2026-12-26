@@ -651,8 +651,13 @@ body.wc-expanded .stage{display:none}
 .wc-closed summary{cursor:pointer;color:var(--muted);font-size:var(--fs-s);min-height:44px;display:flex;align-items:center}
 .wc-day{font-size:var(--fs-s);color:var(--muted);margin-top:.4rem}
 .wc-log{display:flex;gap:.3rem;align-items:center;flex-wrap:wrap;font-size:var(--fs-m)}
-.wc-change{display:flex;gap:.4rem;align-items:flex-start;font-size:var(--fs-m);margin-top:.6rem}
+.wc-change{font-size:var(--fs-m);margin-top:.6rem}
+.wc-change .h{display:flex;gap:.4rem;align-items:flex-start}
 .wc-change .b{flex:1;min-width:0;overflow-wrap:anywhere}
+.wc-change summary{cursor:pointer}
+.wc-change .f{display:flex;gap:.5rem;align-items:center}
+.wc-change .f button{flex:none}
+.wc-change .f .hint{min-width:0;overflow-wrap:anywhere}
 .wc-dfoot{display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap}
 /* 대화창: 카드 바와 알림 칩 */
 .wc-bar{display:flex;gap:.7rem;align-items:center;margin:.6rem auto 0;width:calc(100% - 2rem);max-width:48rem;border:1px solid var(--line);border-radius:16px;background:var(--card);padding:.45rem .9rem;text-align:left;font-size:var(--fs-s)}
