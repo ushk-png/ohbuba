@@ -135,6 +135,7 @@ class _CardMessages:
 
 class TelegramAdapter(ChannelAdapter):
     name = "telegram"
+    lock_state: Callable[[], bool] | None = None  # 없으면 잠금 값을 다시 읽지 않는다
 
     def __init__(self, api: BotApi, *, clock: Clock | None = None, allowed_user_ids: Iterable[str | int] = (),
                  pairing: Pairing | None = None, max_parts: int = 5, poll_timeout: int = 25,

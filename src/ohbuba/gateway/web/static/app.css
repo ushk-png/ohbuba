@@ -874,5 +874,3 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 #chat>.card:not(.skill-card)>pre{margin:.6rem 0}
 #chat>.card>.card-ask,#chat>.card>.card-more,#chat>.card>.pg-groups,#chat>.card .slot>.card-left,#chat>.card .slot>.row{margin-top:.6rem}
 #chat>.card .slot>label.meta{display:block;margin:.6rem 0 .8rem}
-#tg-qa label{display:block;margin:.4rem 0}
-#tg-qa input{display:block;width:100%;max-width:22rem}

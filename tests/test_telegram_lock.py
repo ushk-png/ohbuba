@@ -27,8 +27,8 @@ PAIRS = [("첫 질문", "Blue Sky"), ("둘째 질문", "일곱")]
 ANSWERS = ["blue  sky ", "일곱"]
 
 
-def _message(text: str) -> dict:
-    return {"message": {"date": 0, "text": text, "from": {"id": USER}, "chat": {"id": USER, "type": "private"}}}
+def _message(text: str, date: float = 2e9) -> dict:
+    return {"message": {"date": int(date), "text": text, "from": {"id": USER}, "chat": {"id": USER, "type": "private"}}}
 
 
 def _cli(action: str, *, answer: bool = False, secrets=(), lines: str = "") -> tuple[int, str]:
@@ -179,8 +179,8 @@ def test_gate_passes_the_channel_and_nothing_is_locked(tmp_path, channel, expect
     from fakes import ScriptedApprover, make_rig
     from ohbuba.models.fake import text_response, tool_response
 
-    steps = [tool_response("files_edit", {"path": str(tmp_path / "outside.txt"), "start_line": 1, "end_line": 1,
-                                          "old_text": "", "new_text": "x"}), text_response("끝")]
+    steps = [tool_response(("files_edit", {"path": str(tmp_path / "outside.txt"), "start_line": 1, "end_line": 1,
+                                          "old_text": "", "new_text": "x"})), text_response("끝")]
     run = make_rig(tmp_path, steps, approver=ScriptedApprover(False))
     run.kernel.turn_origin = (channel, str(USER))
     run.kernel.handle("파일 하나 써 줘")
