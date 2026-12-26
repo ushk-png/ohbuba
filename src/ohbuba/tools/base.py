@@ -94,6 +94,8 @@ class ToolEnv:
     approved_risks: frozenset[str] = frozenset()  # 사용자가 카드에서 확인한 경고 종류(예: private_address)
     session_log: Any = None  # 세션 기록 색인(sessionlog.SessionLog)
     memory: Any = None  # 기억 관리자(memory.manager.MemoryManager)
+    knowhow: Any = None  # 노하우 저장 상태(tools.knowhow_tool.KnowhowContext)
+    failures: list[dict[str, str]] = field(default_factory=list)  # 이 대화의 최근 도구 실패 모양(노하우를 묶는 데 쓴다)
     user_texts: list[str] = field(default_factory=list)  # 사용자가 실제로 쓴 메시지(기억 증거 인용의 기준)
     counters: dict[str, int] = field(default_factory=dict)  # 요청(턴)마다 0으로 돌아가는 도구별 호출 횟수
     backup: Any = None  # 비git 폴더 편집 백업 보관소(safety.backup.BackupStore)

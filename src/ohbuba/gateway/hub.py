@@ -669,7 +669,7 @@ class Gateway:
         return None
 
     def note_choice(self, card_id: str, *, remember: str = "", excluded: list[int] | None = None, local: bool = True,
-                    allow_remote_rules: bool = False, checks: list[str] | None = None) -> None:
+                    allow_remote_rules: bool = False, checks: list[str] | None = None, text: str = "") -> None:
         """사용자가 카드에서 규칙 버튼을 눌렀거나 묶음 항목을 뺐다. 승인 답이 오기 전에 기록한다. 원격 채널은 규칙을 만들 수 없다.
 
         `checks`는 도구 검토 카드의 확인 상자(read: 읽기 선언 확인) 또는 계획 단위 승인의 명령군. 이 컴퓨터에서만 받는다."""
@@ -681,6 +681,8 @@ class Gateway:
             entry["remember"] = remember
         if excluded:
             entry["excluded"] = [i for i in excluded if isinstance(i, int)][:200]
+        if text and local:  # 노하우 카드에서 고친 글(이 컴퓨터에서만)
+            entry["text"] = text[:500]
         if entry:
             self._choices[card_id] = entry
 
