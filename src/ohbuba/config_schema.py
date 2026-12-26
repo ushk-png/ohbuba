@@ -72,6 +72,9 @@ SETTINGS: tuple[Setting, ...] = (
     _s("supervisor.meta.notice.no_progress", bool, True, "알림: 진척 부진. 끄면 모델과 화면에 알리지 않고 기록만 합니다"),
     _s("supervisor.meta.notice.compaction", bool, True, "알림: 압축 품질 의심. 끄면 모델과 화면에 알리지 않고 기록만 합니다"),
     _s("supervisor.meta.notice.evidence", bool, True, "알림: 완료 근거 불일치. 끄면 모델에게 알리지 않고 기록만 합니다"),
+    _s("plan.enforce_steps", bool, False,
+       "단계 순서 강제: 계획의 완료 표시는 성공한 도구 실행 뒤에 한 단계씩만 받고, 남은 단계가 있으면 최종 답을 한 번 되돌립니다. "
+       "켜면 모델 호출이 늘 수 있습니다"),
     _s("reasoning.scheduled", str, "medium", "예약 실행의 추론 강도. 모델의 강도 선택이 닫혀 있으면 보내지 않습니다",
        choices=("low", "medium", "high", "xhigh")),
     _s("tuning.same_call_repeats", int, 3, "같은 호출 반복으로 알리는 횟수(감독관 개선 제안이 바꿀 수 있는 값)", min=2, max=10),
