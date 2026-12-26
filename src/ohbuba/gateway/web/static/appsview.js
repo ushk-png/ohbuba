@@ -39,10 +39,10 @@
     acts.appendChild(a.quiet_all
       ? button("묻지 않기 끄기", false, function () { h.act({ op: "quiet_off", name: a.name }); })
       : button("묻지 않기 켜기", high || off || a.mismatch || !a.approved, function () {
-        if (h.confirm("외부 앱 " + a.name + "의 묻지 않기를 켭니다.\n" + QUIET_TEXT)) h.act({ op: "quiet_on", name: a.name, confirm: true });
+        h.confirm("외부 앱 " + a.name + "의 묻지 않기를 켭니다.\n" + QUIET_TEXT).then(function (ok) { if (ok) h.act({ op: "quiet_on", name: a.name, confirm: true }); });
       }));
     acts.appendChild(button("삭제", false, function () {
-      if (h.confirm("외부 앱 " + a.name + "을(를) 지웁니다.\n" + DELETE_TEXT)) h.act({ op: "delete", name: a.name, confirm: true });
+      h.confirm("외부 앱 " + a.name + "을(를) 지웁니다.\n" + DELETE_TEXT).then(function (ok) { if (ok) h.act({ op: "delete", name: a.name, confirm: true }); });
     }));
     item.appendChild(acts);
     return item;

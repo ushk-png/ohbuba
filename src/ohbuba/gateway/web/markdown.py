@@ -11,6 +11,7 @@ import re
 from urllib.parse import urlsplit
 
 from ohbuba.kernel.exit import RECEIPT_LEAD, TOOLS_UNVERIFIED_NOTE, UNVERIFIED_NOTE
+from ohbuba.safety.gate import MODE_HINT_TEXT, NON_GIT_SHELL_NOTE
 
 _FENCE = re.compile(r"^```\s*([A-Za-z0-9_+\-]*)\s*$")
 _IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]*)[^)]*\)")
@@ -262,6 +263,12 @@ def _row(tag: str, line: str, aligns: list[str]) -> str:
     return "<tr>" + "".join(f"<{tag}{a}>{_inline(c)}</{tag}>" for c, a in zip(cells, aligns, strict=True)) + "</tr>"
 
 
+# 영수증이 없는 답(예약 실행, 읽기만 한 턴)에도 코드가 붙일 수 있는 알림 줄의 시작. 글자 크기만 줄이고 접거나 숨기지 않는다
+_NOTE_LEADS = (RECEIPT_LEAD, "보안 거부(", "만든 파일: ", "파일 그대로 내보내기 필요(", "부산물(컴파일", "같은 종류를 ",
+               "덮어쓰기 전에 git이 추적하지 않는", "이 폴더는 git 저장소가 아니라서 새로 만든", "휴지통으로 옮기지 못해 지우지 않고",
+               NON_GIT_SHELL_NOTE, MODE_HINT_TEXT[:20])
+
+
 def to_html(text: str) -> str:
     text, cites = _take_cites(text.replace("\r\n", "\n"))
     lines = _join_display_math(text.split("\n"))
@@ -288,6 +295,8 @@ def to_html(text: str) -> str:
             out.append(_cite_list(cites))
             listed = True
 
+    # 영수증 줄 뒤는 모두 코드가 붙인 부가 정보다(exit.finish의 순서). 본문이 같은 말을 적어도 마지막 것부터만 본다
+    tail = next((n for n in range(len(lines) - 1, -1, -1) if lines[n].strip().startswith(RECEIPT_LEAD)), len(lines))
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -327,7 +336,8 @@ def to_html(text: str) -> str:
         if not stripped:
             flush_para()
             close_list()
-        elif stripped.startswith(RECEIPT_LEAD) or stripped in (UNVERIFIED_NOTE, TOOLS_UNVERIFIED_NOTE):
+        elif (stripped.startswith(_NOTE_LEADS) or stripped in (UNVERIFIED_NOTE, TOOLS_UNVERIFIED_NOTE)
+              or (i > tail and not (heading or bullet or number))):
             flush_para()
             close_list()
             add_cites()  # 근거 목록은 본문 바로 아래, 코드가 붙인 참조 줄 위에 둔다

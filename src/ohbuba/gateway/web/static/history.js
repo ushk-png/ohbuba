@@ -16,23 +16,7 @@
                 searchMore: false, loading: false, current: "", timer: null, poll: null, viewId: "" };
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
-  // 화면 가운데에 뜨는 확인 창. window.confirm은 브라우저가 위쪽에 띄워서 직접 만든다(글은 textContent로만)
-  function ask(message, okText) {
-    return new Promise(function (resolve) {
-      var back = el("div", "oh-confirm-back"), box = el("div", "oh-confirm");
-      box.setAttribute("role", "alertdialog"); box.setAttribute("aria-modal", "true");
-      var actions = el("div", "oh-actions"), no = el("button", "", "취소"), yes = el("button", "primary", okText || "삭제");
-      no.type = "button"; yes.type = "button";
-      function done(v) { document.removeEventListener("keydown", key, true); back.remove(); resolve(v); }
-      function key(e) { if (e.key === "Escape") { e.preventDefault(); done(false); } }
-      no.onclick = function () { done(false); }; yes.onclick = function () { done(true); };
-      back.onclick = function (e) { if (e.target === back) done(false); };
-      document.addEventListener("keydown", key, true);
-      actions.appendChild(no); actions.appendChild(yes);
-      box.appendChild(el("p", "", message)); box.appendChild(actions); back.appendChild(box);
-      document.body.appendChild(back); no.focus();
-    });
-  }
+  function ask(message, okText) { return window.OhbubaUI.confirm(message, okText || "삭제"); }
   function get(params) {
     var q = Object.keys(params).filter(function (k) { return params[k] !== "" && params[k] != null; })
       .map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
@@ -74,6 +58,7 @@
   function chanChips(item) {
     var box = el("span", "sb-chans");
     channelList(item).forEach(function (c) {
+      if (c === "web") return;  // 웹에서 보는 목록이라 "웹"은 표시하지 않는다
       var chip = el("span", "sb-chan");
       chip.appendChild(svgIcon(CHAN_ICON[c] || CHAN_ICON.web, 12));
       chip.appendChild(document.createTextNode(CHAN[c] || c));
@@ -176,8 +161,10 @@
 
   // ------------------------------------------------------------ 동작
   function rename(item) {
-    var t = window.prompt("새 제목", item.title); if (t === null || !t.trim()) return;
-    post({ op: "rename", id: item.id, title: t }).then(function (r) { note(r.error || ""); refresh(); });
+    window.OhbubaUI.prompt("새 제목", item.title).then(function (t) {
+      if (t === null || !t.trim()) return;
+      post({ op: "rename", id: item.id, title: t }).then(function (r) { note(r.error || ""); refresh(); });
+    });
   }
   function pin(item) { post({ op: "pin", id: item.id, pinned: !item.pinned }).then(function () { refresh(); }); }
   function del(item) {
@@ -234,19 +221,19 @@
         (r.conversation.deleted_ts ? " · 휴지통에 있음" : "") + (r.current ? " · 지금 대화" : "");
       var body = $("cv-body"); body.textContent = "";
       r.messages.forEach(function (m) {
-        var d = el("div", "cv-msg " + m.role); d.dataset.mid = m.id;
-        d.appendChild(el("time", "", new Date(m.ts * 1000).toLocaleString("ko-KR") + " · " + (m.role === "user" ? "사용자" : "답변")));
-        d.appendChild(document.createTextNode(m.text)); body.appendChild(d);
+        var d = window.OhbubaChat.pastNode(m); d.dataset.mid = m.id;  // 평소 대화와 같은 모양. 시각은 올려놓으면 보인다
+        d.title = new Date(m.ts * 1000).toLocaleString("ko-KR"); body.appendChild(d);
       });
       var wc = $("cv-workcards");
       if (wc && window.OhbubaWorkcards) window.OhbubaWorkcards.fill(wc, r.workcards, r.workcards_gone);
       state.view = { busy: !!r.busy, deleted: !!r.conversation.deleted_ts, current: !!r.current };
       setContinue();
       closePanels();  // 가운데에는 하나만 보인다
+      $("conv-view").parentNode.scrollTop = 0;  // 처음 화면이 내려가 있어도 위에서부터 덮는다
       $("conv-view").hidden = false;
       closeDrawer();  // 좁은 화면: 서랍이 읽기 보기를 가리지 않게 닫는다
       var target = focusId ? body.querySelector('[data-mid="' + focusId + '"]') : null;
-      if (target) { target.classList.add("focus"); target.scrollIntoView({ block: "center" }); } else { $("conv-view").scrollTop = 0; }
+      if (target) { target.classList.add("focus"); target.scrollIntoView({ block: "center" }); } else { $("cv-scroll").scrollTop = $("cv-scroll").scrollHeight; }  // 평소 대화처럼 끝부터
     });
   }
   function closeView() { state.viewId = ""; $("conv-view").hidden = true; }
