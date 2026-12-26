@@ -96,7 +96,7 @@
     });
   }
   function row(item) {
-    var wrap = el("div", "sb-item");
+    var wrap = el("div", "sb-item" + (state.multi ? " multi" : ""));  // 대화가 둘 이상(상한 2)이면 "승인 대기"를 눈에 띄게
     var b = el("button", "sb-row" + (item.current ? " current" : ""));
     b.type = "button"; b.dataset.id = item.id;
     var title = el("span", "sb-title"); title.appendChild(el("span", "sb-dot " + (item.status || ""))); title.appendChild(document.createTextNode((item.pinned ? "📌 " : "") + (item.shown_title || item.title)));
@@ -134,7 +134,7 @@
     var list = $("sb-list");
     return get({ op: "list", kind: "chat", offset: 0, limit: reset ? Math.max(50, state.chatNext) : 50 }).then(function (r) {
       if (r.error) { note(r.error); return; }
-      state.current = r.current; state.chatNext = r.next; state.chatMore = r.more;
+      state.current = r.current; state.chatNext = r.next; state.chatMore = r.more; state.multi = !!r.multi;
       var scroll = list.scrollTop; list.textContent = "";
       var seen = {}; renderRows(list, r.items, seen);
       if (r.more) { var more = el("button", "sb-more", "더 보기"); more.type = "button"; more.onclick = loadMore; list.appendChild(more); }
@@ -209,7 +209,7 @@
         if (window.OhbubaChat) window.OhbubaChat.showIfEmpty(r.messages);
         return "";
       }
-      if (r.busy) { var why = "작업이 실행 중입니다. 먼저 중지하면 다른 대화로 바꿀 수 있습니다."; note(why); return why; }
+      if (r.busy) { var why = r.busy_why || "작업이 실행 중이라 이동할 수 없어요. 끝나거나 중지하면 이동할 수 있어요"; openView(id); return why; }  // 읽기 전용으로 연다
       return continueChat(id, r.messages);
     });
   }
@@ -232,7 +232,9 @@
       if (wc && window.OhbubaWorkcards) window.OhbubaWorkcards.fill(wc, r.workcards, r.workcards_gone);
       var go = $("cv-continue");
       go.disabled = !!r.busy || !!r.conversation.deleted_ts || r.current;
-      go.title = r.busy ? "작업이 실행 중입니다. 먼저 중지하세요." : (r.conversation.deleted_ts ? "먼저 복구하세요." : (r.current ? "이미 이 대화입니다." : ""));
+      go.title = r.busy ? r.busy_why : (r.conversation.deleted_ts ? "먼저 복구하세요." : (r.current ? "이미 이 대화입니다." : ""));
+      $("cv-why").hidden = !r.busy; $("cv-why").textContent = r.busy ? r.busy_why : "";
+      $("cv-close").textContent = r.busy ? "닫고 지금 대화로" : "닫기";
       closePanels();  // 가운데에는 하나만 보인다
       $("conv-view").hidden = false;
       closeDrawer();  // 좁은 화면: 서랍이 읽기 보기를 가리지 않게 닫는다

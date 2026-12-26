@@ -543,6 +543,7 @@ class Kernel:
     _tools = _ctx_property("tools", "활성 대화의 tools")
     _tool_defs = _ctx_property("tool_defs", "활성 대화의 tool_defs")
     _hidden_tools = _ctx_property("hidden_tools", "활성 대화의 hidden_tools")
+    _skills = _ctx_property("skills", "활성 대화의 스킬 상태(SkillContext)")
 
     @property
     def _run_lock(self) -> threading.RLock:
@@ -689,6 +690,8 @@ class Kernel:
         self._max_contexts = max(1, min(int(config.max_concurrent_conversations), MAX_CONCURRENT_CONVERSATIONS))
         # (이전 번호 또는 None, 새 번호): 첫 대화가 아닌 컨텍스트가 만들어지거나 번호를 바꿀 때. 허브가 그 대화의 작업 상태를 맞춘다
         self.conversation_id_listeners: list[Callable[[str | None, str], None]] = []
+        # 그 대화에 실행 중이거나 대기 중인 작업이 있는가(허브의 대기열). 웹 실행이 넣는다. 없으면 커널의 실행만 본다
+        self.conversation_working: Callable[[str], bool] = lambda cid: False
         self._list_lock = threading.RLock()  # 대화 목록·활성 대화를 바꾸는 소수 구역만 전역으로 막는다(대화 전환, 새 대화)
         self._retention_migrate: int | None = None
         self._history_notes: list[str] = []
@@ -1225,11 +1228,31 @@ class Kernel:
             workspace=ws2, limits=ToolLimits.from_config(self._config), actions=_Actions(self), session_id=session.session_id,
             backup=BackupStore(ohbuba_home(), session.session_id, ws2.original_root, BackupConfig.from_raw(self._config.raw)),
         )
-        env.session_log, env.memory, env.skills = self._session_log, self._memory, self._skills
+        # 스킬의 불러온 목록·고른 목록·시스템 지시 묶음은 대화마다 따로(저장소와 콜백은 같이 쓴다)
+        skills = self._skills.for_new_conversation()
+        env.session_log, env.memory, env.skills = self._session_log, self._memory, skills
         env.user_tools, env.apps, env.user_texts = self._user_tools, self._apps, session.user_texts
-        ctx = ConversationContext(session=session, env=env, model_name=self._config.model_name)
+        ctx = ConversationContext(session=session, env=env, model_name=self._config.model_name, skills=skills)
         ctx.tools = self._base_tools
         return ctx
+
+    # ---------------------------------------------------------------- 동시 대화(상한 2)
+    @property
+    def max_conversations(self) -> int:
+        return self.__dict__.get("_max_contexts", 1)
+
+    @property
+    def own_contexts(self) -> tuple[ConversationContext, ...]:
+        """컴퓨터 쪽 대화(채널 전용 대화 제외). 동시 대화 상한은 이것만 센다."""
+        pinned = {id(c) for c in self.channel_contexts.values()}
+        return tuple(c for c in self.contexts if id(c) not in pinned)
+
+    def is_working(self, ctx: ConversationContext) -> bool:
+        """실행 중이거나, 대기열에 그 대화의 작업이 있는가(첨부 준비처럼 커널에 들어오기 전도 포함)."""
+        return ctx.run is not None or (ctx.session is not None and self.conversation_working(ctx.session.conversation_id))
+
+    def running_conversations(self) -> int:
+        return sum(1 for c in self.own_contexts if self.is_working(c))
 
     # ---------------------------------------------------------------- 채널 전용 대화(텔레그램)
     @property
@@ -1268,27 +1291,34 @@ class Kernel:
         with self._list_lock:
             current = self._active_context()
             live = self._live_context(cid)
+            multi = self.max_conversations >= 2
             if live is not None and live is not current:
                 self.__dict__["_ctx"] = live  # 이미 열려 있는 대화: 보는 대화만 바꾼다(내용은 그대로)
-                self._notify_conversation(cid, reason)
+                self._notify_conversation(cid, "view" if multi else reason)
                 return
+            if live is not None and multi and self.is_working(live):
+                return  # 지금 보는 대화가 도는 중인데 그 대화로 옮기라는 요청: 그대로 둔다
             pinned = {id(c) for c in self.channel_contexts.values()}
             own = [c for c in self.contexts if id(c) not in pinned]  # 컴퓨터 쪽 대화
             bound = getattr(self.__dict__.setdefault("_bound", threading.local()), "ctx", None)
             if bound is None and id(current) in pinned:  # 컴퓨터 화면이 폰 대화를 보는 중: 폰 대화는 두고 컴퓨터 쪽을 바꾼다
                 current = next((c for c in own if c.run is None), own[0])
             target, created = current, False
-            if current.run is not None:
-                if len(own) >= self._max_contexts:
+            if current.run is not None or (multi and self.is_working(current)):
+                idle = next((c for c in own if not self.is_working(c)), None) if multi else None
+                if idle is not None:
+                    target = idle  # 상한 2: 도는 대화는 두고 쉬는 다른 대화 자리를 새로 쓴다
+                elif len(own) >= self._max_contexts:
                     raise ConversationBusy()
-                target, created = self._new_context(), True
+                else:
+                    target, created = self._new_context(), True
             old_cid = target.session.conversation_id
             with self.use_context(target):
                 self._reset_conversation(target, cid, restore_model=restore_model, history_block=history_block, keep_plan=keep_plan)
             if created:
                 self.__dict__["_contexts"].append(target)
                 self.__dict__["_ctx"] = target
-            elif bound is None:
+            elif bound is None or target is not current:
                 self.__dict__["_ctx"] = target
             if created or target is not self.contexts[0]:
                 self._notify_new_id(None if created else old_cid, cid)
@@ -1482,7 +1512,8 @@ class Kernel:
         return out
 
     def skills_loaded(self) -> tuple[str, ...]:
-        return tuple(self._skills.loaded)
+        """열려 있는 어느 대화든 불러온 스킬(삭제 확인의 "쓰는 중" 안내에 쓴다)."""
+        return tuple(dict.fromkeys(n for c in self.contexts if c.skills is not None for n in c.skills.loaded))
 
     def workspace_root(self) -> Path:
         return Path(self._session.workspace.primary)
@@ -2674,7 +2705,7 @@ class Kernel:
 
     def _file_hash(self, args: dict[str, Any]) -> tuple[str, str] | None:
         try:
-            full = self._session.workspace.resolve(str(args.get("path", "")), allow_outside=True, allow_uploads=True)
+            full = self._session.workspace.resolve(str(args.get("path", "")), allow_outside=True, uploads_session=self._env.session_id)
             return full.as_posix(), hashlib.sha256(full.read_bytes()).hexdigest()
         except (OSError, ToolError, ValueError):
             return None

@@ -26,6 +26,17 @@ def is_upload_path(path: Path) -> bool:
     return True
 
 
+def is_other_session_upload(path: Path, session_id: str) -> bool:
+    """첨부 보관 폴더 안이지만 이 대화의 세션 폴더(`uploads/<session_id>/`) 밖인가. 보관 폴더 자체도 밖이다."""
+    if not is_upload_path(path):
+        return False
+    try:
+        path.resolve().relative_to((uploads_root() / session_id).resolve())
+    except (ValueError, OSError):
+        return True
+    return not session_id
+
+
 def clean_name(raw: str) -> str:
     """경로 구분자와 제어 문자를 빼고 길이를 줄인다. 원래 이름은 표시용으로만 쓴다."""
     name = raw.replace("\\", "/").rsplit("/", 1)[-1]  # 경로 부분 제거(`../` 포함)

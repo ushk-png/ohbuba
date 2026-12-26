@@ -227,7 +227,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("pairing.max_attempts", int, 3, "페어링 코드 시도 횟수", min=1, max=10),
     # 예약 작업(2-B). 기본은 꺼짐이고 사용자가 켜야 한다. 2B-1은 저장소와 스케줄러 중심만 쓴다(실행·상한·알림은 2B-2~2B-5)
     # 한도 재검토와 유예 수준(Rev 2.3, 파트 A). 위 limits.* 의 기존 키는 스키마 밖의 내부 한도다
-    _s("limits.max_concurrent_conversations", int, 1, "한 번에 도는 대화 수(기본 1, 최대 2). 2는 아직 일부 미검증입니다. 서버 재시작 복원, 작업 사본(worktree), 웹 화면·텔레그램의 두 대화 표시는 확인하지 못했습니다. 승인 모드는 두 대화에 함께 적용됩니다. 한 대화에서 새 대화를 시작하면 도는 대화의 불러온 스킬이 비워져 다시 불러옵니다.", min=1, max=2),
+    _s("limits.max_concurrent_conversations", int, 1, "한 번에 도는 대화 수(기본 1, 최대 2). 2는 아직 일부 미검증입니다. 서버 재시작 복원, 작업 사본(worktree), 텔레그램의 두 대화 표시, 실제 모델의 동시 실행은 확인하지 못했습니다. 승인 모드와 하루 예산은 두 대화가 함께 쓰고, 승인 카드는 두 대화의 것이 동시에 뜰 수 있습니다.", min=1, max=2),
     _s("limits.hard_max_minutes", (int, float), 90, "1회 실행 시간의 상위 한도(분). 연장해도 이 값을 넘지 않는다", min=1, max=240),
     _s("limits.interactive_cost_usd", (int, float), 15, "지켜보는 실행 1회의 비용 상한(USD). 연장하지 않는 단단한 상한이다", min=0.01, max=100),
     _s("limits.review_call_max_usd", (int, float), 0.05, "한도 재검토 호출 1회의 비용 상한(USD)", min=0.001, max=1),

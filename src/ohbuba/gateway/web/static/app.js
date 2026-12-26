@@ -216,7 +216,7 @@
       grp.querySelector("summary").textContent = "작업 과정 · " + count + "단계";  // 누르면 아래로 펼쳐진다(팝업 아님)
     } else chat.appendChild(node);
     scrollDown();
-    if (item.type === "card") updateSettingsAlert();
+    if (item.type === "card") { updateSettingsAlert(); api("/api/state").then(syncRoster); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
   }
   function workList() {  // 이어지는 작업 줄은 한 묶음(접을 수 있음)
     var last = chat.lastElementChild;
@@ -250,7 +250,7 @@
     if (c.plan_grant) return renderPlanGrantCard(c);
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
     if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
-    if (c.conversation_label) node.appendChild(el("div", "meta", "대화: " + c.conversation_label));  // 대화가 둘 이상일 때만 온다
+    if (c.conversation_label) node.appendChild(el("div", "meta conv-line", "대화: " + c.conversation_label));  // 대화가 둘 이상일 때만 온다
     node.appendChild(el("h3", "", "승인 요청 · " + c.title));
     var plain = c.plain || (/작업 세트 상한/.test(c.title) ? "대화가 길어져 AI에게 더 많은 내용을 보냅니다. 비용이 조금 더 듭니다. 모르겠으면 승인해도 됩니다(작업 폴더 밖에는 영향이 없습니다)." : "");
     if (plain) node.appendChild(el("div", "card-plain", plain));
@@ -577,7 +577,7 @@
     Object.assign(entry.item, u);
     if (entry.item.type === "stopcard") { fillStopCard(entry.node, entry.item); return; }
     if (entry.item.type === "noticecard") { fillNoticeCard(entry.node, entry.item); return; }
-    if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); }
+    if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
   }
 
   var esRetry = 0, esTimer = null, sessionOver = false;
@@ -607,8 +607,9 @@
       var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); if (!items[d.seq]) render(d);
       if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
     });
-    es.addEventListener("reset", function () {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
+    es.addEventListener("reset", function (e) {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
       chat.textContent = ""; items = {}; progressNode = null; modelDirty = false; loadModel(); loadHome();  // 새 대화는 기본 모델로 돌아가므로 [적용] 전의 고름은 버린다
+      if (JSON.parse(e.data).multi) { progressData = null; $("progress-line").hidden = true; $("btn-stop-now").hidden = true; $("btn-send").hidden = false; $("app").classList.remove("awaiting"); }  // 앞 대화의 진행 표시는 지운다
       lastResetAt = Date.now(); if (pastPending) { var p = pastPending; pastPending = null; drawPast(p); }
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
     });
@@ -618,13 +619,15 @@
   }
   var lastResetAt = 0, pastPending = null;
   function drawPast(messages) {  // 지난 대화를 읽기용으로 다시 그린다(저장된 기록이 그대로. 새 항목이 아니라서 번호를 두지 않는다)
-    var note = el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."); noticeIcon(note); chat.appendChild(note);
+    var ref = chat.querySelector(".card:not(.auto-card)");  // 남아 있는 승인 대기 카드는 지난 대화 아래에 둔다
+    function put(node) { chat.insertBefore(node, ref); }
+    var note = el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."); noticeIcon(note); put(note);
     messages.forEach(function (m) {
-      if (m.role === "user") chat.appendChild(el("div", "msg me", m.text));
+      if (m.role === "user") put(el("div", "msg me", m.text));
       else {
         var n = el("div", "msg bot"), body = el("div", "body", m.text);
         if (m.html) body.innerHTML = m.html;  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
-        n.appendChild(body); chat.appendChild(n);
+        n.appendChild(body); put(n);
       }
     });
     scrollDown();
@@ -745,7 +748,33 @@
   function pendingCard() {
     return Object.keys(items).map(function (k) { return items[k]; }).filter(function (e) { return e.item.type === "card" && e.item.state === "pending"; })[0];
   }
-  function updateSettingsAlert() { $("set-alert").hidden = !pendingCard(); }
+  function updateSettingsAlert() { $("set-alert").hidden = !pendingCard(); updateOtherAlert(); }
+  // ---------------------------------------------------------------- 대화가 둘 이상일 때의 카드 구분(색 띠·번호·다른 대화 승인 대기 띠)
+  var roster = [], viewedConv = "";
+  function cardEntries() { return Object.keys(items).map(function (k) { return items[k]; }).filter(function (e) { return e.item.type === "card"; }); }
+  function otherPending() {
+    if (roster.length < 2) return null;
+    return cardEntries().filter(function (e) { return e.item.state === "pending" && e.item.conversation_id && e.item.conversation_id !== viewedConv; })[0] || null;
+  }
+  function updateOtherAlert() { $("other-alert").hidden = !otherPending(); }
+  function decorateCard(entry) {  // 대화가 하나뿐이면 아무것도 바꾸지 않는다
+    var found = roster.length >= 2 && roster.filter(function (r) { return r.id === entry.item.conversation_id; })[0];
+    if (!found) return;
+    var node = entry.node, line = node.querySelector(".conv-line");
+    if (!line) { line = el("div", "meta conv-line"); node.insertBefore(line, node.firstChild); }
+    line.textContent = "대화 " + found.number + " · " + found.title;
+    node.classList.add("conv-mark", "conv-c" + ((found.number - 1) % 3 + 1));
+  }
+  function syncRoster(s) {
+    roster = (s && s.conversations) || []; viewedConv = (s && s.viewed_conversation) || "";
+    cardEntries().forEach(decorateCard); updateOtherAlert();
+  }
+  $("other-alert").onclick = function () {
+    var entry = otherPending(); if (!entry || !window.OhbubaHistory) return;
+    var cid = entry.item.conversation_id;
+    function show() { var e = cardEntries().filter(function (x) { return x.item.state === "pending" && x.item.conversation_id === cid; })[0]; if (e) e.node.scrollIntoView({ block: "center" }); }
+    Promise.resolve(window.OhbubaHistory.open(cid)).then(function () { api("/api/state").then(syncRoster); setTimeout(show, 400); });
+  };
   $("set-alert").onclick = function () { var c = pendingCard(); $("panel-settings").hidden = true; if (c) c.node.scrollIntoView({ block: "center" }); };
 
   function toggle(id) {
@@ -1511,7 +1540,7 @@
     "limits.grace.level_scheduled": ["예약 실행의 한도 유예 수준(한도를 넘어도 이어 가는 정도)", GRACE_HELP + " 예약마다 따로 정하지 않으면 이 값을 씁니다.", GRACE],
     "limits.hard_max_minutes": ["한 번 작업 시간 최대(분)", "한 번 시킨 작업이 아무리 길어져도 이 시간(분)을 넘기지 않습니다. 기본 90분이면 대부분의 큰 작업이 끝납니다."],
     "limits.interactive_cost_usd": ["한 번 작업 비용 최대(USD)", "한 번 시킨 작업이 쓸 수 있는 환산 비용의 최대치입니다. 한 작업이 폭주해 하루 예산을 다 쓰지 않게 하는 안전장치입니다."],
-    "limits.max_concurrent_conversations": ["동시에 일하는 대화 수", "한 번에 몇 개의 대화가 동시에 일할 수 있는지입니다. 1이면 지금처럼 한 번에 한 대화만 일하고, 다른 대화는 순서를 기다립니다. 2는 값만 저장되고 아직 적용되지 않습니다."],
+    "limits.max_concurrent_conversations": ["동시에 일하는 대화 수", "한 번에 몇 개의 대화가 동시에 일할 수 있는지입니다. 1이면 지금처럼 한 번에 한 대화만 일하고, 다른 대화는 순서를 기다립니다. 2는 일부 미검증입니다: 서버 재시작 복원, 작업 사본(worktree), 텔레그램의 두 대화 표시, 실제 모델 동시 실행은 확인하지 못했습니다. 승인 모드와 하루 예산은 두 대화가 함께 쓰고, 승인 카드는 두 대화의 것이 동시에 뜰 수 있습니다."],
     "limits.review_call_max_usd": ["한도 재검토 호출 1회 비용 상한", "재검토 질문 한 번에 쓸 수 있는 최대 비용입니다(USD). 넘을 것 같으면 묻지 않고 멈춥니다."],
     "limits.grace.loop_repeat_calls": ["루프로 보는 같은 호출 반복 횟수", "최근 20단계에서 같은 도구 호출이 이만큼 반복되면 모델에게 묻지 않고 멈춥니다."],
     "limits.grace.loop_repeat_errors": ["루프로 보는 같은 오류 반복 횟수", "같은 오류가 이만큼 반복되면 멈춥니다."],
@@ -2466,7 +2495,7 @@
   window.addEventListener("hashchange", openScheduleFromHash);
   setInterval(loadModel, 5000);
   refreshFiles();  // 화면을 다시 열어도 만든 파일이 보인다
-  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); syncPhoneWindow(s.phone_window_open, s.channels); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
+  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); syncRoster(s); syncPhoneWindow(s.phone_window_open, s.channels); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
   loadSettings();
   loadModel();
   init();

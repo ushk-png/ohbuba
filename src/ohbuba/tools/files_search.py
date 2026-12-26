@@ -8,6 +8,7 @@ import re
 import time
 from typing import Any
 
+from ohbuba.attachments.names import is_other_session_upload
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
@@ -53,7 +54,7 @@ class FilesSearch:
                 f"{exc}",
                 "정규식을 고쳐 다시 호출하세요. 글자 그대로 찾으려면 특수문자를 \\로 이스케이프하세요.",
             ) from exc
-        base = ws.resolve(args.get("path", "."), allow_outside=env.outside_ok, allow_uploads=True)
+        base = ws.resolve(args.get("path", "."), allow_outside=env.outside_ok, uploads_session=env.session_id)
         if not (ws.fs.is_dir(base) or ws.fs.is_file(base)):
             raise ToolError(
                 f"검색할 경로가 없음: {ws.display(base)}",
@@ -76,6 +77,8 @@ class FilesSearch:
             if time.monotonic() > deadline:
                 timed_out = True
                 break
+            if is_other_session_upload(file, env.session_id):
+                continue  # 위 폴더를 찾아도 다른 대화의 첨부는 건너뛴다
             rel = ws.display(file)
             if is_sensitive_path(rel) or is_sensitive_path(str(file), base=str(base)) or protected_link_target(
                     str(file), ohbuba_home=str(ohbuba_home()), home=os.path.expanduser("~"), base=str(base)):  # 링크를 푼 경로도 본다. 비밀 파일의 내용은 검색 결과로 새지 않게 건너뛴다
