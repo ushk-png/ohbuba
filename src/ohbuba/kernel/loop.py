@@ -91,7 +91,7 @@ from ohbuba.kernel.exit import (
 )
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
-from ohbuba.kernel.work_contract import NOTICE_HEAD
+from ohbuba.kernel.work_contract import NOTICE_HEAD, ends_with_question
 from ohbuba.ledger import Ledger
 from ohbuba.memory import commands as memory_commands
 from ohbuba.memory.manager import MemorySettings, manager_for
@@ -123,6 +123,7 @@ from ohbuba.safety.rules import RulesConfig, RuleStore
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.sessionlog import SessionLog, project_id
+from ohbuba.skills import steps as skill_steps
 from ohbuba.skills.mention import mentioned as skill_mentioned
 from ohbuba.skills.prompt import build_block as build_skill_block
 from ohbuba.skills.review import PROPOSAL as SKILL_PROPOSAL
@@ -343,6 +344,7 @@ class _RunState:
     started: float
     auto_deleted: list[str] = field(default_factory=list)  # A2 6.5: 카드 없이 휴지통으로 옮긴 것(복원 명령 포함 한 줄)
     auto_installs: list[str] = field(default_factory=list)  # 2F-45: 자동 모드에서 카드 없이 설치한 패키지(이름·버전)
+    steps_first_answer: str | None = None  # 필수 단계 보고가 빠져 다시 부른 경우의 처음 답
     stop_noted: bool = False  # 2F-50: 멈춤 이유를 이번 실행에서 이미 기록했다(실행당 1건)
     wait_base: float = 0.0  # 시작할 때까지 쌓인 승인 대기 시간(실행 시간 상한에서 뺀다)
     calls: int = 0
@@ -1724,6 +1726,9 @@ class Kernel:
         try:
             if resume is None:
                 self._env.counters.clear()  # 요청마다 도구별 호출 횟수를 새로 센다
+                if not self._skills.asked:  # 되물은 뒤의 답이면 앞 작업의 필수 단계를 이어서 확인한다
+                    self._skills.required.clear()
+                self._skills.asked = False
                 self._plan_check.start_run()  # 지난 실행 뒤에 온 계획 검토 지적을 요청 앞에 둔다
                 self._accept(user_message, run, images)
                 self._log_message(run, "user", self._session.user_texts[-1])
@@ -2359,9 +2364,10 @@ class Kernel:
             except ModelError as exc:
                 if self._over_limit(run):
                     continue  # 시간 한도에서 끊긴 호출이다: 처음으로 돌아가 한도 재검토(연장 여부 판단)를 거친다. 거기서 멈추면 이유와 함께 끝난다
-                if run.review.first_answer is not None:  # G의 보완 호출이 실패했다: 처음 답을 보낸다
+                first = run.review.first_answer or run.steps_first_answer
+                if first is not None:  # 보완 호출이 실패했다: 처음 답을 보낸다
                     run.warn("답 보완 호출에 실패해 처음 답을 보냅니다")
-                    return self._answer_ending(run, run.review.first_answer)
+                    return self._answer_ending(run, first)
                 self._note_stop(run, "model_error", cause=str(getattr(exc, "kind", "") or type(exc).__name__))
                 return _Ending("error", "model_error", error=exc)
             latency = self._clock.monotonic() - mono_start
@@ -2456,9 +2462,10 @@ class Kernel:
                 self._attach_capture_images(session)  # 도구 결과를 모두 붙인 뒤에 이미지 메시지를 붙인다(호출·결과 짝 유지)
                 continue
 
-            if not response.text and run.review.first_answer is not None:
+            first = run.review.first_answer or run.steps_first_answer
+            if not response.text and first is not None:
                 run.warn("답 보완 호출이 빈 응답이라 처음 답을 보냅니다")
-                return self._answer_ending(run, run.review.first_answer)
+                return self._answer_ending(run, first)
             if not response.text:
                 return _Ending(
                     "error",
@@ -2491,6 +2498,8 @@ class Kernel:
             requested = supervisor_hooks.take_requested_stop(self, run)
             if requested is not None:
                 return requested
+            if self._nudge_skill_steps(run, response.text):
+                continue
             if checkpoint_hooks.verify(self, run, response.text):  # G: 첫 답 검증(기본 꺼짐, 실행당 한 번)
                 continue
             return self._answer_ending(run, response.text)
@@ -2503,6 +2512,28 @@ class Kernel:
             unverified=session.profile == "general" and not session.read_texts and not session.web_pages,
             tools_used=run.tools_used,
         )
+
+    def _nudge_skill_steps(self, run: _RunState, text: str) -> bool:
+        """스킬의 필수 단계 보고가 빠졌으면 작업당 한 번 되돌린다(True면 한 번 더 부른다). 두 번째에도 빠지면 알리고 보낸다."""
+        missing = skill_steps.missing(text, self._skills.required)
+        if not missing:
+            return False
+        if ends_with_question(text):  # 되묻는 답은 작업이 끝난 것이 아니다
+            self._skills.asked = True
+            return False
+        marks = ", ".join(mark for mark, _ in missing)
+        spent = self._spent_today()
+        if run.steps_first_answer is not None or getattr(self._approver, "stop_requested", False) is True \
+                or self._limits.hit(run) is not None or (spent is not None and spent >= self._config.daily_usd):
+            run.warn(f"스킬의 필수 단계 보고가 빠졌습니다: {marks}")
+            return False
+        run.steps_first_answer = text
+        listed = "\n".join(f"{mark} {step}" for mark, step in missing)
+        self._session.conversation.append({"role": "user", "content": (
+            f"{NOTICE_HEAD} 스킬의 필수 단계 가운데 보고가 없는 것이 있습니다. 안 한 단계는 지금 하거나 뺀 이유를 정하고, "
+            f"답 전체를 다시 쓴 뒤 끝에 모든 필수 단계를 `표시 했음: …` 또는 `표시 뺌: 이유`로 적으세요.\n{listed}")})
+        self._observer.record_event(run.run_id, "skill_steps_nudge", f"missing={len(missing)}")
+        return True
 
     def _should_nudge(self, run: _RunState, text: str) -> bool:
         """약속만 하고 끝난 턴을 한 번 재촉할지(D2). 도구를 쓸 수 있었고, 이번 요청에 도구가 없었고, 짧은 약속 문장일 때만.

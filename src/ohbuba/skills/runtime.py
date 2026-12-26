@@ -49,11 +49,19 @@ class SkillContext:
     app_state: Callable[[str], str] = lambda name: "설치 안 됨"  # 외부 앱의 지금 상태(커널이 넣는다)
     in_context: Callable[[str], bool] = lambda name: True  # 본문이 지금 대화에 남아 있는가(커널이 넣는다)
     used: Callable[[str], None] = lambda name: None  # 이번 작업에서 쓴 스킬을 적는다(압축 뒤 다시 붙이는 대상)
+    required: dict[str, tuple[str, ...]] = field(default_factory=dict)  # 이번 작업에서 보고해야 할 필수 단계
+    asked: bool = False  # 지난 답이 질문으로 끝나 필수 단계 확인을 다음 작업으로 미뤘다
 
     def new_conversation(self) -> None:
         self.loaded.clear()
         self.picked.clear()
         self.proposed = False
+        self.required.clear()
+        self.asked = False
+
+    def _require(self, name: str, meta: SkillMeta | None) -> None:
+        if meta is not None and meta.must:
+            self.required[name] = meta.must
 
     def has_body(self, name: str) -> bool:
         """이번 대화에서 불러왔고 본문도 아직 대화에 있는가. 압축으로 지워졌으면 아니다."""
@@ -77,6 +85,7 @@ class SkillContext:
             self.picked.append(name)
         if self.has_body(name):
             self.used(name)
+            self._require(name, store.read_meta(name))
             return f"스킬 `{name}`은(는) 이번 대화에서 이미 불러왔습니다. 위의 지침을 그대로 쓰세요."
         again = name in self.loaded  # 본문이 지워져 다시 붙인다: 개수 한도와 사용 횟수에 다시 세지 않는다
         limit = store.settings.max_loaded_per_conversation
@@ -94,8 +103,10 @@ class SkillContext:
             self.loaded.append(name)
             store.note_use(name)
         self.used(name)
+        self._require(name, meta)
         apps = ", ".join(f"{a}({self.app_state(a)})" for a in (meta.apps if meta is not None else ()))
-        return load_text(name, item.get("version"), body, refs, apps=apps)
+        return load_text(name, item.get("version"), body, refs, apps=apps,
+                         must=meta.must if meta is not None else ())
 
     def find(self, keyword: str, limit: int = FIND_LIMIT) -> list[SkillMeta]:
         """skill_find: 스냅샷의 이름·description·not_for·summary에서 키워드를 찾는다(모델 호출 없음).
