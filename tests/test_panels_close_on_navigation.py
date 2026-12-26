@@ -61,10 +61,9 @@ def test_going_to_a_conversation_closes_all_three_panels(action, opened):
 
 
 @pytest.mark.parametrize("action, opened, reply", [
-    ('selectRow("c1")', {**OTHER, "busy": True}, {}),  # 실행 중이라 거절
     ('continueChat("c1", [])', {}, {"error": "작업이 실행 중입니다."}),
     ("newChat()", {}, {"error": "작업이 실행 중입니다."}),
-], ids=["select_busy", "continue_rejected", "new_rejected"])
+], ids=["continue_rejected", "new_rejected"])
 def test_panels_stay_open_when_the_move_is_rejected(action, opened, reply):
     out = _run(action, opened=opened, reply=reply)
     assert out["hidden"] == [False, False, False] and out["expanded"] == ["true", "true", "true"]

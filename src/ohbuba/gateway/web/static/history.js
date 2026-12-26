@@ -219,7 +219,7 @@
         if (window.OhbubaChat) window.OhbubaChat.showIfEmpty(r.messages);
         return "";
       }
-      if (r.busy) { var why = "작업이 실행 중입니다. 먼저 중지하면 다른 대화로 바꿀 수 있습니다."; note(why); return why; }
+      if (r.busy) { openView(id); return ""; }  // 실행 중에는 옮기지 않고 읽기만 한다(작업은 건드리지 않음)
       return continueChat(id, r.messages);
     });
   }
@@ -240,9 +240,8 @@
       });
       var wc = $("cv-workcards");
       if (wc && window.OhbubaWorkcards) window.OhbubaWorkcards.fill(wc, r.workcards, r.workcards_gone);
-      var go = $("cv-continue");
-      go.disabled = !!r.busy || !!r.conversation.deleted_ts || r.current;
-      go.title = r.busy ? "작업이 실행 중입니다. 먼저 중지하세요." : (r.conversation.deleted_ts ? "먼저 복구하세요." : (r.current ? "이미 이 대화입니다." : ""));
+      state.view = { busy: !!r.busy, deleted: !!r.conversation.deleted_ts, current: !!r.current };
+      setContinue();
       closePanels();  // 가운데에는 하나만 보인다
       $("conv-view").hidden = false;
       closeDrawer();  // 좁은 화면: 서랍이 읽기 보기를 가리지 않게 닫는다
@@ -251,6 +250,13 @@
     });
   }
   function closeView() { state.viewId = ""; $("conv-view").hidden = true; }
+  function setContinue() {  // [이어서 대화]를 쓸 수 있는지와 못 쓰는 이유
+    var v = state.view, go = $("cv-continue"), busy = v.busy && !v.deleted && !v.current;
+    var why = busy ? "작업이 실행 중이라 이동할 수 없어요. 끝나거나 중지하면 이동할 수 있어요" : "";
+    go.disabled = v.busy || v.deleted || v.current;
+    go.title = why || (v.deleted ? "먼저 복구하세요." : (v.current ? "이미 이 대화입니다." : ""));
+    $("cv-why").textContent = why; $("cv-why").hidden = !why;
+  }
   function closePanels() { if (window.OhbubaPanels) window.OhbubaPanels.closeMain(); }  // 판을 닫는 코드는 app.js 한 곳에 있다
 
   // ------------------------------------------------------------ 검색
@@ -312,6 +318,7 @@
     ["sb-days", "sb-channel", "sb-trash", "sb-from", "sb-to"].forEach(function (id) {
       $(id).onchange = function () { $("sb-range").hidden = $("sb-days").value !== "custom"; if (state.query) search(false); };
     });
+    document.addEventListener("ohbuba-run", function (e) { if (state.view) { state.view.busy = e.detail; setContinue(); } });  // 작업이 끝나면 단추가 살아난다
     $("cv-close").onclick = closeView; $("cv-continue").onclick = function () { continueChat(); };
     $("sb-list").addEventListener("scroll", function (e) {
       var l = e.target; if (!state.query && l.scrollTop + l.clientHeight >= l.scrollHeight - 40) loadMore();
