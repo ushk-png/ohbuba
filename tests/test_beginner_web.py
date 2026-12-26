@@ -96,10 +96,10 @@ def test_web_upload_rejection_has_alternative_hint():
     import inspect
 
     from ohbuba.attachments.store import format_hint
-    from ohbuba.gateway.web import server
+    from ohbuba.attachments import intake
 
     assert "한글에서" in format_hint("hwp") and "txt" in format_hint("zzz")
-    assert "format_hint(ext)" in inspect.getsource(server)  # 웹 업로드 거절 메시지가 같은 안내를 쓴다
+    assert "format_hint(extension(item.name))" in inspect.getsource(intake)  # 저장만 한 파일 알림(웹·Telegram 공통)이 같은 안내를 쓴다
 
 
 def test_static_beginner_texts():

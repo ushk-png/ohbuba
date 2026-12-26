@@ -57,8 +57,8 @@ _FORMAT_HINTS = {
 
 
 def format_hint(ext: str) -> str:
-    """저장만 하고 읽지 못하는 형식에 대한 대안 안내(없으면 빈 글자)."""
-    return _FORMAT_HINTS.get(ext, "")
+    """저장만 하고 읽지 못하는 형식에 대한 대안 안내."""
+    return _FORMAT_HINTS.get(ext, "내용을 txt로 저장하거나 글로 붙여 넣어 보내세요.")
 
 
 def is_executable(ext: str, head: bytes) -> bool:

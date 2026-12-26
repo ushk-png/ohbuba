@@ -42,8 +42,7 @@ class Intake:
                 item = process(att, session_id, self.limits)
                 stored.append(item)
                 if item.kind == "file":
-                    hint = format_hint(extension(item.name))
-                    self._notify(f"저장만 했어요, 내용은 읽지 못해요: {item.name}" + (f". {hint}" if hint else ""), task.channel)
+                    self._notify(f"저장만 했어요, 내용은 읽지 못해요: {item.name}. {format_hint(extension(item.name))}", task.channel)
             except AttachmentError as exc:
                 self._notify(f"첨부를 받지 않았습니다: {exc.reason}", task.channel)
             finally:
