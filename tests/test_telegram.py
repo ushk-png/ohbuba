@@ -409,7 +409,15 @@ def test_too_large_file_is_refused_without_download_and_voice_is_unsupported(rig
     tg.poll_once()
     assert server.of("getFile") == [] and gw.queue.running is None
     texts = server.texts(USER)
-    assert "너무 큽니다" in texts[0] and texts[1] == UNSUPPORTED_MEDIA_TEXT
+    assert "Telegram은 20MB까지" in texts[0] and texts[1] == UNSUPPORTED_MEDIA_TEXT
+
+
+def test_a_lower_configured_limit_is_named_as_such(rig, server):
+    gw, tg, clock = rig()
+    tg.max_file_bytes = 1024 * 1024
+    server.push_message(USER, date=clock.time(), document={"file_id": "b", "file_name": "b.pdf", "file_size": 2 * 1024 * 1024})
+    tg.poll_once()
+    assert server.of("getFile") == [] and "최대 1MB" in server.texts(USER)[0]
 
 
 def test_commands_use_the_registry_and_lock_is_local(rig, server):

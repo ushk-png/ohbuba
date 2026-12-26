@@ -33,6 +33,8 @@ SQLite FTS5 `trigram`을 쓰고, 3글자 미만이나 FTS5가 없는 환경에�
 ## 자동 정리와 남는 것
 OhBuba는 시작할 때와 그 뒤 하루에 한 번 정리합니다: 휴지통과 보관 기간이 지난 대화, 7일(`safety.backup_retention_days`)이 지난 비git 편집 백업, 30일(`attachments.keep_days`)이 지난 첨부. `ohbuba doctor`는 지울 것을 보여 주기만 합니다.
 
+첨부는 실행 파일만 빼고 모두 받습니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다.
+
 사용자가 기간을 정하지 않은 것은 자동으로 지우지 않습니다. 필요하면 직접 지웁니다.
 - 예약 실행 기록: `~/.ohbuba/schedules/runs/<예약ID>/`. 예약을 지워도 남습니다. 합계와 알림은 최근 기록만 읽어서, 쌓여도 느려지지 않습니다.
 - 작업 복사본: 저장소의 `.ohbuba/worktrees/<세션>` 폴더와 `ohbuba/<세션>` 브랜치. 지우려면 저장소에서 `git worktree remove .ohbuba/worktrees/<세션>` 다음 `git branch -D ohbuba/<세션>`.

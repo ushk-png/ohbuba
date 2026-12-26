@@ -202,7 +202,7 @@ class TelegramAdapter(ChannelAdapter):
         pairing = Pairing(clock, digits=int(pairing_cfg.get("code_digits", 6)),
                           ttl_min=float(pairing_cfg.get("code_ttl_min", 5)),
                           max_attempts=int(pairing_cfg.get("max_attempts", 3)))
-        max_mb = attachments.get("max_file_mb", 20)
+        max_mb = attachments.get("max_file_mb", 100)
         return cls(api, clock=clock, allowed_user_ids=[str(u) for u in tg.get("allowed_user_ids") or []],
                    pairing=pairing, max_parts=int(tg.get("max_message_parts", 5)),
                    confirm_timeout_sec=float(approvals.get("confirm_timeout_sec", 120)),
@@ -526,12 +526,12 @@ class TelegramAdapter(ChannelAdapter):
         for kind, item, name, mime in found:
             size = item.get("file_size")
             if isinstance(size, int) and size > self.max_file_bytes:
-                self._say(chat_id, f"파일이 너무 큽니다(최대 {self.max_file_bytes // (1024 * 1024)}MB): {name}")
+                self._say(chat_id, self._too_large(name))
                 return None
             try:
                 path, got = self.api.download(str(item.get("file_id", "")), self._downloads(), self.max_file_bytes)
             except FileTooLarge:
-                self._say(chat_id, f"파일이 너무 큽니다(최대 {self.max_file_bytes // (1024 * 1024)}MB): {name}")
+                self._say(chat_id, self._too_large(name))
                 return None
             except TelegramError as exc:
                 self.errors.append(f"download:{exc.code}")
@@ -539,6 +539,11 @@ class TelegramAdapter(ChannelAdapter):
                 return None
             out.append(Attachment(name=name, kind=kind, size=got, path=str(path), mime=mime))
         return out
+
+    def _too_large(self, name: str) -> str:
+        if self.max_file_bytes >= FILE_DOWNLOAD_MAX_BYTES:  # 설정이 아니라 Telegram 쪽 한도에 걸렸다
+            return f"Telegram은 20MB까지입니다. 더 큰 파일은 컴퓨터의 웹 화면에서 올려 주세요: {name}"
+        return f"파일이 너무 큽니다(최대 {self.max_file_bytes // (1024 * 1024)}MB): {name}"
 
     def _downloads(self) -> Path:
         if self._download_dir is None:

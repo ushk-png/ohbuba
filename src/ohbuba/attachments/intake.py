@@ -6,7 +6,15 @@ from collections.abc import Callable
 from typing import Any
 
 from ohbuba.attachments.errors import AttachmentError
-from ohbuba.attachments.store import Limits, Stored, discard_source, process, render_for_model
+from ohbuba.attachments.names import extension
+from ohbuba.attachments.store import (
+    Limits,
+    Stored,
+    discard_source,
+    format_hint,
+    process,
+    render_for_model,
+)
 
 FIRST_NOTICE = "알림: 첨부한 파일의 내용은 모델 제공자(xAI)로 전달됩니다. 민감한 파일은 올리지 마세요."
 
@@ -31,7 +39,11 @@ class Intake:
             try:
                 if index >= self.limits.max_files:
                     raise AttachmentError(f"한 메시지에는 파일 {self.limits.max_files}개까지만 받습니다: {att.name}")
-                stored.append(process(att, session_id, self.limits))
+                item = process(att, session_id, self.limits)
+                stored.append(item)
+                if item.kind == "file":
+                    hint = format_hint(extension(item.name))
+                    self._notify(f"저장만 했어요, 내용은 읽지 못해요: {item.name}" + (f". {hint}" if hint else ""), task.channel)
             except AttachmentError as exc:
                 self._notify(f"첨부를 받지 않았습니다: {exc.reason}", task.channel)
             finally:

@@ -694,7 +694,7 @@
     api("/api/state").then(function (s) {
       attachInfo = s.attachments || null;
       if (attachInfo) $("attach-info").textContent = attachInfo.enabled
-        ? "첨부: " + attachInfo.allowed.join(", ") + " · 파일당 " + attachInfo.max_file_mb + "MB, 한 메시지 " + attachInfo.max_files + "개 · " + attachInfo.keep_days + "일 보관. 첨부 내용은 모델 제공자(xAI)로 전달됩니다. 바꾸는 것은 이 컴퓨터의 config.yaml에서만."
+        ? "첨부: 실행 파일을 뺀 모든 형식 · 파일당 " + attachInfo.max_file_mb + "MB(Telegram은 20MB까지), 한 메시지 " + attachInfo.max_files + "개 · " + attachInfo.keep_days + "일 보관. 첨부 내용은 모델 제공자(xAI)로 전달됩니다. 바꾸는 것은 이 컴퓨터의 config.yaml에서만."
         : "첨부: 꺼져 있습니다.";
       $("btn-attach").disabled = !(attachInfo && attachInfo.enabled);
     });
@@ -1435,7 +1435,7 @@
     "attachments.max_files_per_message": ["한 메시지의 첨부 수 한도", "한 메시지에 이 수까지만 첨부할 수 있어요."],
     "attachments.keep_days": ["첨부 보관 일수", "이 일수가 지난 첨부 파일은 정리해요."],
     "attachments.extract_max_chars": ["첨부 글자 추출 상한", "첨부에서 뽑아 읽는 글자 수의 최대치가 바뀌어요."],
-    "attachments.allowed": ["허용 첨부 형식", "여기 있는 확장자만 첨부할 수 있어요."],
+    "attachments.allowed": ["허용 첨부 형식(쓰지 않음)", "이제 실행 파일만 빼고 모두 받아요. 이 목록은 쓰지 않아요."],
     "provider.retry.max_attempts_429": ["요청 과다 시 재시도 횟수", "429(요청 과다)가 나면 이만큼 다시 시도해요."],
     "provider.retry.max_attempts_5xx": ["서버 오류 시 재시도 횟수", "5xx(서버 오류)가 나면 이만큼 다시 시도해요."],
     "provider.retry.max_attempts_timeout": ["시간 초과 시 재시도 횟수", "시간 초과나 연결 끊김이면 이만큼 다시 시도해요."],
@@ -1585,7 +1585,7 @@
     "approvals.card_ttl_min": ["승인 카드 유효 시간", "이 시간이 지나면 카드가 만료됩니다."],
     "memory.enabled": ["기억 사용", "기억 기능을 켜거나 끕니다."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
-    "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다."],
+    "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],
     "channels.web.lan": ["같은 와이파이에서 접속", "다른 기기에서 웹 화면을 열 수 있게 합니다."],
     "channels.web.port": ["웹 화면 포트", "웹 화면이 쓰는 포트 번호입니다."],
     "provider.on_quota_exhausted": ["사용량 소진 시 동작", "사용량이 다 떨어졌을 때 멈출지 끝낼지 정합니다.", { pause: "일시 정지(/재개로 이어 감)", stop: "멈춤" }]
