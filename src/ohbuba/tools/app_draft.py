@@ -57,7 +57,7 @@ class AppDraftWrite:
         if meta is None:
             raise ToolError(f"{META_FILE} 초안 검사에서 막힘", "; ".join(problems), "고쳐서 다시 쓰세요. 모르는 값은 지어내지 말고 사용자에게 물으세요.")
         env.counters["app_draft"] = count + 1
-        drafts = ctx.store.root / "drafts"
+        drafts = ctx.store.draft_dir()
         drafts.mkdir(parents=True, exist_ok=True)
         path = drafts / f"{meta.name}.yaml"
         write_private(path, text)

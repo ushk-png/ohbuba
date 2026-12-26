@@ -200,6 +200,11 @@
     else return;
     if (node.classList.contains("card")) cardIcon(node);
     node.dataset.seq = item.seq; items[item.seq] = { item: item, node: node };
+    if ((item.type === "assistant" || item.type === "notice") && node.textContent.indexOf("새 대화를 열면 바로 쓸 수 있어요") !== -1
+        && window.OhbubaHistory) {  // 외부 앱 설치·검토 직후: 새 대화를 여는 단추
+      var fresh = el("button", "small", "새 대화"); fresh.type = "button"; fresh.onclick = function () { window.OhbubaHistory.newChat(); };
+      node.appendChild(fresh);
+    }
     if (item.type === "work") {
       var list = workList(), prev = list.lastElementChild, base = function (t) { return t.replace(/ \(\d+번째\)$/, ""); };
       if (prev && prev.classList.contains("work") && base(prev.textContent) === base(item.text) && prev.textContent !== item.text) {
@@ -1778,6 +1783,22 @@
     }
     load();
   }
+  function appendExternalApps(body) {  // 외부 앱: 그리기와 단추 규칙은 appsview.js
+    var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "외부 앱"));
+    var list = el("div", "skill-list", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    var handlers = {
+      act: function (data) { settingsAct(list, "/api/apps", data, load); },
+      confirm: function (text) { return window.confirm(text); },
+      add: function () {  // 입력창에 채우기만 한다(보내야 설치가 시작된다)
+        closePanel("panel-settings");
+        var at = input.value ? input.value.length + 1 : 0;
+        fillFromHome((input.value ? input.value + "\n" : "") + "○○ 외부 앱 설치해 줘");
+        input.setSelectionRange(at, at + 2);
+      }
+    };
+    function load() { api("/api/apps").then(function (r) { window.OhbubaApps.render(list, r, handlers); }); }
+    load();
+  }
   var restartPending = {};  // 저장했지만 실행 중인 서버에 아직 반영되지 않은 항목(서버가 확인해 알려 줌)
   function appendApprovalTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));
@@ -1915,16 +1936,16 @@
         if (seen[k] || HIDDEN_KEYS[k] || k === "channels.telegram.enabled") return;
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
       });
-      if (!box.children.length && box.parentNode.children.length <= 2 && group !== "고급") { box.parentNode.remove(); return; }  // 보일 것이 없는 묶음은 제목도 없앤다
       if (group === "예산과 한도") { appendUsage(box); appendLimitLog(box); }
       if (group === "승인과 안전") appendApprovalTools(box);
-      if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); }
+      if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); appendExternalApps(box); }
       if (group === "대화 기록" && window.OhbubaHistory) window.OhbubaHistory.appendSettingsTools(box);
       if (group === "연결") {
         box.parentNode.appendChild($("tg-block")); $("tg-block").hidden = false;
         box.parentNode.appendChild($("web-block")); $("web-block").hidden = false;
         loadConnections();
       }
+      if (!box.children.length && box.parentNode.children.length <= 2 && group !== "고급") { box.parentNode.remove(); return; }  // 덧붙일 것까지 넣은 뒤에 본다. 보일 것이 없는 묶음은 제목도 없앤다
       if (group === "고급") {
         appendAdvanced(box, values, valueOf);
         appendRunInfo(box);

@@ -51,6 +51,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/app.css": ("app.css", "text/css; charset=utf-8"), "/history.js": ("history.js", "text/javascript; charset=utf-8"),
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
           "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
+          "/appsview.js": ("appsview.js", "text/javascript; charset=utf-8"),
           "/panelview.js": ("panelview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
@@ -863,7 +864,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     q = {k: v[0] for k, v in query.items()}
                     status, body = fn(q.get("op", "list") if q.get("op") in ("list", "view") else "list", q, self._local())
                     self._json(status, body)
-            elif path == "/api/apps":  # 외부 앱 목록(읽기만, 바꾸기는 /외부앱 명령)
+            elif path == "/api/apps":  # 외부 앱 목록(읽기만, 바꾸기는 POST)
                 fn = adapter.apps_fn
                 if fn is None:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "외부 앱 화면을 쓸 수 없습니다"})
@@ -1358,6 +1359,17 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 fn = adapter.tools_fn
                 if fn is None or not local:
                     self._deny(HTTPStatus.FORBIDDEN, "도구는 이 컴퓨터에서 관리합니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    status, body = fn(str(data.get("op", "")), data, True)
+                    if status == 200 and body.get("line"):
+                        body["result"] = adapter.post_message(body.pop("line"), local=True, session_id=server.session_id)
+                    self._json(status, body)
+            elif path == "/api/apps":  # 외부 앱 켜기·끄기·검토·삭제(이 컴퓨터에서만). 슬래시 명령으로 작업 순서에 넣는다
+                fn = adapter.apps_write_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "외부 앱은 이 컴퓨터에서 관리합니다")
                 elif not self._csrf_ok(data):
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 else:

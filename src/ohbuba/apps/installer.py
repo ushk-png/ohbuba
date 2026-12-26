@@ -359,7 +359,12 @@ def install(store: AppStore, meta: AppMeta, facts: Facts, *, runner: Runner = de
 
 
 def uninstall(store: AppStore, name: str) -> None:
-    """앱 폴더(가상환경, 이전 가상환경, lock.txt)를 지운다. 사용자가 `/외부앱 삭제 <앱> 확인`을 입력했을 때만 부른다."""
+    """앱 폴더(가상환경, 이전 가상환경, lock.txt), 이 앱의 설치 초안, 릴레이 사용량 기록을 지운다.
+    사용자가 `/외부앱 삭제 <앱> 확인`을 입력했을 때만 부른다. 폴더 밖을 가리키는 경로는 지우지 않는다."""
     folder = store.app_dir(name)
     if folder.exists() and folder.resolve().parent == store.root.resolve():
         shutil.rmtree(folder)
+    draft = store.draft_dir() / f"{name}.yaml"
+    if draft.is_file() and draft.resolve().parent == store.draft_dir().resolve():
+        draft.unlink()
+    store.drop_usage(name)

@@ -108,6 +108,9 @@ class AppStore:
     def now(self) -> str:
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))
 
+    def draft_dir(self) -> Path:
+        return self.root / "drafts"
+
     # ------------------------------------------------------------ 릴레이 사용량(하루 단위, UTC 날짜)
     def usage_today(self, name: str) -> dict[str, int]:
         day = time.strftime("%Y-%m-%d", time.gmtime(self.clock()))
@@ -123,3 +126,13 @@ class AppStore:
             row["requests"] = int(row.get("requests") or 0) + requests
             row["tokens"] = int(row.get("tokens") or 0) + tokens
             self._save(USAGE, data)
+
+    def drop_usage(self, name: str) -> None:
+        with _LOCK:
+            data = self._load(USAGE)
+            found = False
+            for rows in data.values():
+                if isinstance(rows, dict) and rows.pop(name, None) is not None:
+                    found = True
+            if found:
+                self._save(USAGE, data)

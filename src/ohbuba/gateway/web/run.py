@@ -257,11 +257,29 @@ def apps_api(kernel: Any, local: bool) -> dict[str, Any]:
                                "mismatch": item.get("status") == "mismatch"}
         if local:
             row.update({"version": item.get("version"), "package": item.get("package"),
+                        "approved": bool(item.get("tools_approved_at")), "mismatch_reason": item.get("mismatch_reason", ""),
+                        "use_count": int(item.get("use_count") or 0), "fail_count": int(item.get("fail_count") or 0),
+                        "last_used": item.get("last_used", ""),
                         "tools": [t.get("model_name") for t in item.get("tools") or [] if t.get("enabled")]})
         rows.append(row)
     from ohbuba.apps.names import LABEL
 
     return {"apps": rows, "local": local, "enabled": ctx.settings.enabled, "label": LABEL}
+
+
+def apps_write(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
+    """설정 화면의 외부 앱 단추. 직접 바꾸지 않고 `/외부앱` 명령 한 줄로 바꿔 작업 순서에 넣게 돌려준다(이 컴퓨터에서만)."""
+    from ohbuba.apps.names import COMMAND
+
+    if not local:
+        return 403, {"error": "외부 앱은 이 컴퓨터에서 관리합니다"}
+    name = str(data.get("name") or "")
+    words = {"on": "켜기", "off": "끄기", "review": "검토", "delete": "삭제"}
+    if op not in words or kernel.apps().store.entry(name) is None:
+        return 400, {"error": "알 수 없는 요청입니다"}
+    if op == "delete" and data.get("confirm") is not True:
+        return 400, {"error": "삭제 확인이 필요합니다"}
+    return 200, {"line": f"{COMMAND} {words[op]} {name}" + (" 확인" if op == "delete" else "")}
 
 
 def tools_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
@@ -594,6 +612,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
     adapter.apps_fn = lambda local: apps_api(kernel, local)
+    adapter.apps_write_fn = lambda op, data, local: apps_write(kernel, op, data, local)
     adapter.connected_fn = lambda local: connected_api(kernel, local)
     from ohbuba.kernel.stopcard import StopCards
 
