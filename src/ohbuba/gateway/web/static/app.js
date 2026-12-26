@@ -1934,6 +1934,16 @@
         list.appendChild(table);
       }, function () { list.textContent = "알림 집계를 받지 못했습니다."; });
   }
+  function appendImprovements(body) {  // 감독관 개선 후보와 장부(11-1). 그리기는 improveview.js
+    var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "감독관 개선 후보"));
+    var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () {
+        return fetch("/api/improvements", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
+      })
+      .then(function (r) { window.OhbubaImprove.render(list, r); },
+        function () { list.textContent = "개선 후보를 받지 못했습니다."; });
+  }
   function appendApprovalTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));
     var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
@@ -2138,7 +2148,7 @@
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
       });
       if (group === "예산과 한도") { appendUsage(box); appendLimitLog(box); }
-      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) appendNoticeStats(box, values); }
+      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) { appendNoticeStats(box, values); appendImprovements(box); } }
       if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); appendExternalApps(box); }
       if (group === "대화 기록" && window.OhbubaHistory) window.OhbubaHistory.appendSettingsTools(box);
       if (group === "연결") {

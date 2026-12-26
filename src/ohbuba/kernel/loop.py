@@ -124,6 +124,7 @@ from ohbuba.skills.runtime import PICKED_LEAD as PICKED_SKILL_LEAD
 from ohbuba.skills.runtime import SkillContext
 from ohbuba.skills.store import SkillSettings, SkillStore
 from ohbuba.skills.toolstore import ToolStore
+from ohbuba.supervisor import improve_ledger
 from ohbuba.supervisor.evidence_rules import Records
 from ohbuba.supervisor.plan_check import NOTE_HEAD as SUPERVISOR_NOTE_HEAD
 from ohbuba.supervisor.plan_check import PlanCheck
@@ -1724,6 +1725,7 @@ class Kernel:
             meta_notice.finish_run(self, run)
             checkpoint_hooks.finish_run(self, run)
             self._observer.end_run(run.run_id, "interrupted")
+            improve_ledger.record_run(self, run.run_id)
             raise
         except Exception as exc:  # 버그도 출구를 거쳐 알린다
             self._note_stop(run, "internal_error", cause=type(exc).__name__)
@@ -1747,6 +1749,7 @@ class Kernel:
         meta_notice.finish_run(self, run)
         checkpoint_hooks.finish_run(self, run, ending.text if ending.outcome == "answer" else None)
         self._observer.end_run(run.run_id, ending.run_status)
+        improve_ledger.record_run(self, run.run_id)
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
         status = self.status_info(run)

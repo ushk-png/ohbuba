@@ -53,6 +53,7 @@ class WebAdapter(ChannelAdapter):
         self.stopcard_fn: Callable[[str, str], dict[str, Any]] | None = None  # 멈춤 제안 카드 단추(2F-50 PR-2): (카드 번호, 동작)
         self._stop_seq: dict[str, int] = {}
         self.notice_fn: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 알림 표시·집계(run.py)
+        self.improve_fn: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 감독관 개선 후보·장부(run.py)
         self._notice_seq: dict[int, int] = {}  # 알림 번호 → 화면 항목 번호
         self.connected_fn: Callable[[bool], dict[str, Any]] | None = None  # 사이드바 '연결된 도구' 전체 목록(읽기, 2F-10B)
         self.schedule_fn: Callable[[dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 웹 '예약' 탭(2B-5)

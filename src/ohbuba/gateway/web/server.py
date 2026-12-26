@@ -53,6 +53,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
           "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
           "/appsview.js": ("appsview.js", "text/javascript; charset=utf-8"),
+          "/improveview.js": ("improveview.js", "text/javascript; charset=utf-8"),
           "/panelview.js": ("panelview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
@@ -923,6 +924,16 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "알림 집계를 쓸 수 없습니다"})
                 else:
                     status, body = adapter.notice_fn("stats", {})
+                    self._json(status, body)
+            elif path == "/api/improvements":  # 감독관 개선 후보와 장부(읽기만): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                elif not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                elif adapter.improve_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "개선 후보를 볼 수 없습니다"})
+                else:
+                    status, body = adapter.improve_fn("list", {})
                     self._json(status, body)
             elif path == "/api/runinfo":  # 설정의 읽기 전용 실행 정보(E4): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
                 self._run_info()
