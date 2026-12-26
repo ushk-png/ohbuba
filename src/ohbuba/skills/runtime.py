@@ -9,14 +9,37 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ohbuba.errors import ToolError
-from ohbuba.skills.meta import SkillMeta
+from ohbuba.skills.mention import mentioned
+from ohbuba.skills.meta import SkillMeta, list_line
 from ohbuba.skills.prompt import load_text, ref_text
 from ohbuba.skills.store import REF_DIR, SKILL_FILE, SkillStore
 
 FIND_LIMIT = 3
+# 설명에 흔히 나와 스킬을 가려 주지 못하는 낱말(후보를 고를 때 세지 않는다)
+_COMMON = frozenset("만들 만들기 해줘 해주 사용 사용자 작업 파일 내용 경우 정리 하기 때는 때만 않는 않을 요청 결과 스킬 "
+                    "the and for with use when this that not you 있는 없는 대한 위한".split())
 
 def _hangul(ch: str) -> bool:
     return "\uac00" <= ch <= "\ud7a3"
+
+
+_PARTICLE = re.compile(r"(?<=[가-힣]{2})(으로|에서|을|를|은|는|이|가|의|에|로|과|와)$")
+
+
+def _squeezed(text: str) -> str:
+    return "".join(str(text).lower().split())
+
+
+def _said(word: str, message: str) -> bool:
+    """message에 word가 있는가. 영문 낱말은 다른 낱말의 일부면 아니다. 한글은 조사가 붙어도 맞는다."""
+    if word.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", message) is not None
+    return word in message
+
+
+def _keywords(text: str) -> set[str]:
+    found = (_PARTICLE.sub("", w) for w in re.findall(r"[a-z0-9]{3,}|[가-힣]{2,}", text.lower()))
+    return {w for w in found if w not in _COMMON}
 
 
 def particle_stripped(keyword: str) -> str:
@@ -61,6 +84,7 @@ class SkillContext:
     asked: bool = False  # 지난 답이 질문으로 끝나 필수 단계 확인을 다음 작업으로 미뤘다
     lost: tuple[str, ...] = ()  # 압축으로 본문이 사라진 스킬(불러오기 한도에서 뺀다)
     announced: tuple[str, ...] = ()  # 대화 중에 새로 승인·켠 것을 이미 알린 스킬
+    hinted: tuple[str, ...] = ()  # 후보로 이미 붙인 스킬(같은 대화에서 되풀이하지 않는다)
 
     def new_conversation(self) -> None:
         self.loaded.clear()
@@ -70,10 +94,12 @@ class SkillContext:
         self.asked = False
         self.lost = ()
         self.announced = ()
+        self.hinted = ()
 
     def note_lost(self) -> None:
         """압축이 끝난 뒤 부른다: 불러왔지만 본문이 남지 않은 스킬을 적는다."""
         self.lost = tuple(n for n in self.loaded if not self.in_context(n))
+        self.hinted = ()  # 후보 줄도 지워졌을 수 있다
 
     def new_since_start(self) -> list[str]:
         """이 대화의 목록을 만든 뒤 승인하거나 켠 스킬(한 번만 돌려준다). 예약 실행은 지정한 것만 쓰므로 없다."""
@@ -181,14 +207,45 @@ class SkillContext:
 
     def _match(self, keyword: str, limit: int) -> list[SkillMeta]:
         words = [w for w in str(keyword).lower().split() if w]
+        asked = _squeezed(keyword)
         scored = []
         for meta in self.snapshot:
             name = meta.name.lower()
-            text = f"{meta.description} {meta.not_for} {meta.summary}".lower()
+            text = f"{meta.description} {meta.not_for} {meta.summary} {' '.join(meta.triggers)}".lower()
             score = sum(2 if w in name else 1 for w in words if w in name or w in text)
+            score += sum(2 for t in meta.triggers if _squeezed(t) in asked)
             if score:
                 scored.append((-score, meta.name, meta))
         return [meta for _, _, meta in sorted(scored, key=lambda x: (x[0], x[1]))[:limit]]
+
+    def candidates(self, message: str, limit: int = FIND_LIMIT) -> str:
+        """이름을 말하지 않아도 사용자 글에 맞는 스킬을 코드가 찾아 후보 줄로 만든다(모델 호출 없음). 없으면 빈 글.
+
+        예시 문구가 그대로 있거나, 이름 낱말이 있거나, 설명 낱말이 둘 이상 겹쳐야 후보다."""
+        if not self.store.settings.enabled:
+            return ""
+        text = message.lower()
+        enabled = {i["name"] for i in self.store.entries() if i.get("enabled")}
+        scored = []
+        for meta in self.snapshot:
+            name = meta.name
+            if name not in enabled or name in self.hinted or self.has_body(name):
+                continue
+            parts = [w for w in name.split("-") if len(w) >= 3 and w not in _COMMON]
+            written = r"[-_ ]?".join(re.escape(w) for w in name.split("-"))
+            if re.search(written, text) and not mentioned(name, message):
+                continue  # 이름을 말했지만 "쓰지 말라"거나 경로 안의 낱말이다
+            phrases = sum(1 for t in meta.triggers if _squeezed(t) in _squeezed(message))
+            named = sum(1 for w in parts if _said(w, text))
+            shared = sum(1 for w in _keywords(f"{meta.description} {meta.summary}") if _said(w, text))
+            if phrases or named or shared >= 2:
+                scored.append((-(phrases * 4 + named * 2 + shared), name, meta))
+        chosen = [meta for _, _, meta in sorted(scored, key=lambda x: (x[0], x[1]))[:limit]]
+        if not chosen:
+            return ""
+        self.hinted = (*self.hinted, *(m.name for m in chosen))
+        length = self.store.settings.summary_max_chars
+        return "\n".join(f"- {m.name}: {list_line(m, length)[0]}" for m in chosen)
 
     def info(self) -> dict[str, Any]:
         return {"listed": list(self.listed), "loaded": list(self.loaded)}

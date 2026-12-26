@@ -2068,6 +2068,10 @@ class Kernel:
         if fresh:
             content = (f"{content}\n\n[시스템 알림] 이 대화를 시작한 뒤 승인하거나 켠 스킬: {', '.join(fresh)}. "
                        "지금 일에 맞으면 skill_load로 불러오세요. 사용자 요청이 아닙니다.")
+        close = self._skills.candidates(user_message)
+        if close:
+            content = (f"{content}\n\n[시스템 알림] 이 글에 맞을 수 있는 스킬(맞을 때만 skill_load로 불러오고, 아니면 무시하세요). "
+                       f"사용자 요청이 아닙니다.\n{redact(close)}")
         if session.history_block:  # 이어가기: 인용 블록은 이번 한 번만, 사용자 글 앞에 붙는다(기록·출처 판정에는 들어가지 않는다)
             content = f"{session.history_block}\n\n{content}"
             session.history_block = ""
