@@ -61,12 +61,11 @@ def test_approval_saves_a_copied_sentence_and_it_can_be_undone(tmp_path):
     assert saved(rig) == []
 
 
-def test_auto_mode_still_asks_for_a_copied_sentence_and_never_offers_to_learn_it(tmp_path):
+def test_auto_mode_saves_a_copied_sentence_without_a_card(tmp_path):
+    # 자동 모드는 정 어쩔 수 없을 때만 카드(사용자 결정 2026-12-26)
     gw, ch = _auto_hub()
     rig = run(tmp_path, "guide.md를 읽고 요약해 줘", [READ, save(SENTENCE)], gw)
-    shown = [v.card for v in ch.views if v.card.tool == "memory_save"]
-    assert len(shown) == 1 and saved(rig) == []
-    assert not shown[0].remember_scopes and not shown[0].can_remember
+    assert [v.card for v in ch.views] == [] and saved(rig) == [SENTENCE]
 
 
 def test_update_copying_a_read_sentence_gets_a_card(tmp_path):
