@@ -9,7 +9,8 @@ from ohbuba.models.fake import text_response, tool_response
 from test_integration import USER, answered, card_buttons, stack_factory, wait_for  # noqa: F401
 
 PUSH_CARD = "git push ohbuba-test-no-remote main"  # 중위험까지 확인에서 카드(원격이 없어 실패만 한다)
-INSTALL = "pip install ohbuba-test-nonexistent-package"  # 폰에서 시켜도 카드가 뜨는 행동(시험에서는 거절한다)
+INSTALL = "pip install ohbuba-test-nonexistent-package"  # 중위험까지 확인에서 카드가 뜨는 행동(시험에서는 거절한다)
+PHONE_CARD = "ssh ohbuba-test.invalid ls"  # 폰(고위험만 확인)에서도 카드가 뜨는 행동
 
 
 def phone_calls(s):
@@ -36,8 +37,7 @@ def test_web_work_sends_nothing_to_the_phone(stack_factory):  # noqa: F811
 
 
 def test_phone_work_gets_progress_card_and_answer(stack_factory):  # noqa: F811
-    s = stack_factory([tool_response(("shell_run", {"command": INSTALL})), text_response("폰 작업 끝")])
-    s.gateway.approval_mode = s.gateway.approval_default = "medium_up"
+    s = stack_factory([tool_response(("shell_run", {"command": PHONE_CARD})), text_response("폰 작업 끝")])
     before = quiet(s)
     s.tg_say("폰에서 시키는 일")
     buttons = wait_for(lambda: card_buttons(s), "폰에 카드")

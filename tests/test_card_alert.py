@@ -49,6 +49,7 @@ def start(policy=None, origin="web"):
     out: list[bool] = []
     card = card_for(args={"command": SECRET})
     card.title = card.command_text = SECRET
+    card.decided = True  # 게이트가 띄운 카드처럼
 
     thread = threading.Thread(target=gw.run_pending, args=(lambda _: out.append(gw.ask(card)),), daemon=True)
     thread.start()

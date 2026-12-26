@@ -29,7 +29,7 @@ def _card(title: str, tool: str, impact: str, reversible: str, args: dict[str, A
     return Card(title=title, tool=tool, command_text=title, impact=impact, reversible=reversible,
                 reasons=[r for r in (warning, review["no_sandbox"]) if r], warning=warning,
                 action_hash=action_hash(tool, args), args=args, risk=LOCAL_RISK, scope="config", protected=True,
-                decided=True, alt="거절", risk_text=f"설정 변경({LABEL}) · 이 컴퓨터에서만 승인", tier="protected",
+                decided=True, alt="거절", risk_text=f"설정 변경({LABEL})", tier="protected",
                 skill_review=review)
 
 

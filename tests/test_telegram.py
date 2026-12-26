@@ -93,6 +93,7 @@ def wait_for(pred, timeout=5.0):
 
 def ask_in_thread(gw, card):
     out: dict = {}
+    card.decided = True  # 게이트가 띄운 카드처럼: 텔레그램 기본(고위험만 확인)이 다시 거르지 않는다
     gw._origin = "telegram"  # 폰에서 시킨 작업의 카드(컴퓨터에서 시킨 작업의 카드는 폰에 가지 않는다)
     th = threading.Thread(target=lambda: out.setdefault("ok", gw.ask(card)), daemon=True)
     th.start()
@@ -237,7 +238,7 @@ def test_expired_card_is_rejected(rig, server):
 
 
 def test_high_risk_card_has_no_buttons_and_forged_approval_is_rejected(rig, server):
-    gw, tg, clock = rig()
+    gw, tg, clock = rig(policy=ApprovalPolicy(approve_high_risk_telegram=False))
     th, out = ask_in_thread(gw, card_for(risk="high"))
     msg = card_message(server)
     assert "reply_markup" not in msg and "컴퓨터에서 확인해 주세요" in msg["text"]
@@ -249,6 +250,39 @@ def test_high_risk_card_has_no_buttons_and_forged_approval_is_rejected(rig, serv
     tg.poll_once()
     th.join(5)
     assert out["ok"] is False
+
+
+def test_high_risk_card_is_approved_from_the_phone_by_default(rig, server):
+    gw, tg, clock = rig()
+    th, out = ask_in_thread(gw, card_for(risk="high"))
+    msg = card_message(server)
+    assert "컴퓨터에서 확인" not in msg["text"]
+    server.push_callback(USER, msg["reply_markup"]["inline_keyboard"][0][0]["callback_data"])
+    tg.poll_once()
+    th.join(5)
+    assert out["ok"] is True
+
+
+def test_long_high_risk_card_is_sent_whole_with_buttons_only_on_the_last_message(rig, server):
+    gw, tg, clock = rig()
+    card = card_for(risk="high")
+    card.command_text = "\n".join(f"삭제 대상 {n:04d}" for n in range(1000))  # 4096자를 넘는다
+    card.diff = [f"-줄 {n:02d}" for n in range(30)]
+    card.dry_run = "결" * 1500 + "끝표시"
+    card.items = [{"label": f"항목-{n}"} for n in range(25)]
+    th, out = ask_in_thread(gw, card)
+    assert wait_for(lambda: any("reply_markup" in p for p in server.of("sendMessage")))
+    sent = server.of("sendMessage")
+    assert len(sent) > 1 and all("reply_markup" not in p for p in sent[:-1])
+    whole = "\n".join(p["text"] for p in sent)
+    assert all(f"삭제 대상 {n:04d}" in whole for n in range(1000))
+    assert "-줄 29" in whole and "끝표시" in whole and "항목-24" in whole and "해시 앞 8자" in whole
+    server.push_callback(USER, sent[-1]["reply_markup"]["inline_keyboard"][0][1]["callback_data"])
+    tg.poll_once()
+    th.join(5)
+    assert out["ok"] is False
+    edit = server.of("editMessageText")[-1]
+    assert edit["reply_markup"] == {"inline_keyboard": []} and edit["text"].startswith(sent[-1]["text"])
 
 
 def test_external_card_needs_hash_prefix_when_configured(rig, server):

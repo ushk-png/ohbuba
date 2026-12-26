@@ -39,7 +39,7 @@ TOKEN = "123456789:" + "FakeTokenForTestsOnly" + "x" * 14  # 가짜 값(실제 �
 USER = 4242
 READ_HINT = re.compile(r"files_read로 읽으세요: (\S+)")
 OUTSIDE = "find /usr/local/ohbuba-test-nonexistent -name x"  # 작업 공간 밖 재귀 탐색 → 경고 카드
-INSTALL = "pip install ohbuba-test-nonexistent-package"  # 폰에서 시켜도 카드가 뜨는 행동(시험에서는 거절한다)
+PHONE_CARD = "ssh ohbuba-test.invalid ls"  # 폰(고위험만 확인)에서도 카드가 뜨는 행동
 
 
 def wait_for(check, what, timeout=15.0):
@@ -179,10 +179,9 @@ def card_buttons(s):
 def test_approval_card_appears_on_both_and_closes_on_the_other_when_answered(stack_factory):
     """폰에서 시킨 작업의 카드는 폰과 컴퓨터에 함께 뜬다(컴퓨터에서 시킨 작업의 카드는 컴퓨터에만: test_telegram_own_conversation.py)."""
     s = stack_factory([
-        tool_response(("shell_run", {"command": INSTALL})), text_response("첫째 끝",),
-        tool_response(("shell_run", {"command": INSTALL})), text_response("둘째 끝"),
+        tool_response(("shell_run", {"command": PHONE_CARD})), text_response("첫째 끝",),
+        tool_response(("shell_run", {"command": PHONE_CARD})), text_response("둘째 끝"),
     ])
-    s.gateway.approval_mode = "medium_up"  # 카드 전달 자체를 보는 시험(기본 '적게 확인'은 이 경고 카드를 건너뜀)
     # 1) Telegram에서 승인 → 웹 카드가 닫힌다
     s.tg_say("카드 시험 1")
     wait_for(lambda: s.state()["pending_cards"], "웹에 카드")

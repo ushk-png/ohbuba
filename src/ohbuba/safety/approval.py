@@ -99,8 +99,11 @@ class Card:
         return "\n".join(lines)
 
 
-def skill_review_lines(review: dict[str, Any]) -> list[str]:
-    """스킬 검토 카드의 CLI 글자(웹은 같은 내용을 띠와 펼침으로 그린다)."""
+def skill_review_lines(review: dict[str, Any], *, full: bool = False) -> list[str]:
+    """스킬 검토 카드의 CLI 글자(웹은 같은 내용을 띠와 펼침으로 그린다).
+
+    full(Telegram): 파일과 차이를 줄 수로 자르지 않고, 터미널 답 안내 줄은 뺀다."""
+    file_lines, diff_lines = (None, None) if full else (200, 80)
     out = [f"  {h}" for h in review.get("hint_lines", [])]
     if review.get("rows"):  # 외부 앱 카드: 코드가 만든 (이름, 값) 줄
         out += [f"{label}: {value}" for label, value in review["rows"]]
@@ -110,14 +113,18 @@ def skill_review_lines(review: dict[str, Any]) -> list[str]:
             out.append(str(review["new_conversation"]))
         for rel, text in (review.get("files") or {}).items():
             out.append(f"--- {rel} ---")
-            out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
+            out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:file_lines], start=1)]
         boxes = review.get("tool_checks") or []
         if boxes:
             out.append(str(review.get("tool_checks_note", "")))
             out += [f"  {n}. [{'x' if box['checked'] else ' '}] {box['label']}" for n, box in enumerate(boxes, start=1)]
-            out.append("답: y 위 체크대로 승인 / y 1,3 → 1·3번만 묻지 않음 / y 0 → 모두 확인 / n → 거절")
+            if full:
+                out.append("여기서 승인하면 체크 없이 승인합니다(이 도구들은 쓸 때마다 확인).")
+            else:
+                out.append("답: y 위 체크대로 승인 / y 1,3 → 1·3번만 묻지 않음 / y 0 → 모두 확인 / n → 거절")
             return out
-        out.append("답: y 승인 / n → 거절")
+        if not full:
+            out.append("답: y 승인 / n → 거절")
         return out
     tool = review.get("kind") == "도구"
     fields = (("name", "이름"), ("kind", "종류"), ("description", "설명"), ("summary", "목록 한 줄"),
@@ -141,14 +148,16 @@ def skill_review_lines(review: dict[str, Any]) -> list[str]:
         out.append(f"가져온 곳: {review['source']} (해시 {str(review.get('source_hash', ''))[:12]})")
     if review.get("diff"):
         out.append("이전 버전과의 차이:")
-        out += [f"  {d}" for d in str(review["diff"]).splitlines()[:80]]
+        out += [f"  {d}" for d in str(review["diff"]).splitlines()[:diff_lines]]
     for rel, text in (review.get("files") or {}).items():
         out.append(f"--- {rel} ---")
-        out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:200], start=1)]
+        out += [f"  {n:>3} {line}" for n, line in enumerate(str(text).splitlines()[:file_lines], start=1)]
     out.append(f"[위험 힌트: {review.get('band', '')}]")
+    if tool and review.get("read_check_text"):
+        out.append(f"[ ] {review['read_check_text']} ← 체크하지 않으면 읽기 선언은 중위험으로 다룹니다")
+    if full:
+        return out
     if tool:
-        if review.get("read_check_text"):
-            out.append(f"[ ] {review['read_check_text']} ← 체크하지 않으면 읽기 선언은 중위험으로 다룹니다")
         read = " / 읽기 y 승인(읽기 확인 체크)" if review.get("read_check_text") else ""
         out.append(f"답: y 승인{read} / n 이유 → 수정 요청 / n → 거절(초안 삭제)")
     else:
