@@ -367,7 +367,7 @@ def test_t7_telegram_is_refused_with_a_pointer_to_the_web_screen(tmp_path):
 
 
 # ---------------------------------------------------------------- T8 보호
-def test_t8_history_keys_and_db_are_protected_from_the_model_and_files_are_600(tmp_path):
+def test_t8_history_keys_and_db_cannot_be_changed_by_the_model_and_files_are_600(tmp_path):
     for key in ("history.enabled", "history.allow_lan", "history.retention_days", "history.trash_days"):
         assert is_protected_key(key)
     from ohbuba.command_settings import SETTINGS
@@ -377,7 +377,7 @@ def test_t8_history_keys_and_db_are_protected_from_the_model_and_files_are_600(t
     rig, k = _rig(tmp_path, [tool_response(("files_read", {"path": str(db)})), text_response("끝")])
     k.handle("읽어봐")
     text = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
-    assert "SQLite format" not in text and SECURITY_DENIED_TEXT in text
+    assert SECURITY_DENIED_TEXT not in text  # 읽기는 보안 거부가 아니다(2026-12-26 사용자 결정, 본문은 test_readable_records)
     edit = tool_response(("files_edit", {"path": str(db), "start_line": 1, "end_line": 0, "old_text": "", "new_text": "x"}))
     (tmp_path / "w").mkdir()
     rig2, k2 = _rig(tmp_path / "w", [edit, text_response("끝")])
