@@ -30,6 +30,7 @@ class Usage:
     output_tokens: int | None = None
     cached_tokens: int | None = None
     search_calls: int | None = None  # 공급자가 보고한 내장 검색 호출 횟수
+    reasoning_tokens: int | None = None  # 추론 토큰(출력 토큰에 포함된 몫). 공급자가 안 주면 None
 
 
 @dataclass(frozen=True)
