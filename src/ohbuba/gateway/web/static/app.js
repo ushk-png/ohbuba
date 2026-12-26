@@ -629,7 +629,8 @@
     });
     scrollDown();
   }
-  window.OhbubaChat = { showIfEmpty: function (messages) { if (!chat.querySelector(".msg")) drawPast(messages); },
+  window.OhbubaChat = { hasMessages: function () { return !!chat.querySelector(".msg"); }, say: function (text) { setProgress(text); },
+    showIfEmpty: function (messages) { if (!chat.querySelector(".msg")) drawPast(messages); },
     showPast: function (messages, startedAt) {  // 대화 바꾸기(reset)가 이미 왔으면 바로, 아직이면 오는 대로 그린다
     if (lastResetAt >= startedAt) drawPast(messages); else pastPending = messages;
   } };
@@ -772,7 +773,7 @@
       $(id).hidden = true; $(OPENERS[id]).setAttribute("aria-expanded", "false");
     });
   }
-  window.OhbubaPanels = { closeMain: closeMainPanels };
+  window.OhbubaPanels = { closeMain: closeMainPanels, closeAll: function () { closeMainPanels(); $("panel-settings").hidden = true; } };
 
   function memCall(body) {
     return api("/api/memory", body).then(function (r) { if (r.message) $("mem-note").textContent = r.message; loadMemory(true); });

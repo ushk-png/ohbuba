@@ -18,7 +18,7 @@ button.danger{background:var(--danger);border-color:var(--danger);color:var(--da
 button.ghost,.icon-btn{border-color:transparent;background:transparent}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 svg{flex:none}
-h1{font-size:1.05rem;margin:0}h2{font-size:1.2rem;margin:0}h3{font-size:1.05rem}
+h1{font-size:1.05rem;margin:0}.brand-home{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer}h2{font-size:1.2rem;margin:0}h3{font-size:1.05rem}
 select,input[type=text],input[type=number],input[type=password],input[type=search],input[type=date],input:not([type]),.sch-form textarea{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:.6rem;padding:.4rem .6rem}
 .hint{color:var(--muted);font-size:.85em}
 .small{font-size:.85em}

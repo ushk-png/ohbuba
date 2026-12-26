@@ -189,6 +189,16 @@
   function newChat() {
     post({ op: "new" }).then(function (r) { note(r.error || ""); if (!r.error) closePanels(); closeView(); refresh(); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); });
   }
+  function goHome() {  // 위쪽 이름: 열린 판과 읽기 보기를 닫고, 대화에 내용이 있으면 [새 대화]. 작업 중이면 지금 대화에 남는다
+    if (window.OhbubaPanels) window.OhbubaPanels.closeAll();
+    closeView(); closeDrawer();
+    var chat = window.OhbubaChat;
+    if (!chat || !chat.hasMessages()) return;
+    return post({ op: "new" }).then(function (r) {
+      if (r.error) chat.say(r.busy ? "작업이 끝나거나 중지하면 새 대화로 갈 수 있어요" : r.error);
+      refresh();
+    });
+  }
   function continueChat(id, messages) {  // 이어가기: 대화를 바꾸고, 지난 메시지를 채팅 화면에 다시 보인다(안 그리면 초기 화면처럼 보인다)
     id = typeof id === "string" ? id : state.viewId; if (!id) return;
     messages = messages || state.viewMessages || [];
@@ -297,6 +307,7 @@
     $("sb-close").onclick = function () { setOpen(false); };
     $("sb-backdrop").onclick = function () { setOpen(false); };  // 좁은 화면: 서랍 바깥을 누르면 닫는다
     $("sb-new").onclick = newChat;
+    $("btn-home").onclick = $("sb-home").onclick = goHome;
     $("sb-q").oninput = onQuery;
     ["sb-days", "sb-channel", "sb-trash", "sb-from", "sb-to"].forEach(function (id) {
       $(id).onchange = function () { $("sb-range").hidden = $("sb-days").value !== "custom"; if (state.query) search(false); };
