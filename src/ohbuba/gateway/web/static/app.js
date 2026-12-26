@@ -6,6 +6,41 @@
   var csrf = "", pairTimer = null, lanTimer = null, connectLocal = true;
   var COMMANDS = [];  // 입력창의 `/` 제안. 서버의 명령 등록부에서 받는다(/api/commands)
 
+  // 답 없는 승인 카드 알림: 서버가 카드에 alerted를 붙이면 소리·브라우저 알림을 한 번 내고, 답할 때까지 제목에 표시한다
+  var BASE_TITLE = document.title, alertOn = false, audio = null, rung = {};
+  function unlockAudio() {  // 브라우저는 사용자가 한 번 누른 뒤에만 소리를 낸다
+    try { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === "suspended") audio.resume(); }
+    catch (e) { /* 소리를 못 내면 제목 표시와 알림만 */ }
+  }
+  document.addEventListener("pointerdown", unlockAudio);
+  document.addEventListener("keydown", unlockAudio);
+  function askNotify() {  // 처음 보낼 때 한 번만 묻는다
+    if (!alertOn || typeof Notification === "undefined" || Notification.permission !== "default") return;
+    try { if (localStorage.getItem("ohbuba.notifyAsked")) return; localStorage.setItem("ohbuba.notifyAsked", "1"); Notification.requestPermission(); }
+    catch (e) { /* 알림을 못 쓰면 제목 표시와 소리만 */ }
+  }
+  function waitingAlert() {
+    return Object.keys(items).some(function (k) { var i = items[k].item; return i.type === "card" && i.state === "pending" && i.alerted; });
+  }
+  function markTitle() { document.title = waitingAlert() ? "(!) 승인 대기 · " + BASE_TITLE : BASE_TITLE; }
+  function ring(card) {
+    if (card.state !== "pending" || rung[card.card_id]) return;
+    rung[card.card_id] = true;
+    if (audio && audio.state === "running") {
+      [0, 0.25].forEach(function (at) {
+        var osc = audio.createOscillator(), gain = audio.createGain();
+        osc.frequency.value = 880; gain.gain.value = 0.15; osc.connect(gain); gain.connect(audio.destination);
+        osc.start(audio.currentTime + at); osc.stop(audio.currentTime + at + 0.15);
+      });
+    }
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        var note = new Notification("OhBuba 승인 대기", { body: "승인 카드가 응답을 기다립니다.", tag: card.card_id });
+        note.onclick = function () { window.focus(); note.close(); };
+      } catch (e) { /* 일부 모바일 브라우저는 이 방식의 알림이 없다 */ }
+    }
+  }
+
   function loadPrefs() {
     try { var raw = localStorage.getItem("ohbuba.prefs"); if (raw) Object.assign(prefs, JSON.parse(raw)); } catch (e) { /* 저장이 막히면 기본값 */ }
     applyPrefs();
@@ -217,7 +252,7 @@
       grp.querySelector("summary").textContent = "작업 과정 · " + count + "단계";  // 누르면 아래로 펼쳐진다(팝업 아님)
     } else chat.appendChild(node);
     scrollDown();
-    if (item.type === "card") { updateSettingsAlert(); api("/api/state").then(syncRoster); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
+    if (item.type === "card") { markTitle(); updateSettingsAlert(); api("/api/state").then(syncRoster); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
   }
   function workList() {  // 이어지는 작업 줄은 한 묶음(접을 수 있음)
     var last = chat.lastElementChild;
@@ -601,6 +636,7 @@
   function applyUpdate(u) {
     var entry = items[u.seq]; if (!entry) return;
     Object.assign(entry.item, u);
+    if (entry.item.type === "card") { if (u.alerted) ring(entry.item); markTitle(); }
     if (entry.item.type === "stopcard") { fillStopCard(entry.node, entry.item); return; }
     if (entry.item.type === "noticecard") { fillNoticeCard(entry.node, entry.item); return; }
     if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
@@ -634,7 +670,7 @@
       if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
     });
     es.addEventListener("reset", function (e) {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
-      chat.textContent = ""; items = {}; progressNode = null; modelDirty = false; loadModel(); loadHome();  // 새 대화는 기본 모델로 돌아가므로 [적용] 전의 고름은 버린다
+      chat.textContent = ""; items = {}; markTitle(); progressNode = null; modelDirty = false; loadModel(); loadHome();  // 새 대화는 기본 모델로 돌아가므로 [적용] 전의 고름은 버린다
       if (JSON.parse(e.data).multi) { progressData = null; $("progress-line").hidden = true; showStop(false); $("app").classList.remove("awaiting"); }  // 앞 대화의 진행 표시는 지운다
       lastResetAt = Date.now(); if (pastPending) { var p = pastPending; pastPending = null; drawPast(p); cardsLast(); }
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
@@ -710,7 +746,7 @@
     if (!text && !staged.length) { if (!sending) setProgress("내용을 입력하거나 파일을 첨부해 주세요."); return; }
     if (sending) return;
     var sent = staged.slice(), ids = sent.map(function (s) { return s.id; });
-    sending = true; hideSlash();
+    sending = true; hideSlash(); askNotify();
     api(text.charAt(0) === "/" ? "/command" : "/message", { text: text, attachments: ids }).then(function (r) {
       sending = false;
       if (r.error) { setProgress(r.error); return; }
@@ -723,7 +759,7 @@
   }
   function loadAttachInfo() {
     api("/api/state").then(function (s) {
-      attachInfo = s.attachments || null;
+      attachInfo = s.attachments || null; alertOn = !!s.approval_alert;
       if (attachInfo) $("attach-info").textContent = attachInfo.enabled
         ? "첨부: 실행 파일을 뺀 모든 형식 · 파일당 " + attachInfo.max_file_mb + "MB(Telegram은 20MB까지), 한 메시지 " + attachInfo.max_files + "개 · " + attachInfo.keep_days + "일 보관. 첨부 내용은 모델 제공자(xAI)로 전달됩니다. 바꾸는 것은 이 컴퓨터의 config.yaml에서만."
         : "첨부: 꺼져 있습니다.";
@@ -1650,6 +1686,7 @@
     "approvals.auto.confirm_by_speech": ["말로 자동 모드를 켜 달라고 할 때", "경고 화면을 엽니다. 말만으로는 켜지지 않습니다.", { warn_screen: "경고 화면 열기" }],
     "safety.remote_restore": ["Telegram에서 백업 복원 허용", "켜면 Telegram이나 다른 기기에서도 /백업 복원을 할 수 있습니다(확인 카드는 그대로). 끄면 이 컴퓨터(웹·CLI)에서만 됩니다."],
     "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업의 승인 요청이 이 수를 넘으면 더 묻지 않고 거절해요."],
+    "approvals.alert_after_sec": ["승인 카드 알림까지(초)", "카드에 답이 없으면 이 시간 뒤에 한 번 알려요(화면 소리·제목 표시·브라우저 알림, 텔레그램이 연결돼 있으면 짧은 글). 0이면 끔."],
     "approvals.remind_after_min": ["승인 카드 재알림 간격(분)", "원격 채널의 승인 카드가 이만큼 기다리면 같은 채널로 다시 알립니다(카드당 최대 2회, 0이면 끔)."],
     "approvals.warn_wait_min": ["승인 대기 사전 안내(분)", "한 작업의 승인 대기 합계가 이만큼이면 미리 알립니다(0이면 끔)."],
     "approvals.plan_grant_enabled": ["계획 단위 승인 카드", "작업 시작 때 이 컴퓨터에서 명령군을 한 번 승인해 작업 끝까지 묻지 않고 실행합니다(메모리 전용)."],
