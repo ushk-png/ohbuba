@@ -707,7 +707,11 @@
       mark.appendChild(arrow); mark.appendChild(document.createTextNode("다음"));
       line.appendChild(mark);
     }
-    if (c.by === "ai") line.appendChild(el("span", "wc-pill ai", "AI가 적음"));
+    if (c.by === "ai") {
+      var wrote = el("span", "wc-pill ai", "AI가 적음");
+      wrote.setAttribute("title", "AI가 대화를 보고 적은 줄이에요. 글을 고치면 표시가 없어져요.");
+      line.appendChild(wrote);
+    }
     if (c.external) extMark(line, t, "checklist", i);
     line.appendChild(inlineText(c.text, { label: "할 일", max: 200, save: function (v) { send("check_edit", { id: t.id, index: i, text: v }); } }));
     body.appendChild(line);
@@ -779,7 +783,7 @@
   }
   function todoSection(t) {  // 할 일: 저장 순서 그대로(끝낸 일도 제자리). 번호와 인덱스는 저장 순서다
     var p = L.progress(t), todo = section("할 일", "wc-todo", el("span", "hint", p.total ? p.text + " 끝남" : ""));
-    todo.appendChild(el("p", "wc-help", "내가 할 일이에요. ‘AI가 적음’ 줄은 AI가 대화를 보고 적은 것이고, 글을 고치면 표시가 없어져요."));
+    todo.appendChild(el("p", "wc-help", "내가 할 일이에요. 끝내면 체크하세요."));
     if (p.done > L.DONE_FOLD) {
       var toggle = btn("wc-link wc-donefold", "끝낸 일 " + p.done + "개 " + (doneFolded ? "펴기" : "접기"), null,
         function () { doneFolded = !doneFolded; renderDetail(); });
