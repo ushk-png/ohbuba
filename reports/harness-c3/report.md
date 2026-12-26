@@ -24,7 +24,23 @@
 
 ## 시험 결과
 
-@@TESTS@@
+- 기준선(main `62c7c7a`, 코드 변경 전) 전체 `pytest -q` 1번: 6309 통과, 18 실패, 4 건너뜀, 6 예상 실패(12분).
+- 변경 뒤 전체 1번: 6353 통과, 22 실패, 4 건너뜀, 6 예상 실패(13분).
+- 실패 ID 비교: 18개는 기준선과 같습니다. 새 4개는 화면 미리보기 파일이 낡았다는 시험(`test_preview_file_is_current…` 3개와 `test_memnote_detail_align`)이었습니다. 미리보기 파일 4개를 다시 만든 뒤 그 시험 파일들과 새 시험만 돌려 110개 통과했습니다. 전체는 다시 돌리지 않았으므로 CI에서 확인합니다. 남은 신규 실패는 없습니다.
+- 건너뜀 4, 예상 실패 6은 전후가 같습니다.
+- 새 시험 `tests/test_harness_c3.py` 48개 통과. 새 판정 코드를 일부러 5가지로 틀리게 바꿔 확인했습니다. 4가지는 바로 적발됐고, 1가지(분기 측정의 출처 초기화)는 놓쳐서 예시를 더한 뒤 적발됐습니다. 모두 되돌렸습니다.
+- `ruff check src scripts tests/test_harness_c3.py`: 통과.
+- 실행 환경: 패키지를 설치하지 않고 컨테이너에 있던 `httpx`, `httpcore`를 `PYTHONPATH`로 빌려 돌렸습니다. `pytest-xdist`가 없어 한 프로세스로 돌렸습니다.
+- 수동 전체 실행(workflow_dispatch) 0번, 실제 모델 호출 0번, 비용 $0.
+
+기준선의 기존 실패 18개(이 컨테이너의 환경 문제로 보임):
+
+- `tests/test_beginner_checks.py`: `test_a1_lint_still_catches_file_made_in_the_same_run`, `test_a1_new_conversation_is_not_checked_against_pr…]`, `test_a2_lint_only_finding_is_a_note_and_answer_is_delivered`, `test_a2_syntax_error_is_still_a_failure_with_plain_message`, `test_a3_no_card_after_model_already_ran_passing_tests`, `test_a3_subproject_with_own_tests_gets_command_for_that_folder`, `test_a4_model_ran_tests_one_line_says_confirmed`, `test_a4_no_tests_run_one_line_says_not_confirmed`, `test_ran_program_directly_is_not_reported_as_unrun`
+- `tests/test_real_home_guard.py`: `test_the_demo_script_stops_without_a_temporary_home`
+- `tests/test_real_test_findings.py`: `test_chat_after_a_code_task_is_not_replaced_by_check_summary`, `test_code_answer_keeps_the_models_own_explanation`
+- `tests/test_rev14_test_detect.py`: `test_card_once_then_tests_run_and_pass`, `test_decline_is_not_a_failure_and_never_asks_again`, `test_no_tests_found_adds_the_note_once_without_failing`, `test_user_specified_tests_win_and_skip_the_card`
+- `tests/test_step4.py`: `test_forbidden_path_fails_and_allowed_path_passes`
+- `tests/test_telegram_unlocks.py`: `test_files_that_must_not_be_sent_get_no_card[big.p…]`
 
 ## 결정한 것
 

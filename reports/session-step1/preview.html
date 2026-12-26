@@ -883,6 +883,14 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 #chat>.card:not(.skill-card)>pre{margin:.6rem 0}
 #chat>.card>.card-ask,#chat>.card>.card-more,#chat>.card>.pg-groups,#chat>.card .slot>.card-left,#chat>.card .slot>.row{margin-top:.6rem}
 #chat>.card .slot>label.meta{display:block;margin:.6rem 0 .8rem}
+/* 알림 카드와 알림 집계(하네스 묶음 3) */
+.noticecard{align-self:flex-start;max-width:90%;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:.5rem .8rem;font-size:.87em;display:flex;flex-direction:column;gap:.35rem}
+.noticecard-actions{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.noticecard-actions button.picked{border-color:currentColor;font-weight:600}
+.notice-stats{overflow-x:auto}
+.notice-table{border-collapse:collapse;font-size:.9em}
+.notice-table th,.notice-table td{border:1px solid var(--line);padding:.25rem .5rem;text-align:right;white-space:nowrap}
+.notice-table td:first-child{text-align:left}
 
 .pv{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:1rem;max-width:22rem;background:var(--bg);color:var(--fg)}
 .pv.narrow{max-width:15rem}body{display:block;height:auto;overflow:auto}
