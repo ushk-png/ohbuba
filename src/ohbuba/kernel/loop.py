@@ -123,6 +123,7 @@ from ohbuba.safety.rules import RulesConfig, RuleStore
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.urlrisk import decoded
 from ohbuba.sessionlog import SessionLog, project_id
+from ohbuba.skills.mention import mentioned as skill_mentioned
 from ohbuba.skills.prompt import build_block as build_skill_block
 from ohbuba.skills.review import PROPOSAL as SKILL_PROPOSAL
 from ohbuba.skills.review import build_card as build_skill_card
@@ -1585,12 +1586,10 @@ class Kernel:
             return ""
         names = list(ctx.pending_picks)
         ctx.pending_picks.clear()
-        lowered = user_message.lower()
         for item in sorted(store.entries(), key=lambda i: i["name"]):
             name = item["name"]
             if len(name) >= 3 and item.get("enabled") and name not in names and not ctx.has_body(name) \
-                    and re.search(rf"(?<![a-z0-9_./\\-]){re.escape(name)}(?![a-z0-9_-]|[./\\][a-z0-9])", lowered):
-                # 경로·파일 이름 안의 낱말(src/review/x, review.md)은 스킬 이름으로 보지 않는다(점검 A 낮음 5-13)
+                    and skill_mentioned(name, user_message):  # 경로·파일 이름 안의 낱말과 "쓰지 말라"는 뺀다
                 names.append(name)
         texts = []
         for name in names:
