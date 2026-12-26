@@ -176,6 +176,11 @@ class Gateway:
         state.conversation_id = new
         states[new] = state
 
+    def is_working(self, conversation_id: str) -> bool:
+        """그 대화의 대기열에 실행 중이거나 기다리는 작업이 있는가."""
+        queue = self._state_for(conversation_id).queue
+        return queue.running is not None or queue.waiting() > 0
+
     def conversation_label(self, conversation_id: str | None = None) -> str:
         """카드·알림에 붙일 대화 표시. 대화가 하나뿐이면 빈 문자열(표시를 숨긴다)."""
         if len(self.conversations_fn()) < 2:
@@ -216,6 +221,7 @@ class Gateway:
         self._max_waiting = max_waiting
         self.conversation_fn: Callable[[], str] = lambda: ""  # 지금 활성 대화 번호(cli가 커널에서 연결한다)
         self.conversations_fn: Callable[[], list[str]] = lambda: [""]  # 지금 있는 대화 번호들
+        self.local_conversations_fn: Callable[[], int] = lambda: 1  # 컴퓨터 쪽 대화 수(폰 전용 대화 제외)
         self.title_fn: Callable[[str], str] | None = None  # 대화 번호 → 제목(표시에 쓴다)
         self.channel_scopes: dict[str, Callable[[], Any]] = {}  # 채널 → 그 채널 전용 대화에 묶는 함수(웹 실행이 넣는다)
         self.config_fn: Callable[[], Any] | None = None  # 지금 설정(자동 모드 경고의 한도 숫자)
@@ -645,6 +651,8 @@ class Gateway:
         self._record_change(before, modes_mod.AUTO, via)
         self.auto_since = self._clock.now() if hasattr(self._clock, "now") else 0.0
         self.notify("자동 모드를 켰습니다. 이 세션에서만 적용되고, 끄려면 '자동 모드' 표시를 누르거나 /승인 자동 끄기를 입력하세요.")
+        if self.local_conversations_fn() >= 2:  # 승인 모드는 대화가 함께 쓴다(알리기만 한다)
+            self.notify("다른 대화도 자동이 됩니다.")
         return None
 
     def disable_auto_mode(self, *, via: str = "") -> None:

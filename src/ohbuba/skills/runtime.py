@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ohbuba.errors import ToolError
@@ -85,6 +85,11 @@ class SkillContext:
     lost: tuple[str, ...] = ()  # 압축으로 본문이 사라진 스킬(불러오기 한도에서 뺀다)
     announced: tuple[str, ...] = ()  # 대화 중에 새로 승인·켠 것을 이미 알린 스킬
     hinted: tuple[str, ...] = ()  # 후보로 이미 붙인 스킬(같은 대화에서 되풀이하지 않는다)
+
+    def for_new_conversation(self) -> SkillContext:
+        """다른 대화용 빈 상태. 저장소·콜백·허용 목록은 같고, 대화에 속한 값만 비운다."""
+        return replace(self, loaded=[], listed=(), snapshot=(), find_on=False, block="", proposed=False,
+                       picked=[], pending_picks=[], required={}, asked=False, lost=(), announced=())
 
     def new_conversation(self) -> None:
         self.loaded.clear()

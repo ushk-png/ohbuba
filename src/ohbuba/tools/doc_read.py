@@ -780,7 +780,7 @@ class DocRead:
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         ws = env.workspace
-        path = ws.resolve(args["path"], allow_outside=env.outside_ok, allow_uploads=True, extra="read")
+        path = ws.resolve(args["path"], allow_outside=env.outside_ok, allow_uploads=True, extra="read", uploads_session=env.session_id)
         shown = ws.display(path)
         if ws.fs.is_dir(path):
             raise ToolError(
