@@ -105,7 +105,7 @@ from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
 from ohbuba.safety.cardfacts import CardConfig, runs_program, step_phrase
 from ohbuba.safety.conversation_memory import ConversationMemory
-from ohbuba.safety.gate import RequestPolicy, SafetyGate, Verdict
+from ohbuba.safety.gate import SECURITY_DENIED_TEXT, RequestPolicy, SafetyGate, Verdict
 from ohbuba.safety.modes import AUTO, resolve_mode
 from ohbuba.safety.provenance import Provenance
 from ohbuba.safety.rules import RulesConfig, RuleStore
@@ -344,7 +344,7 @@ class _RunState:
     retry_next: bool = False
     soft_limit_warned: bool = False
     tools_used: bool = False
-    secret_read: bool = False  # 감독 5단계: 이번 실행에서 비밀 파일 읽기를 실행했다(기록용)
+    secret_read: bool = False  # 감독 6단계: 이번 실행에서 비밀 파일 읽기를 실행했다
     last_step: str = ""  # 방금 보인 진행 줄과 연달아 같은 줄이 나온 횟수("(3번째)"로 묶어 보인다)
     step_repeat: int = 1
     final_turn: bool = False  # 예약 실행이 멈추기 전에 정리 답을 한 번 받았다
@@ -2669,12 +2669,21 @@ class Kernel:
                 "다음: 다시 호출해 새 승인을 받으세요.",
                 keep_full=True,
             )
+        checked = dryrun_block.check(self._gate, run, tool, args, self._env, self._session.user_texts,  # 감독 6단계
+                                     self._session.web_pages, enabled=self._extra_block_enabled(), why=verdict.why)
+        if checked.block:  # 게이트는 통과했지만 이 동작 하나만 실행하지 않는다
+            run.warn(checked.block)
+            _progress(self._approver, "tool", "⚠ " + checked.block)
+            self._audit.write("denial", run_id=run.run_id, tool=name, args=canonical,
+                              action_hash=action_hash(name, args), ok=False, detail=checked.block)
+            return ToolResult(False, SECURITY_DENIED_TEXT, keep_full=True)
+        if checked.warn:
+            run.warn(checked.warn)
+            _progress(self._approver, "tool", "⚠ " + checked.warn)
         intent = None
         if verdict.grant is not None:
             intent = self._audit.begin_intent(run_id=run.run_id, tool=name, args=canonical,
                                               action_hash=verdict.grant.hash)
-        dryrun_block.record(self._gate, run, tool, args, self._env, self._session.user_texts,  # 감독 5단계: 기록만
-                            self._session.web_pages)
         step_text = _tool_step(name, args)
         if step_text == run.last_step:
             run.step_repeat += 1
@@ -2741,6 +2750,12 @@ class Kernel:
         if name == "shell_run":
             self._note_model_test(args, result)
         return result
+
+    def _extra_block_enabled(self) -> bool:
+        """설정 `supervisor.extra_block.enabled`(기본 켬). 분명히 false일 때만 끈다."""
+        raw = self._config.raw.get("supervisor")
+        sub = raw.get("extra_block") if isinstance(raw, dict) else None
+        return not (isinstance(sub, dict) and sub.get("enabled") is False)
 
     def _config_guard_snapshot(self, run: _RunState) -> Any:
         try:

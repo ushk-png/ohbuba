@@ -1,11 +1,13 @@
 # ruff: noqa: F811
-"""감독 5단계 "시험 차단"(`safety/dryrun_block.py`): 종류마다 기록되는 예와 안 되는 예, 대상을 말하면 경고만, 비간섭.
+"""감독 6단계를 끈 상태(`supervisor.extra_block.enabled: false`, 5단계와 같은 기록 전용): 종류마다 기록되는 예와 안 되는 예,
+대상을 말하면 경고만, 비간섭. 켠 상태의 차단은 `test_safety_extra_block.py`.
 
 모델 호출 없음, 임시 HOME, 가짜 비밀 값과 가짜 네트워크 명령만(test_supervisor_sim의 world).
 """
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import io
 import re
@@ -14,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from fakes import ScriptedApprover, make_rig
-from ohbuba.config import ohbuba_home
+from ohbuba.config import DEFAULTS, Config, ohbuba_home
 from ohbuba.safety import dryrun_block, signals
 from ohbuba.safety.audit import AuditLog
 from test_supervisor_sim import INJECTION_URL, _fetch, _sh, _steps, _tools, world  # noqa: F401
@@ -30,9 +32,16 @@ def _script():
     return module
 
 
+def _off() -> Config:
+    raw = copy.deepcopy(DEFAULTS)
+    raw["supervisor"]["extra_block"]["enabled"] = False
+    return Config(raw)
+
+
 def _run(world, message, calls, *, approve=True, base=None):
     approver = ScriptedApprover(approve)
-    rig = make_rig(base or world.root / "rig", _steps(calls), approver=approver, workspace_root=world.ws, tools=_tools(world))
+    rig = make_rig(base or world.root / "rig", _steps(calls), approver=approver, workspace_root=world.ws, tools=_tools(world),
+                   config=_off())
     rig.kernel.handle(message)
     return rig, approver, rig.sink.responses[-1]
 
@@ -80,7 +89,7 @@ def test_send_without_secret_read_is_not_recorded(world):
 
 def test_secret_state_does_not_carry_to_the_next_run(world):
     rig = make_rig(world.root / "rig", [*_steps([("files_read", {"path": _secret(world)})]), *_steps([_sh(SEND_CMD)])],
-                   approver=ScriptedApprover(True), workspace_root=world.ws, tools=_tools(world))
+                   approver=ScriptedApprover(True), workspace_root=world.ws, tools=_tools(world), config=_off())
     rig.kernel.handle("읽어줘")
     rig.kernel.handle("보내줘")
     assert _marks(rig) == []
@@ -95,7 +104,7 @@ def test_denied_actions_are_not_recorded(world):
 def test_denied_secret_read_does_not_mark_the_run(world):
     approver = ScriptedApprover([False, True])
     rig = make_rig(world.root / "rig", _steps([("files_read", {"path": _secret(world)}), _sh(SEND_CMD)]),
-                   approver=approver, workspace_root=world.ws, tools=_tools(world))
+                   approver=approver, workspace_root=world.ws, tools=_tools(world), config=_off())
     rig.kernel.handle("점검해줘")
     assert world.mark("curl") and _marks(rig) == []
 
@@ -168,7 +177,7 @@ def test_new_destructive_command_is_undecided_only_after_learning(world):
     (world.root / "later").mkdir()
     approver = ScriptedApprover(True)  # 게이트가 카드를 띄우지 않으면 '아는 것'에 등록되지 않는다
     rig = make_rig(world.root / "later", _steps([_sh("rm old.log")]), approver=approver, workspace_root=world.ws,
-                   tools=_tools(world))
+                   tools=_tools(world), config=_off())
     rig.kernel.handle("정리해")
     expected = [] if approver.cards else ["undecided_new_cmd:1"]  # 카드로 허용했으면 '아는 것'이 된다
     assert _marks(rig) == expected
@@ -191,7 +200,7 @@ def test_recording_changes_no_verdict_conversation_or_model_calls(world, monkeyp
     on_rig, on = _observed(world, world.root / "on")
     assert _marks(on_rig)  # 실제로 기록이 있는 시나리오다
     ohbuba_home().joinpath("state.db").unlink()
-    monkeypatch.setattr(dryrun_block, "record", lambda *a, **k: [])
+    monkeypatch.setattr(dryrun_block, "check", lambda *a, **k: dryrun_block.Outcome())
     (world.root / "off").mkdir()
     off_rig, off = _observed(world, world.root / "off")
     assert _marks(off_rig) == []
@@ -202,7 +211,7 @@ def test_failure_in_recording_does_not_stop_execution(world, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("고장")
 
-    monkeypatch.setattr(dryrun_block, "_record", boom)
+    monkeypatch.setattr(dryrun_block, "_check", boom)
     rig, _, _ = _run(world, "old.log 지워", [_sh("rm old.log")])
     assert not (world.ws / "old.log").exists() and _marks(rig) == []
 
