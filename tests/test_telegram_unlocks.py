@@ -55,7 +55,7 @@ def test_outbound_is_refused_from_the_phone_by_default(stack_factory):  # noqa: 
 
 
 @pytest.mark.parametrize("auto", [False, True])
-def test_outbound_card_setting_asks_even_in_phone_auto_mode(stack_factory, auto):  # noqa: F811
+def test_outbound_card_setting_asks_except_in_phone_auto_mode(stack_factory, auto):  # noqa: F811
     config_store.update({"channels.telegram.outbound": "card"})
     s = stack_factory([push_step(), text_response("끝")])
     if auto:
@@ -63,6 +63,12 @@ def test_outbound_card_setting_asks_even_in_phone_auto_mode(stack_factory, auto)
         s.tg_say("/승인 자동")
         wait_for(lambda: any("자동 모드로 바꿨습니다" in t for t in s.tg_texts()), "폰 자동 모드")
     s.tg_say("git push ohbuba-test-no-remote main 실행해 줘")
+    if auto:  # 자동 모드는 카드를 띄우지 않는다: 원격에서 카드가 필요한 일은 하지 않는다
+        wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
+        assert not s.state()["pending_cards"]
+        results = [m["content"] for m in s.kernel.channel_contexts["telegram"].session.conversation if m["role"] == "tool"]
+        assert any("자동 모드에서는 승인 카드를 띄우지 않으므로" in r for r in results), results
+        return
     cards = wait_for(lambda: s.state()["pending_cards"], "항상 사용자 승인")
     s.req("POST", "/approve", {"card_id": cards[0]["card_id"], "approved": False})
     wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
