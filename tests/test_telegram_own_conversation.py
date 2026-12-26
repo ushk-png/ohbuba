@@ -6,8 +6,9 @@ import json
 
 from ohbuba import config_store
 from ohbuba.models.fake import text_response, tool_response
-from test_integration import OUTSIDE, USER, answered, card_buttons, stack_factory, wait_for  # noqa: F401
+from test_integration import USER, answered, card_buttons, stack_factory, wait_for  # noqa: F401
 
+PUSH_CARD = "git push ohbuba-test-no-remote main"  # 중위험까지 확인에서 카드(원격이 없어 실패만 한다)
 INSTALL = "pip install ohbuba-test-nonexistent-package"  # 폰에서 시켜도 카드가 뜨는 행동(시험에서는 거절한다)
 
 
@@ -23,7 +24,7 @@ def quiet(s):
 
 
 def test_web_work_sends_nothing_to_the_phone(stack_factory):  # noqa: F811
-    s = stack_factory([tool_response(("shell_run", {"command": OUTSIDE})), text_response("웹 작업 끝")])
+    s = stack_factory([tool_response(("shell_run", {"command": PUSH_CARD})), text_response("웹 작업 끝")])
     s.gateway.approval_mode = "medium_up"  # 카드가 뜨게
     before = quiet(s)
     s.web_say("웹에서 시키는 일")
@@ -109,7 +110,7 @@ def test_computer_new_conversation_while_viewing_the_phone_one_leaves_it_to_the_
 
 
 def test_phone_message_waits_while_the_computer_works_and_phone_stop_stops_it(stack_factory):  # noqa: F811
-    s = stack_factory([tool_response(("shell_run", {"command": OUTSIDE})), text_response("폰 차례 답"), text_response("남는 답")])
+    s = stack_factory([tool_response(("shell_run", {"command": PUSH_CARD})), text_response("폰 차례 답"), text_response("남는 답")])
     s.gateway.approval_mode = s.gateway.approval_default = "medium_up"
     s.web_say("웹에서 오래 걸리는 일")
     wait_for(lambda: s.state()["pending_cards"], "웹에 카드")

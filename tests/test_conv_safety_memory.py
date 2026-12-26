@@ -20,6 +20,8 @@ from ohbuba.tools.base import ToolRegistry
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.web_fetch import WebFetch
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 PUBLIC = "93.184.216.34"
 SENT = "이 문장은 파일에서 읽은 아주 특별한 이십 글자 넘는 문장입니다"  # 20글자를 넘는 문장
 READ = ("files_read", {"path": "guide.md"})

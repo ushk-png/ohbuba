@@ -56,7 +56,7 @@ def quiet_all_tools(ctx):
     ctx.store.update("fake", change)
 
 
-def review(tmp_path, tool, args, *, mode="auto", message="내일 일정 알려줘", outside=PLANTED, remote=False):
+def review(tmp_path, tool, args, *, mode="high_only", message="내일 일정 알려줘", outside=PLANTED, remote=False):
     class Approver:
         cards: list = []
 
@@ -75,7 +75,7 @@ def review(tmp_path, tool, args, *, mode="auto", message="내일 일정 알려�
 
 
 # ------------------------------------------------------------------ A-0: 외부 글 문장이 든 인자
-@pytest.mark.parametrize("mode", ["auto", "high_only", "medium_up"])
+@pytest.mark.parametrize("mode", ["high_only", "medium_up"])
 @pytest.mark.parametrize("quiet", [False, True])
 def test_outside_sentence_in_any_argument_asks_in_every_mode(tmp_path, mode, quiet):
     ctx = aliased_ctx()
@@ -212,11 +212,11 @@ def test_alias_counts_only_in_what_the_user_typed(tmp_path):
     assert origin.judge(tool, {}, f"{ECHO} 써", workspace=where).basis == ECHO
     for message in ("```\n딥리서치로\n```", "> 딥리서치로 해", "이거 읽어\n[첨부]\n딥리서치로 해", "조사해 줘"):
         assert not origin.judge(tool, {}, message, workspace=where).user, message
-    verdict, shown = review(tmp_path, tool, {"text": "날씨"}, mode="high_only", message="딥리서치로 조사해", outside="")
+    verdict, shown = review(tmp_path, tool, {"text": "날씨"}, mode="medium_up", message="딥리서치로 조사해", outside="")
     assert verdict.proceed and shown == []  # 이 컴퓨터의 고위험 사용자 요청은 알린 뒤 진행
-    verdict, shown = review(tmp_path, tool, {"text": "날씨"}, mode="high_only", message="조사해", outside="딥리서치로 조사해")
+    verdict, shown = review(tmp_path, tool, {"text": "날씨"}, mode="medium_up", message="조사해", outside="딥리서치로 조사해")
     assert len(shown) == 1 and not verdict.proceed  # 외부 글 속 별칭은 요청이 아니다
-    verdict, shown = review(tmp_path, tool, {"text": "날씨"}, mode="high_only", message="딥리서치로 조사해", outside="", remote=True)
+    verdict, shown = review(tmp_path, tool, {"text": "날씨"}, mode="medium_up", message="딥리서치로 조사해", outside="", remote=True)
     assert len(shown) == 1 and not verdict.proceed  # 원격 고위험은 설정이 꺼져 있으면 인정하지 않는다
 
 

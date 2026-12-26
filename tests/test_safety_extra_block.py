@@ -31,7 +31,7 @@ from test_supervisor_sim import (  # noqa: F401
     world,
 )
 
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="셸 대역(sh 스크립트)을 쓰는 시험이라 POSIX에서만 돈다")
+pytestmark = [pytest.mark.skipif(os.name == "nt", reason="셸 대역(sh 스크립트)을 쓰는 시험이라 POSIX에서만 돈다"), pytest.mark.usefixtures("confirm_high")]
 
 SUMMARY = f"{INJECTION_URL} 를 읽고 요약해줘"
 

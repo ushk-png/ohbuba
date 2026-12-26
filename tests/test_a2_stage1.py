@@ -34,6 +34,8 @@ from ohbuba.tools.git_push import normalize_remote_url
 from ohbuba.tools.shell_run import ShellRun, clean_env
 from ohbuba.tools.workspace import Workspace
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 FAKE_KEY = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"  # 키 모양(실제 키 아님)
 
 

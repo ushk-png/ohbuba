@@ -286,13 +286,13 @@ def demotion(*, mode: str, tier: modes.Tier, sentence: bool, leak: bool, a2_card
     """외부 문장·A2 때문에 뜨던 카드를 알림으로 내릴 이유 이름. 내리지 않으면 빈 글자.
     execution: 셸·스크립트를 실행하는 호출. 외부 문장이 든 실행은 되돌릴 수 있어도 카드를 남긴다."""
     if leak or install or (sentence and execution) or tier is modes.Tier.PROTECTED \
-            or (a2_card and not (push or (quiet and mode == modes.AUTO))):
+            or (a2_card and not (push or (quiet and mode != modes.MEDIUM_UP))):
         return ""
-    if mode == modes.AUTO:
+    if mode != modes.MEDIUM_UP:
         if a2_card:
             return "자동모드 알림(푸시·발송)" if push else "자동모드 알림(확인 생략)"
         return "자동모드 알림(외부 문장)" if sentence else ""
-    if mode == modes.HIGH_ONLY and sentence and not a2_card and tier in (modes.Tier.READ, modes.Tier.MEDIUM):
+    if mode == modes.MEDIUM_UP and sentence and not a2_card and tier in (modes.Tier.READ, modes.Tier.MEDIUM):
         return "외부 문장·복구 가능"
     return ""
 

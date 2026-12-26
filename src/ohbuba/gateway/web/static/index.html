@@ -53,7 +53,7 @@
         <button type="button" id="btn-phone-window-close" class="auto-indicator">허용 창 닫기</button>
       </div>
       <div id="auto-banner" class="auto-banner" hidden>
-        <span>자동 모드입니다. 고위험 작업도 묻지 않고 실행합니다(이 세션만).</span>
+        <span>자동 모드입니다. 승인 카드 없이 실행합니다(이 세션만).</span>
         <button type="button" id="btn-auto-off" class="auto-indicator" hidden title="누르면 자동 모드를 끕니다">⚠ 자동 모드 켜짐 → 끄기</button>
       </div>
       <button type="button" id="scope-badge" class="small" hidden title="누르면 작업 범위를 바로 해제합니다(확인 없음)"></button>
@@ -68,9 +68,9 @@
             <div id="approval-bar" class="approval-bar popover" role="dialog" aria-label="승인 방식" hidden>
               <div id="approval-options" role="radiogroup" aria-label="승인"></div>
               <label hidden>승인 <select id="approval-level" aria-describedby="approval-desc">
-                <option value="high_only">고위험만 확인 · 되돌릴 수 없는 일만 묻기</option>
-                <option value="medium_up">중위험까지 확인 · 파일 수정·명령도 묻기</option>
-                <option value="auto">자동 모드 · 고위험도 묻지 않고 실행(이 세션만)</option>
+                <option value="high_only">고위험만 확인 · 꼭 필요한 일만 묻기</option>
+                <option value="medium_up">중위험까지 확인 · 되돌릴 수 없는 일은 묻기</option>
+                <option value="auto">자동 모드 · 카드 없이 실행(이 세션만)</option>
               </select></label>
               <p id="approval-desc" class="hint approval-desc"></p>
               <label class="row small"><input type="checkbox" id="approval-save"> 기본값으로 저장</label>

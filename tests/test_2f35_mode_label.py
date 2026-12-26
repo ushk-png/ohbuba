@@ -15,8 +15,12 @@ from ohbuba.gateway.registry import Capabilities
 from ohbuba.models.fake import text_response, tool_response
 
 sys.path.insert(0, os.path.dirname(__file__))
+import pytest
+
 from approval_2c.common import log_rows  # noqa: E402
 from test_gateway import HIGH, FakeChannel  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 
 def _rig(tmp_path, monkeypatch, command):

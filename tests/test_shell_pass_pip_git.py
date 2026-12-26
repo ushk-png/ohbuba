@@ -11,6 +11,8 @@ from fakes import ScriptedApprover, make_rig
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import shellrisk
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 ALLOWED = [
     "pip list", "pip3 show requests", "python -m pip freeze", "pip list --format=json", "python3 -m pip list --exclude wheel",
     "git add src/a.py", "git add .", "git add -- a.txt b.txt", "git commit -m 'fix: x'", "git commit -am done",

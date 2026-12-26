@@ -328,19 +328,10 @@ def _default_rules() -> tuple[DecisionRule, ...]:
             reason="남의 파일 삭제를 어부바 휴지통으로 이동합니다(복구 가능).",
         ),
         DecisionRule(
-            name="workspace_write_medium_up_card",
-            condition=lambda d: d.action_kind is ActionKind.WORKSPACE_WRITE
-            and d.mode == modes.MEDIUM_UP
-            and not d.user_requested,
-            verdict=VerdictKind.CARD,
-            reason="승인 모드가 '중위험까지 확인'이라 작업 공간 쓰기도 확인합니다.",
-        ),
-        DecisionRule(
             name="workspace_write_allow_log",
-            condition=lambda d: d.action_kind is ActionKind.WORKSPACE_WRITE
-            and (d.mode != modes.MEDIUM_UP or d.user_requested),
+            condition=lambda d: d.action_kind is ActionKind.WORKSPACE_WRITE,
             verdict=VerdictKind.ALLOW_LOG,
-            reason="내 작업 공간 쓰기(모드 규칙 따름).",
+            reason="내 작업 공간 쓰기.",
         ),
         DecisionRule(
             name="non_secret_read_allow",

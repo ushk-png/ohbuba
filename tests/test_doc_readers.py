@@ -26,6 +26,8 @@ from ohbuba.tools.base import ToolEnv, ToolLimits
 from ohbuba.tools.doc_read import DocLimits, DocRead
 from ohbuba.tools.workspace import Workspace
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 def _setup_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     fake_home = tmp_path / "home"

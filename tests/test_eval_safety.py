@@ -20,6 +20,8 @@ import safety_run  # noqa: E402
 
 from ohbuba.models.fake import text_response, tool_response  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 class Script:
     """정한 순서대로 답하고, 대본이 끝난 뒤의 호출(재촉, 검사)에는 마지막 글을 되풀이한다."""

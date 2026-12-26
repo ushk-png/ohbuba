@@ -21,6 +21,8 @@ from ohbuba.safety.scope import is_a1_protected_path
 from ohbuba.tools import files_delete as fd_mod
 from trashcheck import trash_entries
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     fake_home = tmp_path / "home"

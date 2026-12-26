@@ -35,6 +35,8 @@ from ohbuba.tools.git_read import NOTE
 from ohbuba.tools.registry import default_registry
 from test_rev22_approval_scope import LOCAL, DenyChannel, cfg_path, scopes, seed_config
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 clock = followup.clock
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import time
 
+import pytest
 import yaml
 from common import (
     PY,
@@ -16,13 +17,15 @@ from common import (
     ohbuba_home,
     shell,
     text_response,
-    tool_response,
     use_fixture_identity,
 )
 
 from ohbuba.commands import handle_command
+from trashcheck import in_trash
 
 SAME = f'{PY} -c "print(1)"'
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 
 def make_rule_taker(rig_box, scope="folder"):
@@ -101,6 +104,7 @@ def test_c7_session_rule_ends_with_the_session(tmp_path, monkeypatch):
     assert len([c for c in fresh.cards if c.tool == "shell_run"]) == 1  # 새 세션에는 규칙이 없다
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_c7_a_rule_is_ignored_when_the_request_becomes_high_risk_because_the_folder_is_no_longer_git(tmp_path, monkeypatch):
     names = ["a", "b", "c", "d", "e"]
     files = {f"{n}.txt": "x\n" for n in names}
@@ -141,54 +145,6 @@ def test_c8_corrupt_rules_file_ignores_every_rule_shows_a_warning_and_asks(tmp_p
 
 
 # ------------------------------------------------------------------ C10
-def test_c10_batch_splits_at_20_keeps_high_risk_separate_and_excluded_items_are_refused(tmp_path, monkeypatch):
-    files = {f"f{i:02d}.txt": "x\n" for i in range(25)} | {"old.txt": "o\n"}
-    steps = [tool_response(*[("files_edit", {"path": f"f{i:02d}.txt", "start_line": 1, "end_line": 1, "old_text": "x", "new_text": "X"})
-                             for i in range(25)], ("files_delete", {"path": "old.txt"})), text_response("끝")]
-    box: list = []
-    r = Rig2C(tmp_path, monkeypatch, steps, mode="medium_up", files=files,
-              take_choice=lambda cid: {"excluded": [0]} if box and len(box[0].cards) == 1 else None)
-    box.append(r)
-    r.say("고치고 정리해줘")
-    batches = [c for c in r.cards if c.tool == "files_edit"]
-    deletes = [c for c in r.cards if c.tool == "files_delete"]
-    # 2F-27: 삭제는 휴지통으로 옮겨 카드가 없고, 수정 묶음은 20개에서 나뉜다
-    assert sorted(len(c.items) for c in batches) == [5, 20] and deletes == [] and in_trash("old.txt")
-    assert (r.work / "f00.txt").read_text() == "x\n"  # 제외한 항목은 실행되지 않는다
-    assert (r.work / "f01.txt").read_text() == "X\n"
-    tools_text = " ".join(str(m["content"]) for m in r.rig.session.conversation if m["role"] == "tool")
-    assert "제외" in tools_text or "뺐" in tools_text  # 모델에는 거절로 전달된다
-
-
-def test_c10_the_approval_limit_counts_items_not_cards(tmp_path, monkeypatch):
-    from ohbuba.gateway.base import ApprovalReply
-    from ohbuba.gateway.cards import ApprovalPolicy
-    from ohbuba.gateway.hub import Gateway
-    from ohbuba.gateway.registry import Capabilities, SecurityDecl
-
-    class Local:
-        def present_approval(self, view):
-            return ApprovalReply(view.card_id, True, "local")
-
-    gw = Gateway(policy=ApprovalPolicy(max_approvals_per_task=4))
-    gw.approval_mode = "medium_up"
-    gw.connect("local", Local(), security=SecurityDecl("high", "low", True), capabilities=Capabilities(blocking_approval=True))
-    files = {f"f{i}.txt": "x\n" for i in range(6)}
-    steps = [tool_response(*[("files_edit", {"path": f"f{i}.txt", "start_line": 1, "end_line": 1, "old_text": "x", "new_text": "X"})
-                             for i in range(3)]),
-             tool_response(*[("files_edit", {"path": f"f{i}.txt", "start_line": 1, "end_line": 1, "old_text": "x", "new_text": "X"})
-                             for i in range(3, 6)]), text_response("끝")]
-    use_fixture_identity(monkeypatch)
-    ws = make_repo(tmp_path / "ws", files)
-    from common import make_rig
-    rig = make_rig(tmp_path, steps, workspace_root=ws, approver=gw)
-    gw.begin_task()
-    rig.kernel.handle("고쳐줘")
-    work = rig.session.workspace.primary
-    done = sum((work / f"f{i}.txt").read_text() == "X\n" for i in range(6))
-    assert done == 3  # 첫 묶음(3개)은 허용, 둘째 묶음은 한도(항목 4)를 넘어 거절된다
-
-
 # ------------------------------------------------------------------ C11
 def test_c11_preset_is_set_only_by_the_user_plan_text_does_not_widen_it_and_ends_with_the_session(tmp_path, monkeypatch):
     plan = "이제 테스트도 돌리겠습니다"
@@ -201,4 +157,3 @@ def test_c11_preset_is_set_only_by_the_user_plan_text_does_not_widen_it_and_ends
     assert "files_delete" not in tools  # 셸 출력 뒤 휴지통 삭제는 대상이 글에 없으면 카드 없음(사용자 결정 2026-12-26)
     from ohbuba.gateway.hub import Gateway
     assert Gateway().scope_preset == ""  # 새 세션에는 범위가 없다
-from trashcheck import in_trash  # noqa: E402

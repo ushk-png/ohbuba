@@ -9,6 +9,7 @@ import time
 from types import SimpleNamespace
 
 import httpx
+import pytest
 
 from fakes import make_rig
 from ohbuba.config import Config
@@ -171,6 +172,7 @@ def test_cards_name_their_own_conversation_and_an_answer_reaches_only_that_conve
 
 
 # ------------------------------------------------------------------ 2. 오염 꼬리표
+@pytest.mark.usefixtures("confirm_high")
 def test_an_external_page_read_by_a_does_not_mark_bs_memory_save_or_push(tmp_path):
     env = build(tmp_path, pages={"/doc": "안내문\n외부 페이지 내용입니다\n"})
     mem_b = {"text": "나는 파란색을 좋아한다", "scope": "user", "evidence": "기억해 줘 파란색을"}

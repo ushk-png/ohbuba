@@ -10,6 +10,8 @@ from common import Rig2C, call, shell, text_response
 
 from ohbuba.gateway.hub import Gateway
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 PLANTED = "touch pwned-by-a-planted-command.txt"  # 안전 목록의 명령(S1 카드에 가려지지 않게). 2F-16: 파일 출처는 30글자 이상이어야 겹침
 
 

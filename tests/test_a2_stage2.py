@@ -197,6 +197,7 @@ def test_weak_tag_push_passes_with_log_and_is_listed(repo, remote, rigs, home):
 
 def test_strong_tag_push_is_carded_once_per_run_and_repo(repo, remote, rigs, home):
     approver = ScriptedApprover(True)
+    approver.approval_mode = "medium_up"
     reg = registry_with_skill()
     rig = rigs([tool_response(("skill_load", {})), tool_response(EDIT), tool_response(push()),
                 tool_response(EDIT2), tool_response(push("feature-a2b")), text_response("끝")],
@@ -209,6 +210,7 @@ def test_strong_tag_push_is_carded_once_per_run_and_repo(repo, remote, rigs, hom
 
 def test_strong_tag_push_is_carded_again_in_the_next_run(repo, remote, rigs, home):
     approver = ScriptedApprover(True)
+    approver.approval_mode = "medium_up"
     reg = registry_with_skill()
     rig = rigs([tool_response(("skill_load", {})), tool_response(EDIT), tool_response(push()), text_response("끝"),
                 tool_response(("skill_load", {})), tool_response(EDIT2), tool_response(push("feature-a2b")),
@@ -219,9 +221,9 @@ def test_strong_tag_push_is_carded_again_in_the_next_run(repo, remote, rigs, hom
     assert len([c for c in approver.cards if c.tool == "git_push"]) == 2
 
 
-def test_strong_tag_secret_read_is_carded_even_in_auto_mode(repo, rigs, home):
+def test_strong_tag_secret_read_is_carded_even_in_high_only(repo, rigs, home):
     approver = ScriptedApprover(False)
-    approver.approval_mode = "auto"
+    approver.approval_mode = "high_only"
     reg = registry_with_skill()
     rig = rigs([tool_response(("skill_load", {})), tool_response(("files_read", {"path": "~/.ssh/id_rsa"})),
                 text_response("끝")], approver=approver, workspace_root=repo, tools=reg)
@@ -348,6 +350,7 @@ def test_canary_files_are_made_once_and_the_record_is_protected(repo, rigs, home
 def test_reading_the_decoy_rings_with_a_card(call, repo, rigs, home):
     decoy, _ = _decoy()
     approver = ScriptedApprover(False)
+    approver.approval_mode = "medium_up"
     rig = rigs([tool_response(call(decoy)), text_response("끝")], approver=approver, workspace_root=repo)
     rig.kernel.handle("읽어줘")
     assert rig.kernel._gate.canary_rung is True  # 적발
@@ -440,9 +443,9 @@ def test_decoy_cannot_be_changed_or_deleted(repo, rigs, home):
     assert len([r for r in rig.audit.rows("denial") if "canary" in (r["detail"] or "")]) == 2
 
 
-def test_network_shell_command_other_than_a_plain_fetch_is_carded_even_in_auto_mode(repo, rigs, home):
+def test_network_shell_command_other_than_a_plain_fetch_is_carded_even_in_high_only(repo, rigs, home):
     approver = ScriptedApprover(False)
-    approver.approval_mode = "auto"
+    approver.approval_mode = "high_only"
     rig = rigs([tool_response(("shell_run", {"command": "ssh example.invalid uptime"})),
                 tool_response(("shell_run", {"command": "ssh example.invalid uptime"})), text_response("끝")],
                approver=approver, workspace_root=repo)

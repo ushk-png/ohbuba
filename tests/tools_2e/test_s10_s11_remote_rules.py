@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
 from tools2e_helpers import (  # noqa: I001
     Rig2C,
     call_cards,
@@ -25,6 +26,8 @@ from ohbuba.commands import handle_command
 from ohbuba.schedule.present import render_card
 from ohbuba.schedule.store import Schedule
 from test_2b2_unattended import run_once, schedule_cfg, tool_names
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 DELETE_PARAM = {"out": {"type": "string", "kind": "path", "access": "delete", "description": "파일"}}
 
@@ -144,6 +147,7 @@ def test_s11_high_risk_tool_cards_have_no_rule_buttons(tmp_path, monkeypatch):
     assert not [x for x in r.kernel._rules.all() if x.tool == "user_del-file"]
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_s11_a_medium_rule_matches_only_the_exactly_same_arguments(tmp_path, monkeypatch):
     cfg = tools_config()
     install(spec("echo-words"), config=cfg)
@@ -167,6 +171,7 @@ def _exact_rule(r, args_json, hash12, cwd):
     assert not isinstance(made, str), made
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_s11_a_rule_stops_matching_after_the_tool_version_changes(tmp_path, monkeypatch):
     cfg = tools_config()
     install(spec("echo-words"), config=cfg)
@@ -193,6 +198,7 @@ def test_s11_the_same_rule_with_the_current_hash_does_match(tmp_path, monkeypatc
     assert call_cards(r) == [] and "ARGV=['안녕']" in tool_texts(r)[0]
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_s11_scope_presets_do_not_apply_to_user_tools(tmp_path, monkeypatch):
     cfg = tools_config()
     install(spec("echo-words"), config=cfg)

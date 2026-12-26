@@ -11,6 +11,8 @@ from common import PY, Rig2C, shell, text_response
 
 from ohbuba.safety.shellrisk import unvetted
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 WS = "/work/proj"
 HOME = "/home/u"
 

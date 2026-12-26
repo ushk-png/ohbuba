@@ -42,7 +42,7 @@ def test_c17_auto_runs_agent_high_risk_with_notices_logs_it_and_pauses_after_ten
     cfg = write_config({"approvals": {"auto": {"pause_after_high_risk": 10}}})  # 기본은 0(멈추지 않음): 10으로 켠 경우
     r = Rig2C(tmp_path, monkeypatch, many_deletes(12), mode="auto", answers=False, files=files(12), config=cfg)
     r.say("정리해줘")
-    assert len(r.notes) == 10 and len(r.cards) >= 1  # 10건까지 알림만, 11번째에서 계속할지 묻는다(거절하면 그 호출은 실행되지 않는다)
+    assert len(r.notes) == 10 and r.cards == []  # 10건까지 알림만, 11번째부터는 묻지 않고 실행하지 않는다
     assert sum(1 for x in log_rows() if x["result"] == "자동 모드") == 10
     remaining = [p for p in r.work.glob("f*.txt")]
     assert len(remaining) == 2  # 열한 번째·열두 번째는 실행되지 않았다
@@ -122,7 +122,7 @@ def run_cli(tmp_path, monkeypatch, level, steps):
     return code, out.getvalue(), err.getvalue(), cfg_path
 
 
-@pytest.mark.parametrize("old,cards,notice", [("few", 0, False), ("always", 1, True), ("all", 0, True)])
+@pytest.mark.parametrize("old,cards,notice", [("few", 0, False), ("always", 0, True), ("all", 0, True)])
 def test_c19_old_levels_map_to_the_new_modes_keep_the_old_key_and_never_start_auto(tmp_path, monkeypatch, old, cards, notice):
     steps = [shell("git status"), delete("build/o1.txt"), text_response("끝")]  # 중위험 예시는 안전 목록의 명령(점검 A S1)
     code, out, err, cfg = run_cli(tmp_path, monkeypatch, old, steps)
@@ -225,3 +225,5 @@ def test_c23_no_same_kind_checkbox_remote_web_cannot_change_the_mode_and_db_file
             if p.exists():
                 assert oct(p.stat().st_mode & 0o777) == "0o600", p.name
 from trashcheck import in_trash  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)

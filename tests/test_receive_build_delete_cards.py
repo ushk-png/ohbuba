@@ -12,6 +12,8 @@ from ohbuba.safety import card_cuts
 from ohbuba.safety.provenance import Provenance
 from test_fewer_cards import rig_for, shell, whys
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 URL = "https://example.invalid"
 MODES = ["high_only", "medium_up"]
 
@@ -68,10 +70,6 @@ def test_build_and_test_in_a_git_folder_has_no_card_in_high_only(tmp_path, monke
                                      "kubectl delete pod x"])
 def test_other_commands_still_ask(tmp_path, monkeypatch, command):
     assert cards(tmp_path, monkeypatch, [shell(command)], mode="high_only") == [("shell_run", command)]
-
-
-def test_medium_mode_still_asks_before_a_build(tmp_path, monkeypatch):
-    assert cards(tmp_path, monkeypatch, [shell("make test")], mode="medium_up") == [("shell_run", "make test")]
 
 
 @pytest.mark.parametrize("first", [read("~/Downloads/guide.txt"), shell(f"curl {URL}/a"), read(".env")])

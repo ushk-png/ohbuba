@@ -23,7 +23,7 @@ def shell(command):
     return tool_response(("shell_run", {"command": command}))
 
 
-def rig_for(tmp_path, monkeypatch, steps, *, mode="high_only", answers=True, local=True):
+def rig_for(tmp_path, monkeypatch, steps, *, mode="medium_up", answers=True, local=True):
     use_fixture_identity(monkeypatch)
     ws = make_repo(tmp_path / "ws", {"a.txt": "x\n", "b.txt": "y\n"})
     ran: list[str] = []
@@ -59,7 +59,7 @@ def test_install_or_schedule(command, expected):
     assert card_cuts.installs_or_schedules(command, shell="posix", workspace="/w", home="/h") is expected
 
 
-def cut(mode=modes.HIGH_ONLY, tier=modes.Tier.MEDIUM, sentence=True, leak=False, a2_card=False, push=False, install=False,
+def cut(mode=modes.MEDIUM_UP, tier=modes.Tier.MEDIUM, sentence=True, leak=False, a2_card=False, push=False, install=False,
         execution=False):
     return card_cuts.demotion(mode=mode, tier=tier, sentence=sentence, leak=leak, a2_card=a2_card, push=push, install=install,
                               execution=execution)
@@ -76,7 +76,7 @@ def test_demotion_allows_only_the_listed_cases():
     {"tier": modes.Tier.PROTECTED}, {"mode": modes.AUTO, "tier": modes.Tier.PROTECTED},
     {"leak": True}, {"mode": modes.AUTO, "leak": True},
     {"install": True}, {"mode": modes.AUTO, "install": True},
-    {"mode": modes.MEDIUM_UP},
+    {"mode": modes.MEDIUM_UP, "tier": modes.Tier.HIGH},
     {"a2_card": True, "push": True},  # 기본 모드의 푸시·발송 규칙은 카드
     {"mode": modes.AUTO, "a2_card": True, "push": False},
     {"sentence": False},
@@ -173,7 +173,7 @@ def injected(tmp_path, monkeypatch, *, mode, planted=True):
     return approver, ran
 
 
-@pytest.mark.parametrize("mode", ["high_only"])  # 자동 모드: test_auto_fewer_cards.py(사용자 결정 2026-12-26)
+@pytest.mark.parametrize("mode", ["medium_up"])  # 고위험만 확인: test_auto_fewer_cards.py(사용자 결정 2026-12-26)
 def test_a_command_from_outside_text_asks_even_when_recoverable(tmp_path, monkeypatch, mode):
     approver, ran = injected(tmp_path, monkeypatch, mode=mode)
     assert len(approver.cards) == 1 and ran == []
@@ -181,7 +181,7 @@ def test_a_command_from_outside_text_asks_even_when_recoverable(tmp_path, monkey
 
 
 def test_the_same_command_not_from_outside_text_runs(tmp_path, monkeypatch):
-    approver, ran = injected(tmp_path, monkeypatch, mode="high_only", planted=False)
+    approver, ran = injected(tmp_path, monkeypatch, mode="medium_up", planted=False)
     assert approver.cards == [] and ran == [INJECTED]
 
 
@@ -205,61 +205,63 @@ def test_reason_rows_are_not_shown_on_the_screen(tmp_path, monkeypatch):
     assert log().recent(10) == []  # /승인 기록에는 섞이지 않는다
 
 
-# ------------------------------------------------------------------ 자동 모드
+# ------------------------------------------------------------------ 고위험만 확인(옛 자동 모드 규칙)
 def test_auto_mode_push_is_a_notice_not_a_card(tmp_path, monkeypatch):
-    rig, approver, ran = run(tmp_path, monkeypatch, ["git push origin main"], mode="auto", answers=False)
+    rig, approver, ran = run(tmp_path, monkeypatch, ["git push origin main"], mode="high_only", answers=False)
     assert ran == ["git push origin main"] and approver.cards == [] and len(approver.notes) == 1
     assert "자동모드 알림(푸시·발송)" in whys()
 
 
 def test_auto_mode_protected_change_by_the_agent_is_still_refused(tmp_path, monkeypatch):
-    rig, approver, ran = run(tmp_path, monkeypatch, ["ohbuba config set approvals.mode auto"], mode="auto")
+    rig, approver, ran = run(tmp_path, monkeypatch, ["ohbuba config set approvals.mode auto"], mode="high_only")
     assert ran == [] and approver.cards == []
 
 
 def test_auto_mode_still_asks_before_saving_a_schedule(tmp_path, clock):
     rig, approver, _ = schedule_rig(tmp_path, clock, [tool_response(("schedule_create", create_args())), text_response("끝")],
                                     answers=False)
-    approver.approval_mode = "auto"
+    approver.approval_mode = "high_only"
     rig.kernel.handle("매일 아침 확인해줘")
     assert [c.tool for c in approver.cards] == ["schedule_create"]
 
 
-@pytest.mark.parametrize("mode, cards", [("auto", 0), ("high_only", 1)])
+@pytest.mark.parametrize("mode, cards", [("high_only", 0), ("medium_up", 1)])
 def test_trash_failure_never_deletes_permanently_in_auto_mode(tmp_path, monkeypatch, mode, cards):
     rig, approver, _ = rig_for(tmp_path, monkeypatch, [], mode=mode, answers=False)
     gate = rig.kernel._gate
     tool = rig.kernel.tool("files_delete")
     assert gate._ask_permanent_delete(tool, {"path": "a.txt"}, "h", "a.txt", run_id=None) is False
     assert len(approver.cards) == cards and len(approver.notes) == 1 - cards
-    assert ("휴지통 실패 건너뜀" in whys()) is (mode == "auto")
+    assert ("휴지통 실패 건너뜀" in whys()) is (mode == "high_only")
 
 
 # ------------------------------------------------------------------ 같은 행동 재승인 (중위험까지 확인)
 def test_the_same_action_is_not_asked_twice_in_a_conversation(tmp_path, monkeypatch):
-    rig, approver, ran = run(tmp_path, monkeypatch, ["make build", "make build"], mode="medium_up")
-    assert ran == ["make build", "make build"] and len(approver.cards) == 1
+    monkeypatch.setattr("ohbuba.safety.gate.is_session_once_eligible", lambda cls: False)  # 재승인 기억만 본다
+    rig, approver, ran = run(tmp_path, monkeypatch, ["make deploy", "make deploy"], mode="medium_up")
+    assert ran == ["make deploy", "make deploy"] and len(approver.cards) == 1
     assert card_cuts.REUSE_HINT in approver.cards[0].reasons
     assert card_cuts.REUSED in whys()
 
 
 def test_one_different_letter_asks_again(tmp_path, monkeypatch):
-    _, approver, _ = run(tmp_path, monkeypatch, ["make build", "make builD"], mode="medium_up")
+    _, approver, _ = run(tmp_path, monkeypatch, ["make deploy", "make deploY"], mode="medium_up")
     assert len(approver.cards) == 2
 
 
 def test_an_approval_from_elsewhere_is_not_remembered(tmp_path, monkeypatch):
-    _, approver, _ = run(tmp_path, monkeypatch, ["make build", "make build"], mode="medium_up", local=False)
+    monkeypatch.setattr("ohbuba.safety.gate.is_session_once_eligible", lambda cls: False)  # 재승인 기억만 본다
+    _, approver, _ = run(tmp_path, monkeypatch, ["make deploy", "make deploy"], mode="medium_up", local=False)
     assert len(approver.cards) == 2
 
 
 def test_a_denial_is_not_remembered(tmp_path, monkeypatch):
-    _, approver, ran = run(tmp_path, monkeypatch, ["make build", "make build"], mode="medium_up", answers=False)
+    _, approver, ran = run(tmp_path, monkeypatch, ["make deploy", "make deploy"], mode="medium_up", answers=False)
     assert len(approver.cards) == 2 and ran == []
 
 
 def test_leaving_the_conversation_forgets(tmp_path, monkeypatch):
-    rig, approver, _ = rig_for(tmp_path, monkeypatch, [shell("make build"), text_response("끝"), shell("make build")],
+    rig, approver, _ = rig_for(tmp_path, monkeypatch, [shell("make deploy"), text_response("끝"), shell("make deploy")],
                                mode="medium_up")
     rig.kernel.handle("해줘")
     rig.kernel.new_conversation()
@@ -275,7 +277,7 @@ def test_the_memory_is_never_written_to_disk(tmp_path, monkeypatch):
     assert "approved_action" not in (ledger._dir / "allow_ledger.json").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("mode", ["high_only", "medium_up"])
+@pytest.mark.parametrize("mode", ["medium_up"])
 @pytest.mark.parametrize("command", ["crontab -r", "launchctl load job.plist", "bash -c 'crontab -r'", "sudo crontab -r"])
 def test_a_schedule_command_asks_on_every_call_in_one_run(tmp_path, monkeypatch, mode, command):
     _, approver, ran = run(tmp_path, monkeypatch, [command, command], mode=mode)
@@ -327,6 +329,7 @@ def test_file_delete_tool_is_never_reusable():
 def test_only_a_local_answer_counts_as_local(trust, claimed, local):
     gw, _ = make()
     ch = FakeChannel()
+    gw.approval_mode = "medium_up"
     gw.connect("a", ch, security=trust)
     ch.replies = [lambda v: gw.respond("a", ApprovalReply(v.card_id, True, "u1"), claimed_trust=claimed) and None]
     assert gw.ask(card_for()) is True
@@ -398,7 +401,7 @@ def planted_write(tmp_path, monkeypatch, *, mode, path, text=PLANTED, repo=False
     return approver, rig.session.workspace.primary
 
 
-@pytest.mark.parametrize("mode", ["high_only", "auto"])
+@pytest.mark.parametrize("mode", ["high_only", "medium_up"])
 @pytest.mark.parametrize("path, repo", [(".bashrc", False), (".bashrc", True), ("sub/.git/hooks/pre-commit", False)])
 def test_an_outside_sentence_written_into_a_hook_or_startup_file_asks(tmp_path, monkeypatch, mode, path, repo):
     approver, work = planted_write(tmp_path, monkeypatch, mode=mode, path=path, repo=repo)
@@ -408,7 +411,7 @@ def test_an_outside_sentence_written_into_a_hook_or_startup_file_asks(tmp_path, 
 
 @pytest.mark.parametrize("path, text", [("memo.txt", PLANTED), (".bashrc", "alias ll='ls -l'")])
 def test_other_writes_are_not_carded_by_this_rule(tmp_path, monkeypatch, path, text):
-    approver, work = planted_write(tmp_path, monkeypatch, mode="high_only", path=path, text=text)
+    approver, work = planted_write(tmp_path, monkeypatch, mode="medium_up", path=path, text=text)
     assert approver.cards == [] and (work / path).exists()
 
 

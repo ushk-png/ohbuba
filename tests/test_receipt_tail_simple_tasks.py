@@ -14,6 +14,8 @@ from ohbuba.kernel.exit import Receipt, receipt_line
 from ohbuba.kernel.loop import _RunState
 from ohbuba.models.fake import text_response, tool_response
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 RECEIPT = "이번 작업에서 실제로 한 일:"
 PY = f'"{sys.executable}"' if os.name != "nt" else f"& '{sys.executable}'"
 

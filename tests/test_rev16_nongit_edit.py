@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from fakes import ScriptedApprover, make_rig
 from gitrepo import make_repo, use_fixture_identity
 from ohbuba.config import ohbuba_home
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import backup
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 
 def _plain(tmp_path, files):

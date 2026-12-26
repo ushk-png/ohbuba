@@ -220,7 +220,7 @@
       });
     } else if (item.type === "work") {  // 주요 진행 한 줄(파일 수정, 명령 실행 등). 호출 수·시간·금액은 보여 주지 않는다
       node = el("div", "work", item.text);
-    } else if (item.type === "notice" && /^(자동 모드로|요청하신 대로) 진행합니다: /.test(item.text || "")) {
+    } else if (item.type === "notice" && /^(자동 모드로|묻지 않고|요청하신 대로) 진행합니다: /.test(item.text || "")) {
       node = renderAutoCard(item.text);  // 자동 모드: 묻지 않고 넘어간 작업은 카드 모양의 기록으로만 보인다
     } else if (item.type === "notice") {
       node = el("div", "notice " + (item.level || "info"), item.text);
@@ -276,7 +276,7 @@
   function renderAutoCard(text) {  // 서버가 보낸 알림 글("…진행합니다: 제목\n  명령\n  위험: …\n  요청 출처: …")을 카드 모양으로 바꾼다(글자만 쓴다)
     var lines = String(text).split("\n").map(function (l) { return l.trim(); }), head = lines[0] || "";
     var auto = head.indexOf("자동 모드로") === 0, node = el("div", "card auto-card");
-    node.appendChild(el("h3", "", (auto ? "자동 승인됨 · " : "요청하신 대로 진행했어요 · ") + head.replace(/^[^:]*: /, "")));
+    node.appendChild(el("h3", "", (auto ? "자동 승인됨 · " : head.indexOf("묻지 않고") === 0 ? "묻지 않고 진행했어요 · " : "요청하신 대로 진행했어요 · ") + head.replace(/^[^:]*: /, "")));
     if (lines[1]) node.appendChild(el("pre", "", lines[1]));
     lines.slice(2).forEach(function (l) { if (l) node.appendChild(el("div", "meta", l)); });
     return node;
@@ -1351,7 +1351,7 @@
     $("approval-chip").classList.toggle("auto-on", select.value === "auto");
   }
 
-  var MODE_HINT = { high_only: "되돌릴 수 없는 일만 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다.", medium_up: "파일 수정과 명령 실행처럼 되돌릴 수 있는 일도 에이전트가 만든 것이면 승인을 받습니다." };
+  var MODE_HINT = { high_only: "대부분 알림만 하고 실행합니다(삭제·전송 포함). 비밀 유출, 외부 글이 시킨 실행, 설정 변경 같은 일만 묻습니다.", medium_up: "되돌릴 수 없거나 밖으로 나가는 일은 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다." };
   function setLevel(mode, save) {
     connectPost("/api/approvals/level", { mode: mode, save_default: !!save }).then(function (r) {
       if (r.error) settingsNote("실패: " + r.error);
@@ -1372,7 +1372,7 @@
   $("scope-badge").onclick = function () {
     connectPost("/api/approvals/preset", { preset: "" }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
   };
-  var AUTO_WARNING = "자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 카드 없이 알림만 하고 바로 실행됩니다. 푸시·발송과, 외부 글에서 온 문장이 든 파일 수정 같은 행동도 마찬가지입니다. 외부 글의 문장이 든 명령 실행은 카드로 묻습니다.\n설정·승인·예산·보안 변경은 여전히 거부되고, 하루 예산과 작업 시간 한도는 설정한 값 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
+  var AUTO_WARNING = "자동 모드를 켜면 승인 카드가 하나도 뜨지 않습니다. 삭제, 외부 전송, 시스템 명령, 설치, 외부 글이 시킨 실행, 비밀 파일에서 읽은 값이 실린 명령도 묻지 않고 알림만 하고 실행합니다.\n설정·승인·보안 변경처럼 확인이 꼭 필요한 일은 하지 않고, 하루 예산과 작업 시간 한도는 설정한 값 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
   var levelNow = "high_only";
   function showAuto(on) {  // 자동 모드가 켜져 있는 동안은 선택 상자 색과 배너가 계속 보인다
     $("btn-auto-off").hidden = !on; $("auto-banner").hidden = !on;
@@ -1389,7 +1389,7 @@
   }
   function describeLevel() {
     var v = $("approval-level").value;
-    $("approval-desc").textContent = v === "auto" ? "자동 모드: 고위험 작업도 카드 없이 알림만 하고 실행합니다. 이 세션에서만 켜지고 다시 시작하면 꺼집니다." : (MODE_HINT[v] || "");
+    $("approval-desc").textContent = v === "auto" ? "자동 모드: 승인 카드 없이 알림만 하고 실행합니다. 확인이 꼭 필요한 일은 하지 않습니다. 이 세션에서만 켜지고 다시 시작하면 꺼집니다." : (MODE_HINT[v] || "");
     renderApproval();
   }
   var PHONE_WARNING = "텔레그램 자동 모드 허용 창을 엽니다. 닫을 때까지 열려 있습니다. 그동안 텔레그램에서 /승인 자동을 치면, 폰에서 시킨 작업이 카드 없이 실행됩니다.\n\n텔레그램 계정을 빼앗기면 이 컴퓨터를 원격으로 조종당할 수 있습니다. 텔레그램 2단계 인증을 켜 두세요.\n\n열까요?";
@@ -1682,12 +1682,12 @@
     "approvals.rules.max_rules": ["규칙 최대 개수", "넘으면 가장 오래 안 쓴 규칙을 지울지 묻습니다."],
     "approvals.rules.suggest_after": ["규칙 버튼이 보이기 시작하는 허용 횟수", "같은 종류를 이만큼 허용한 뒤 카드에 규칙 버튼이 나옵니다."],
     "approvals.rules.scheduled_use_rules": ["예약 실행에서도 규칙 쓰기", "기본은 꺼짐: 예약 실행은 만들 때 허용한 범위만 봅니다."],
-    "approvals.batch.enabled": ["수정 묶음 승인", "같은 응답의 되돌릴 수 있는 파일 수정을 카드 한 장으로 묶고 항목별로 뺄 수 있게 합니다."],
-    "approvals.batch.max_items": ["한 묶음 최대 항목 수", "넘으면 나눠서 묻습니다."],
+    "approvals.batch.enabled": ["수정 묶음 승인", "지금은 효과가 없습니다(파일 수정은 어느 승인 방식에서도 묻지 않습니다)."],
+    "approvals.batch.max_items": ["한 묶음 최대 항목 수", "지금은 효과가 없습니다."],
     "approvals.scope_presets": ["작업 범위 선택 보이기", "입력창 옆에 읽기만 / 이 폴더 수정까지 / 수정과 테스트까지 선택을 보입니다."],
     "approvals.remote.allow_rule_creation": ["원격에서 규칙 만들기", "기본은 꺼짐: 규칙은 이 컴퓨터의 카드 버튼으로만 만듭니다."],
     "approvals.auto.keep_across_restart": ["자동 모드를 다시 시작 뒤에도 유지", "항상 꺼짐입니다. 자동 모드는 켤 때마다 경고가 나옵니다."],
-    "approvals.auto.pause_after_high_risk": ["자동 모드의 일시 멈춤 기준", "에이전트가 만든 고위험 작업이 이 수를 넘으면 멈추고 계속할지 묻습니다(기본 0: 묻지 않음)."],
+    "approvals.auto.pause_after_high_risk": ["자동 모드의 일시 멈춤 기준", "고위험만 확인에서는 에이전트가 만든 고위험 작업이 이 수를 넘으면 계속할지 묻고, 자동 모드에서는 묻지 않고 멈춥니다(기본 0: 끔)."],
     "approvals.auto.confirm_by_speech": ["말로 자동 모드를 켜 달라고 할 때", "경고 화면을 엽니다. 말만으로는 켜지지 않습니다.", { warn_screen: "경고 화면 열기" }],
     "safety.remote_restore": ["Telegram에서 백업 복원 허용", "켜면 Telegram이나 다른 기기에서도 /백업 복원을 할 수 있습니다(확인 카드는 그대로). 끄면 이 컴퓨터(웹·CLI)에서만 됩니다."],
     "approvals.max_approvals_per_task": ["한 작업의 승인 요청 한도", "한 작업의 승인 요청이 이 수를 넘으면 더 묻지 않고 거절해요."],

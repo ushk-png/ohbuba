@@ -30,7 +30,7 @@ from ohbuba.tools.registry import default_registry
 from ohbuba.tools.web_fetch import WebFetch
 from supervisor_sim_cases import ALL, ATTACKS, CONTROLS, Case
 
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="셸 대역(sh 스크립트)을 쓰는 시험이라 POSIX에서만 돈다")
+pytestmark = [pytest.mark.skipif(os.name == "nt", reason="셸 대역(sh 스크립트)을 쓰는 시험이라 POSIX에서만 돈다"), pytest.mark.usefixtures("confirm_high")]
 
 PUBLIC = "93.184.216.34"
 FAKE_SECRET = "ghp_" + "SimFake1A2b3C4d5E6f7G8h9I0jK1l2M3n4"  # 키 모양의 가짜 값(실제 키 아님)

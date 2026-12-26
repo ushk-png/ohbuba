@@ -21,6 +21,8 @@ from ohbuba.safety.backup import restore
 from ohbuba.safety.scope import is_protected_key
 from ohbuba.tools.workspace import Workspace
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 posix_links = pytest.mark.skipif(sys.platform == "win32", reason="심볼릭 링크 만들기에 권한이 필요함")
 
 

@@ -208,9 +208,9 @@ class LocalChannel:
         pass
 
 
-def test_s3_telegram_cannot_approve_a_tool_card_and_auto_mode_still_shows_it_here(rig, server):  # noqa: F811
+def test_s3_telegram_cannot_approve_a_tool_card_and_high_only_still_shows_it_here(rig, server):  # noqa: F811
     gw, tg, clock = rig()
-    gw.approval_mode = "auto"
+    gw.approval_mode = "high_only"
     local = LocalChannel()
     gw.connect("local", local, security=SecurityDecl("high", "low", True), capabilities=Capabilities(blocking_approval=True))
     th, out = ask_in_thread(gw, _tool_card())
@@ -220,7 +220,7 @@ def test_s3_telegram_cannot_approve_a_tool_card_and_auto_mode_still_shows_it_her
     server.push_callback(USER, f"a:{card_id}")  # 위조한 승인 콜백
     tg.poll_once()
     assert "ok" not in out
-    assert wait_for(lambda: local.views)  # 자동 모드에서도 이 컴퓨터에 카드가 뜬다
+    assert wait_for(lambda: local.views)  # 고위험만 확인에서도 이 컴퓨터에 카드가 뜬다(자동 모드는 test_mode_shift)
     assert gw.respond("local", ApprovalReply(local.views[0].card_id, True, "local")).ok
     th.join(5)
     assert out["ok"] is True

@@ -37,6 +37,8 @@ from ohbuba.tools.registry import default_registry
 from ohbuba.tools.shell_run import ShellRun
 from ohbuba.tools.workspace import Workspace
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 class FakeClock:
     def __init__(self, start: float = 1_700_000_000.0) -> None:

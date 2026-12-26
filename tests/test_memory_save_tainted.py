@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from fakes import ScriptedApprover, make_rig
 from ohbuba.config import ohbuba_home
@@ -42,6 +43,7 @@ def test_untainted_run_saves_without_a_card(tmp_path):
     assert memory_cards(approver) == [] and saved(rig) == ["사용자는 존댓말을 선호한다"]  # 지금 동작(회귀)
 
 
+@pytest.mark.usefixtures("confirm_high")
 def test_tainted_run_asks_a_card_and_a_refusal_saves_nothing(tmp_path):
     approver = ScriptedApprover(False)
     rig = make(tmp_path, [tool_response(FETCH), tool_response(SAVE), text_response("끝")], approver)
@@ -53,6 +55,7 @@ def test_tainted_run_asks_a_card_and_a_refusal_saves_nothing(tmp_path):
     assert any("허용되지 않음" in m or "거절" in m for m in tool_msgs[-1:])  # 모델에게는 거부 사실만
 
 
+@pytest.mark.usefixtures("confirm_high")
 def test_tainted_run_saves_after_approval_and_it_can_be_undone(tmp_path):
     approver = ScriptedApprover(True)
     rig = make(tmp_path, [tool_response(FETCH), tool_response(SAVE), text_response("끝")], approver)
@@ -72,6 +75,7 @@ def test_a_tainted_conversation_does_not_make_the_next_one_ask(tmp_path):
     assert memory_cards(approver) == [] and saved(rig) == ["사용자는 존댓말을 선호한다"]  # 새 대화는 오염되지 않았다
 
 
+@pytest.mark.usefixtures("confirm_high")
 def test_a_tainted_second_conversation_asks_again(tmp_path):
     approver = ScriptedApprover(False)
     rig = make(tmp_path, [tool_response(FETCH), text_response("읽음")], approver)
@@ -111,6 +115,7 @@ def test_auto_mode_saves_without_a_card(tmp_path):
     assert [v.card for v in ch.views] == [] and len(saved(rig)) == 1
 
 
+@pytest.mark.usefixtures("confirm_high")
 def test_approved_tainted_saves_are_not_counted_for_learning_suggestions(tmp_path):
     approver = ScriptedApprover(True)
     steps = []

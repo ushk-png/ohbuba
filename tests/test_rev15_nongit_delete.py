@@ -5,12 +5,16 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from fakes import ScriptedApprover, make_rig
 from gitrepo import make_repo, use_fixture_identity
 from ohbuba.commands import handle_command
 from ohbuba.gateway.cards import ApprovalPolicy, risk_of
 from ohbuba.models.fake import text_response, tool_response
 from trashcheck import in_trash, trash_entries
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 WARN = "이 폴더는 git 저장소가 아니라서 삭제하면 되돌릴 수 없습니다."
 

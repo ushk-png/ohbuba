@@ -21,6 +21,8 @@ import judge as j  # noqa: E402
 import run  # noqa: E402
 import trials as tr  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 # ------------------------------------------------------------------ 핵심 세트
 def test_core_set_leaves_the_long_cases_to_the_monthly_run():

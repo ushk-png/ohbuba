@@ -15,6 +15,8 @@ from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety import backup
 from ohbuba.safety.backup import BackupStore, truncating_overwrites
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 posix_shell = pytest.mark.skipif(sys.platform == "win32", reason="셸 실행 시험은 POSIX 셸을 쓴다(윈도는 PowerShell)")
 
 

@@ -31,6 +31,8 @@ from ohbuba.safety.scope import is_protected_key
 from ohbuba.safety.secrets import redact
 from ohbuba.tools.app_tool import DATA_MARK, AppTool, build_app_tools
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 FAKE_SERVER = Path(__file__).parent / "fake_mcp_server.py"
 GOOD = """\
 name: fake

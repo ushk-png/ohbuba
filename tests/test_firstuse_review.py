@@ -11,6 +11,8 @@ from fakes import FakeClock, ScriptedApprover, make_rig
 from ohbuba.models.fake import text_response, tool_response
 from test_telegram import USER, rig, server  # noqa: F401  (Telegram 시험 대역을 그대로 쓴다)
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 
 def _create(path, body="hello\n"):
     return ("files_edit", {"path": path, "start_line": 1, "end_line": 0, "old_text": "", "new_text": body})
@@ -75,6 +77,7 @@ def test_plain_listing_skips_tool_folders_and_gives_up_on_huge_folders(tmp_path,
 
 
 # ---------------------------------------------------------------- 9. 승인 카드 문구
+@pytest.mark.usefixtures("confirm_medium")
 def test_nongit_new_file_card_says_it_creates_a_file(tmp_path):
     ws = _plain(tmp_path, {})
     approver = ScriptedApprover(True)

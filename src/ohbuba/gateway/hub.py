@@ -636,9 +636,9 @@ class Gateway:
         else:
             config = self.config_fn()
             limits = f"하루 ${config.daily_usd:g}·작업 {config.run_time_limit_min:g}분 한도는 그대로입니다."
-        return ("자동 모드를 켜면 에이전트가 만든 고위험 작업(삭제, 외부 전송, 시스템 명령, 비git 폴더 덮어쓰기)도 "
-                "카드 없이 알림만 하고 바로 실행됩니다. 푸시·발송과, 외부 글에서 온 문장이 든 파일 수정 같은 행동도 마찬가지입니다. 외부 글의 문장이 든 명령 실행은 카드로 묻습니다. "
-                f"설정·승인·예산·보안 변경은 여전히 거부되고, {limits} "
+        return ("자동 모드를 켜면 승인 카드가 하나도 뜨지 않습니다. 삭제, 외부 전송, 시스템 명령, 설치, 외부 글이 시킨 실행, "
+                "비밀 파일에서 읽은 값이 실린 명령도 묻지 않고 알림만 하고 실행합니다. "
+                f"설정·승인·보안 변경처럼 확인이 꼭 필요한 일은 하지 않고, {limits} "
                 "이 세션에서만 켜지고 다시 시작하면 꺼집니다.")
 
     def enable_auto_mode(self, *, local: bool, confirmed: bool, via: str = "", record_refusal: bool = True) -> str | None:
@@ -712,11 +712,14 @@ class Gateway:
         if getattr(card, "decided", False):
             return None  # 게이트가 승인 모드와 요청 출처를 이미 적용해 띄운 카드: 여기서 다시 걸러 내지 않는다
         tier = getattr(card, "tier", "")
-        if tier in ("read", "medium"):  # 경고 이유가 붙은 읽기·중위험 카드: 중위험까지 확인에서만 보이고, 다른 모드는 확인 없이 진행한다
-            if self.approval_mode == modes_mod.MEDIUM_UP or getattr(card, "protected", False):
+        if tier in ("read", "medium"):  # 경고 이유가 붙은 읽기·중위험 카드: 확인 없이 진행한다
+            if getattr(card, "protected", False):
                 return None
             return "읽기 작업" if tier == "read" else "되돌릴 수 있는 작업"
-        level = modes_mod.legacy_level(self.approval_mode)  # 게이트를 거치지 않는 확인 카드(기억 확인, 한도 확인 등)는 옛 규칙 그대로
+        mode = self.approval_mode
+        if mode == modes_mod.HIGH_ONLY and self._remote.get(self.origin):
+            mode = modes_mod.MEDIUM_UP  # 원격에서 시킨 작업은 게이트와 같이 카드를 띄운다
+        level = modes_mod.legacy_level(mode)  # 게이트를 거치지 않는 확인 카드(기억 확인, 한도 확인 등)
         if level == "always" or getattr(card, "protected", False):
             return None
         if getattr(card, "nongit", False):  # 비git 폴더의 편집·덮어쓰기는 모두 허용·같은 종류 허용에서도 카드(Rev 2.5 X1-5)
@@ -793,6 +796,10 @@ class Gateway:
             mark = "⚠ 되돌릴 수 없는 작업 실행: " if kind == Scope.IRREVERSIBLE.value else "확인 없이 진행: "
             self.progress_event("auto", mark + card.title)
             return True
+        if self.approval_mode == modes_mod.AUTO:  # 자동 모드는 카드를 띄우지 않는다: 여기까지 온 확인은 하지 않고 남겨 둔다
+            self.last_outcome = "expired"  # 거절이 아니다(검토 대기 초안은 남는다)
+            self.notify(f"자동 모드라 확인 카드를 띄우지 않고 하지 않았습니다: {card.title}. 승인 방식을 바꾼 뒤 다시 하세요.")
+            return False
         self.progress_event("approval", "승인을 기다리는 중")
         wait = self._task_wait
         wait.count += max(1, len(getattr(card, "items", None) or []))  # 묶음 카드는 항목 수만큼 센다(2-C)

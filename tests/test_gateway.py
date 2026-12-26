@@ -29,6 +29,8 @@ from ohbuba.models.provider import PROVIDERS
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.safety.secrets import redact
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 HIGH = SecurityDecl("high", "low", True)
 LOW = SecurityDecl("low", "high", False)
 SCAN = "find /usr/local/ohbuba-test-nonexistent -name x"  # 읽기 전용이고 경고 카드가 뜨는 무해한 명령
@@ -487,6 +489,7 @@ def test_kernel_excludes_approval_wait_from_run_time_limit(tmp_path):
     assert rig.sink.responses and rig.sink.responses[0].outcome != "time_limit"
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_kernel_stops_the_task_when_approval_limit_is_reached(tmp_path):
     from fakes import make_rig
     from ohbuba.models.fake import text_response, tool_response

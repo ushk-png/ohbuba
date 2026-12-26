@@ -29,6 +29,8 @@ from ohbuba.tools.files_edit import FilesEdit
 from ohbuba.tools.files_read import FilesRead
 from ohbuba.tools.workspace import Workspace
 
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
+
 # ------------------------------------------------------------------ 시료(개인 정보 없음)
 
 

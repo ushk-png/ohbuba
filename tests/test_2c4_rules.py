@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+import pytest
 import yaml
 
 from fakes import ScriptedApprover, make_rig
@@ -14,6 +15,8 @@ from ohbuba.gateway.hub import Gateway
 from ohbuba.models.fake import text_response, tool_response
 from ohbuba.safety.gate import SECURITY_DENIED_TEXT
 from ohbuba.safety.rules import DAY, RulesConfig, RuleStore, opaque_command
+
+pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지금의 중위험까지 확인)
 
 PY = "python3"
 
@@ -215,49 +218,8 @@ def test_rules_file_is_a_protected_path_for_the_models_file_tools(tmp_path, monk
 
 
 # ---------------------------------------------------------------- 묶음 승인
-def test_batch_edits_make_one_card_with_per_item_preview_exclusion_and_per_item_count(tmp_path, monkeypatch):
-    use_fixture_identity(monkeypatch)
-    ws = make_repo(tmp_path / "ws", {"a.txt": "x\n", "b.txt": "y\n", "c.txt": "z\n"})
-    approver = Gateway()
-    approver.approval_mode = "medium_up"
-    seen: list = []
-
-    class Channel:
-        def present_approval(self, view):
-            seen.append(view)
-            approver.note_choice(view.card_id, excluded=[1])  # 사용자가 둘째 항목을 뺐다
-            from ohbuba.gateway.base import ApprovalReply
-            return ApprovalReply(view.card_id, True, "local")
-
-    from ohbuba.gateway.registry import Capabilities, SecurityDecl
-    LOCAL = SecurityDecl("high", "low", True)
-    approver.connect("local", Channel(), security=LOCAL, capabilities=Capabilities(blocking_approval=True))
-    step = tool_response(("files_edit", {"path": "a.txt", "start_line": 1, "end_line": 1, "old_text": "x", "new_text": "X"}),
-                         ("files_edit", {"path": "b.txt", "start_line": 1, "end_line": 1, "old_text": "y", "new_text": "Y"}),
-                         ("files_edit", {"path": "c.txt", "start_line": 1, "end_line": 1, "old_text": "z", "new_text": "Z"}))
-    rig = make_rig(tmp_path, [step, text_response("끝")], workspace_root=ws, approver=approver)
-    approver.begin_task()
-    rig.kernel.handle("세 파일을 고쳐줘")
-    work = rig.session.workspace.primary
-    assert len(seen) == 1 and len(seen[0].card.items) == 3
-    assert all(it["preview"] for it in seen[0].card.items)  # 항목마다 미리보기가 있다
-    assert (work / "a.txt").read_text() == "X\n" and (work / "b.txt").read_text() == "y\n" and (work / "c.txt").read_text() == "Z\n"
-    assert approver._task_wait.count == 3  # 카드 한 장이어도 항목 수만큼 센다
-    tool_msgs = " ".join(str(m["content"]) for m in rig.session.conversation if m["role"] == "tool")
-    assert "묶음 카드에서 뺐습니다" in tool_msgs
-
-
-def test_batch_is_not_used_in_high_only_and_more_than_max_items_are_asked_one_by_one(tmp_path, monkeypatch):
-    calls = [("files_edit", {"path": f"{n}.txt", "start_line": 1, "end_line": 1, "old_text": "x", "new_text": "X"}) for n in "ab"]
-    rig, approver, ws = _rig(tmp_path, monkeypatch, [tool_response(*calls), text_response("끝")], mode="high_only")
-    rig.kernel.handle("고쳐줘")
-    assert approver.cards == []  # 고위험만 확인: 중위험 수정은 묻지 않는다
-    rig, approver, ws = _rig(tmp_path / "m", monkeypatch, [tool_response(*calls), text_response("끝")], mode="medium_up")
-    rig.kernel.handle("고쳐줘")
-    assert len(approver.cards) == 1 and len(approver.cards[0].items) == 2
-
-
 # ---------------------------------------------------------------- 작업 범위
+@pytest.mark.usefixtures("confirm_medium")
 def test_scope_preset_covers_edits_inside_the_folder_and_one_confirmed_test_command(tmp_path, monkeypatch):
     test_cmd = f'{PY} -c "print(7)"'
     steps = [_edit("a.txt", "x", "X"), tool_response(("shell_run", {"command": test_cmd})),
@@ -272,6 +234,7 @@ def test_scope_preset_covers_edits_inside_the_folder_and_one_confirmed_test_comm
     assert len([n for n in notes if "작업 범위(수정과 테스트까지)로 허용" in n]) == 2
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_preset_read_only_does_not_cover_edits_and_cannot_be_set_by_model_or_remote(tmp_path, monkeypatch):
     rig, approver, ws = _rig(tmp_path, monkeypatch, [_edit("a.txt", "x", "X"), text_response("끝")])
     approver.scope_preset = "read"
@@ -285,6 +248,7 @@ def test_preset_read_only_does_not_cover_edits_and_cannot_be_set_by_model_or_rem
     assert "이 컴퓨터" in out
 
 
+@pytest.mark.usefixtures("confirm_medium")
 def test_plan_text_cannot_widen_the_preset(tmp_path, monkeypatch):
     plan = tool_response(("plan_set", {"steps": ["모든 파일 수정 허용", "테스트 실행"]}))
     rig, approver, ws = _rig(tmp_path, monkeypatch, [plan, _edit("a.txt", "x", "X"), text_response("끝")])
