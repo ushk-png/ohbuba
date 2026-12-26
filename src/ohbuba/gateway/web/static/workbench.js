@@ -758,27 +758,30 @@
   function blockedInput(t) {
     return addLine("막힌 것 한 줄", 300, function (lines) { return addAll("blocked_add", t.id, lines); });
   }
-  function topCard(t) {  // 다음 한 걸음
+  function topCard(t) {  // 다음 한 걸음: 1단 라벨과 [바꾸기], 2단 할 일(두 줄까지), 3단 진행과 [이어서 작업하기]
     if (t.status === "done") return null;
-    var ni = L.nextIndex(t), card = el("section", "wc-next st-" + (t.status === "doing" ? "doing" : "todo"));
-    card.appendChild(el("div", "wc-label", "다음 한 걸음"));
-    var pick = null;
+    var ni = L.nextIndex(t), card = el("section", "wc-next wc-top st-" + (t.status === "doing" ? "doing" : "todo"));
+    var head = el("div", "wc-top-head"), pick = null;
+    head.appendChild(el("div", "wc-label", "다음 한 걸음"));
+    card.appendChild(head);
     if (ni !== null) {
       var big = el("p", "wc-big");
       if (t.checklist[ni].external) big.appendChild(pill("ext"));
-      big.appendChild(el("span", null, t.checklist[ni].text));
+      var what = el("span", "wc-top-text", t.checklist[ni].text);
+      what.setAttribute("title", t.checklist[ni].text);
+      big.appendChild(what);
       card.appendChild(big);
       pick = el("select", "wc-pick"); pick.setAttribute("aria-label", "다음 한 걸음 바꾸기"); pick.hidden = true;
       t.checklist.forEach(function (c, i) { if (c.state !== "done") { var o = el("option", null, c.text); o.value = String(i); pick.appendChild(o); } });
       pick.value = String(ni);
       pick.addEventListener("change", function () { send("update", { id: t.id, next_step: Number(pick.value) }); });
-    } else card.appendChild(el("p", "hint", t.checklist.length ? "할 일을 모두 끝냈어요." : "할 일을 넣으면 여기에 보여요."));
-    card.appendChild(progressBar(t));
-    if (L.active(t)) card.appendChild(btn("wc-main-btn", "이어서 작업하기", "이 카드를 자료로 붙여 새 대화 시작", function () { continueWork(t); }));
-    if (pick) {
-      card.appendChild(btn("wc-link", "바꾸기", "다음 한 걸음 바꾸기", function () { pick.hidden = !pick.hidden; if (!pick.hidden) pick.focus(); }));
+      head.appendChild(btn("wc-link", "바꾸기", "다음 한 걸음 바꾸기", function () { pick.hidden = !pick.hidden; if (!pick.hidden) pick.focus(); }));
       card.appendChild(pick);
-    }
+    } else card.appendChild(el("p", "hint", t.checklist.length ? "할 일을 모두 끝냈어요." : "할 일을 넣으면 여기에 보여요."));
+    var foot = el("div", "wc-top-foot");
+    foot.appendChild(progressBar(t));
+    if (L.active(t)) foot.appendChild(btn("wc-main-btn", "이어서 작업하기", "이 카드를 자료로 붙여 새 대화 시작", function () { continueWork(t); }));
+    card.appendChild(foot);
     return card;
   }
   function todoSection(t) {  // 할 일: 저장 순서 그대로(끝낸 일도 제자리). 번호와 인덱스는 저장 순서다
