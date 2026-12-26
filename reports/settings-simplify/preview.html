@@ -659,6 +659,7 @@ body.wc-expanded .stage{display:none}
 .wc-rel a{overflow-wrap:anywhere}
 .wc-go{display:flex;color:var(--muted);flex:none}
 .wc-rel+.row{margin-top:.6rem}
+.wc-chatpick{flex:1;min-width:0;max-width:100%}
 .workbench .tv-c-gray{--tv-bg:var(--soft);--tv-fg:var(--muted)}  /* :root의 회색 변수는 밝은 값으로 굳어 있어 여기서 다시 정한다 */
 .wc-items{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .wc-item{position:relative;display:flex;gap:.4rem;align-items:flex-start;padding:.15rem 0}
@@ -681,8 +682,13 @@ body.wc-expanded .stage{display:none}
 .wc-closed summary{cursor:pointer;color:var(--muted);font-size:var(--fs-s);min-height:44px;display:flex;align-items:center}
 .wc-day{font-size:var(--fs-s);color:var(--muted);margin-top:.4rem}
 .wc-log{display:flex;gap:.3rem;align-items:center;flex-wrap:wrap;font-size:var(--fs-m)}
-.wc-change{display:flex;gap:.4rem;align-items:flex-start;font-size:var(--fs-m);margin-top:.6rem}
+.wc-change{font-size:var(--fs-m);margin-top:.6rem}
+.wc-change .h{display:flex;gap:.4rem;align-items:flex-start}
 .wc-change .b{flex:1;min-width:0;overflow-wrap:anywhere}
+.wc-change summary{cursor:pointer}
+.wc-change .f{display:flex;gap:.5rem;align-items:center}
+.wc-change .f button{flex:none}
+.wc-change .f .hint{min-width:0;overflow-wrap:anywhere}
 .wc-dfoot{display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap}
 /* 대화창: 카드 바와 알림 칩 */
 .wc-bar{display:flex;gap:.7rem;align-items:center;margin:.6rem auto 0;width:calc(100% - 2rem);max-width:48rem;border:1px solid var(--line);border-radius:16px;background:var(--card);padding:.45rem .9rem;text-align:left;font-size:var(--fs-s)}
@@ -764,7 +770,17 @@ body.wc-expanded .stage{display:none}
 .workbench .wc-main-btn{min-height:44px;border-radius:12px;border:1px solid var(--accent);background:transparent;color:var(--accent);font-size:var(--fs-m);font-weight:600}
 .workbench .wc-main-btn.blocked{border-color:var(--wc-blocked);color:var(--wc-blocked)}
 .workbench .wc-main-btn.waiting{border-color:var(--wc-waiting);color:var(--wc-waiting)}
-.wc-next .wc-link{align-self:flex-end}
+/* 다음 한 걸음 카드: 낮게. 버튼은 보이는 높이만 줄이고 눌리는 영역은 ::after로 44px를 지킨다 */
+.wc-next.wc-focus{padding:.5rem .7rem;gap:.3rem}
+.wc-focus-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.wc-focus .wc-focus-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.wc-focus .wc-pick{width:100%}
+.wc-focus-foot{display:flex;align-items:center;gap:.7rem}
+.wc-focus-foot .wc-progress{flex:1;min-width:0}
+.workbench .wc-focus .wc-link{position:relative;min-height:0;line-height:1.3;padding-block:0}
+.workbench .wc-focus .wc-main-btn{position:relative;flex:none;min-height:32px;height:32px;padding:0 .9rem;line-height:1;white-space:nowrap}
+.wc-focus .wc-link::after{content:"";position:absolute;left:0;right:0;top:50%;height:44px;transform:translateY(-50%)}
+.wc-focus .wc-main-btn::after{content:"";position:absolute;left:0;right:0;top:-7px;bottom:-7px}
 .wc-shead{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 .wc-shead h4{margin:0;font-size:var(--fs-m);color:var(--fg)}
 .wc-todo{display:flex;flex-direction:column;gap:.4rem}

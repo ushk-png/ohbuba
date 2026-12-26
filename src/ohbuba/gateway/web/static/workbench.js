@@ -22,7 +22,8 @@
   };
   var csrf = "", state = { tasks: [], drafts: [], conversation_id: "" }, loaded = false;
   var prefs = loadPrefs(), filter = "", openId = null, seenAt = null, timer = null, toastTimer = null;
-  var briefOpen = false, doneOpen = false, folds = {}, editDone = false, doneFolded = false, logAll = false;  // 접고 편 상태(이 화면을 연 동안만)
+  var briefOpen = false, doneOpen = false, folds = {}, editDone = false, doneFolded = false, logAll = false, linkKind = "conversations";
+  var recentChats = null;  // 관련 대화 선택 목록(사이드바 기록과 같은 자료)  // 접고 편 상태(이 화면을 연 동안만)
   var LOG_FIRST = 5;  // 수행한 작업 내역을 처음에 보이는 건수
   var narrow = window.matchMedia("(max-width:700px)");
   var MIN_W = 300, STAGE_MIN = 360;  // 폭 조절: 작업창 최소, 대화창에 남길 최소
@@ -489,8 +490,15 @@
     });
     if (openId === t.id) closeDetail();
   }
-  // 한글처럼 글자를 조합하는 중의 엔터는 입력기 몫이다. 처리하면 마지막 글자가 따로 한 번 더 올라간다
-  function composing(e) { return e.isComposing || e.keyCode === 229; }
+  // 한글처럼 글자를 조합하는 중의 엔터는 입력기 몫이다. 처리하면 마지막 글자가 따로 한 번 더 올라간다.
+  // 조합이 끝난 직후에 Enter를 보내는 브라우저는 isComposing이 꺼져 있어, 입력칸마다 조합 시작·끝을 직접 본다
+  var IME_AFTER_MS = 100;
+  function imeGuard(input) {  // 돌려주는 함수가 참이면 그 엔터는 무시한다
+    var on = false, endedAt = -Infinity;
+    input.addEventListener("compositionstart", function () { on = true; });
+    input.addEventListener("compositionend", function () { on = false; endedAt = Date.now(); });
+    return function (e) { return !!e.isComposing || e.keyCode === 229 || on || Date.now() - endedAt < IME_AFTER_MS; };
+  }
   // 글을 누르면 바로 편집하고, 엔터나 다른 곳을 누르면 저장한다(저장 버튼 없음)
   function inlineText(value, opts) {
     var span = el(opts.tag || "span", "wc-edit " + (opts.cls || ""), value || opts.placeholder || "");
@@ -507,6 +515,7 @@
         if (input.value !== (value || "")) opts.save(input.value);
         else renderDetail();
       }
+      var composing = imeGuard(input);
       input.addEventListener("keydown", function (e) {
         if (e.key === "Enter" && !composing(e)) { e.preventDefault(); save(); }
         if (e.key === "Escape") { done = true; renderDetail(); }
@@ -520,7 +529,7 @@
   }
   function notesBox(t) {  // 내 메모: 늘 보이는 4줄 칸. 쓰다가 1.2초 멈추거나 벗어나면 저장하고, 저장 때 다시 그리지 않는다
     var box = el("textarea", "wc-notes"), saved = t.notes || "", timer = null;
-    box.rows = 4; box.maxLength = 4000; box.value = saved; box.placeholder = "나만 보는 메모";
+    box.rows = 4; box.maxLength = 4000; box.value = saved;
     box.setAttribute("aria-label", "내 메모");
     function save() {
       clearTimeout(timer);
@@ -536,6 +545,7 @@
   function addLine(placeholder, max, onAdd) {  // 엔터로 이어 추가, 줄바꿈이 있는 글을 붙여 넣으면 여러 항목
     var input = el("input", "wc-add"); input.type = "text"; input.maxLength = max; input.placeholder = placeholder;
     input.setAttribute("aria-label", placeholder);
+    var composing = imeGuard(input);
     input.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || composing(e) || !input.value.trim()) return;
       e.preventDefault();
@@ -626,6 +636,7 @@
           var again = $("wc-detail").querySelector("[data-add='기준 한 줄 추가']"); if (again) again.focus();
         }).catch(function (e) { input.value = v; toast(e.message); });
       };
+      var composing = imeGuard(input);
       input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); add(); } });
       row.appendChild(input);
       row.appendChild(btn(null, "추가", "기준 추가", add));
@@ -697,7 +708,11 @@
       mark.appendChild(arrow); mark.appendChild(document.createTextNode("다음"));
       line.appendChild(mark);
     }
-    if (c.by === "ai") line.appendChild(el("span", "wc-pill ai", "AI가 적음"));
+    if (c.by === "ai") {
+      var wrote = el("span", "wc-pill ai", "AI가 적음");
+      wrote.setAttribute("title", "AI가 대화를 보고 적은 줄이에요. 글을 고치면 표시가 없어져요.");
+      line.appendChild(wrote);
+    }
     if (c.external) extMark(line, t, "checklist", i);
     line.appendChild(inlineText(c.text, { label: "할 일", max: 200, save: function (v) { send("check_edit", { id: t.id, index: i, text: v }); } }));
     body.appendChild(line);
@@ -744,32 +759,35 @@
   function blockedInput(t) {
     return addLine("막힌 것 한 줄", 300, function (lines) { return addAll("blocked_add", t.id, lines); });
   }
-  function topCard(t) {  // 다음 한 걸음
+  function topCard(t) {  // 다음 한 걸음: 1단 라벨과 [바꾸기], 2단 할 일(두 줄까지), 3단 진행과 [이어서 작업하기]
     if (t.status === "done") return null;
-    var ni = L.nextIndex(t), card = el("section", "wc-next st-" + (t.status === "doing" ? "doing" : "todo"));
-    card.appendChild(el("div", "wc-label", "다음 한 걸음"));
-    var pick = null;
+    var ni = L.nextIndex(t), card = el("section", "wc-next wc-focus st-" + (t.status === "doing" ? "doing" : "todo"));
+    var head = el("div", "wc-focus-head"), pick = null;
+    head.appendChild(el("div", "wc-label", "다음 한 걸음"));
+    card.appendChild(head);
     if (ni !== null) {
       var big = el("p", "wc-big");
       if (t.checklist[ni].external) big.appendChild(pill("ext"));
-      big.appendChild(el("span", null, t.checklist[ni].text));
+      var what = el("span", "wc-focus-text", t.checklist[ni].text);
+      what.setAttribute("title", t.checklist[ni].text);
+      big.appendChild(what);
       card.appendChild(big);
       pick = el("select", "wc-pick"); pick.setAttribute("aria-label", "다음 한 걸음 바꾸기"); pick.hidden = true;
       t.checklist.forEach(function (c, i) { if (c.state !== "done") { var o = el("option", null, c.text); o.value = String(i); pick.appendChild(o); } });
       pick.value = String(ni);
       pick.addEventListener("change", function () { send("update", { id: t.id, next_step: Number(pick.value) }); });
-    } else card.appendChild(el("p", "hint", t.checklist.length ? "할 일을 모두 끝냈어요." : "할 일을 넣으면 여기에 보여요."));
-    card.appendChild(progressBar(t));
-    if (L.active(t)) card.appendChild(btn("wc-main-btn", "이어서 작업하기", "이 카드를 자료로 붙여 새 대화 시작", function () { continueWork(t); }));
-    if (pick) {
-      card.appendChild(btn("wc-link", "바꾸기", "다음 한 걸음 바꾸기", function () { pick.hidden = !pick.hidden; if (!pick.hidden) pick.focus(); }));
+      head.appendChild(btn("wc-link", "바꾸기", "다음 한 걸음 바꾸기", function () { pick.hidden = !pick.hidden; if (!pick.hidden) pick.focus(); }));
       card.appendChild(pick);
-    }
+    } else card.appendChild(el("p", "hint", t.checklist.length ? "할 일을 모두 끝냈어요." : "할 일을 넣으면 여기에 보여요."));
+    var foot = el("div", "wc-focus-foot");
+    foot.appendChild(progressBar(t));
+    if (L.active(t)) foot.appendChild(btn("wc-main-btn", "이어서 작업하기", "이 카드를 자료로 붙여 새 대화 시작", function () { continueWork(t); }));
+    card.appendChild(foot);
     return card;
   }
   function todoSection(t) {  // 할 일: 저장 순서 그대로(끝낸 일도 제자리). 번호와 인덱스는 저장 순서다
     var p = L.progress(t), todo = section("할 일", "wc-todo", el("span", "hint", p.total ? p.text + " 끝남" : ""));
-    todo.appendChild(el("p", "wc-help", "내가 할 일이에요. ‘AI가 적음’ 줄은 AI가 대화를 보고 적은 것이고, 글을 고치면 표시가 없어져요."));
+    todo.appendChild(el("p", "wc-help", "내가 할 일이에요. 끝내면 체크하세요."));
     if (p.done > L.DONE_FOLD) {
       var toggle = btn("wc-link wc-donefold", "끝낸 일 " + p.done + "개 " + (doneFolded ? "펴기" : "접기"), null,
         function () { doneFolded = !doneFolded; renderDetail(); });
@@ -820,25 +838,63 @@
     });
     if (!any) d.appendChild(el("p", "wc-help", "관련 사항이 아직 없어요."));
     var lk = el("select"); lk.setAttribute("aria-label", "관련 사항 종류");
-    ["urls", "outputs", "tasks"].forEach(function (k) { var o = el("option", null, names[k]); o.value = k; lk.appendChild(o); });
+    [["conversations", "관련 대화"], ["outputs", "파일"], ["urls", "링크"]].forEach(function (x) {  // 관련 카드는 여기서 고르지 않는다
+      var o = el("option", null, x[1]); o.value = x[0]; lk.appendChild(o);
+    });
+    lk.value = linkKind;
     var lrow = el("div", "row"); lrow.appendChild(lk);
-    function addLinks(lines) {
-      return lines.reduce(function (p, v) { return p.then(function () { return post("link_add", { id: t.id, kind: lk.value, value: v }); }); }, Promise.resolve())
+    function addLinks(kind, lines) {
+      return lines.reduce(function (p, v) { return p.then(function () { return post("link_add", { id: t.id, kind: kind, value: v }); }); }, Promise.resolve())
         .catch(function (e) { toast(e.message); });
     }
-    var linkInput = addLine("http(s) 링크, ~/… 경로, 카드 번호", 300, addLinks);
-    lrow.appendChild(linkInput);
+    var pickChat = el("select", "wc-chatpick"); pickChat.setAttribute("aria-label", "관련 대화 고르기");
+    var inputs = {};
+    [["outputs", "~/… 경로"], ["urls", "http(s):// 주소"]].forEach(function (x) {
+      inputs[x[0]] = addLine(x[1], 300, function (lines) { return addLinks(x[0], lines); });
+    });
+    function fillChats() {  // 사이드바 기록과 같은 목록. 이름은 첫 사용자 메시지 앞부분이다
+      var linked = ((t.links || {}).conversations || []).map(function (e) { return e.value; });
+      var picked = pickChat.value;
+      pickChat.textContent = "";
+      var head = el("option", null, recentChats === null ? "대화 목록을 불러오는 중…" : "대화를 고르세요");
+      head.value = ""; pickChat.appendChild(head);
+      (recentChats || []).forEach(function (c) {
+        if (linked.indexOf(c.id) !== -1) return;
+        var d = c.last_ts ? new Date(c.last_ts * 1000) : null;
+        var o = el("option", null, c.title + (d ? " · " + (d.getMonth() + 1) + "월 " + d.getDate() + "일" : ""));
+        o.value = c.id; pickChat.appendChild(o);
+      });
+      pickChat.value = picked;
+    }
+    function loadChats() {
+      if (!d.open || lk.value !== "conversations") return;
+      fetch("/api/conversations?op=list&kind=chat&offset=0&limit=30", { credentials: "same-origin" })
+        .then(function (r) { return r.json(); }).then(function (r) {
+          if (r.error) throw new Error(r.error);
+          recentChats = r.items || []; fillChats();
+        }).catch(function () { toast("대화 목록을 불러오지 못했어요."); });
+    }
+    function showKind() {
+      pickChat.hidden = lk.value !== "conversations";
+      inputs.outputs.hidden = lk.value !== "outputs";
+      inputs.urls.hidden = lk.value !== "urls";
+    }
+    lk.addEventListener("change", function () { linkKind = lk.value; showKind(); loadChats(); });
+    d.addEventListener("toggle", loadChats);
+    lrow.appendChild(pickChat); lrow.appendChild(inputs.outputs); lrow.appendChild(inputs.urls);
     lrow.appendChild(btn("small", "관련 사항 등록", null, function () {
-      var v = linkInput.value.trim();
-      if (!v) { linkInput.focus(); return; }
-      linkInput.value = "";
-      addLinks([v]);
+      var kind = lk.value, field = kind === "conversations" ? pickChat : inputs[kind], v = field.value.trim();
+      if (!v) { field.focus(); return; }
+      field.value = "";
+      addLinks(kind, [v]);
     }));
+    fillChats(); showKind();
+    if (d.open && recentChats === null) loadChats();
     d.appendChild(lrow);
     return d;
   }
   function changesFold(t) {  // AI가 바꾼 것(되돌리기)과 자동 기록 스위치
-    var changes = (t.changes || []).filter(function (c) { return c.kind !== "create"; }).reverse();  // 만든 일은 대화의 알림에서 되돌린다
+    var changes = L.shownChanges(t).reverse();  // 만든 일은 대화의 알림에서 되돌린다
     var hist = fold("log", "AI가 바꾼 것", "· " + changes.length + "건");
     var sw = el("label", "wc-switch"), cb = el("input"); cb.type = "checkbox"; cb.setAttribute("role", "switch");
     cb.checked = t.auto_record !== false;
@@ -849,14 +905,24 @@
     hist.appendChild(sw);
     hist.appendChild(el("p", "wc-help", "켜 두면 이 카드와 연결된 대화에서 끝낸 일·새 할 일·막힘이 생길 때 AI가 답하기 전에 적어요. 꺼도 직접 시키면 적어요."));
     if (!changes.length) hist.appendChild(el("p", "hint", "AI가 바꾼 것이 아직 없어요."));
-    changes.forEach(function (c) {
-      var line = el("div", "wc-change"), body = el("div", "b"), what = L.changeDetail(c, t);
-      if (c.by !== "user") line.appendChild(pill("ai"));
-      (what.lines.length ? what.lines : [L.changeText(c, t.title)]).forEach(function (x) { body.appendChild(el("div", null, x)); });
-      body.appendChild(el("div", "hint", (what.more ? "외 " + what.more + "건 · " : "") + L.relTime(c.at, nowSec())));
-      line.appendChild(body);
-      if (c.undone_at) line.appendChild(el("span", "hint", "되돌림"));
-      else line.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
+    changes.forEach(function (c) {  // 한 번의 기록이 한 줄 요약이고, 펴면 바뀐 줄이 보인다
+      var line = el("div", "wc-change"), head = el("div", "h"), key = "chg-" + c.id;
+      if (c.by !== "user") head.appendChild(pill("ai"));
+      var det = el("details", "b"), sum = el("summary", null, L.changeSummary(c));
+      det.open = !!folds[key];
+      det.addEventListener("toggle", function () { folds[key] = det.open; });
+      det.appendChild(sum);
+      L.changeDetail(c, t).forEach(function (x) { det.appendChild(el("div", null, x)); });
+      det.appendChild(el("div", "hint", L.relTime(c.at, nowSec())));
+      head.appendChild(det);
+      line.appendChild(head);
+      var foot = el("div", "f");
+      if (c.undone_at) foot.appendChild(el("span", "hint", "되돌림"));
+      else {
+        foot.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
+        foot.appendChild(el("span", "hint wc-undo-what", L.undoPreview(c, t)));
+      }
+      line.appendChild(foot);
       hist.appendChild(line);
     });
     return hist;
@@ -889,7 +955,7 @@
   var shownId = null;
   function renderDetail() {
     var box = $("wc-detail"), t = openId ? find(openId) : null;
-    if (openId !== shownId) { shownId = openId; folds = {}; editDone = false; doneFolded = false; logAll = false; }
+    if (openId !== shownId) { shownId = openId; folds = {}; editDone = false; doneFolded = false; logAll = false; linkKind = "conversations"; }
     root.classList.toggle("detail-open", !!t);
     box.hidden = !t;
     box.textContent = "";
@@ -1006,10 +1072,11 @@
     $("wc-cmd-q").setAttribute("aria-activedescendant", cmdItems.length ? "wc-cmd-" + cmdSel : "");
   }
   $("wc-cmd-q").addEventListener("input", function () { cmdSel = 0; renderCmd(); });
+  var cmdComposing = imeGuard($("wc-cmd-q"));
   $("wc-cmd-q").addEventListener("keydown", function (e) {
     if (e.key === "ArrowDown") { e.preventDefault(); cmdSel = Math.min(cmdItems.length - 1, cmdSel + 1); renderCmd(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); cmdSel = Math.max(0, cmdSel - 1); renderCmd(); }
-    else if (e.key === "Enter" && !composing(e) && cmdItems[cmdSel]) { e.preventDefault(); var x = cmdItems[cmdSel]; closeCmd(); x.run(); }
+    else if (e.key === "Enter" && !cmdComposing(e) && cmdItems[cmdSel]) { e.preventDefault(); var x = cmdItems[cmdSel]; closeCmd(); x.run(); }
   });
   $("wc-cmd").addEventListener("click", function (e) { if (e.target === $("wc-cmd")) closeCmd(); });
   $("wc-cmd-btn").addEventListener("click", openCmd);
