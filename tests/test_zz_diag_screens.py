@@ -12,6 +12,8 @@ NEW = ROOT / "src" / "ohbuba" / "gateway" / "web" / "static"
 BASE = ROOT / "tests" / "_diag_base"
 
 PROBE = """<script>setTimeout(function () {
+  Array.prototype.forEach.call(document.querySelectorAll(".wc-open"), function (x) { if (x.textContent.indexOf("분기 보고서") !== -1) x.click(); });
+  if (document.activeElement) document.activeElement.blur();
   var c = document.querySelector("#wc-detail .wc-next"), out = {card: c.getBoundingClientRect().height, width: window.innerWidth};
   function hit(sel, name) { var b = c.querySelector(sel); if (!b) return; var r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
     out[name] = {h: r.height, up: document.elementFromPoint(x, y - 21.5) === b, down: document.elementFromPoint(x, y + 21.5) === b}; }
