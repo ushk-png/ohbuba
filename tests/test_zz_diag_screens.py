@@ -31,7 +31,7 @@ setTimeout(function () {
 
 
 def card(seq, cid, label, title, command):
-    return {"seq": seq, "type": "card", "card_id": "c%d" % seq, "title": title, "tool": "shell_run", "command_text": command,
+    return {"seq": seq, "type": "card", "card_id": f"c{seq}", "title": title, "tool": "shell_run", "command_text": command,
             "impact": "원격에 반영됩니다", "reversible": "어려움", "reasons": [], "hash_prefix": "ab12cd34", "risk": "warning",
             "expires_at": NOW + 900, "state": "pending", "can_approve": True, "confirm_chars": 0, "risk_text": "밖으로 보냄",
             "conversation_id": cid, **({"conversation_label": label} if label else {})}
@@ -49,7 +49,9 @@ def data():
     old = conv("old", "지난주 회의록 요약", "", True)
     roster = [{"id": "A", "number": 1, "title": "보고서 정리해 줘 그리고 올…"}, {"id": "B", "number": 2, "title": "보고서 정리해 줘 그리고 보…"}]
     base = {"approval_mode": "high_only", "channels": {}, "pending_cards": []}
-    lst = lambda *items: {"items": list(items), "more": False, "next": len(items), "current": items[0]["id"], "scheduled_collapsed": True}
+    def lst(*items):
+        return {"items": list(items), "more": False, "next": len(items), "current": items[0]["id"], "scheduled_collapsed": True}
+
     return {"state": {"two": {**base, "conversations": roster, "viewed_conversation": "B"},
                       "full": {**base, "conversations": roster, "viewed_conversation": "B"}, "one": base},
             "items": {"two": [user, a, b], "full": [user], "one": [user, card(2, "A", "", "원격 저장소로 푸시", "git push origin report-draft")]},
