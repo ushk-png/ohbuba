@@ -1299,7 +1299,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     adapter.gateway.note_choice(card_id, remember=str(data.get("remember", "")),
                                                 excluded=excluded if isinstance(excluded, list) else None, local=local,
                                                 allow_remote_rules=server.allow_remote_rules(),
-                                                checks=checks if isinstance(checks, list) else None)
+                                                checks=checks if isinstance(checks, list) else None,
+                                                text=str(data.get("text", "")))
                 result = adapter.respond(card_id, bool(data.get("approved")), str(data.get("confirm", "")),
                                          local=local, choice=str(data.get("choice", "")),
                                          reason=str(data.get("reason", ""))[:300])
@@ -1331,7 +1332,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": adapter.post_message(text, local=local,
                                                                            session_id=server.session_id)})
             elif path == "/api/memory":
-                if adapter.memory_fn is None or data.get("op") not in ("delete", "undo", "update", "mode", "refresh"):
+                if adapter.memory_fn is None or data.get("op") not in ("delete", "undo", "update", "mode", "refresh",
+                                                                        "knowhow_delete"):
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "알 수 없는 요청입니다"})
                 else:
                     self._json(HTTPStatus.OK, adapter.memory_fn(data, not local))

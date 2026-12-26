@@ -85,6 +85,8 @@ from ohbuba.kernel.exit import (
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
 from ohbuba.kernel.work_contract import NOTICE_HEAD
+from ohbuba.knowhow import inject as knowhow_inject
+from ohbuba.knowhow.store import KnowhowStore
 from ohbuba.ledger import Ledger
 from ohbuba.memory import commands as memory_commands
 from ohbuba.memory.manager import MemorySettings, manager_for
@@ -138,6 +140,7 @@ from ohbuba.tools.base import (
     tool_error_text,
 )
 from ohbuba.tools.files_read import mark_prefetched_full
+from ohbuba.tools.knowhow_tool import KnowhowContext
 from ohbuba.tools.screen_capture import prune_old
 from ohbuba.tools.telegram_send import TelegramSendFile
 from ohbuba.tools.user_tool import ToolContext, build_user_tools
@@ -335,6 +338,7 @@ class _RunState:
     started: float
     auto_deleted: list[str] = field(default_factory=list)  # A2 6.5: 카드 없이 휴지통으로 옮긴 것(복원 명령 포함 한 줄)
     auto_installs: list[str] = field(default_factory=list)  # 2F-45: 자동 모드에서 카드 없이 설치한 패키지(이름·버전)
+    knowhow_shown: knowhow_inject.RunShown = field(default_factory=knowhow_inject.RunShown)  # 이번 실행에 붙인 노하우
     stop_noted: bool = False  # 2F-50: 멈춤 이유를 이번 실행에서 이미 기록했다(실행당 1건)
     wait_base: float = 0.0  # 시작할 때까지 쌓인 승인 대기 시간(실행 시간 상한에서 뺀다)
     calls: int = 0
@@ -711,6 +715,11 @@ class Kernel:
         if unattended is None and self._memory.settings.save_mode != "auto":
             self._memory.notify_startup(f"기억 설정: 저장 모드가 {self._memory.settings.save_mode}입니다.")
         self._env.memory = self._memory
+        self._knowhow = KnowhowContext(
+            KnowhowStore(ohbuba_home(), project_id(session.workspace.original_root)),
+            review=None if unattended is not None else self._review_knowhow,
+            remote=lambda: self._turn_remote(), off=self._knowhow_off)
+        self._env.knowhow = self._knowhow
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._memory_block = ""
         # 스킬(2-E): 예약 실행은 지정한 스킬만, 사용자 없는 실행은 초안·검토 카드가 없다
@@ -1034,6 +1043,8 @@ class Kernel:
             hidden.add("app_draft_write")
         if not self._skills.find_on:  # skill_find는 대화 시작 때 스킬이 find_threshold를 넘을 때만 보인다(대화 중 고정)
             hidden.add("skill_find")
+        if self._knowhow.review is None or not self._memory.settings.enabled:
+            hidden.add("knowhow_draft_write")
         self._hidden_tools = frozenset(hidden)
         self._tool_defs = self._visible_defs()
         self._session.tools_hash = definitions_hash(self._tool_defs)
@@ -1226,6 +1237,7 @@ class Kernel:
             backup=BackupStore(ohbuba_home(), session.session_id, ws2.original_root, BackupConfig.from_raw(self._config.raw)),
         )
         env.session_log, env.memory, env.skills = self._session_log, self._memory, self._skills
+        env.knowhow = self._knowhow
         env.user_tools, env.apps, env.user_texts = self._user_tools, self._apps, session.user_texts
         ctx = ConversationContext(session=session, env=env, model_name=self._config.model_name)
         ctx.tools = self._base_tools
@@ -1314,6 +1326,7 @@ class Kernel:
             session.read_texts.clear()
             session.web_pages.clear()
             session.written_paths.clear()
+            self._env.failures.clear()  # 직전 실패는 대화의 것
             session.pending_answer = ""
             session.history_block = ""
             session.requirements = ()  # 요구사항 목록은 대화 소속: 새 대화로 넘기지 않는다(2F-51)
@@ -1398,6 +1411,8 @@ class Kernel:
             block, notes = "", []
         else:
             block, notes = build_block(self._memory.store, budget)
+            tips, tip_notes = knowhow_inject.build_block(self._knowhow.store)  # 기억 뒤의 고정 앞부분(캐시 보존)
+            block, notes = "\n\n".join(x for x in (block, tips) if x), [*notes, *tip_notes]
         self._memory_block = block
         self._compose_prompt()
         self._prefix_notes = [*notes, *getattr(self, "_skill_notes", [])]
@@ -1432,6 +1447,18 @@ class Kernel:
             if message.get("role") == "assistant" and isinstance(message.get("content"), str):
                 return message["content"]
         return ""
+
+    def _knowhow_off(self) -> str:
+        if not self._memory.settings.enabled:
+            return "기억 사용이 꺼져 있습니다(memory.enabled)."
+        return "사용자가 이 대화에서는 저장하지 말라고 했습니다." if self._memory.blocked else ""
+
+    def _review_knowhow(self, card: Card) -> tuple[bool, str | None]:
+        """노하우 저장 카드를 이 컴퓨터에 띄운다. (승인, 카드에서 고친 글)."""
+        approved = bool(self._approver.ask(card))
+        take = getattr(self._approver, "take_choice", None)
+        choice = take(getattr(self._approver, "last_card_id", "")) if callable(take) else None
+        return approved, (choice or {}).get("text")
 
     def _review_skill(self, card: Card, draft: Any) -> tuple[str, str]:
         """스킬 검토 카드를 이 컴퓨터에 띄운다. 승인이면 활성화(한 번에 바꿔 끼우기), 거절이면 초안 삭제."""
@@ -2583,7 +2610,7 @@ class Kernel:
         key = self._args_key(name, raw_args)
         run.repeats[key] = run.repeats.get(key, 0) + 1
         repeat_n = run.repeats[key]
-        text = redact(result.text)  # 모델 입력에는 가려진 값만 간다
+        text = knowhow_inject.neutralize(redact(result.text))  # 모델 입력에는 가려진 값만 간다
         if prepared is not None and getattr(prepared.tool, "external_source", False) and not (
                 result.ok and name == "files_read" and self._is_own_unchanged_file(prepared.args)):
             self._provenance.note(f"{name}({self._source_label(prepared.args)})", text)
@@ -2662,6 +2689,10 @@ class Kernel:
             fail_reason=result.meta.get("fail_reason") if not result.ok else None,
         )
         stall_notice.after_tool(self, run, name, stall_approvals)  # 감독 4단계: 거부 알림과 진척 신호
+        if executed and not result.ok and self._memory.settings.enabled:  # 출처 기록 뒤에 붙인다(승인한 글은 외부 글이 아니다)
+            command = str(prepared.args.get("command", "")) if name == "shell_run" else ""
+            text += knowhow_inject.on_failure(self._knowhow.store, self._env.failures, run.knowhow_shown, name,
+                                              command, result.text)
         return {"role": "tool", "tool_call_id": call_id, "content": text}
 
     def _attach_capture_images(self, session: Any) -> None:

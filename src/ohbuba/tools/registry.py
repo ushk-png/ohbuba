@@ -11,6 +11,7 @@ from ohbuba.tools.files_read import FilesRead
 from ohbuba.tools.files_search import FilesSearch
 from ohbuba.tools.git_push import GitPush
 from ohbuba.tools.git_read import GitDiff, GitLog, GitShow, GitStatus
+from ohbuba.tools.knowhow_tool import KnowhowDraftWrite
 from ohbuba.tools.ledger_record import LedgerRecord
 from ohbuba.tools.memory_tools import MemoryForget, MemorySave, MemorySearch, MemoryUpdate
 from ohbuba.tools.ohbuba_command import OhbubaCommand
@@ -28,4 +29,4 @@ def default_registry() -> ToolRegistry:
     return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), ShellRun(), GitStatus(), GitLog(), GitDiff(), GitShow(), GitPush(), PlanSet(), LedgerRecord(), WebFetch(),
                           SessionSearch(), MemorySave(), MemoryUpdate(), MemoryForget(), MemorySearch(),
                           ScheduleCreate(), OhbubaCommand(), SkillLoad(), SkillFind(), SkillDraftWrite(), ToolDraftWrite(),
-                          AppDraftWrite(), ScreenCapture(), WorkbenchFind(), WorkbenchCreate(), WorkbenchUpdate(), DocRead()])
+                          AppDraftWrite(), KnowhowDraftWrite(), ScreenCapture(), WorkbenchFind(), WorkbenchCreate(), WorkbenchUpdate(), DocRead()])

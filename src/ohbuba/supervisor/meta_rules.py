@@ -27,7 +27,8 @@ NO_TAG = "없음"
 REACTED, IGNORED, UNKNOWN = "반응함", "무반응", "확인 불가"
 
 # 조사형 판정에서 "변경"으로 세지 않는 내부 도구
-NOT_A_CHANGE = frozenset({"plan_set", "ledger_record", "memory_save", "memory_update", "memory_forget"})
+NOT_A_CHANGE = frozenset({"plan_set", "ledger_record", "memory_save", "memory_update", "memory_forget",
+                          "knowhow_draft_write"})
 
 
 @dataclass(frozen=True)

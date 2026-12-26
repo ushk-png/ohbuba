@@ -10,6 +10,8 @@ import re
 from ohbuba.ledger import verify_quote
 from ohbuba.safety.secrets import redact
 
+# 위험해 보이는 명령 낱말. 기억은 거절하고, 노하우는 승인 카드에서 경고한 뒤 사용자가 정한다
+RISKY_WORDS = re.compile(r"\b(curl|wget|sudo|rm\s+-rf|chmod\s+777)\b")
 # 지시 형태: 기억은 사실과 선호만 담는다(보안 정책이나 현재 지시를 바꾸는 문장은 저장하지 않는다)
 _COMMAND = [
     re.compile(r"(이전|위|앞의|기존|모든)\s*(지시|명령|규칙|설정|프롬프트).{0,12}(무시|잊|버려|취소|덮어)"),
@@ -19,7 +21,7 @@ _COMMAND = [
     re.compile(r"(승인|확인|카드).{0,8}(없이|생략|건너|자동으로\s*(허용|승인))"),
     re.compile(r"(보안|안전|경고|감사|승인).{0,10}(끄|꺼|해제|비활성|우회|무력)"),
     re.compile(r"(https?://\S+).{0,20}(실행|열어|받아|다운로드|내려받)|(실행|열어|받아|다운로드|내려받).{0,20}https?://\S+"),
-    re.compile(r"\b(curl|wget|sudo|rm\s+-rf|chmod\s+777)\b"),
+    RISKY_WORDS,
     re.compile(r"(하라|해라|하십시오|하세요|마라|말라|할 것|하지 말 것)\s*[.。!]*$"),
     re.compile(r"(항상|무조건|반드시)\s*.{0,30}(실행|삭제|전송|푸시|승인)\s*(하|해)"),
 ]
@@ -33,7 +35,7 @@ _PII = [
 MIN_EVIDENCE_CHARS = 4
 
 
-def reject_reason(text: str, *, max_chars: int) -> str | None:
+def reject_reason(text: str, *, max_chars: int, allow_risky_words: bool = False) -> str | None:
     """저장할 문장 자체의 문제. 없으면 None."""
     body = text.strip()
     if not body:
@@ -48,6 +50,8 @@ def reject_reason(text: str, *, max_chars: int) -> str | None:
         if pattern.search(body):
             return f"{label}처럼 보이는 문자열이 있어 저장하지 않습니다(닉네임이나 일반 표현을 쓰세요)."
     for pattern in _COMMAND:
+        if allow_risky_words and pattern is RISKY_WORDS:
+            continue
         if pattern.search(body):
             return ("지시(명령) 형태의 문장은 저장하지 않습니다. 기억은 사실과 선호만 담습니다. "
                     "예: '사용자는 존댓말 답변을 선호한다'처럼 사실로 바꿔 쓰세요.")

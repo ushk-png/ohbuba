@@ -34,6 +34,10 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     """웹 '기억' 탭의 목록·검색과 수정·삭제·되돌리기. 동작은 `/기억` 명령과 같은 처리부를 거친다."""
     manager = kernel._memory
     op = data.get("op")
+    knowhow = kernel._knowhow.store
+    if op == "knowhow_delete":
+        found = knowhow.remove(str(data.get("id", "")))
+        return {"message": "노하우를 삭제했습니다(다음 새 대화부터 반영)." if found else "없는 노하우입니다."}
     if op != "list":
         line = {"delete": f"삭제 {data.get('id', '')}", "undo": "되돌리기", "refresh": "새로고침",
                 "update": f"수정 {data.get('id', '')} {data.get('text', '')}",
@@ -49,7 +53,11 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
         entries = entries[:5]
     items = [{"id": e.id, "kind": e.kind, "ts": e.ts, "scope": e.scope,
               "text": e.text[:REMOTE_CHARS] + "…" if remote and len(e.text) > REMOTE_CHARS else e.text} for e in entries]
-    return {"items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}
+    tips = [{"id": i.id, "ts": i.ts, "scope": i.scope, "tool": i.tool, "program": i.program, "code": i.code,
+             "text": i.text[:REMOTE_CHARS] + "…" if remote and len(i.text) > REMOTE_CHARS else i.text}
+            for i in reversed(knowhow.items()) if not q or q.lower() in i.text.lower()]
+    return {"knowhow": tips[:5] if remote and q else tips,
+            "items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}
 
 
 def notice_api(kernel: Any, adapter: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:

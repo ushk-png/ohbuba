@@ -57,6 +57,8 @@ def refuse_reason(name: str, memory: str) -> str | None:
         return "예약 실행 중에는 예약을 만들거나 바꾸거나 지우거나 바로 실행할 수 없습니다(예약은 사용자만 만듭니다)"
     if name == "skill_draft_write":
         return "예약 실행에서는 스킬 초안을 쓰지 않습니다(스킬은 사용자가 이 컴퓨터에서 만들고 승인합니다)"
+    if name == "knowhow_draft_write":
+        return "예약 실행에서는 노하우를 저장하지 않습니다(사용자가 이 컴퓨터에서 승인합니다)"
     if name in MEMORY_WRITE_TOOLS:
         return "예약 실행에서는 기억을 저장·수정·삭제하지 않습니다(기억은 읽기 전용)"
     if memory == "off" and name in MEMORY_READ_TOOLS:

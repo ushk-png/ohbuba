@@ -247,6 +247,7 @@
   }
   function renderCard(c) {
     if (c.skill_review) return renderSkillCard(c);
+    if (c.knowhow) return renderKnowhowCard(c);
     if (c.plan_grant) return renderPlanGrantCard(c);
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
     if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
@@ -281,6 +282,28 @@
     band.appendChild(el("span", "hb-icon", hints.length ? (warn ? "⚠" : "ⓘ") : "✓"));
     band.appendChild(el("span", "hb-text", r.band));
     return band;
+  }
+  // 노하우 저장 카드: 한 줄을 고쳐서 바로 승인한다
+  function renderKnowhowCard(c) {
+    var k = c.knowhow, node = el("div", "card");
+    if ((c.reasons || []).length > 1) node.appendChild(el("div", "warn", "⚠ " + c.reasons[1]));
+    node.appendChild(el("h3", "", "노하우 저장 · " + k.where));
+    node.appendChild(el("div", "meta", k.when));
+    var ta = el("textarea", "knowhow-text"); ta.value = k.text; ta.rows = 2; ta.maxLength = 200;
+    ta.setAttribute("aria-label", "저장할 노하우(고칠 수 있습니다)"); node.appendChild(ta);
+    node.appendChild(el("div", "slot")); fillKnowhowCard(node, c); return node;
+  }
+  function fillKnowhowCard(node, c) {
+    var slot = node.querySelector(".slot"), ta = node.querySelector(".knowhow-text"); slot.textContent = "";
+    if (c.state !== "pending") {
+      ta.disabled = true;
+      slot.appendChild(el("div", "done", ({ approved: "저장을 승인함", denied: "거절됨", expired: "만료됨", stopped: "중단됨" })[c.state] || c.state)); return;
+    }
+    if (!c.can_approve) { slot.appendChild(el("div", "blocked", c.blocked_reason || "이 컴퓨터에서 승인해 주세요")); ta.disabled = true; return; }
+    var row = el("div", "row"), no = el("button", "danger", "거절"), yes = el("button", "ok", "저장");
+    no.onclick = function () { decide(c, false, "", "", "alt"); };
+    yes.onclick = function () { decide(c, true, "", "", "", "", [], [], ta.value.trim()); };
+    row.appendChild(no); row.appendChild(yes); slot.appendChild(row);
   }
   function renderPlanGrantCard(c) {
     var pg = c.plan_grant, node = el("div", "card");
@@ -451,6 +474,7 @@
 
   function fillCard(node, c) {
     if (c.skill_review) return fillSkillCard(node, c);
+    if (c.knowhow) return fillKnowhowCard(node, c);
     if (c.plan_grant) return fillPlanGrantCard(node, c);
     var slot = node.querySelector(".slot"); slot.textContent = "";
     if (c.state !== "pending") {
@@ -512,7 +536,7 @@
   }
   setInterval(function () { Array.prototype.forEach.call(document.querySelectorAll(".card-left"), showLeft); }, 30000);
   function excludedOf(checks) { var out = []; checks.forEach(function (cb, i) { if (!cb.checked) out.push(i); }); return out; }
-  function decide(c, approved, confirm, remember, choice, reason, excluded, checks) {
+  function decide(c, approved, confirm, remember, choice, reason, excluded, checks, text) {
     var entry = items[c.seq], slot = entry && entry.node.querySelector(".slot");
     var locked = slot ? Array.prototype.filter.call(slot.querySelectorAll("button"), function (b) { return !b.disabled; }) : [];
     locked.forEach(function (b) { b.disabled = true; });  // 답이 올 때까지 단추를 잠근다(두 번 눌러 두 번 보내지 않게)
@@ -521,7 +545,7 @@
       locked.forEach(function (b) { b.disabled = false; });
       var busy = slot && slot.querySelector(".card-busy"); if (busy) busy.remove();
     }
-    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, remember: remember || "", excluded: excluded || [], choice: choice || "", reason: reason || "", checks: checks || [] }).then(function (r) {
+    api("/approve", { card_id: c.card_id, approved: approved, confirm: confirm, remember: remember || "", excluded: excluded || [], choice: choice || "", reason: reason || "", checks: checks || [], text: text || "" }).then(function (r) {
       if (r.result === "approved" || r.result === "denied" || r.result === "expired" || r.result === "used") return;  // 카드는 서버의 갱신으로 다시 그려진다
       unlock();
       if (slot) slot.appendChild(el("div", "blocked", r.message || r.error || r.result));
@@ -793,11 +817,14 @@
       if (r.mode) $("mem-mode").value = r.mode;
       if (!memView) memView = window.OhbubaPanel.create({
         box: $("mem-list"), input: $("mem-q"), chipsLabel: "종류", empty: "저장된 기억이 없습니다.", noMatch: "찾는 기억이 없습니다.",
-        chips: [["확인됨", "확인됨", "on"], ["관찰, 미확인", "관찰, 미확인", "warn"]],
-        groups: [["user", "사용자 기억", "blue", "book"], ["project", "프로젝트 기억", "teal", "folder"]]
+        chips: [["확인됨", "확인됨", "on"], ["관찰, 미확인", "관찰, 미확인", "warn"], ["노하우", "노하우", "on"]],
+        groups: [["user", "사용자 기억", "blue", "book"], ["project", "프로젝트 기억", "teal", "folder"], ["knowhow", "노하우", "blue", "book"]]
       });
       memView.set(window.OhbubaPanel.memoryItems(r, {
-        del: function (it) { memCall({ op: "delete", id: it.id }); },  // 서버 답이 되돌리는 방법을 함께 알린다
+        del: function (it) {
+          if (it.id.indexOf("k-") !== 0) return memCall({ op: "delete", id: it.id });  // 서버 답이 되돌리는 방법을 함께 알린다
+          if (window.confirm("이 노하우를 삭제할까요? 되돌릴 수 없습니다.\n\n" + it.text)) memCall({ op: "knowhow_delete", id: it.id });
+        },
         edit: memEditor
       }));
     });
