@@ -559,9 +559,9 @@ button.send,button.send:hover:not(:disabled){background:var(--accent);border-col
 /* 작업대(Rev 2.39): 오른쪽 접이식 패널 */
 /* ---- 작업창(작업카드 단계 2, Rev 2.57 4.7) ---- */
 /* 작업카드 상태색: 앱 테마 변수에 없는 색만 여기 한 곳에 둔다. -fg는 글자·점·막대, -bg는 연한 면(밝은·어두운 값 쌍) */
-:root{--wc-doing:#5A6890;--wc-doing-bg:#ECEEF5;--wc-blocked:#A4443B;--wc-blocked-bg:#F6E1DD;--wc-waiting:#85611F;--wc-waiting-bg:#FBF3E0;--wc-todo:#626674;--wc-todo-bg:#F1EEE8;--wc-done:#2F6B4F;--wc-done-bg:#E4F0E9;--wc-todo-ic:#8A8F98;--band-blocked:#D39A91;--band-doing:#9AA5C8;--band-waiting:#E6D096;--band-todo:#E1DDD6;--band-done:#93BFA7;--wc-shadow:0 1px 2px rgba(29,31,42,.04),0 6px 16px rgba(29,31,42,.03)}
-body.theme-dark{--wc-doing:#A9B6E0;--wc-doing-bg:#262B40;--wc-blocked:#F0A59C;--wc-blocked-bg:#3A2422;--wc-waiting:#E0BC6A;--wc-waiting-bg:#342C18;--wc-todo:#A9ACB8;--wc-todo-bg:#2A2A30;--wc-done:#8FD0AF;--wc-done-bg:#1C3026;--wc-todo-ic:#9AA0AA;--band-blocked:#A8645B;--band-doing:#6B77A3;--band-waiting:#A08A4C;--band-todo:#4A4B54;--band-done:#5A8A71;--wc-shadow:none}
-@media (prefers-color-scheme:dark){body.theme-system{--wc-doing:#A9B6E0;--wc-doing-bg:#262B40;--wc-blocked:#F0A59C;--wc-blocked-bg:#3A2422;--wc-waiting:#E0BC6A;--wc-waiting-bg:#342C18;--wc-todo:#A9ACB8;--wc-todo-bg:#2A2A30;--wc-done:#8FD0AF;--wc-done-bg:#1C3026;--wc-todo-ic:#9AA0AA;--band-blocked:#A8645B;--band-doing:#6B77A3;--band-waiting:#A08A4C;--band-todo:#4A4B54;--band-done:#5A8A71;--wc-shadow:none}}
+:root{--wc-doing:#5A6890;--wc-doing-bg:#ECEEF5;--wc-blocked:#A4443B;--wc-blocked-bg:#F6E1DD;--wc-waiting:#85611F;--wc-waiting-bg:#FBF3E0;--wc-todo:#626674;--wc-todo-bg:#F1EEE8;--wc-done:#2F6B4F;--wc-done-bg:#E4F0E9;--wc-todo-ic:#8A8F98;--band-blocked:#D39A91;--band-doing:#9AA5C8;--band-waiting:#E6D096;--band-todo:#B9A7DB;--band-done:#93BFA7;--wc-shadow:0 1px 2px rgba(29,31,42,.04),0 6px 16px rgba(29,31,42,.03)}
+body.theme-dark{--wc-doing:#A9B6E0;--wc-doing-bg:#262B40;--wc-blocked:#F0A59C;--wc-blocked-bg:#3A2422;--wc-waiting:#E0BC6A;--wc-waiting-bg:#342C18;--wc-todo:#A9ACB8;--wc-todo-bg:#2A2A30;--wc-done:#8FD0AF;--wc-done-bg:#1C3026;--wc-todo-ic:#9AA0AA;--band-blocked:#A8645B;--band-doing:#6B77A3;--band-waiting:#A08A4C;--band-todo:#7A6AA8;--band-done:#5A8A71;--wc-shadow:none}
+@media (prefers-color-scheme:dark){body.theme-system{--wc-doing:#A9B6E0;--wc-doing-bg:#262B40;--wc-blocked:#F0A59C;--wc-blocked-bg:#3A2422;--wc-waiting:#E0BC6A;--wc-waiting-bg:#342C18;--wc-todo:#A9ACB8;--wc-todo-bg:#2A2A30;--wc-done:#8FD0AF;--wc-done-bg:#1C3026;--wc-todo-ic:#9AA0AA;--band-blocked:#A8645B;--band-doing:#6B77A3;--band-waiting:#A08A4C;--band-todo:#7A6AA8;--band-done:#5A8A71;--wc-shadow:none}}
 /* 글자 크기는 em 4단계만 쓴다. 단계가 붙은 요소는 서로 겹쳐 두지 않는다(em이 곱해지지 않게). 가장 작은 .9em은 작게(13.5px)에서 12.15px */
 :root{--fs-s:.9em;--fs-m:1em;--fs-l:1.15em;--fs-x:1.4em}
 .workbench{position:relative;display:flex;flex-direction:column;flex:0 1 auto;width:var(--wb-w,min(720px,60vw));min-width:300px;border-left:1px solid var(--line);background:var(--side);min-height:0}
@@ -782,6 +782,7 @@ body.wc-expanded .stage{display:none}
 .workbench .wc-main-btn.waiting{border-color:var(--wc-waiting);color:var(--wc-waiting)}
 /* 다음 한 걸음 카드: 낮게. 버튼은 보이는 높이만 줄이고 눌리는 영역은 ::after로 44px를 지킨다 */
 .wc-next.wc-focus{padding:.5rem .7rem;gap:.3rem}
+.wc-next.wc-focus{border-left-width:4px}  /* 띠 색은 목록 카드와 같은 상태 규칙(.st-*), 너비는 대화창 카드와 같다 */
 .wc-focus-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 .wc-focus .wc-focus-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .wc-focus .wc-pick{width:100%}
