@@ -53,6 +53,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
           "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
           "/appsview.js": ("appsview.js", "text/javascript; charset=utf-8"),
+          "/improveview.js": ("improveview.js", "text/javascript; charset=utf-8"),
           "/panelview.js": ("panelview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
@@ -598,7 +599,8 @@ CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(
 # 설정·승인 값을 바꾸는 POST(2F-8 R2). 모두 이 컴퓨터에서만 되는 경로라 원격은 각 처리기가 CSRF와 상관없이 거부한다
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
                              "/api/approvals/level", "/api/stopcard", "/api/phone-window", "/api/config/confirm",
-                             "/api/config/cancel", "/api/config/undo", "/api/notice-mark"})
+                             "/api/config/cancel", "/api/config/undo", "/api/notice-mark",
+                             "/api/improvements"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -923,6 +925,16 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "알림 집계를 쓸 수 없습니다"})
                 else:
                     status, body = adapter.notice_fn("stats", {})
+                    self._json(status, body)
+            elif path == "/api/improvements":  # 감독관 개선 후보와 장부(읽기만): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                elif not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                elif adapter.improve_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "개선 후보를 볼 수 없습니다"})
+                else:
+                    status, body = adapter.improve_fn("list", {})
                     self._json(status, body)
             elif path == "/api/runinfo":  # 설정의 읽기 전용 실행 정보(E4): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
                 self._run_info()
@@ -1311,6 +1323,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "알림 표시를 쓸 수 없습니다"})
                 else:
                     status, body = adapter.notice_fn("mark", data)
+                    self._json(status, body)
+            elif path == "/api/improvements":  # 감독관 개선의 [진단]·[적용]·[거절]·[보류]·[원래대로]: 이 컴퓨터에서만, CSRF 확인
+                if not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 눌러 주세요")
+                elif adapter.improve_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "개선 기능을 쓸 수 없습니다"})
+                else:
+                    status, body = adapter.improve_fn(str(data.get("op", "")), data)
                     self._json(status, body)
             elif path == "/unstage":
                 adapter.unstage(str(data.get("id", "")))

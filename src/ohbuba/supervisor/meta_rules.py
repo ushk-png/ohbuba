@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 SHORT_RUN_CALLS = 15  # 모델 호출이 이보다 적으면 짧은 작업(알림을 보내지 않고 기록)
 RESEARCH_MIN_READS = 8  # 조사·분석형: 검색·읽기 최소 횟수(변경 0회일 때). 사용은 2차
@@ -45,8 +46,38 @@ class Step:
     test_run: bool = False  # 시험 명령을 실제로 실행함
 
 
-def is_short_run(calls: int) -> bool:
-    return calls < SHORT_RUN_CALLS
+def is_short_run(calls: int, minimum: int = SHORT_RUN_CALLS) -> bool:
+    return calls < minimum
+
+
+@dataclass(frozen=True)
+class Tuning:
+    """설정 `tuning.*`로 바꿀 수 있는 임계값(11-2, 감독관이 제안할 수 있는 허용 목록). 기본값은 위 상수."""
+
+    same_call_repeats: int = SAME_CALL_REPEATS
+    short_run_calls: int = SHORT_RUN_CALLS
+    no_progress_time_ratio: float = NO_PROGRESS_TIME_RATIO
+
+
+# 키 → (최소, 최대, 형식). 설정 스키마와 개선 제안 검증이 같은 표를 쓴다
+TUNING_KEYS = {"tuning.same_call_repeats": (2, 10, int), "tuning.short_run_calls": (1, 100, int),
+               "tuning.no_progress_time_ratio": (0.1, 1.0, float)}
+
+
+def tuning_value_ok(key: str, value: Any) -> bool:
+    if key not in TUNING_KEYS or isinstance(value, bool):
+        return False
+    low, high, kind = TUNING_KEYS[key]
+    return isinstance(value, (int, float) if kind is float else int) and low <= value <= high
+
+
+def tuning(raw: Any) -> Tuning:
+    """설정 원본에서 읽는다. 없거나 범위를 벗어난 값은 기본값."""
+    node = raw.get("tuning") if isinstance(raw, dict) else None
+    node = node if isinstance(node, dict) else {}
+    found = {key.split(".")[1]: node[key.split(".")[1]] for key in TUNING_KEYS
+             if tuning_value_ok(key, node.get(key.split(".")[1]))}
+    return Tuning(**found)
 
 
 def classify_step(name: str, action_class: str, shell_read_only: bool = False) -> str | None:
@@ -64,11 +95,12 @@ def is_research_run(kinds: Iterable[str | None], searches: int = 0) -> bool:
     return "change" not in seen and seen.count("read") + searches >= RESEARCH_MIN_READS
 
 
-def progress_stalled(elapsed_sec: float, limit_sec: float | None, items: int, done: int) -> bool:
+def progress_stalled(elapsed_sec: float, limit_sec: float | None, items: int, done: int,
+                     ratio: float = NO_PROGRESS_TIME_RATIO) -> bool:
     """목록(요구사항 또는 계획)이 있는 실행에서만: 시간 한도의 절반이 지났는데 완료된 항목이 0개."""
     if not limit_sec or limit_sec <= 0 or items <= 0:
         return False
-    return elapsed_sec >= limit_sec * NO_PROGRESS_TIME_RATIO and done <= 0
+    return elapsed_sec >= limit_sec * ratio and done <= 0
 
 
 def _top(keys: Sequence[tuple]) -> tuple[tuple, int] | None:
@@ -78,11 +110,11 @@ def _top(keys: Sequence[tuple]) -> tuple[tuple, int] | None:
     return max(counts.items(), key=lambda kv: kv[1], default=None)
 
 
-def same_call(steps: Sequence[Step]) -> tuple[str, int] | None:
+def same_call(steps: Sequence[Step], repeats: int = SAME_CALL_REPEATS) -> tuple[str, int] | None:
     """최근 창에서 같은 인자 + 같은 결과가 3회 이상이면 (도구, 횟수). 결과가 다른 재실행은 세지 않는다."""
     window = steps[-STEP_WINDOW:]
     top = _top([(s.args_key, s.result_key) for s in window])
-    if top is None or top[1] < SAME_CALL_REPEATS:
+    if top is None or top[1] < repeats:
         return None
     name = next(s.tool for s in window if (s.args_key, s.result_key) == top[0])
     return name, top[1]
@@ -99,14 +131,15 @@ def same_error(steps: Sequence[Step], threshold: int) -> tuple[str, int] | None:
     return name, top[1]
 
 
-def recurred(kind: str, steps: Sequence[Step], sent_call: int, error_threshold: int) -> bool:
+def recurred(kind: str, steps: Sequence[Step], sent_call: int, error_threshold: int,
+             repeats: int = SAME_CALL_REPEATS) -> bool:
     """알림을 본 호출(sent_call)부터 5호출 안에 같은 호출·같은 오류가 새로 생겼는가."""
     for index, step in enumerate(steps):
         if not sent_call <= step.call < sent_call + REACTION_CALLS:
             continue
         window = steps[max(0, index + 1 - STEP_WINDOW):index + 1]
         if kind == SAME_CALL:
-            if sum((s.args_key, s.result_key) == (step.args_key, step.result_key) for s in window) >= SAME_CALL_REPEATS:
+            if sum((s.args_key, s.result_key) == (step.args_key, step.result_key) for s in window) >= repeats:
                 return True
         elif not step.ok and step.error_key:
             if sum(not s.ok and s.error_key == step.error_key for s in window) >= error_threshold:

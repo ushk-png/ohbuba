@@ -21,6 +21,7 @@ from ohbuba.gateway.telegram.api import TelegramError
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
+from ohbuba.kernel import improve_flow
 from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
@@ -72,6 +73,13 @@ def notice_api(kernel: Any, adapter: Any, op: str, data: dict[str, Any]) -> tupl
     observer.set_notice_mark(notice_id, card["run_id"], card["kind"], mark)
     adapter.update_notice_card(notice_id, mark)
     return 200, {"ok": True, "mark": mark}
+
+
+def improve_api(kernel: Any, op: str, data: dict[str, Any], config_path: Path | None = None) -> tuple[int, dict[str, Any]]:
+    """감독관 개선 후보·제안·장부(11-1~11-4). 단추는 server.py가 이 컴퓨터와 CSRF를 확인한 뒤에만 온다."""
+    if op == "list":
+        return 200, improve_flow.view(kernel)
+    return improve_flow.act(kernel, op, data, config_path)
 
 
 def approvals_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[int, dict[str, Any]]:
@@ -637,6 +645,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)
     adapter.notice_fn = lambda op, data: notice_api(kernel, adapter, op, data)
+    adapter.improve_fn = lambda op, data: improve_api(kernel, op, data, config_path)
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
     adapter.apps_fn = lambda local: apps_api(kernel, local)

@@ -1396,7 +1396,7 @@
   var GROUPS = [
     ["자주 쓰는 설정", []],
     ["연결", ["channels.telegram", "channels.web", "channels.cli", "pairing."]],
-    ["승인과 안전", ["approvals.", "tools.", "safety.", "commands.", "supervisor."]],
+    ["승인과 안전", ["approvals.", "tools.", "safety.", "commands.", "supervisor.", "tuning."]],
     ["대화 기록", ["history."]],
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
@@ -1484,6 +1484,9 @@
     "supervisor.meta.notice.no_progress": ["알림: 진척 부진", "시간 한도의 절반이 지나도 새로 끝낸 항목이 없으면 모델에게만 알려요. 끄면 기록만 합니다."],
     "supervisor.meta.notice.compaction": ["알림: 압축 품질 의심", "대화를 줄인 뒤 같은 시도가 늘면 모델에게 알리고 화면에 한 줄을 보여요. 끄면 기록만 합니다."],
     "supervisor.meta.notice.evidence": ["알림: 완료 근거 불일치", "완료로 적은 근거가 도구 기록과 맞지 않으면 모델에게만 알려요. 끄면 기록만 합니다."],
+    "tuning.same_call_repeats": ["같은 호출 알림 기준", "같은 호출이 같은 결과로 이 횟수만큼 반복되면 알립니다."],
+    "tuning.short_run_calls": ["짧은 작업 기준", "모델 호출이 이보다 적은 작업에는 알림을 보내지 않습니다."],
+    "tuning.no_progress_time_ratio": ["진척 부진 기준", "시간 한도의 이 비율이 지나도록 끝낸 항목이 없으면 알립니다(0.5 = 절반)."],
     "supervisor.checkpoint.enabled": ["중간 점검", "긴 작업이 막히거나 한도에 가까우면 다른 맥락의 모델이 확인해 알려 줍니다. 작업은 멈추지 않고, 켜면 비용이 늘어납니다."],
     "supervisor.verify.enabled": ["답 검증", "긴 조사·분석 작업의 첫 답을 다른 맥락의 모델이 한 번 확인하고 보완 기회를 줍니다. 켜면 시간과 비용이 늘어납니다."],
     "supervisor.plan_check.enabled": ["계획 검토(경고)", "계획을 세운 직후, 원문 요청의 금지·범위·산출물이 빠졌는지 다른 맥락의 모델이 한 번 확인해 알려 줍니다. 작업은 멈추지 않고, 켜면 비용이 조금 늘어납니다."],
@@ -1934,6 +1937,26 @@
         list.appendChild(table);
       }, function () { list.textContent = "알림 집계를 받지 못했습니다."; });
   }
+  function appendImprovements(body) {  // 감독관 개선 후보·제안·장부. 그리기는 improveview.js
+    var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "감독관 개선"));
+    var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    var handlers = {
+      act: function (payload) {
+        Array.prototype.forEach.call(list.querySelectorAll("button"), function (b) { b.disabled = true; });
+        settingsNote("처리 중…");
+        connectPost("/api/improvements", payload).then(function (x) { settingsNote(x.error ? "실패: " + x.error : x.message || ""); load(); });
+      }
+    };
+    function load() {
+      (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+        .then(function () {
+          return fetch("/api/improvements", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
+        })
+        .then(function (r) { window.OhbubaImprove.render(list, r, handlers); },
+          function () { list.textContent = "개선 목록을 받지 못했습니다."; });
+    }
+    load();
+  }
   function appendApprovalTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));
     var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
@@ -2138,7 +2161,7 @@
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
       });
       if (group === "예산과 한도") { appendUsage(box); appendLimitLog(box); }
-      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) appendNoticeStats(box, values); }
+      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) { appendNoticeStats(box, values); appendImprovements(box); } }
       if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); appendExternalApps(box); }
       if (group === "대화 기록" && window.OhbubaHistory) window.OhbubaHistory.appendSettingsTools(box);
       if (group === "연결") {
