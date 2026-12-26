@@ -1052,15 +1052,11 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if data.get("op") == "close":
                 gw.close_phone_window("컴퓨터에서 닫음")
             else:
-                hours = data.get("hours", gw.PHONE_WINDOW_HOURS)
-                if not isinstance(hours, (int, float)) or isinstance(hours, bool):
-                    self._json(HTTPStatus.BAD_REQUEST, {"error": "시간은 숫자입니다"})
-                    return
-                refused = gw.open_phone_window(local=True, confirmed=data.get("confirm") is True, hours=float(hours))
+                refused = gw.open_phone_window(local=True, confirmed=data.get("confirm") is True)
                 if refused is not None:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": refused})
                     return
-            self._json(HTTPStatus.OK, {"left_sec": int(gw.phone_window_left())})
+            self._json(HTTPStatus.OK, {"open": gw.phone_window_open()})
 
         def _phone_identity(self, data: dict[str, Any]) -> None:
             """본인 확인 질문·답 저장(이 컴퓨터에서만). 저장한 것은 다시 보여 주지 않고 개수만 알려 준다."""
@@ -1197,7 +1193,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             state["pending_cards"] = adapter.pending_cards()
             if gw is not None:  # 2F-35: 열려 있는 모든 창이 현재 승인 모드를 같이 보이게(읽기만, 쓰기 경로 아님)
                 state["approval_mode"] = gw.approval_mode
-                state["phone_window_sec"] = int(gw.phone_window_left())
+                state["phone_window_open"] = gw.phone_window_open()
                 from ohbuba import telegram_identity
 
                 phone = telegram_identity.load()

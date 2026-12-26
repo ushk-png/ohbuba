@@ -121,18 +121,19 @@ def phone_turn(gw):
     gw.submit(Event(USER_MESSAGE, gw.session_id, "telegram", user_id="1", payload={"text": "x"}))
 
 
-def test_window_rules_and_expiry():
+def test_window_stays_open_until_closed():
     clock = FakeClock()
     gw = gateway_with_phone(clock)
     assert gw.open_phone_window(local=False, confirmed=True) and gw.open_phone_window(local=True, confirmed=False)
-    assert gw.open_phone_window(local=True, confirmed=True, hours=4.5)
-    assert "먼저" in gw.set_phone_auto(True)  # 창이 닫혀 있으면 켜지지 않는다
-    assert gw.open_phone_window(local=True, confirmed=True) is None and gw.phone_window_left() == 7200
+    assert not gw.phone_window_open() and "먼저" in gw.set_phone_auto(True)  # 창이 닫혀 있으면 켜지지 않는다
+    assert gw.open_phone_window(local=True, confirmed=True) is None
     gw.set_phone_auto(True)
     phone_turn(gw)
-    assert gw.approval_mode == modes.AUTO
-    clock.advance(7201)
-    assert gw.approval_mode == modes.DEFAULT_MODE and gw.phone_window_left() == 0
+    clock.advance(12 * 3600)
+    assert gw.phone_window_open() and gw.approval_mode == modes.AUTO
+    gw.close_phone_window("컴퓨터에서 닫음")
+    assert not gw.phone_window_open() and gw.approval_mode == modes.DEFAULT_MODE and "먼저" in gw.set_phone_auto(True)
+    assert not gateway_with_phone(clock).phone_window_open()  # 다시 시작: 메모리에만 있다
 
 
 def test_phone_work_never_inherits_the_computers_auto_mode_and_new_conversation_turns_phone_auto_off():
@@ -166,7 +167,7 @@ def test_lock_closes_the_window(stack_factory):  # noqa: F811
     s.tg_say("/승인 자동")
     wait_for(lambda: s.gateway._phone_auto, "켜짐")
     s.tg_say("/잠금")
-    wait_for(lambda: s.gateway.phone_window_left() == 0, "창 닫힘")
+    wait_for(lambda: not s.gateway.phone_window_open(), "창 닫힘")
     assert not s.gateway._phone_auto
 
 
@@ -174,9 +175,9 @@ def test_web_button_opens_and_closes_the_window(stack_factory):  # noqa: F811
     s = stack_factory([])
     token = json.loads(s.req("GET", "/api/connections")[1])["csrf"]
     assert json.loads(s.req("POST", "/api/phone-window", {"op": "open", "csrf": token})[1]).get("error")
-    assert json.loads(s.req("POST", "/api/phone-window", {"op": "open", "confirm": True, "csrf": token})[1])["left_sec"] > 7000
-    assert s.state()["phone_window_sec"] > 7000
-    assert json.loads(s.req("POST", "/api/phone-window", {"op": "close", "csrf": token})[1])["left_sec"] == 0
+    assert json.loads(s.req("POST", "/api/phone-window", {"op": "open", "confirm": True, "csrf": token})[1])["open"] is True
+    assert s.state()["phone_window_open"] is True
+    assert json.loads(s.req("POST", "/api/phone-window", {"op": "close", "csrf": token})[1])["open"] is False
 
 
 # ------------------------------------------------------------------ 어떤 설정으로도 폰에서 풀 수 없는 것
@@ -215,7 +216,7 @@ def test_phone_commands_cannot_change_approvals_rules_or_reviews(stack_factory, 
     wait_for(lambda: s.tg_texts(), "답")
     wait_for(lambda: s.gateway.queue.running is None, "끝")
     assert (s.gateway.approval_mode, s.kernel._rules.count()) == (mode, rules)
-    assert config_store.config_file(None).read_text(encoding="utf-8") == before and s.gateway.phone_window_left() == 0
+    assert config_store.config_file(None).read_text(encoding="utf-8") == before and not s.gateway.phone_window_open()
 
 
 def test_plan_grant_and_drafts_for_review_are_refused_from_the_phone_even_in_auto_mode(stack_factory):  # noqa: F811
@@ -260,12 +261,15 @@ def test_result_file_is_sent_after_a_card_that_says_what_and_where(stack_factory
     wait_for(lambda: s.fake.of("sendDocument"), "파일 전송")
     sent = s.fake.of("sendDocument")[0]
     assert sent["filename"] == "report.md" and sent["document"] == "결과 보고".encode() and sent["chat_id"] == str(USER)
+    wait_for(lambda: any("끝" in t for t in s.tg_texts()), "보낸 뒤 응답")
 
 
 @pytest.mark.parametrize("name,content,kw", [
     ("key.txt", b"api_key = sk-" + b"a1B2" * 12, {}),  # 비밀처럼 보이는 글
     (".env", b"A=1", {}),
-    ("run.sh", b"echo hi", {}),
+    ("key.sh", b"export api_key=sk-" + b"a1B2" * 12, {}),  # 확장자가 무엇이든 글이면 검사한다
+    ("run.zip", b"PK\x03\x04\x00", {"send_files": False}),
+    ("run.exe", b"MZ\x00", {"outbound": "deny"}),
     ("big.pdf", b"0" * (10 * 1024 * 1024 + 1), {}),
     ("report.md", b"ok", {"send_files": False}),
     ("report.md", b"ok", {"outbound": "deny"}),
@@ -274,6 +278,26 @@ def test_files_that_must_not_be_sent_get_no_card(stack_factory, tmp_path, name, 
     s = send_stack(stack_factory, tmp_path, name, content, **kw)
     wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
     assert not s.fake.of("sendDocument") and card_buttons(s) is None and not s.state()["pending_cards"]
+
+
+@pytest.mark.parametrize("name,content,warning", [
+    ("data.zip", b"PK\x03\x04\x00\x00", "경고: 압축 파일"),
+    ("run.sh", b"echo hi", "경고: 실행 파일"),
+    ("tool.exe", b"MZ\x00\x00", "경고: 실행 파일"),
+    ("notes.unknown", b"plain", ""),
+])
+@pytest.mark.parametrize("approved", [True, False])
+def test_any_format_goes_only_after_the_card_with_a_warning_for_programs_and_archives(
+        stack_factory,  # noqa: F811
+        tmp_path, name, content, warning, approved):
+    s = send_stack(stack_factory, tmp_path, name, content)
+    cards = wait_for(lambda: s.state()["pending_cards"], "카드")
+    text = wait_for(lambda: next((t for t in s.tg_texts() if "승인 요청" in t), None), "폰 카드")
+    assert (warning in text) if warning else ("경고:" not in text)
+    assert not s.fake.of("sendDocument")
+    s.req("POST", "/approve", {"card_id": cards[0]["card_id"], "approved": approved})
+    wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")  # 보낸 뒤에도 작업이 끝까지 간다
+    assert [p["filename"] for p in s.fake.of("sendDocument")] == ([name] if approved else [])
 
 
 def test_send_tool_exists_only_in_the_phone_conversation(stack_factory):  # noqa: F811
@@ -318,7 +342,7 @@ def test_answers_are_stored_as_slow_hashes_only(ohbuba_home):
 def test_suspicion_lock_stops_only_the_phone(stack_factory):  # noqa: F811
     s, phone = locked_stack(stack_factory)
     wait_for(lambda: any("잠갔습니다" in t for t in s.tg_texts()), "잠금 한 줄")
-    assert phone.locked and s.gateway.phone_window_left() == 0 and not s.gateway._phone_auto
+    assert phone.locked and not s.gateway.phone_window_open() and not s.gateway._phone_auto
     state = s.state()
     assert state["phone_lock"] == "outside_write:1" and not any("outside_write" in t for t in s.tg_texts())
     s.web_say("컴퓨터는 그대로")
@@ -332,7 +356,7 @@ def test_two_right_answers_unlock_and_auto_stays_off(stack_factory):  # noqa: F8
     s.tg_say(answer_for(asked(s, 1)).upper())
     s.tg_say(answer_for(asked(s, 2)))
     wait_for(lambda: not phone.locked, "잠금 해제")
-    assert not s.gateway._phone_auto and s.gateway.phone_window_left() == 0 and "phone_lock" not in s.state()
+    assert not s.gateway._phone_auto and not s.gateway.phone_window_open() and "phone_lock" not in s.state()
 
 
 def test_three_wrong_answers_leave_only_the_computer(stack_factory):  # noqa: F811

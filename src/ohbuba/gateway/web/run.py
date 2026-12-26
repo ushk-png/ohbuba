@@ -768,7 +768,6 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         workers = ConversationWorkers(gateway, kernel, handler)
     try:
         while until is None or not until.is_set():
-            gateway.phone_window_left()  # 시간이 지난 허용 창을 닫고 알린다
             if workers is not None:
                 try:
                     busy = workers.step()
