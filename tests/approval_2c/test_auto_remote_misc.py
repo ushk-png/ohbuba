@@ -122,11 +122,11 @@ def run_cli(tmp_path, monkeypatch, level, steps):
     return code, out.getvalue(), err.getvalue(), cfg_path
 
 
-@pytest.mark.parametrize("old,cards,notice", [("few", 1, False), ("always", 2, True), ("all", 1, True)])
+@pytest.mark.parametrize("old,cards,notice", [("few", 0, False), ("always", 1, True), ("all", 0, True)])
 def test_c19_old_levels_map_to_the_new_modes_keep_the_old_key_and_never_start_auto(tmp_path, monkeypatch, old, cards, notice):
     steps = [shell("git status"), delete("build/o1.txt"), text_response("끝")]  # 중위험 예시는 안전 목록의 명령(점검 A S1)
     code, out, err, cfg = run_cli(tmp_path, monkeypatch, old, steps)
-    # 2F-27 후속: 앞선 git status 출력(도구 출력)을 본 뒤의 삭제라 카드가 유지된다
+    # 셸 출력을 본 뒤라도 대상이 그 글에 없으면 휴지통 삭제는 카드 없음(사용자 결정 2026-12-26)
     assert out.count("┌─ 승인이 필요합니다") == cards, out[:400]
     assert ("승인 모드로 바뀌었습니다" in err) == notice
     assert f"default_level: {old}" in cfg.read_text(encoding="utf-8")  # 옛 키는 지워지지 않는다

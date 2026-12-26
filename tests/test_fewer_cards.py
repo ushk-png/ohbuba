@@ -139,8 +139,8 @@ def test_other_commands_are_not_schedules(command):
 
 # ------------------------------------------------------------------ 기본 모드
 @pytest.mark.parametrize("command", [
-    "kubectl delete pod web", "docker rm -f web", "psql -c 'drop table users'", "mytool --purge", "make build",
-    "git stash drop",
+    "kubectl delete pod web", "docker rm -f web", "psql -c 'drop table users'", "mytool --purge",
+    "git stash drop",  # make build는 git 폴더의 빌드라 카드 없음(사용자 결정 2026-12-26)
 ])
 def test_an_unrecognized_command_asks_and_says_the_impact_is_unknown(tmp_path, monkeypatch, command):
     _, approver, ran = run(tmp_path, monkeypatch, [command], answers=False)
@@ -285,7 +285,7 @@ def test_a_schedule_command_asks_on_every_call_in_one_run(tmp_path, monkeypatch,
 
 
 def test_a_non_schedule_command_keeps_the_session_once_approval(tmp_path, monkeypatch):
-    _, approver, _ = run(tmp_path, monkeypatch, ["make build", "make build"])
+    _, approver, _ = run(tmp_path, monkeypatch, ["mytool --build", "mytool --build"])  # make build는 이제 카드가 없다
     assert len(approver.cards) == 1
 
 

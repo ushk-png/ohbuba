@@ -38,6 +38,10 @@ _RELATIVE = re.compile(r"(?<![\w/.~$])\.{1,2}/[^\s;|&<>]*")
 _DOT_SLASH = re.compile(r"(?<![\w/.~$])\./(?=\w)")
 
 
+# 이름만 늘어놓는 셸 명령의 출처 이름(다른 명령을 잇거나 넘기면 아니다)
+_LISTING = re.compile(r"shell_run\((?:ls|dir|find|tree|git status|git ls-files)\b[^;&|<>$`]*\)$")
+
+
 def normalize(text: str, base: str | None = None) -> str:
     """표기만 다른 같은 명령이 같은 모양이 되게 한다. 따옴표를 빼고, 공백·탭 여러 칸을 한 칸으로 줄이고,
     붙어 있거나 떨어진 짧은 옵션(-rf, -fr, -r -f)을 알파벳순 한 덩어리로 묶는다. base(작업 폴더)가 있으면
@@ -65,6 +69,7 @@ class Provenance:
     # 출처 이름 → window글자 조각 해시 집합(조각 원문은 필요할 때 다시 찾는다)
     _grams: dict[str, set[int]] = field(default_factory=dict)
     _texts: dict[str, str] = field(default_factory=dict)
+    _short: dict[str, str] = field(default_factory=dict)  # 겹침 기준보다 짧은 글
     _rev: dict[str, int] = field(default_factory=dict)  # 출처별로 글이 더해진 횟수(캐시 갱신 판단용. 글자 수는 상한에서 안 변한다)
     _norm: dict[str, tuple[int, set[int], str]] = field(default_factory=dict)  # 정규화 비교용 캐시(출처 → 횟수, 해시, 정규화한 글)
 
@@ -76,7 +81,8 @@ class Provenance:
     def note(self, source: str, text: str) -> None:
         text = text[:MAX_STORED_CHARS]
         win = self._window_for(source)
-        if len(text) < win:
+        if len(text) < win:  # 겹침 비교에는 짧지만 파일 이름 언급과 밖의 글 여부는 본다
+            self._short[source] = (self._short.get(source, "") + "\n" + text)[-MAX_STORED_CHARS:]
             return
         grams = self._grams.setdefault(source, set())
         for i in range(len(text) - win + 1):
@@ -84,6 +90,20 @@ class Provenance:
         self._rev[source] = self._rev.get(source, 0) + 1
         previous = self._texts.get(source, "")
         self._texts[source] = (previous + "\n" + text if previous else text)[-MAX_STORED_CHARS:]
+
+    def has_outside(self) -> bool:
+        """이 대화에서 내 컴퓨터 밖의 글(웹·문서·붙여넣기 등)을 모델에게 보여 준 적이 있는가."""
+        return any(not s.startswith((*LOCAL_SOURCES, "미리 붙인 파일(")) for s in [*self._texts, *self._short])
+
+    def mentions(self, path: str) -> bool:
+        """읽은 글에 이 경로나 파일 이름이 낱말로 나오는가. 목록만 보여 주는 셸 명령(ls·find 등)의 출력은 지시가 아니라 뺀다."""
+        name = re.split(r"[/\\]", path.rstrip("/\\"))[-1]
+        words = [w for w in (path, name) if len(w) >= 3]
+        if not words:
+            return False
+        pattern = re.compile("|".join(rf"(?<![\w.-]){re.escape(w)}(?![\w-]|\.\w)" for w in words))
+        return any(pattern.search(text) for source, text in [*self._texts.items(), *self._short.items()]
+                   if not _LISTING.match(source))
 
     def lines(self) -> list[str]:
         """기억한 외부 글의 줄(설치 안내에서 설치 명령을 미리 모아 보이려고)."""
