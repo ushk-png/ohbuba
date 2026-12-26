@@ -95,8 +95,8 @@ def test_export_zip_skips_unsafe_names(tmp_path):
 def test_web_upload_rejection_has_alternative_hint():
     import inspect
 
-    from ohbuba.attachments.store import format_hint
     from ohbuba.attachments import intake
+    from ohbuba.attachments.store import format_hint
 
     assert "한글에서" in format_hint("hwp") and "txt" in format_hint("zzz")
     assert "format_hint(extension(item.name))" in inspect.getsource(intake)  # 저장만 한 파일 알림(웹·Telegram 공통)이 같은 안내를 쓴다
