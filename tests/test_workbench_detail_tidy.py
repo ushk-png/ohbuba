@@ -116,3 +116,43 @@ def test_quick_search_ignores_enter_during_composition():
       q.fire('keydown', {key: 'Enter', isComposing: true}); const during = S.ids['wc-cmd'].hidden;
       q.fire('keydown', {key: 'Enter'}); return {during, after: S.ids['wc-cmd'].hidden};""", _state(_card()))
     assert out == {"during": False, "after": True}
+
+
+# 조합이 끝난 뒤에 Enter가 오는 브라우저: compositionend 직후의 엔터는 버리고, 조금 뒤의 평범한 엔터는 더한다
+_IME_ORDER = """
+      const sleep = () => new Promise(r => setTimeout(r, 130));
+      async function type(input) {
+        input.value = '조합 글';
+        input.fire('compositionstart');
+        input.fire('keydown', {key: 'Enter', keyCode: 13});  // 조합 중(표시 없는 브라우저)
+        input.fire('compositionend');
+        input.fire('keydown', {key: 'Enter', keyCode: 13});  // 조합이 끝난 직후
+        await S.tick(); const early = S.posts.length;
+        await sleep();
+        input.fire('keydown', {key: 'Enter', keyCode: 13});
+        await S.tick(); return [early, S.posts.length];
+      }
+"""
+
+
+def test_enter_right_after_composition_ends_is_ignored_in_every_input():
+    out = _screen(OPEN + _IME_ORDER + """
+      const seen = [];
+      seen.push(await type(d().querySelector("[data-add='할 일 추가']")));
+      S.find(n => n.getAttribute('aria-label') === '끝나는 조건 고치기', d())[0].fire('click');
+      seen.push(await type(d().querySelector("[data-add='기준 한 줄 추가']")));
+      S.byClass('title', d())[0].fire('click');
+      seen.push(await type(S.find(n => n.getAttribute('aria-label') === '제목', d())[0]));
+      return {seen, posts: S.posts.map(p => p.op)};""", _state(_card()))
+    assert out == {"seen": [[0, 1], [1, 2], [2, 3]], "posts": ["check_add", "done_add", "update"]}
+
+
+def test_quick_search_ignores_enter_right_after_composition_ends():
+    out = _screen("""
+      S.key('k', {metaKey: true});
+      const q = S.ids['wc-cmd-q'];
+      q.fire('compositionstart'); q.fire('compositionend'); q.fire('keydown', {key: 'Enter'});
+      const early = S.ids['wc-cmd'].hidden;
+      await new Promise(r => setTimeout(r, 130));
+      q.fire('keydown', {key: 'Enter'}); return {early, after: S.ids['wc-cmd'].hidden};""", _state(_card()))
+    assert out == {"early": False, "after": True}

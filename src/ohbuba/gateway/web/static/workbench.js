@@ -489,8 +489,15 @@
     });
     if (openId === t.id) closeDetail();
   }
-  // 한글처럼 글자를 조합하는 중의 엔터는 입력기 몫이다. 처리하면 마지막 글자가 따로 한 번 더 올라간다
-  function composing(e) { return e.isComposing || e.keyCode === 229; }
+  // 한글처럼 글자를 조합하는 중의 엔터는 입력기 몫이다. 처리하면 마지막 글자가 따로 한 번 더 올라간다.
+  // 조합이 끝난 직후에 Enter를 보내는 브라우저는 isComposing이 꺼져 있어, 입력칸마다 조합 시작·끝을 직접 본다
+  var IME_AFTER_MS = 100;
+  function imeGuard(input) {  // 돌려주는 함수가 참이면 그 엔터는 무시한다
+    var on = false, endedAt = -Infinity;
+    input.addEventListener("compositionstart", function () { on = true; });
+    input.addEventListener("compositionend", function () { on = false; endedAt = Date.now(); });
+    return function (e) { return !!e.isComposing || e.keyCode === 229 || on || Date.now() - endedAt < IME_AFTER_MS; };
+  }
   // 글을 누르면 바로 편집하고, 엔터나 다른 곳을 누르면 저장한다(저장 버튼 없음)
   function inlineText(value, opts) {
     var span = el(opts.tag || "span", "wc-edit " + (opts.cls || ""), value || opts.placeholder || "");
@@ -507,6 +514,7 @@
         if (input.value !== (value || "")) opts.save(input.value);
         else renderDetail();
       }
+      var composing = imeGuard(input);
       input.addEventListener("keydown", function (e) {
         if (e.key === "Enter" && !composing(e)) { e.preventDefault(); save(); }
         if (e.key === "Escape") { done = true; renderDetail(); }
@@ -536,6 +544,7 @@
   function addLine(placeholder, max, onAdd) {  // 엔터로 이어 추가, 줄바꿈이 있는 글을 붙여 넣으면 여러 항목
     var input = el("input", "wc-add"); input.type = "text"; input.maxLength = max; input.placeholder = placeholder;
     input.setAttribute("aria-label", placeholder);
+    var composing = imeGuard(input);
     input.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || composing(e) || !input.value.trim()) return;
       e.preventDefault();
@@ -626,6 +635,7 @@
           var again = $("wc-detail").querySelector("[data-add='기준 한 줄 추가']"); if (again) again.focus();
         }).catch(function (e) { input.value = v; toast(e.message); });
       };
+      var composing = imeGuard(input);
       input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); add(); } });
       row.appendChild(input);
       row.appendChild(btn(null, "추가", "기준 추가", add));
@@ -1006,10 +1016,11 @@
     $("wc-cmd-q").setAttribute("aria-activedescendant", cmdItems.length ? "wc-cmd-" + cmdSel : "");
   }
   $("wc-cmd-q").addEventListener("input", function () { cmdSel = 0; renderCmd(); });
+  var cmdComposing = imeGuard($("wc-cmd-q"));
   $("wc-cmd-q").addEventListener("keydown", function (e) {
     if (e.key === "ArrowDown") { e.preventDefault(); cmdSel = Math.min(cmdItems.length - 1, cmdSel + 1); renderCmd(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); cmdSel = Math.max(0, cmdSel - 1); renderCmd(); }
-    else if (e.key === "Enter" && !composing(e) && cmdItems[cmdSel]) { e.preventDefault(); var x = cmdItems[cmdSel]; closeCmd(); x.run(); }
+    else if (e.key === "Enter" && !cmdComposing(e) && cmdItems[cmdSel]) { e.preventDefault(); var x = cmdItems[cmdSel]; closeCmd(); x.run(); }
   });
   $("wc-cmd").addEventListener("click", function (e) { if (e.target === $("wc-cmd")) closeCmd(); });
   $("wc-cmd-btn").addEventListener("click", openCmd);
