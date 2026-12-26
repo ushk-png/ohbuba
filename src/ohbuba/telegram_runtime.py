@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ohbuba import config_store
+from ohbuba import telegram_lock
 from ohbuba.config import load_config
 from ohbuba.gateway.telegram import BotApi, TelegramError
 from ohbuba.gateway.telegram.api import API_BASE, BOT_IN_USE_TEXT
@@ -146,6 +146,7 @@ class TelegramRuntime:
         token, where = self._store().load(TELEGRAM_TOKEN)
         users = [str(u) for u in tg.get("allowed_user_ids") or []]
         base = {"has_token": bool(token), "users": len(users), "locked": bool(tg.get("locked")),
+                "questions": len(telegram_lock.questions()), "tries_left": telegram_lock.tries_left(),
                 "store": LABELS.get(where or "", None)}
         if not token:
             return {**base, "label": OFF, "step": 1, "reason": "봇 토큰이 아직 없습니다.",
@@ -176,6 +177,4 @@ class TelegramRuntime:
                 "next": "봇에게 메시지를 보내 보세요."}
 
 
-def unlock(config_path: Path | None = None) -> None:
-    config_store.update({"channels.telegram.locked": False}, path=config_path)
 
