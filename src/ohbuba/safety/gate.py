@@ -936,7 +936,8 @@ class SafetyGate:
             return Verdict(True, outside_ok=outside_read, scope=scope.value, tags=frozenset(tags),
                            why=self._plain_read_why(tool, args, outside_read, ""))
         if not reasons and origin is not None:
-            reasons.append("승인 모드가 '중위험까지 확인'이라 에이전트가 만든 되돌릴 수 있는 작업도 확인합니다.")
+            reasons.append(getattr(tool, "card_reason", None)
+                           or "승인 모드가 '중위험까지 확인'이라 에이전트가 만든 되돌릴 수 있는 작업도 확인합니다.")
 
         if preview is None and callable(getattr(tool, "preview", None)):
             preview = tool.preview(args, env)  # 읽기 도구도 영향을 사실대로 말하고 싶으면 preview를 낸다

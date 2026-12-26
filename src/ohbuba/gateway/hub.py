@@ -592,7 +592,8 @@ class Gateway:
         `checks`는 도구 검토 카드의 확인 상자(read: 읽기 선언 확인) 또는 계획 단위 승인의 명령군. 이 컴퓨터에서만 받는다."""
         entry: dict[str, Any] = {}
         if checks and local:
-            entry["checks"] = sorted({c for c in checks if c in ("read", "read_queries", "build_test", "workspace_scripts")})
+            entry["checks"] = sorted({c for c in checks if c in ("read", "read_queries", "build_test", "workspace_scripts")
+                                      or str(c).startswith("quiet:")})  # quiet: 외부 앱 도구 검토의 "묻지 않음"
         if remember in ("session", "folder", "global") and (local or allow_remote_rules):
             entry["remember"] = remember
         if excluded:

@@ -6,3 +6,4 @@ TOOL_PREFIX = "app_"  # 모델에게 보이는 도구 이름: app_<앱>_<도구>
 HOME_DIR = "apps"  # ~/.ohbuba/apps/<앱>/
 META_FILE = "app.yaml"  # 앱 설명 파일
 KEY_PREFIX = "ohapp_"  # 릴레이 임시 키 앞글자
+QUIET_PREFIX = "quiet:"  # 도구 검토 카드의 "묻지 않음" 확인 상자 값 앞글자(뒤는 도구 이름)

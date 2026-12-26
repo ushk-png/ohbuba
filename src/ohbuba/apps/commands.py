@@ -19,7 +19,7 @@ from typing import Any
 
 from ohbuba.apps import installer
 from ohbuba.apps.meta import LATEST, MODEL_LABELS, parse, with_default_model
-from ohbuba.apps.names import COMMAND, LABEL, META_FILE
+from ohbuba.apps.names import COMMAND, LABEL, META_FILE, QUIET_PREFIX
 from ohbuba.apps.review import install_card, tools_card
 from ohbuba.apps.runtime import AppContext, secret_name, summarize_tool, tools_hash
 from ohbuba.apps.store import text_hash
@@ -81,7 +81,7 @@ def _show(ctx: AppContext, name: str) -> str:
              + (f" · {meta.model_name}" if meta.model_name else ""),
              f"설치 {item.get('installed_at', '')} · 파일 sha256 {str(item.get('file_sha256', ''))[:16]}…"]
     for t in item.get("tools") or []:
-        lines.append(f"  {t['model_name']}: {t['summary']}" + (" (켜짐)" if t.get("enabled") else "")
+        lines.append(f"  {t['model_name']}: {t['summary']}" + (" (켜짐)" if t.get("enabled") else "") + (" (묻지 않음)" if t.get("quiet") else "")
                      + (f" (쓸 수 없음: {t['unusable']})" if t.get("unusable") else ""))
     lines += ["", f"--- {META_FILE} ---", str(item.get("meta_text") or "")]
     return "\n".join(lines)
@@ -162,12 +162,16 @@ def review(kernel: Any, name: str) -> str:
     if not summaries:
         return blocked(f"{name} 도구 검토", "MCP 서버가 도구를 하나도 알려 주지 않았습니다.",
                        f"앱의 안내에서 MCP 서버 실행 명령(mcp.command)과 추가 기능(extras)이 맞는지 확인하고 다시 설치하세요. {redo}")
-    outcome, _ = kernel.ask_review_card(tools_card(meta, summaries, digest))
+    before = None  # 같은 도구 목록이면 앞서 고른 "묻지 않음"을 다시 보인다
+    if item.get("tools_hash") == digest:
+        before = {t["model_name"] for t in item.get("tools") or [] if t.get("quiet")}
+    outcome, checks = kernel.ask_review_card(tools_card(meta, summaries, digest, chosen=before))
     if outcome != "approved":
         return blocked(f"{name} 도구 검토", CARD_WHY.get(outcome, "카드가 승인되지 않았습니다") + ". 앱을 켜지 않았습니다.",
                        f"켜려면 이 컴퓨터에서 `{COMMAND} 검토 {name}`으로 카드를 다시 열고 승인하세요.")
     for t in summaries:
         t["enabled"] = not t["unusable"]
+        t["quiet"] = t["enabled"] and meta.risk != "high" and QUIET_PREFIX + t["model_name"] in checks
 
     def change(i: dict[str, Any]) -> None:
         i["tools"] = summaries
@@ -177,7 +181,9 @@ def review(kernel: Any, name: str) -> str:
     ctx.store.update(name, change)
     kernel.drop_app_rules([t["model_name"] for t in summaries])
     on = [t["model_name"] for t in summaries if t["enabled"]]
-    return f"도구 {len(on)}개를 켰습니다: {', '.join(on) or '없음'}. 모델의 도구 목록에는 다음 새 대화부터 보입니다."
+    quiet = [t["model_name"] for t in summaries if t["quiet"]]
+    return (f"도구 {len(on)}개를 켰습니다: {', '.join(on) or '없음'}. 묻지 않음 {len(quiet)}개, 나머지는 부를 때마다 확인합니다. "
+            "모델의 도구 목록에는 다음 새 대화부터 보입니다.")
 
 
 def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, telegram: bool = False) -> str:

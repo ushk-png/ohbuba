@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import socket
 import sys
@@ -24,10 +25,11 @@ from ohbuba.apps.runtime import AppContext, AppSettings, summarize_tool, tools_h
 from ohbuba.apps.store import AppStore, text_hash
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
-from ohbuba.safety.approval import skill_review_lines
+from ohbuba.gateway.hub import Gateway
+from ohbuba.safety.approval import CliApprover, skill_review_lines
 from ohbuba.safety.scope import is_protected_key
 from ohbuba.safety.secrets import redact
-from ohbuba.tools.app_tool import DATA_MARK, build_app_tools
+from ohbuba.tools.app_tool import DATA_MARK, AppTool, build_app_tools
 
 FAKE_SERVER = Path(__file__).parent / "fake_mcp_server.py"
 GOOD = """\
@@ -369,7 +371,7 @@ def test_app_tools_run_wrapped_as_data_and_pass_only_declared_environment(monkey
         tools = {t.name: t for t in build_app_tools(ctx)}
         assert set(tools) == {f"{TOOL_PREFIX}fake_{n}" for n in ("echo", "env", "sleep", "fail", "ask")}  # nested는 뺀다
         echo = tools[f"{TOOL_PREFIX}fake_echo"]
-        assert echo.description().startswith(f"[{LABEL} fake]") and echo.tier_hint({}, None) == "medium"
+        assert echo.description().startswith(f"[{LABEL} fake]") and echo.tier_hint({}, None) == "high"  # 고르기 전에는 확인
         result = echo.run({"text": "결과 ohapp_" + "k" * 30}, env_for_tests())
         assert result.ok and result.text.startswith(f"[{DATA_MARK}]") and "[비밀:릴레이키]" in result.text
         env = json.loads(tools[f"{TOOL_PREFIX}fake_env"].run({}, env_for_tests()).text.split("\n")[1])
@@ -463,6 +465,130 @@ def test_relay_takes_a_free_port_when_the_configured_one_is_busy(tmp_path):
             conn.close()
         finally:
             relay.stop()
+
+
+# ------------------------------------------------------------------ 도구별 승인: 기본 카드, 고른 도구만 묻지 않음
+def _gate_review(tmp_path, tool, args, mode, message="내일 일정 알려줘"):
+    from ohbuba.safety.audit import AuditLog
+    from ohbuba.safety.gate import SafetyGate
+    from ohbuba.safety.provenance import Provenance
+
+    class Approver:
+        cards: list = []
+
+        def ask(self, card):
+            self.cards = [*self.cards, card]
+            return False
+
+    approver = Approver()
+    gate = SafetyGate(approver=approver, audit=AuditLog(tmp_path / f"audit-{mode}.db", "s"), provenance=Provenance(),
+                      default_mode=mode, message_fn=lambda: message, channel_fn=lambda: "cli")
+    verdict = gate.review(tool, args, env_for_tests(), run_id=None, user_texts=[message])
+    return verdict, approver.cards
+
+
+def _choose_quiet(ctx, *names):
+    def change(item):
+        for t in item["tools"]:
+            t["quiet"] = t["model_name"] in names
+    ctx.store.update("fake", change)
+
+
+@pytest.mark.parametrize("mode, cards", [("high_only", 1), ("medium_up", 1), ("auto", 0)])
+def test_app_tools_ask_by_default_like_other_high_risk_actions(tmp_path, mode, cards):
+    ctx = installed_ctx()
+    try:
+        echo = {t.name: t for t in build_app_tools(ctx)}[f"{TOOL_PREFIX}fake_echo"]
+        verdict, shown = _gate_review(tmp_path, echo, {"text": "안녕"}, mode)
+        assert len(shown) == cards and verdict.proceed is (mode == "auto")
+        if shown:
+            assert "묻지 않음" in " ".join(shown[0].reasons) and "중위험까지 확인" not in " ".join(shown[0].reasons)
+    finally:
+        ctx.close_all()
+
+
+def test_only_the_chosen_tool_runs_without_a_card_and_the_choice_applies_at_once(tmp_path):
+    ctx = installed_ctx()
+    try:
+        tools = {t.name: t for t in build_app_tools(ctx)}
+        echo, env_tool = tools[f"{TOOL_PREFIX}fake_echo"], tools[f"{TOOL_PREFIX}fake_env"]
+        _choose_quiet(ctx, echo.name)
+        verdict, shown = _gate_review(tmp_path, echo, {"text": "안녕"}, "high_only")
+        assert verdict.proceed and shown == []
+        verdict, shown = _gate_review(tmp_path, env_tool, {}, "high_only")
+        assert not verdict.proceed and len(shown) == 1
+        _choose_quiet(ctx)  # 다시 검토해 풀면 이 대화의 도구에도 바로 반영된다
+        verdict, shown = _gate_review(tmp_path, echo, {"text": "안녕"}, "high_only")
+        assert not verdict.proceed and len(shown) == 1
+    finally:
+        ctx.close_all()
+
+
+def test_high_risk_apps_ignore_the_quiet_choice(tmp_path):
+    ctx = installed_ctx()
+    try:
+        _choose_quiet(ctx, f"{TOOL_PREFIX}fake_echo")
+        meta = replace(ctx.store.meta("fake"), risk="high")
+        item, _, tool = next(row for row in ctx.usable() if row[2]["model_name"] == f"{TOOL_PREFIX}fake_echo")
+        echo = AppTool(item, meta, tool, ctx)
+        assert not echo.quiet and echo.tier_hint({}, None) == "high"
+        summaries = [summarize_tool("fake", t) for t in _server_tools()]
+        assert tools_card(meta, summaries, "h").skill_review["tool_checks"] == []
+    finally:
+        ctx.close_all()
+
+
+def test_review_card_prefills_only_the_apps_read_hint_and_the_user_decides():
+    def raw(name, **notes):
+        return {"name": name, "inputSchema": {"type": "object", "properties": {}}, "annotations": notes}
+
+    summaries = [summarize_tool("fake", t) for t in (raw("list", readOnlyHint=True), raw("send"),
+                                                     raw("odd", readOnlyHint=True, destructiveHint=True))]
+    meta, _ = parse(good_yaml())
+    assert [b["checked"] for b in tools_card(meta, summaries, "h").skill_review["tool_checks"]] == [True, False, False]
+    again = tools_card(meta, summaries, "h", chosen={f"{TOOL_PREFIX}fake_send"}).skill_review
+    assert [b["checked"] for b in again["tool_checks"]] == [False, True, False]
+    assert all(s["quiet"] is False for s in summaries)  # 앱의 표시만으로는 묻지 않음이 되지 않는다
+
+
+def test_review_stores_the_checked_tools_only(tmp_path, monkeypatch):
+    ctx = installed_ctx()
+    try:
+        chosen = f"{TOOL_PREFIX}fake_echo"
+        kernel = FakeKernel(ctx, ("approved", {f"quiet:{chosen}"}))
+        assert "묻지 않음 1개" in app_commands.handle("검토 fake", kernel, remote=False)
+        assert [t["model_name"] for t in ctx.store.entry("fake")["tools"] if t["quiet"]] == [chosen]
+        kernel = FakeKernel(ctx)
+        app_commands.handle("검토 fake", kernel, remote=False)  # 다시 열면 앞서 고른 것이 체크돼 있다
+        boxes = kernel.cards[0].skill_review["tool_checks"]
+        assert [b["key"] for b in boxes if b["checked"]] == [f"quiet:{chosen}"]
+    finally:
+        ctx.close_all()
+
+
+@pytest.mark.parametrize("answer, approved, checks", [
+    ("y", True, {"quiet:a"}), ("y 2", True, {"quiet:b"}), ("y 1,2", True, {"quiet:a", "quiet:b"}),
+    ("y 0", True, set()), ("y 3", False, set()), ("n", False, set()),
+])
+def test_cli_answer_picks_the_quiet_tools_by_number(answer, approved, checks):
+    summaries = [summarize_tool("fake", {"name": n, "inputSchema": {}, "annotations": {"readOnlyHint": n == "a"}})
+                 for n in ("a", "b")]
+    meta, _ = parse(good_yaml())
+    card = tools_card(meta, summaries, "h")
+    for box, key in zip(card.skill_review["tool_checks"], ("quiet:a", "quiet:b"), strict=True):
+        box["key"] = key
+    approver = CliApprover(io.StringIO(), io.StringIO(), readline=lambda: answer + "\n")
+    assert approver.ask(card) is approved
+    if approved:
+        assert set(approver.last_checks) == checks
+
+
+def test_gateway_keeps_quiet_checks_from_this_computer_only():
+    gateway = Gateway()
+    gateway.note_choice("c1", checks=["quiet:app_fake_echo", "zz"], local=True)
+    assert gateway.take_choice("c1") == {"checks": ["quiet:app_fake_echo"]}
+    gateway.note_choice("c2", checks=["quiet:app_fake_echo"], local=False)
+    assert gateway.take_choice("c2") is None
 
 
 # ------------------------------------------------------------------ 릴레이 서버

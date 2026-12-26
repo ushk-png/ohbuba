@@ -409,6 +409,15 @@
       row.appendChild(cb); row.appendChild(el("span", "", r.read_check_text));
       slot.insertBefore(row, slot.querySelector(".hint-band.again"));
     });
+    if ((r.tool_checks || []).length) {  // 외부 앱 도구 검토: 도구마다 "읽기 전용, 묻지 않음"
+      var group = el("div", "batch-items");
+      group.appendChild(el("div", "warn", r.tool_checks_note));
+      r.tool_checks.forEach(function (t) {
+        var row = el("label", "row small"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!t.checked; boxes[t.key] = cb;
+        row.appendChild(cb); row.appendChild(el("span", "", "읽기 전용, 묻지 않음: " + t.label)); group.appendChild(row);
+      });
+      slot.insertBefore(group, slot.querySelector(".hint-band.again"));
+    }
     function picked() { return Object.keys(boxes).filter(function (k) { return boxes[k].checked; }); }
     if (r.kind === "스킬") {  // F3 [모델 의견 보기]: 누를 때만 모델 1번. 의견은 일반 글자로만 보이고 판정·해시·승인 버튼과 무관
       var opBox = el("div", "opinion-box"), opBtn = el("button", "small", "모델 의견 보기"), opBusy = false;
