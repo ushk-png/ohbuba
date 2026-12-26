@@ -73,6 +73,7 @@ def run_states(kinds: list[str]) -> list[dict]:
 const els = {};
 function $(id) { return els[id] || (els[id] = { hidden: false, textContent: "", className: "", classList: { toggle() {} } }); }
 $("btn-stop-now").hidden = true;
+var document = { dispatchEvent() {} };
 var chat = { querySelectorAll() { return []; } }, progressData = null, progressShownAt = 0, progressTimer = null;
 function setAgent() {} function refreshFiles() {} function scrollDown() {} function tickProgress() {}
 var setTimeout = function () {}, setInterval = function () { return 1; }, clearInterval = function () {};

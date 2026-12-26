@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,17 @@ IMAGE_EXT = {"png", "jpg", "jpeg", "webp", "gif"}
 MODEL_IMAGE_EXT = {"png", "jpg", "jpeg", "webp"}  # 모델 문서가 밝힌 형식(gif는 저장만)
 ZIP_EXT = {"docx", "xlsx"}
 TEXT_EXT = {"txt", "md"}
+# 받지 않는 것은 실행 파일뿐이다(사용자 결정 2026-12-26). 확장자와 파일 앞부분을 따로 본다
+BLOCKED_EXT = {"exe", "msi", "com", "scr", "dll", "bat", "cmd", "app", "pkg", "dmg", "apk"}
+# 글로 읽히더라도 열지 않고 저장만 하는 압축 파일과 매크로 문서
+STORE_ONLY_EXT = {"zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz",
+                  "docm", "dotm", "xlsm", "xltm", "xlsb", "xlam", "pptm", "potm", "ppam"}
+MODEL_IMAGE_MAX_BYTES = 10 * 1024 * 1024  # 이보다 큰 그림은 저장만 한다(모델 요청이 실패하지 않게)
+_EXE_MAGIC = (b"MZ", b"\x7fELF",  # Windows, Linux
+              b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe")  # Mac
+_FAT_MAGIC = {b"\xca\xfe\xba\xbe": "big", b"\xca\xfe\xba\xbf": "big",
+              b"\xbe\xba\xfe\xca": "little", b"\xbf\xba\xfe\xca": "little"}  # Mac 여러 구조 묶음
+_NOT_TEXT = re.compile(rb"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f\x7f]")  # 탭·줄바꿈·쪽 넘김·ESC(색 코드)는 글
 _MAGIC = {
     "png": (b"\x89PNG\r\n\x1a\n",),
     "jpg": (b"\xff\xd8\xff",),
@@ -35,30 +47,47 @@ _MAGIC = {
 
 
 _FORMAT_HINTS = {
-    "csv": "엑셀에서 xlsx로 저장하거나, 내용을 txt로 바꿔 보내세요.",
+    "csv": "엑셀에서 xlsx로 저장하거나 UTF-8 CSV로 저장해 보내세요.",
     "pptx": "pdf로 내보내 보내거나, 글만 복사해 txt로 보내세요.",
     "ppt": "pdf로 내보내 보내거나, 글만 복사해 txt로 보내세요.",
     "hwp": "한글에서 pdf나 docx로 저장해 보내세요.",
     "hwpx": "한글에서 pdf나 docx로 저장해 보내세요.",
-    "py": "파일 이름 끝을 .txt로 바꿔 보내거나, 코드를 글로 붙여 넣으세요.",
-    "ipynb": "노트북을 .py나 pdf로 내보낸 뒤 txt로 바꿔 보내세요.",
     "heic": "사진 앱에서 jpg로 내보내 보내세요.",
 }
 
 
 def format_hint(ext: str) -> str:
-    """받지 않는 확장자에 대한 대안 안내(채널이 같은 문구를 쓴다)."""
+    """저장만 하고 읽지 못하는 형식에 대한 대안 안내."""
     return _FORMAT_HINTS.get(ext, "내용을 txt로 저장하거나 글로 붙여 넣어 보내세요.")
+
+
+def is_executable(ext: str, head: bytes) -> bool:
+    """받지 않는 실행 파일인가. 확장자 목록 또는 확장자와 상관없이 파일 앞부분(매직 바이트)."""
+    if ext in BLOCKED_EXT or head.startswith(_EXE_MAGIC):
+        return True
+    order = _FAT_MAGIC.get(head[:4])
+    # Java class 파일도 cafebabe로 시작한다. 뒤의 값이 구조 수(작은 수)일 때만 Mac 실행 파일
+    return order is not None and len(head) >= 8 and 0 < int.from_bytes(head[4:8], order) < 20
+
+
+def readable_text(data: bytes) -> bool:
+    """처리기가 없는 형식을 글로 읽어도 되는가: UTF-8로 해석되고 NUL 같은 제어 바이트가 없다."""
+    if _NOT_TEXT.search(data):
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
 class Limits:
     enabled: bool = True
-    max_file_bytes: int = 10 * 1024 * 1024
+    max_file_bytes: int = 100 * 1024 * 1024
     max_files: int = 5
     keep_days: int = 30
     extract_max_chars: int = 100_000
-    allowed: tuple[str, ...] = ("png", "jpg", "jpeg", "webp", "gif", "txt", "md", "pdf", "docx", "xlsx")
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> Limits:
@@ -66,11 +95,10 @@ class Limits:
         d = cls()
         return cls(
             enabled=bool(a.get("enabled", d.enabled)),
-            max_file_bytes=int(float(a.get("max_file_mb", 10)) * 1024 * 1024),
+            max_file_bytes=int(float(a.get("max_file_mb", 100)) * 1024 * 1024),
             max_files=int(a.get("max_files_per_message", d.max_files)),
             keep_days=int(a.get("keep_days", d.keep_days)),
             extract_max_chars=int(a.get("extract_max_chars", d.extract_max_chars)),
-            allowed=tuple(str(x).lower().lstrip(".") for x in a.get("allowed", d.allowed)),
         )
 
 
@@ -78,7 +106,7 @@ class Limits:
 class Stored:
     name: str  # 사용자에게 보이는 이름(정리된)
     path: Path
-    kind: str  # image / text
+    kind: str  # image / text / file(저장만 하고 읽지 않음)
     size: int
     text: str | None = None  # 추출한 글자(이미지는 None)
     truncated: bool = False
@@ -97,7 +125,7 @@ HANDLERS: dict[str, Any] = {"txt": extract.text_file, "md": extract.text_file, "
 def _magic_ok(ext: str, data: bytes) -> bool:
     if ext == "webp":
         return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
-    return ext in TEXT_EXT or any(data.startswith(m) for m in _MAGIC.get(ext, ()))
+    return any(data.startswith(m) for m in _MAGIC.get(ext, ()))
 
 
 def process(att: Attachment, session_id: str, limits: Limits) -> Stored:
@@ -109,11 +137,8 @@ def process(att: Attachment, session_id: str, limits: Limits) -> Stored:
     src = Path(att.path)
     name = clean_name(att.name)
     ext = extension(name)
-    if ext not in limits.allowed:
-        raise AttachmentError(
-            f"받지 않는 파일 형식입니다: .{ext or '(없음)'} (허용: {', '.join(limits.allowed)}). "
-            f"{format_hint(ext)}"
-        )
+    if ext in BLOCKED_EXT:
+        raise AttachmentError(f"실행 파일은 받지 않습니다: {name}")
     try:
         size = src.stat().st_size
     except OSError as exc:
@@ -121,7 +146,9 @@ def process(att: Attachment, session_id: str, limits: Limits) -> Stored:
     if size > limits.max_file_bytes:
         raise AttachmentError(f"파일이 너무 큽니다(최대 {limits.max_file_bytes // (1024 * 1024)}MB): {name}")
     data = src.read_bytes()
-    if not _magic_ok(ext, data):
+    if is_executable(ext, data[:8]):
+        raise AttachmentError(f"실행 파일은 받지 않습니다: {name}")
+    if (ext in _MAGIC or ext == "webp") and not _magic_ok(ext, data):
         raise AttachmentError(f"파일 내용이 확장자(.{ext})와 맞지 않습니다: {name}")
 
     width = height = None
@@ -139,12 +166,11 @@ def process(att: Attachment, session_id: str, limits: Limits) -> Stored:
             except (ValueError, IndexError) as exc:
                 raise AttachmentError(f"이미지 구조가 올바르지 않습니다: {name}") from exc
         kind = "image"
+    elif ext not in HANDLERS and (ext in STORE_ONLY_EXT or not readable_text(data)):
+        kind, summary = "file", f"{len(data):,}바이트"
     else:
         kind = "text"
-        handler = HANDLERS.get(ext)
-        if handler is None:
-            raise AttachmentError(f"처리기가 없는 형식입니다: .{ext}")
-        raw, summary = handler(data)
+        raw, summary = HANDLERS.get(ext, extract.text_file)(data)
         text = raw.replace("\x00", "")
         if len(text) > limits.extract_max_chars:
             text, truncated = text[: limits.extract_max_chars], True
@@ -163,7 +189,8 @@ def process(att: Attachment, session_id: str, limits: Limits) -> Stored:
         _private(side)
     if kind == "image":
         summary = f"{width}×{height}"
-    return Stored(name, dest, kind, len(data), text, truncated, ext in MODEL_IMAGE_EXT, width, height, summary,
+    model_image = ext in MODEL_IMAGE_EXT and len(data) <= MODEL_IMAGE_MAX_BYTES
+    return Stored(name, dest, kind, len(data), text, truncated, model_image, width, height, summary,
                   dest.with_name(dest.name + SIDECAR) if text else None)
 
 
@@ -216,9 +243,13 @@ def render_for_model(stored: list[Stored], images_ok: bool = True) -> str:
                 note = "그림으로 함께 전달됨"
             elif s.model_image:
                 note = "이 모델은 이미지를 읽을 수 없어 저장만 함"
-            else:
+            elif s.path.suffix.lower() == ".gif":
                 note = "이 형식(gif)은 모델에 보내지 않고 저장만 함"
+            else:
+                note = "그림이 커서(10MB 초과) 모델에 보내지 않고 저장만 함"
             parts.append(f"- 이미지 {s.name} ({s.summary}) — {note}")
+        elif s.kind == "file":
+            parts.append(f"- 파일 {s.name} ({s.summary}) — 저장만 함. 내용은 읽지 못함")
         elif s.text_path is None:
             parts.append(f"- 파일 {s.name} ({s.summary}) — 읽을 글자가 없습니다")
         else:

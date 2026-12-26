@@ -37,7 +37,7 @@ def test_classification_matches_the_inventory_table_and_loses_no_setting():
         want = "fixed" if key in settings_view.FIXED_KEYS else names[label]
         assert settings_view.kind_of(key) == want, key
     kinds = [settings_view.kind_of(k) for k in ALL_KEYS]
-    assert kinds.count("basic") == 8 and kinds.count("fixed") == 4
+    assert kinds.count("basic") == 8 and kinds.count("fixed") == 5
     assert len(set(settings_view.BASIC_KEYS)) == 8 and set(settings_view.BASIC_KEYS) <= set(ALL_KEYS)
 
 

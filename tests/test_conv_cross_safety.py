@@ -349,8 +349,7 @@ def test_a_card_edit_waits_for_the_other_conversation_and_says_so(tmp_path):
     finish(env)
 
 
-# ------------------------------------------------------------------ 스킬 상태(공유): 영향 확인
-@pytest.mark.xfail(strict=True, reason="SkillContext를 두 대화가 같이 쓴다: 새 대화의 new_conversation()이 도는 대화의 불러온 스킬·고른 스킬을 비운다. 고치는 방법은 사용자 결정(보고서 4항)")
+# ------------------------------------------------------------------ 스킬 상태(대화별)
 def test_a_new_conversation_leaves_the_running_conversations_skill_state_alone(tmp_path):
     env = build(tmp_path)
     ctx_a = env.k._active_context()

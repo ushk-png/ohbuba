@@ -96,7 +96,7 @@
     });
   }
   function row(item) {
-    var wrap = el("div", "sb-item" + (state.multi ? " multi" : ""));  // 대화가 둘 이상(상한 2)이면 "승인 대기"를 눈에 띄게
+    var wrap = el("div", "sb-item" + (item.multi ? " multi" : ""));  // 대화가 둘 이상(상한 2)이면 "승인 대기"를 눈에 띄게
     var b = el("button", "sb-row" + (item.current ? " current" : ""));
     b.type = "button"; b.dataset.id = item.id;
     var title = el("span", "sb-title"); title.appendChild(el("span", "sb-dot " + (item.status || ""))); title.appendChild(document.createTextNode((item.pinned ? "📌 " : "") + (item.shown_title || item.title)));
@@ -134,7 +134,7 @@
     var list = $("sb-list");
     return get({ op: "list", kind: "chat", offset: 0, limit: reset ? Math.max(50, state.chatNext) : 50 }).then(function (r) {
       if (r.error) { note(r.error); return; }
-      state.current = r.current; state.chatNext = r.next; state.chatMore = r.more; state.multi = !!r.multi;
+      state.current = r.current; state.chatNext = r.next; state.chatMore = r.more;
       var scroll = list.scrollTop; list.textContent = "";
       var seen = {}; renderRows(list, r.items, seen);
       if (r.more) { var more = el("button", "sb-more", "더 보기"); more.type = "button"; more.onclick = loadMore; list.appendChild(more); }
@@ -189,6 +189,16 @@
   function newChat() {
     post({ op: "new" }).then(function (r) { note(r.error || ""); if (!r.error) closePanels(); closeView(); refresh(); if (window.matchMedia("(max-width:700px)").matches) setOpen(false); });
   }
+  function goHome() {  // 위쪽 이름: 열린 판과 읽기 보기를 닫고, 대화에 내용이 있으면 [새 대화]. 작업 중이면 지금 대화에 남는다
+    if (window.OhbubaPanels) window.OhbubaPanels.closeAll();
+    closeView(); closeDrawer();
+    var chat = window.OhbubaChat;
+    if (!chat || !chat.hasMessages()) return;
+    return post({ op: "new" }).then(function (r) {
+      if (r.error) chat.say(r.busy ? "작업이 끝나거나 중지하면 새 대화로 갈 수 있어요" : r.error);
+      refresh();
+    });
+  }
   function continueChat(id, messages) {  // 이어가기: 대화를 바꾸고, 지난 메시지를 채팅 화면에 다시 보인다(안 그리면 초기 화면처럼 보인다)
     id = typeof id === "string" ? id : state.viewId; if (!id) return;
     messages = messages || state.viewMessages || [];
@@ -209,7 +219,7 @@
         if (window.OhbubaChat) window.OhbubaChat.showIfEmpty(r.messages);
         return "";
       }
-      if (r.busy) { var why = r.busy_why || "작업이 실행 중이라 이동할 수 없어요. 끝나거나 중지하면 이동할 수 있어요"; openView(id); return why; }  // 읽기 전용으로 연다
+      if (r.busy) { openView(id); return ""; }  // 실행 중에는 옮기지 않고 읽기만 한다(작업은 건드리지 않음)
       return continueChat(id, r.messages);
     });
   }
@@ -230,11 +240,8 @@
       });
       var wc = $("cv-workcards");
       if (wc && window.OhbubaWorkcards) window.OhbubaWorkcards.fill(wc, r.workcards, r.workcards_gone);
-      var go = $("cv-continue");
-      go.disabled = !!r.busy || !!r.conversation.deleted_ts || r.current;
-      go.title = r.busy ? r.busy_why : (r.conversation.deleted_ts ? "먼저 복구하세요." : (r.current ? "이미 이 대화입니다." : ""));
-      $("cv-why").hidden = !r.busy; $("cv-why").textContent = r.busy ? r.busy_why : "";
-      $("cv-close").textContent = r.busy ? "닫고 지금 대화로" : "닫기";
+      state.view = { id: id, busy: !!r.busy, why: r.busy_why || "", multi: !!r.multi, deleted: !!r.conversation.deleted_ts, current: !!r.current };
+      setContinue();
       closePanels();  // 가운데에는 하나만 보인다
       $("conv-view").hidden = false;
       closeDrawer();  // 좁은 화면: 서랍이 읽기 보기를 가리지 않게 닫는다
@@ -243,9 +250,20 @@
     });
   }
   function closeView() { state.viewId = ""; $("conv-view").hidden = true; }
+  function setContinue() {  // [이어서 대화]를 쓸 수 있는지와 못 쓰는 이유
+    var v = state.view, go = $("cv-continue"), busy = v.busy && !v.deleted && !v.current;
+    var why = busy ? (v.why || "작업이 실행 중이라 이동할 수 없어요. 끝나거나 중지하면 이동할 수 있어요") : "";  // 동시 대화면 서버가 이유를 정한다
+    go.disabled = v.busy || v.deleted || v.current;
+    go.title = why || (v.deleted ? "먼저 복구하세요." : (v.current ? "이미 이 대화입니다." : ""));
+    $("cv-why").textContent = why; $("cv-why").hidden = !why;
+  }
   function closePanels() { if (window.OhbubaPanels) window.OhbubaPanels.closeMain(); }  // 판을 닫는 코드는 app.js 한 곳에 있다
 
   // ------------------------------------------------------------ 검색
+  function hitSub(h) {  // 검색 결과 줄: 웹은 날짜만, 다른 채널은 이름을 덧붙인다
+    return new Date(h.ts * 1000).toLocaleDateString("ko-KR") + (h.channel === "web" ? "" : " · " + (CHAN[h.channel] || "-")) +
+      (h.kind === "scheduled" ? " · 예약" : "");
+  }
   function filters() {
     var days = $("sb-days").value, p = { op: "search", q: state.query, channel: $("sb-channel").value, trash: $("sb-trash").checked ? "1" : "" };
     if (days === "custom") { p.from = $("sb-from").value; p.to = $("sb-to").value; } else if (days) p.days = days;
@@ -262,7 +280,7 @@
       r.items.forEach(function (h) {
         var b = el("button", "sb-hit"); b.type = "button";
         b.appendChild(el("span", "sb-title", (h.deleted ? "🗑 " : "") + h.title));
-        b.appendChild(el("span", "sb-sub", new Date(h.ts * 1000).toLocaleDateString("ko-KR") + " · " + (CHAN[h.channel] || "-") + (h.kind === "scheduled" ? " · 예약" : "")));
+        b.appendChild(el("span", "sb-sub", hitSub(h)));
         var snip = el("span", "sb-sub"); snip.appendChild(document.createTextNode(h.before)); snip.appendChild(el("mark", "", h.match)); snip.appendChild(document.createTextNode(h.after));
         b.appendChild(snip); b.onclick = function () { openView(h.conversation_id, h.message_id); }; list.appendChild(b);
       });
@@ -299,9 +317,18 @@
     $("sb-close").onclick = function () { setOpen(false); };
     $("sb-backdrop").onclick = function () { setOpen(false); };  // 좁은 화면: 서랍 바깥을 누르면 닫는다
     $("sb-new").onclick = newChat;
+    $("btn-home").onclick = $("sb-home").onclick = goHome;
     $("sb-q").oninput = onQuery;
     ["sb-days", "sb-channel", "sb-trash", "sb-from", "sb-to"].forEach(function (id) {
       $(id).onchange = function () { $("sb-range").hidden = $("sb-days").value !== "custom"; if (state.query) search(false); };
+    });
+    document.addEventListener("ohbuba-run", function (e) {  // 작업이 끝나면 단추가 살아난다
+      var v = state.view; if (!v) return;
+      if (!v.multi) { v.busy = e.detail; setContinue(); return; }
+      get({ op: "open", id: v.id }).then(function (r) {  // 동시 대화: 도는 작업 하나만으로는 막히지 않는다. 서버에 다시 묻는다
+        if (r.error || state.view !== v) return;
+        v.busy = !!r.busy; v.why = r.busy_why || ""; setContinue();
+      });
     });
     $("cv-close").onclick = closeView; $("cv-continue").onclick = function () { continueChat(); };
     $("sb-list").addEventListener("scroll", function (e) {

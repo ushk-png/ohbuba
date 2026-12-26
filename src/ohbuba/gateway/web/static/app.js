@@ -609,8 +609,8 @@
     });
     es.addEventListener("reset", function (e) {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
       chat.textContent = ""; items = {}; progressNode = null; modelDirty = false; loadModel(); loadHome();  // 새 대화는 기본 모델로 돌아가므로 [적용] 전의 고름은 버린다
-      if (JSON.parse(e.data).multi) { progressData = null; $("progress-line").hidden = true; $("btn-stop-now").hidden = true; $("btn-send").hidden = false; $("app").classList.remove("awaiting"); }  // 앞 대화의 진행 표시는 지운다
-      lastResetAt = Date.now(); if (pastPending) { var p = pastPending; pastPending = null; drawPast(p); }
+      if (JSON.parse(e.data).multi) { progressData = null; $("progress-line").hidden = true; showStop(false); $("app").classList.remove("awaiting"); }  // 앞 대화의 진행 표시는 지운다
+      lastResetAt = Date.now(); if (pastPending) { var p = pastPending; pastPending = null; drawPast(p); cardsLast(); }
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
     });
     es.addEventListener("update", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, +e.lastEventId || 0); applyUpdate(d); });
@@ -618,23 +618,25 @@
     es.addEventListener("progress_state", function (e) { showProgress(JSON.parse(e.data)); });
   }
   var lastResetAt = 0, pastPending = null;
+  function cardsLast() {  // 남아 있는 승인 대기 카드(다른 대화의 것)는 다시 그린 지난 대화 아래에 둔다
+    cardEntries().forEach(function (e) { if (e.item.state === "pending") { chat.appendChild(e.node); scrollDown(); } });
+  }
   function drawPast(messages) {  // 지난 대화를 읽기용으로 다시 그린다(저장된 기록이 그대로. 새 항목이 아니라서 번호를 두지 않는다)
-    var ref = chat.querySelector(".card:not(.auto-card)");  // 남아 있는 승인 대기 카드는 지난 대화 아래에 둔다
-    function put(node) { chat.insertBefore(node, ref); }
-    var note = el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."); noticeIcon(note); put(note);
+    var note = el("div", "notice info", "지난 대화에서 이어갑니다. 아래에 이어서 말씀하세요."); noticeIcon(note); chat.appendChild(note);
     messages.forEach(function (m) {
-      if (m.role === "user") put(el("div", "msg me", m.text));
+      if (m.role === "user") chat.appendChild(el("div", "msg me", m.text));
       else {
         var n = el("div", "msg bot"), body = el("div", "body", m.text);
         if (m.html) body.innerHTML = m.html;  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
-        n.appendChild(body); put(n);
+        n.appendChild(body); chat.appendChild(n);
       }
     });
     scrollDown();
   }
-  window.OhbubaChat = { showIfEmpty: function (messages) { if (!chat.querySelector(".msg")) drawPast(messages); },
+  window.OhbubaChat = { hasMessages: function () { return !!chat.querySelector(".msg"); }, say: function (text) { setProgress(text); },
+    showIfEmpty: function (messages) { if (!chat.querySelector(".msg")) drawPast(messages); },
     showPast: function (messages, startedAt) {  // 대화 바꾸기(reset)가 이미 왔으면 바로, 아직이면 오는 대로 그린다
-    if (lastResetAt >= startedAt) drawPast(messages); else pastPending = messages;
+    if (lastResetAt >= startedAt) { drawPast(messages); cardsLast(); } else pastPending = messages;
   } };
   var progressNode = null;
   function setProgress(text) {
@@ -697,7 +699,7 @@
     api("/api/state").then(function (s) {
       attachInfo = s.attachments || null;
       if (attachInfo) $("attach-info").textContent = attachInfo.enabled
-        ? "첨부: " + attachInfo.allowed.join(", ") + " · 파일당 " + attachInfo.max_file_mb + "MB, 한 메시지 " + attachInfo.max_files + "개 · " + attachInfo.keep_days + "일 보관. 첨부 내용은 모델 제공자(xAI)로 전달됩니다. 바꾸는 것은 이 컴퓨터의 config.yaml에서만."
+        ? "첨부: 실행 파일을 뺀 모든 형식 · 파일당 " + attachInfo.max_file_mb + "MB(Telegram은 20MB까지), 한 메시지 " + attachInfo.max_files + "개 · " + attachInfo.keep_days + "일 보관. 첨부 내용은 모델 제공자(xAI)로 전달됩니다. 바꾸는 것은 이 컴퓨터의 config.yaml에서만."
         : "첨부: 꺼져 있습니다.";
       $("btn-attach").disabled = !(attachInfo && attachInfo.enabled);
     });
@@ -801,7 +803,7 @@
       $(id).hidden = true; $(OPENERS[id]).setAttribute("aria-expanded", "false");
     });
   }
-  window.OhbubaPanels = { closeMain: closeMainPanels };
+  window.OhbubaPanels = { closeMain: closeMainPanels, closeAll: function () { closeMainPanels(); $("panel-settings").hidden = true; } };
 
   function memCall(body) {
     return api("/api/memory", body).then(function (r) { if (r.message) $("mem-note").textContent = r.message; loadMemory(true); });
@@ -1205,8 +1207,7 @@
     var box = $("progress-line"), btn = $("progress-toggle");
     box.hidden = false;
     var running = ["done", "stopped", "paused_end"].indexOf(kind) < 0;
-    $("btn-stop-now").hidden = !running;
-    $("btn-send").hidden = running;  // 2F-45: 작업 중에는 보내기 자리에 정지 버튼(Enter로 보내는 동작은 그대로)
+    showStop(running);
     if (kind === "done" || kind === "stopped") {  // 끝난 작업의 "…하는 중" 줄을 지난 일로 바꿔 남은 줄이 진행 중처럼 보이지 않게 한다
       Array.prototype.forEach.call(chat.querySelectorAll(".steps-list .work"), function (w) { w.textContent = StepLabel.done(w.textContent); });
     }
@@ -1226,6 +1227,11 @@
     if (running) progressTimer = setInterval(tickProgress, 1000);
     if (kind === "done" || kind === "stopped") setTimeout(function () { if (progressData === d) box.hidden = true; }, 8000);
     scrollDown();
+  }
+  function showStop(running) {
+    $("btn-stop-now").hidden = !running;
+    document.dispatchEvent(new CustomEvent("ohbuba-run", { detail: running }));
+    $("btn-send").hidden = running;  // 2F-45: 작업 중에는 보내기 자리에 정지 버튼(Enter로 보내는 동작은 그대로)
   }
   function tickProgress() {
     if (!progressData) return;
@@ -1464,7 +1470,7 @@
     "attachments.max_files_per_message": ["한 메시지의 첨부 수 한도", "한 메시지에 이 수까지만 첨부할 수 있어요."],
     "attachments.keep_days": ["첨부 보관 일수", "이 일수가 지난 첨부 파일은 정리해요."],
     "attachments.extract_max_chars": ["첨부 글자 추출 상한", "첨부에서 뽑아 읽는 글자 수의 최대치가 바뀌어요."],
-    "attachments.allowed": ["허용 첨부 형식", "여기 있는 확장자만 첨부할 수 있어요."],
+    "attachments.allowed": ["허용 첨부 형식(쓰지 않음)", "이제 실행 파일만 빼고 모두 받아요. 이 목록은 쓰지 않아요."],
     "provider.retry.max_attempts_429": ["요청 과다 시 재시도 횟수", "429(요청 과다)가 나면 이만큼 다시 시도해요."],
     "provider.retry.max_attempts_5xx": ["서버 오류 시 재시도 횟수", "5xx(서버 오류)가 나면 이만큼 다시 시도해요."],
     "provider.retry.max_attempts_timeout": ["시간 초과 시 재시도 횟수", "시간 초과나 연결 끊김이면 이만큼 다시 시도해요."],
@@ -1614,7 +1620,7 @@
     "approvals.card_ttl_min": ["승인 카드 유효 시간", "이 시간이 지나면 카드가 만료됩니다."],
     "memory.enabled": ["기억 사용", "기억 기능을 켜거나 끕니다."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
-    "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다."],
+    "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],
     "channels.web.lan": ["같은 와이파이에서 접속", "다른 기기에서 웹 화면을 열 수 있게 합니다."],
     "channels.web.port": ["웹 화면 포트", "웹 화면이 쓰는 포트 번호입니다."],
     "provider.on_quota_exhausted": ["사용량 소진 시 동작", "사용량이 다 떨어졌을 때 멈출지 끝낼지 정합니다.", { pause: "일시 정지(/재개로 이어 감)", stop: "멈춤" }]

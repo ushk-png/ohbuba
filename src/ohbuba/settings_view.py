@@ -26,7 +26,8 @@ BASIC_KEYS = ("approvals.mode", "budget.daily_usd", "limits.hard_max_minutes", "
 CARD_KEYS = frozenset({"channels.telegram.enabled"})  # 값 줄이 아니라 연결 카드로 보이는 기본 항목
 # 쓰이는 곳을 못 찾은 항목(2F-48 6절). 스키마에 있는 것만 화면에 나온다(나머지는 코드의 기본값 표에만 있음)
 FIXED_KEYS = frozenset({"approvals.auto.keep_across_restart", "approvals.auto.confirm_by_speech",
-                        "approvals.wait_counts_toward_run_limit", "memory.index_tool_output"})
+                        "approvals.wait_counts_toward_run_limit", "memory.index_tool_output",
+                        "attachments.allowed"})
 
 _LIMIT = frozenset({
     "approvals.card_ttl_min", "approvals.log.enabled", "approvals.log.retention_days", "approvals.max_total_wait_min",

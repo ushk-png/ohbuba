@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import socket
 import threading
 import time
 from pathlib import Path
@@ -522,8 +523,11 @@ def test_upload_requires_login_and_same_origin(rig):
 
 def test_upload_refuses_bad_type_and_oversize_without_reading(rig):
     rig.login()
-    status, body = upload(rig, "run.exe", b"MZ")
-    assert status == 400 and "받지 않는" in body["error"]
+    for name in ("run.exe", "RUN.DMG", "a.exe."):
+        status, body = upload(rig, name, b"data")
+        assert status == 400 and body["error"] == "실행 파일은 받지 않습니다", name
+    status, body = upload(rig, "a.py", b"print(1)")
+    assert status == 200
     rig.adapter.attach_limits = store_limits(max_file_bytes=100)
     status, body = upload(rig, "big.txt", b"a" * 50, length=50)
     assert status == 200
@@ -535,6 +539,24 @@ def test_upload_refuses_bad_type_and_oversize_without_reading(rig):
     conn.endheaders()  # 본문을 보내지 않아도 크기만 보고 바로 거절한다
     resp = conn.getresponse()
     assert resp.status == 413
+    conn.close()
+
+
+@pytest.mark.parametrize(("extra", "status"), [(0, 400), (1, 413)])
+def test_upload_100mb_boundary_with_a_faked_stream(rig, extra, status):
+    """크기 머리글만 100MB로 알리고 몇 바이트만 보낸다. 한도 안이면 받기 시작하고(덜 올라옴), 넘으면 읽지 않고 거절한다."""
+    rig.login()
+    conn = http.client.HTTPConnection("127.0.0.1", rig.port, timeout=5)
+    conn.putrequest("POST", "/upload", skip_host=True, skip_accept_encoding=True)
+    for k, v in {"Host": f"127.0.0.1:{rig.port}", "X-File-Name": "big.txt", "Content-Length": str(100 * 1024 * 1024 + extra),
+                 "Origin": f"http://127.0.0.1:{rig.port}", "Cookie": f"{COOKIE}={rig.cookie}"}.items():
+        conn.putheader(k, v)
+    conn.endheaders()
+    if not extra:
+        conn.send(b"abc")
+        conn.sock.shutdown(socket.SHUT_WR)
+    resp = conn.getresponse()
+    assert resp.status == status
     conn.close()
 
 
@@ -572,7 +594,7 @@ def test_unknown_attachment_ids_are_ignored(rig):
 def test_state_reports_attachment_limits_and_stage_is_cleaned_on_stop(rig):
     rig.login()
     state = json.loads(rig.req("GET", "/api/state")[1])
-    assert state["attachments"]["max_files"] == 5 and "pdf" in state["attachments"]["allowed"]
+    assert state["attachments"]["max_files"] == 5 and state["attachments"]["max_file_mb"] == 100
     _, item = upload(rig, "a.txt", b"x")
     staged = Path(rig.adapter._staged[item["id"]].path)
     rig.server.stop()

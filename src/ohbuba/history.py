@@ -163,8 +163,9 @@ def list_view(kernel: Any, gateway: Any, *, kind: str = "chat", offset: int = 0,
         item["group"] = "휴지통" if trash else group_label(item, now)
         item["status"] = "" if trash else status_of(kernel, gateway, item["id"])
         item["current"] = item["id"] == kernel.conversation_id
+        if _multi(kernel) and len(kernel.contexts) >= 2:  # 대화가 둘 이상일 때만 "승인 대기"를 눈에 띄게
+            item["multi"] = True
     return {"items": items, "more": more, "next": offset + len(items), "current": kernel.conversation_id,
-            "multi": _multi(kernel) and len(kernel.contexts) >= 2,
             "reindex": log.reindex_progress()}
 
 
@@ -445,7 +446,7 @@ def api(kernel: Any, gateway: Any, op: str, data: dict[str, Any], *, local: bool
         cards = workcards_of(log, cid) if local else {}  # 작업카드 제목은 이 컴퓨터에서만 보인다(작업대와 같은 규칙)
         why = blocked_why(kernel, gateway, cid)
         return 200, {"conversation": conv, "messages": log.messages_of(cid), "current": cid == kernel.conversation_id,
-                     "busy": bool(why), "busy_why": why, **cards}
+                     "busy": bool(why), "busy_why": why, "multi": _multi(kernel), **cards}
     if op == "stats":
         return 200, {**log.stats(), "reindex": log.reindex_progress(), "settings": kernel.history_settings.__dict__}
     if not local:
