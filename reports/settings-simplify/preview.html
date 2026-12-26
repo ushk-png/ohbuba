@@ -526,10 +526,11 @@ sup,sub{font-size:.75em;line-height:0}
 #btn-stop-now::before{width:.85rem;height:.85rem}
 body.theme-dark #btn-stop-now{background:#ececea;color:#111}
 @media (prefers-color-scheme:dark){body.theme-system #btn-stop-now{background:#ececea;color:#111}}
-/* 가운데에 뜨는 확인 창(대화 삭제) */
+/* 가운데에 뜨는 확인·입력 창 */
 .oh-confirm-back{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(0,0,0,.4);padding:1rem}
-.oh-confirm{max-width:26rem;width:100%;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1.2rem 1.3rem}
+.oh-confirm{max-width:26rem;width:100%;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);overflow-y:auto;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1.2rem 1.3rem}
 .oh-confirm p{margin:0 0 1rem;line-height:1.55;white-space:pre-wrap}
+.oh-confirm input{width:100%;margin:0 0 1rem}
 .oh-confirm .oh-actions{display:flex;justify-content:flex-end;gap:.5rem}
 
 /* 카드 다듬기: 빨강 없음, 코드 칸은 다른 곳과 같은 바탕에 테두리만, 자동 모드 표시는 바탕 없이 */
@@ -707,7 +708,7 @@ body.wc-expanded .stage{display:none}
 .wc-notice .wc-pill{font-size:1em}  /* .notice(.9em) 안이라 1em */
 .wc-notice .link{min-height:44px}
 /* 빠른 이동(Ctrl/⌘+K)과 알림 */
-.wc-cmd{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.25);display:flex;justify-content:center;align-items:flex-start;padding-top:12vh}
+.wc-cmd{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.25);display:flex;justify-content:center;align-items:center;padding:1rem}
 .wc-cmd-box{width:min(34rem,92vw);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:.6rem;display:flex;flex-direction:column;gap:.4rem}
 .wc-cmd-box input{width:100%;min-height:44px}
 .wc-cmd-list{list-style:none;margin:0;padding:0;max-height:50vh;overflow:auto}
@@ -796,7 +797,7 @@ body.wc-expanded .stage{display:none}
 .wc-folds{display:flex;flex-direction:column;gap:.5rem}
 .workbench .wc-finish{min-height:52px;display:flex;justify-content:center;align-items:center;gap:.5rem;border:2px solid var(--wc-done);border-radius:14px;background:var(--card);color:var(--wc-done);font-weight:700}
 .wc-ask-back{position:fixed;inset:0;z-index:22;background:rgba(0,0,0,.35);display:grid;place-items:center}
-.wc-ask-box{background:var(--card);border-radius:20px;padding:1.2rem;width:min(22rem,90vw);display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end}
+.wc-ask-box{background:var(--card);border-radius:20px;padding:1.2rem;width:min(22rem,90vw);max-height:90vh;overflow-y:auto;display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end}
 .wc-ask-box p{width:100%;margin:0 0 .5rem}
 @media (min-width:701px){
   .workbench:not(.collapsed){container-type:inline-size}

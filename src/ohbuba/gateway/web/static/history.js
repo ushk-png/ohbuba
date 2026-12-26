@@ -16,23 +16,7 @@
                 searchMore: false, loading: false, current: "", timer: null, poll: null, viewId: "" };
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
-  // 화면 가운데에 뜨는 확인 창. window.confirm은 브라우저가 위쪽에 띄워서 직접 만든다(글은 textContent로만)
-  function ask(message, okText) {
-    return new Promise(function (resolve) {
-      var back = el("div", "oh-confirm-back"), box = el("div", "oh-confirm");
-      box.setAttribute("role", "alertdialog"); box.setAttribute("aria-modal", "true");
-      var actions = el("div", "oh-actions"), no = el("button", "", "취소"), yes = el("button", "primary", okText || "삭제");
-      no.type = "button"; yes.type = "button";
-      function done(v) { document.removeEventListener("keydown", key, true); back.remove(); resolve(v); }
-      function key(e) { if (e.key === "Escape") { e.preventDefault(); done(false); } }
-      no.onclick = function () { done(false); }; yes.onclick = function () { done(true); };
-      back.onclick = function (e) { if (e.target === back) done(false); };
-      document.addEventListener("keydown", key, true);
-      actions.appendChild(no); actions.appendChild(yes);
-      box.appendChild(el("p", "", message)); box.appendChild(actions); back.appendChild(box);
-      document.body.appendChild(back); no.focus();
-    });
-  }
+  function ask(message, okText) { return window.OhbubaUI.confirm(message, okText || "삭제"); }
   function get(params) {
     var q = Object.keys(params).filter(function (k) { return params[k] !== "" && params[k] != null; })
       .map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
@@ -176,8 +160,10 @@
 
   // ------------------------------------------------------------ 동작
   function rename(item) {
-    var t = window.prompt("새 제목", item.title); if (t === null || !t.trim()) return;
-    post({ op: "rename", id: item.id, title: t }).then(function (r) { note(r.error || ""); refresh(); });
+    window.OhbubaUI.prompt("새 제목", item.title).then(function (t) {
+      if (t === null || !t.trim()) return;
+      post({ op: "rename", id: item.id, title: t }).then(function (r) { note(r.error || ""); refresh(); });
+    });
   }
   function pin(item) { post({ op: "pin", id: item.id, pinned: !item.pinned }).then(function () { refresh(); }); }
   function del(item) {

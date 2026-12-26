@@ -193,7 +193,7 @@ def test_screen_wiring_keeps_old_features_and_confirmation_and_search_text_match
         assert keep in html, keep  # 저장 방식, 되돌리기, 새 예약, 새로 고침, 입력 폼, 실행 기록은 그대로
     remove = app[app.index("remove: function (it)"):]
     remove = remove[:remove.index("\n    }));")]
-    assert remove.index("window.confirm(") < remove.index('op: "delete"')  # 지우기 전 기존 확인을 거친다
+    assert remove.index("ask(") < remove.index('op: "delete"')  # 지우기 전 기존 확인을 거친다
     assert "예약 '\" + it.name + \"'을(를) 지울까요? 실행 기록은 남습니다." in remove
     assert 'op: it.enabled ? "pause" : "resume"' in app and "openForm(it)" in app and 'confirmFile(it)' in app
     # 검색칸 안내 글자는 입력 글자와 같은 크기(상속). 11px로 줄이지 않는다

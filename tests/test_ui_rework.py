@@ -62,7 +62,7 @@ def test_approval_select_has_exactly_three_options_with_descriptions_and_no_auto
     assert [v for v, _ in options] == ["high_only", "medium_up", "auto"]
     assert all(" · " in text for _, text in options)  # 항목마다 한 줄 설명
     assert 'id="btn-auto-on"' not in HTML and "btn-auto-on" not in APP_JS
-    assert "window.confirm(AUTO_WARNING)" in APP_JS and "/api/approvals/auto" in APP_JS  # 자동 모드는 경고 화면을 거친다
+    assert "ask(AUTO_WARNING).then" in APP_JS and "/api/approvals/auto" in APP_JS  # 자동 모드는 경고 화면을 거친다
     assert 'levelNow' in APP_JS and "취소하면 이전 선택" in APP_JS  # 취소하면 이전 값
     assert 'r.local === false' in APP_JS  # 원격이면 자동 모드 항목을 끈다(서버가 같은 규칙을 강제: tests/test_2c3_auto.py)
 
