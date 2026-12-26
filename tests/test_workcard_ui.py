@@ -232,7 +232,7 @@ def test_panel_parts_are_in_the_page():
         assert hook in html, hook
     assert 'aria-controls="wc-body"' in html and 'role="dialog"' in html
     js = _text("workbench.js")
-    for word in ("지금 내가 볼 일", "오늘 브리핑", "다음 한 걸음", "지금까지 한 일", "막힌 것", "AI가 바꾼 것", "AI 제안 모두 확정",
+    for word in ("지금 내가 볼 일", "오늘 브리핑", "다음 한 걸음", "수행한 작업 내역", "막힌 것", "AI가 바꾼 것", "AI 제안 모두 확정",
                  "되돌리기", "이전 초안"):
         assert word in js or word in html, word
     assert "localStorage" in js and "/api/workbench/ui" not in js  # 접힘·확대는 이 브라우저의 화면 설정에만
@@ -259,7 +259,9 @@ def test_panel_size_collapse_sheet_touch_and_motion_rules():
     part = css[css.index("작업창(작업카드 단계 2"):]
     assert "box-shadow:var(--wc-shadow)" in _block(css, ".wc-card,.wc-next") and "linear-gradient" not in part
     accent_rules = [m for m in re.findall(r"(\.wc-[\w.-]+)\{[^}]*background:var\(--accent\)", css)]
-    assert accent_rules == [".wc-new-btn", ".wc-main-btn"]  # 강조색으로 채우는 버튼은 [새 작업]과 상세의 큰 버튼뿐
+    assert accent_rules == [".wc-new-btn"]  # 강조색으로 채우는 버튼은 [새 작업]뿐
+    main_btn = _block(css, ".workbench .wc-main-btn")  # 상세의 큰 버튼은 윤곽선형이고 누르는 곳은 44px
+    assert "background:transparent" in main_btn and "border:1px solid var(--accent)" in main_btn and "min-height:44px" in main_btn
 
 
 BANDS = {"blocked": "#D39A91", "doing": "#9AA5C8", "waiting": "#E6D096", "todo": "#E1DDD6", "done": "#93BFA7"}
@@ -324,7 +326,7 @@ def test_state_colors_have_light_and_dark_pairs_and_enough_contrast():
             assert themes["light"][key] != themes["dark"][key], key
     pairs = [(f"--wc-{st}", f"--wc-{st}-bg") for st in STATES]  # 상태 칩 글자
     pairs += [(f"--wc-{st}", bg) for st in STATES for bg in ("--card", "--bg")]  # 알약·버튼 글자
-    pairs += [("--accent-fg", "--accent"), ("--fg", "--card"), ("--muted", "--card"), ("--muted", "--side")]
+    pairs += [("--accent-fg", "--accent"), ("--accent", "--card"), ("--fg", "--card"), ("--muted", "--card"), ("--muted", "--side")]
     for name in ("light", "dark"):
         assert low_contrast(themes[name], pairs) == [], name
 
@@ -413,7 +415,7 @@ def test_detail_check_add_paste_and_next_step_go_to_the_server():
     out = _screen("""
       S.byClass('wc-open', S.byClass('g-doing')[0])[0].fire('click');
       const d = S.ids['wc-detail'], r = {text: d.textContent};
-      S.byClass('wc-check', d)[1].fire('click');        // 완료로 보임 항목(3번째)을 사용자가 확정
+      S.byClass('wc-check', d)[2].fire('click');        // 완료로 보임 항목(3번째)을 사용자가 확정
       await S.tick();  // 가짜 서버는 바뀌지 않은 상태를 돌려주므로 [AI 제안 모두 확정]이 다시 보인다
       S.buttons('AI 제안 모두 확정', S.ids['wc-detail']).forEach(b => b.fire('click'));
       const add = S.byClass('wc-add', S.ids['wc-detail'])[0];
@@ -424,7 +426,7 @@ def test_detail_check_add_paste_and_next_step_go_to_the_server():
       await S.tick();
       r.posts = S.posts.map(p => [p.op, p.id || null, p.index === undefined ? null : p.index, p.text || null, p.csrf]);
       return r;""", free)
-    for word in ("다음 한 걸음", "지금까지 한 일", "옛 AI 메모", "막힌 것", "AI가 바꾼 것", "되돌리기", "완료로 보임: 끝난 듯"):
+    for word in ("다음 한 걸음", "수행한 작업 내역", "옛 AI 메모", "막힘·기다림 적기", "AI가 바꾼 것", "되돌리기", "완료로 보임: 끝난 듯"):
         assert word in out["text"], word
     assert out["posts"] == [["check_toggle", "t1", 2, None, "csrf-1"],
                             ["check_confirm_all", "t1", None, None, "csrf-1"],

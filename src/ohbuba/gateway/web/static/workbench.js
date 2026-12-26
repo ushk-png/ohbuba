@@ -22,7 +22,8 @@
   };
   var csrf = "", state = { tasks: [], drafts: [], conversation_id: "" }, loaded = false;
   var prefs = loadPrefs(), filter = "", openId = null, seenAt = null, timer = null, toastTimer = null;
-  var briefOpen = false, doneOpen = false, folds = {}, editDone = false;  // 접고 편 상태(이 화면을 연 동안만)
+  var briefOpen = false, doneOpen = false, folds = {}, editDone = false, doneFolded = false, logAll = false;  // 접고 편 상태(이 화면을 연 동안만)
+  var LOG_FIRST = 5;  // 수행한 작업 내역을 처음에 보이는 건수
   var narrow = window.matchMedia("(max-width:700px)");
   var MIN_W = 300, STAGE_MIN = 360;  // 폭 조절: 작업창 최소, 대화창에 남길 최소
 
@@ -488,6 +489,8 @@
     });
     if (openId === t.id) closeDetail();
   }
+  // 한글처럼 글자를 조합하는 중의 엔터는 입력기 몫이다. 처리하면 마지막 글자가 따로 한 번 더 올라간다
+  function composing(e) { return e.isComposing || e.keyCode === 229; }
   // 글을 누르면 바로 편집하고, 엔터나 다른 곳을 누르면 저장한다(저장 버튼 없음)
   function inlineText(value, opts) {
     var span = el(opts.tag || "span", "wc-edit " + (opts.cls || ""), value || opts.placeholder || "");
@@ -496,36 +499,45 @@
     span.setAttribute("role", "button");
     span.setAttribute("aria-label", opts.label + " 고치기: " + (value || "비어 있음"));
     function start() {
-      var input = el(opts.multi ? "textarea" : "input");
-      if (!opts.multi) input.type = "text";
+      var input = el("input"); input.type = "text";
       input.maxLength = opts.max; input.value = value || ""; input.setAttribute("aria-label", opts.label);
-      if (opts.multi) input.rows = 4;
-      var done = false, saveTimer = null;
+      var done = false;
       function save() {
-        if (done) return; done = true; clearTimeout(saveTimer);
+        if (done) return; done = true;
         if (input.value !== (value || "")) opts.save(input.value);
         else renderDetail();
       }
       input.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" && !opts.multi) { e.preventDefault(); save(); }
+        if (e.key === "Enter" && !composing(e)) { e.preventDefault(); save(); }
         if (e.key === "Escape") { done = true; renderDetail(); }
       });
       input.addEventListener("blur", save);
-      if (opts.multi) input.addEventListener("input", function () {  // 메모는 쓰는 동안 잠깐 멈추면 저장
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(function () { if (input.value !== (value || "")) { value = input.value; opts.save(input.value, true); } }, 1200);
-      });
       span.replaceWith(input); input.focus();
     }
     span.addEventListener("click", start);
     span.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); start(); } });
     return span;
   }
+  function notesBox(t) {  // 내 메모: 늘 보이는 4줄 칸. 쓰다가 1.2초 멈추거나 벗어나면 저장하고, 저장 때 다시 그리지 않는다
+    var box = el("textarea", "wc-notes"), saved = t.notes || "", timer = null;
+    box.rows = 4; box.maxLength = 4000; box.value = saved; box.placeholder = "나만 보는 메모";
+    box.setAttribute("aria-label", "내 메모");
+    function save() {
+      clearTimeout(timer);
+      if (box.value === saved) return;
+      saved = box.value;
+      var now = find(t.id); if (now) now.notes = saved;  // 다른 일로 다시 그려도 방금 쓴 글이 남게
+      send("update", { id: t.id, notes: saved }, true);
+    }
+    box.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(save, 1200); });
+    box.addEventListener("blur", save);
+    return box;
+  }
   function addLine(placeholder, max, onAdd) {  // 엔터로 이어 추가, 줄바꿈이 있는 글을 붙여 넣으면 여러 항목
     var input = el("input", "wc-add"); input.type = "text"; input.maxLength = max; input.placeholder = placeholder;
     input.setAttribute("aria-label", placeholder);
     input.addEventListener("keydown", function (e) {
-      if (e.key !== "Enter" || !input.value.trim()) return;
+      if (e.key !== "Enter" || composing(e) || !input.value.trim()) return;
       e.preventDefault();
       var v = input.value; input.value = "";
       onAdd([v.trim()]).then(function () { var again = $("wc-detail").querySelector("[data-add='" + placeholder + "']"); if (again) again.focus(); });
@@ -587,7 +599,10 @@
   function criteriaSection(t) {  // 끝나는 조건: 사용자만 고친다
     var edit = btn("wc-link", editDone ? "다 고쳤어요" : "고치기", "끝나는 조건 " + (editDone ? "고치기 끝" : "고치기"),
       function () { editDone = !editDone; renderDetail(); });
-    var s = section("끝나는 조건", "wc-done-when", edit), list = el("ul", "wc-crit");
+    var n = (t.done_when || []).length, s = fold("done-when", "끝나는 조건", n ? "· " + n + "개" : ""), list = el("ul", "wc-crit");
+    s.classList.add("wc-done-when");
+    edit.classList.add("wc-crit-edit");
+    s.appendChild(edit);
     (t.done_when || []).forEach(function (text, i) {
       var li = el("li");
       if (!editDone) { li.appendChild(el("span", "wc-dot", text)); list.appendChild(li); return; }
@@ -611,7 +626,7 @@
           var again = $("wc-detail").querySelector("[data-add='기준 한 줄 추가']"); if (again) again.focus();
         }).catch(function (e) { input.value = v; toast(e.message); });
       };
-      input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); add(); } });
+      input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); add(); } });
       row.appendChild(input);
       row.appendChild(btn(null, "추가", "기준 추가", add));
       s.appendChild(row);
@@ -666,14 +681,22 @@
     } else name.textContent = value;
     return li;
   }
-  function itemRow(t, c, i) {
+  function itemRow(t, c, i, next) {
     var row = el("li", "wc-item " + c.state);
+    var num = el("span", "wc-num", (i + 1) + "."); num.setAttribute("aria-hidden", "true");
+    row.appendChild(el("span", "wc-sr", (i + 1) + "번 할 일" + (c.state === "done" ? ", 끝남" : "")));
+    row.appendChild(num);
     var check = btn("wc-check" + (c.state === "suggested_done" ? " dashed" : c.state === "done" ? " on" : ""), c.state === "done" ? "✓" : "",
       (c.state === "done" ? "체크 풀기: " : "체크: ") + c.text, function () { checkItem(t.id, i); });
     check.setAttribute("aria-pressed", String(c.state === "done"));
     row.appendChild(check);
     var body = el("div", "b");
     var line = el("div", "line");
+    if (next) {
+      var mark = el("span", "wc-nextmark"), arrow = el("span", null, "▶ "); arrow.setAttribute("aria-hidden", "true");
+      mark.appendChild(arrow); mark.appendChild(document.createTextNode("다음"));
+      line.appendChild(mark);
+    }
     if (c.by === "ai") line.appendChild(el("span", "wc-pill ai", "AI가 적음"));
     if (c.external) extMark(line, t, "checklist", i);
     line.appendChild(inlineText(c.text, { label: "할 일", max: 200, save: function (v) { send("check_edit", { id: t.id, index: i, text: v }); } }));
@@ -690,21 +713,40 @@
     var hit = list.filter(function (e) { return known[e.value]; }).pop();
     if (hit) goConversation(hit.value); else continueWork(t);
   }
-  function topCard(t) {  // 다음 한 걸음 / 막힘 / 기다림. 상태 글자는 알약에만 쓴다
-    var key = L.statusKey(t), ni = L.nextIndex(t), card = el("section", "wc-next st-" + key);
-    if (key === "blocked" || key === "waiting") {
-      var text = key === "blocked" ? t.blocked[t.blocked.length - 1].text : (t.waiting_for || "대상이 적혀 있지 않아요");
-      card.setAttribute("aria-label", STATUS[key] + ": " + text);
-      var line = el("p", "wc-big");
-      line.appendChild(iconBox("wc-ic", key, 22));
-      if (key === "blocked" && t.blocked[t.blocked.length - 1].external_text) line.appendChild(pill("ext"));
-      line.appendChild(el("span", null, text));
-      card.appendChild(line);
-      card.appendChild(btn("wc-main-btn " + key, key === "blocked" ? "이 문제로 대화하기" : "대화 열기", null,
-        function () { if (key === "blocked") continueWork(t); else talk(t); }));
-      return card;
+  function blockedSection(t) {  // 막힘·기다림: 있을 때만 위쪽에 보인다. 글자 라벨은 칸 제목, 상태 글자는 알약에만
+    var key = L.statusKey(t), live = key === "blocked" || key === "waiting";
+    var s = section("막힘·기다림", "wc-stuck"), box = el("div", live ? "wc-next st-" + key : "wc-stuck-rows");
+    var list = t.blocked || [];
+    function entry(b, i, cls) {
+      var line = el(cls ? "p" : "div", cls || "wc-log");
+      if (cls) line.appendChild(iconBox("wc-ic", "blocked", 18));
+      if (b.by === "ai") line.appendChild(pill("ai"));
+      if (b.external_text) extMark(line, t, "blocked", i);
+      line.appendChild(el("span", null, b.text));
+      line.appendChild(btn("wc-x", "×", "막힌 것 지우기: " + b.text, function () { send("blocked_delete", { id: t.id, index: i }); }));
+      return line;
     }
-    if (key === "done") return null;
+    if (key === "blocked") box.appendChild(entry(list[list.length - 1], list.length - 1, "wc-big"));
+    if (t.status === "waiting") {
+      var wait = el("p", "wc-big");
+      wait.appendChild(iconBox("wc-ic", "waiting", 18));
+      wait.appendChild(inlineText(t.waiting_for, { label: "기다리는 것" + ((t.user_edited || []).indexOf("waiting_for") !== -1 ? " (내가 고침)" : ""), max: 300, placeholder: "대상이 적혀 있지 않아요",
+        save: function (v) { send("update", { id: t.id, waiting_for: v }); } }));
+      box.appendChild(wait);
+    }
+    list.forEach(function (b, i) { if (key !== "blocked" || i !== list.length - 1) box.appendChild(entry(b, i)); });
+    box.appendChild(blockedInput(t));
+    if (live) box.appendChild(btn("wc-main-btn " + key, key === "blocked" ? "이 문제로 대화하기" : "대화 열기", null,
+      function () { if (key === "blocked") continueWork(t); else talk(t); }));
+    s.appendChild(box);
+    return s;
+  }
+  function blockedInput(t) {
+    return addLine("막힌 것 한 줄", 300, function (lines) { return addAll("blocked_add", t.id, lines); });
+  }
+  function topCard(t) {  // 다음 한 걸음
+    if (t.status === "done") return null;
+    var ni = L.nextIndex(t), card = el("section", "wc-next st-" + (t.status === "doing" ? "doing" : "todo"));
     card.appendChild(el("div", "wc-label", "다음 한 걸음"));
     var pick = null;
     if (ni !== null) {
@@ -724,6 +766,100 @@
       card.appendChild(pick);
     }
     return card;
+  }
+  function todoSection(t) {  // 할 일: 저장 순서 그대로(끝낸 일도 제자리). 번호와 인덱스는 저장 순서다
+    var p = L.progress(t), todo = section("할 일", "wc-todo", el("span", "hint", p.total ? p.text + " 끝남" : ""));
+    todo.appendChild(el("p", "wc-help", "내가 할 일이에요. ‘AI가 적음’ 줄은 AI가 대화를 보고 적은 것이고, 글을 고치면 표시가 없어져요."));
+    if (p.done > L.DONE_FOLD) {
+      var toggle = btn("wc-link wc-donefold", "끝낸 일 " + p.done + "개 " + (doneFolded ? "펴기" : "접기"), null,
+        function () { doneFolded = !doneFolded; renderDetail(); });
+      toggle.setAttribute("aria-expanded", String(!doneFolded));
+      todo.appendChild(toggle);
+    }
+    var items = el("ul", "wc-items"), next = t.status === "done" ? null : L.nextIndex(t);
+    L.shownItems(t, doneFolded).forEach(function (i) { items.appendChild(itemRow(t, t.checklist[i], i, i === next)); });
+    todo.appendChild(items);
+    todo.appendChild(addLine("할 일 추가", 200, function (lines) { return addAll("check_add", t.id, lines); }));
+    if (t.checklist.some(function (c) { return c.state === "suggested_done"; })) todo.appendChild(btn("small", "AI 제안 모두 확정", null, function () {
+      optimistic(function () { t.checklist.forEach(function (c) { if (c.state === "suggested_done") { c.state = "done"; c.checked = true; } }); },
+        "check_confirm_all", { id: t.id });
+    }));
+    return todo;
+  }
+  function logSection(t) {  // 수행한 작업 내역: 늘 보이고 최신 순, 처음에는 최근 5건
+    var done = L.groupDone(L.doneLines(t)).reverse(), sec = section("수행한 작업 내역", "wc-logsec"), lastDay = "";
+    if (!done.length) sec.appendChild(el("p", "hint", "아직 수행한 작업이 없어요."));
+    done.slice(0, logAll ? done.length : LOG_FIRST).forEach(function (e) {
+      var day = e.at ? L.dayKey(e.at) : "";
+      if (day !== lastDay) { sec.appendChild(el("div", "wc-day", day)); lastDay = day; }
+      var line = el("div", "wc-log");
+      if (e.by === "ai") line.appendChild(pill("ai"));
+      if (e.external_text) extMark(line, t, e.kind, e.index);
+      line.appendChild(el("span", null, e.text));
+      sec.appendChild(line);
+    });
+    if (!logAll && done.length > LOG_FIRST) sec.appendChild(btn("wc-link wc-logmore", "더 보기", "지난 작업 내역 " + (done.length - LOG_FIRST) + "건 더 보기",
+      function () { logAll = true; renderDetail(); }));
+    sec.appendChild(addLine("한 일 한 줄", 300, function (lines) { return addAll("log_add", t.id, lines); }));
+    return sec;
+  }
+  function linksFold(t) {  // 연결된 대화·파일·링크
+    var names = { conversations: "대화", outputs: "파일", tasks: "관련 카드", urls: "링크" };
+    var looks = { conversations: ["chat", "blue"], outputs: ["file", "teal"], tasks: ["board", "gray"], urls: ["file", "purple"] };
+    var counts = Object.keys(names).filter(function (k) { return ((t.links || {})[k] || []).length; })
+      .map(function (k) { return names[k] + " " + t.links[k].length + "개"; });
+    var d = fold("links", "연결된 대화·파일·링크", counts.length ? "· " + counts.join(", ") : "");
+    var any = false;
+    Object.keys(names).forEach(function (k) {
+      var list = (t.links || {})[k] || [];
+      if (!list.length) return;
+      any = true;
+      var wrap = el("div", "tv-groups wc-rel");
+      wrap.appendChild(group(names[k], looks[k][0], list.map(function (e) { return linkRow(k, e.value); }), "", looks[k][1]));
+      d.appendChild(wrap);
+    });
+    if (!any) d.appendChild(el("p", "wc-help", "관련 사항이 아직 없어요."));
+    var lk = el("select"); lk.setAttribute("aria-label", "관련 사항 종류");
+    ["urls", "outputs", "tasks"].forEach(function (k) { var o = el("option", null, names[k]); o.value = k; lk.appendChild(o); });
+    var lrow = el("div", "row"); lrow.appendChild(lk);
+    function addLinks(lines) {
+      return lines.reduce(function (p, v) { return p.then(function () { return post("link_add", { id: t.id, kind: lk.value, value: v }); }); }, Promise.resolve())
+        .catch(function (e) { toast(e.message); });
+    }
+    var linkInput = addLine("http(s) 링크, ~/… 경로, 카드 번호", 300, addLinks);
+    lrow.appendChild(linkInput);
+    lrow.appendChild(btn("small", "관련 사항 등록", null, function () {
+      var v = linkInput.value.trim();
+      if (!v) { linkInput.focus(); return; }
+      linkInput.value = "";
+      addLinks([v]);
+    }));
+    d.appendChild(lrow);
+    return d;
+  }
+  function changesFold(t) {  // AI가 바꾼 것(되돌리기)과 자동 기록 스위치
+    var changes = (t.changes || []).filter(function (c) { return c.kind !== "create"; }).reverse();  // 만든 일은 대화의 알림에서 되돌린다
+    var hist = fold("log", "AI가 바꾼 것", "· " + changes.length + "건");
+    var sw = el("label", "wc-switch"), cb = el("input"); cb.type = "checkbox"; cb.setAttribute("role", "switch");
+    cb.checked = t.auto_record !== false;
+    cb.addEventListener("change", function () {
+      optimistic(function () { t.auto_record = cb.checked; }, "update", { id: t.id, auto_record: cb.checked });
+    });
+    sw.appendChild(cb); sw.appendChild(document.createTextNode(" 자동 기록"));
+    hist.appendChild(sw);
+    hist.appendChild(el("p", "wc-help", "켜 두면 이 카드와 연결된 대화에서 끝낸 일·새 할 일·막힘이 생길 때 AI가 답하기 전에 적어요. 꺼도 직접 시키면 적어요."));
+    if (!changes.length) hist.appendChild(el("p", "hint", "AI가 바꾼 것이 아직 없어요."));
+    changes.forEach(function (c) {
+      var line = el("div", "wc-change"), body = el("div", "b"), what = L.changeDetail(c, t);
+      if (c.by !== "user") line.appendChild(pill("ai"));
+      (what.lines.length ? what.lines : [L.changeText(c, t.title)]).forEach(function (x) { body.appendChild(el("div", null, x)); });
+      body.appendChild(el("div", "hint", (what.more ? "외 " + what.more + "건 · " : "") + L.relTime(c.at, nowSec())));
+      line.appendChild(body);
+      if (c.undone_at) line.appendChild(el("span", "hint", "되돌림"));
+      else line.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
+      hist.appendChild(line);
+    });
+    return hist;
   }
   function askFinish(t) {  // [끝났어요]: 남은 일이 있으면 한 번 묻는다(화면에서만). 완료는 기존 complete 경로
     var p = L.progress(t), left = p.total - p.done;
@@ -753,7 +889,7 @@
   var shownId = null;
   function renderDetail() {
     var box = $("wc-detail"), t = openId ? find(openId) : null;
-    if (openId !== shownId) { shownId = openId; folds = {}; editDone = false; }
+    if (openId !== shownId) { shownId = openId; folds = {}; editDone = false; doneFolded = false; logAll = false; }
     root.classList.toggle("detail-open", !!t);
     box.hidden = !t;
     box.textContent = "";
@@ -802,114 +938,33 @@
     row.appendChild(chip);
     row.appendChild(el("span", "hint", L.relTime(t.updated_at, nowSec()) + " 갱신"));
     box.appendChild(row);
+    var stuck = key === "blocked" || key === "waiting" || t.status === "waiting" || (t.blocked || []).length > 0;
+    if (stuck) box.appendChild(blockedSection(t));
     var top = topCard(t);
     if (top) box.appendChild(top);
-    // 할 일
-    var p = L.progress(t), todo = section("할 일", "wc-todo", el("span", "hint", p.total ? p.text + " 끝남" : ""));
-    todo.appendChild(el("p", "wc-help", "내가 할 일이에요. ‘AI가 적음’ 줄은 AI가 대화를 보고 적은 것이고, 글을 고치면 표시가 없어져요."));
-    var items = el("ul", "wc-items");
-    t.checklist.map(function (c, i) { return [c, i]; })
-      .sort(function (a, b) { return (a[0].state === "done") - (b[0].state === "done"); })
-      .forEach(function (x) { items.appendChild(itemRow(t, x[0], x[1])); });
-    todo.appendChild(items);
-    todo.appendChild(addLine("할 일 추가", 200, function (lines) { return addAll("check_add", t.id, lines); }));
-    if (t.checklist.some(function (c) { return c.state === "suggested_done"; })) todo.appendChild(btn("small", "AI 제안 모두 확정", null, function () {
-      optimistic(function () { t.checklist.forEach(function (c) { if (c.state === "suggested_done") { c.state = "done"; c.checked = true; } }); },
-        "check_confirm_all", { id: t.id });
-    }));
-    box.appendChild(todo);
-    box.appendChild(criteriaSection(t));
+    box.appendChild(todoSection(t));
+    box.appendChild(logSection(t));
+    var memo = section("내 메모" + mine("notes"), "wc-memo");
+    memo.appendChild(notesBox(t));
+    box.appendChild(memo);
     // 접는 칸
     var folded = el("div", "wc-folds");
-    if (t.request) folded.appendChild(askedFold(t));
+    if (!stuck) {
+      var add = fold("stuck", "막힘·기다림 적기", "");
+      add.appendChild(blockedInput(t));
+      folded.appendChild(add);
+    }
+    folded.appendChild(linksFold(t));
+    var known = state.conversations || {};
+    if (((t.links || {}).conversations || []).some(function (e) { return known[e.value]; }))
+      folded.appendChild(btn("wc-link wc-talk", "대화 열기", "연결된 대화 열기", function () { talk(t); }));
     var goal = fold("goal", "목표" + mine("summary"), t.summary ? "· " + t.summary : "");
     goal.appendChild(inlineText(t.summary, { label: "목표", max: 300, placeholder: "한 줄 목표를 적어 보세요",
       save: function (v) { send("update", { id: t.id, summary: v }); } }));
     folded.appendChild(goal);
-    var names = { conversations: "대화", outputs: "파일", tasks: "관련 카드", urls: "링크" };
-    var looks = { conversations: ["chat", "blue"], outputs: ["file", "teal"], tasks: ["board", "gray"], urls: ["file", "purple"] };
-    var counts = Object.keys(names).filter(function (k) { return ((t.links || {})[k] || []).length; })
-      .map(function (k) { return names[k] + " " + t.links[k].length; });
-    var memo = fold("memo", "메모·관련 사항", counts.length ? "· " + counts.join(", ") : "", key === "blocked" || key === "waiting");
-    memo.appendChild(el("h5", null, "막힌 것·기다림"));
-    if (t.status === "waiting") memo.appendChild(inlineText(t.waiting_for, { label: "기다리는 것" + mine("waiting_for"), max: 300,
-      placeholder: "무엇을 기다리나요?", save: function (v) { send("update", { id: t.id, waiting_for: v }); } }));
-    (t.blocked || []).forEach(function (b, i) {
-      var line = el("div", "wc-log");
-      if (b.by === "ai") line.appendChild(pill("ai"));
-      if (b.external_text) extMark(line, t, "blocked", i);
-      line.appendChild(el("span", null, b.text));
-      line.appendChild(btn("wc-x", "×", "막힌 것 지우기: " + b.text, function () { send("blocked_delete", { id: t.id, index: i }); }));
-      memo.appendChild(line);
-    });
-    memo.appendChild(addLine("막힌 것 한 줄", 300, function (lines) { return addAll("blocked_add", t.id, lines); }));
-    memo.appendChild(el("h5", null, "내 메모" + mine("notes")));
-    memo.appendChild(inlineText(t.notes, { label: "내 메모", max: 4000, multi: true, placeholder: "나만 보는 메모",
-      save: function (v, typingNow) { send("update", { id: t.id, notes: v }, typingNow); } }));
-    memo.appendChild(el("h5", null, "관련 사항"));
-    var any = false;
-    Object.keys(names).forEach(function (k) {
-      var list = (t.links || {})[k] || [];
-      if (!list.length) return;
-      any = true;
-      var wrap = el("div", "tv-groups wc-rel");
-      wrap.appendChild(group(names[k], looks[k][0], list.map(function (e) { return linkRow(k, e.value); }), "", looks[k][1]));
-      memo.appendChild(wrap);
-    });
-    if (!any) memo.appendChild(el("p", "wc-help", "관련 사항이 아직 없어요."));
-    var lk = el("select"); lk.setAttribute("aria-label", "관련 사항 종류");
-    ["urls", "outputs", "tasks"].forEach(function (k) { var o = el("option", null, names[k]); o.value = k; lk.appendChild(o); });
-    var lrow = el("div", "row"); lrow.appendChild(lk);
-    function addLinks(lines) {
-      return lines.reduce(function (p, v) { return p.then(function () { return post("link_add", { id: t.id, kind: lk.value, value: v }); }); }, Promise.resolve())
-        .catch(function (e) { toast(e.message); });
-    }
-    var linkInput = addLine("http(s) 링크, ~/… 경로, 카드 번호", 300, addLinks);
-    lrow.appendChild(linkInput);
-    lrow.appendChild(btn("small", "관련 사항 등록", null, function () {
-      var v = linkInput.value.trim();
-      if (!v) { linkInput.focus(); return; }
-      linkInput.value = "";
-      addLinks([v]);
-    }));
-    memo.appendChild(lrow);
-    folded.appendChild(memo);
-    var done = L.groupDone(L.doneLines(t)).reverse();
-    var changes = (t.changes || []).filter(function (c) { return c.kind !== "create"; }).reverse();  // 만든 일은 대화의 알림에서 되돌린다
-    var hist = fold("log", "진행 내역", "· 한 일 " + done.length + "건 · AI가 바꾼 것 " + changes.length + "건");
-    var sw = el("label", "wc-switch"), cb = el("input"); cb.type = "checkbox"; cb.setAttribute("role", "switch");
-    cb.checked = t.auto_record !== false;
-    cb.addEventListener("change", function () {
-      optimistic(function () { t.auto_record = cb.checked; }, "update", { id: t.id, auto_record: cb.checked });
-    });
-    sw.appendChild(cb); sw.appendChild(document.createTextNode(" 자동 기록"));
-    hist.appendChild(sw);
-    hist.appendChild(el("p", "wc-help", "켜 두면 이 카드와 연결된 대화에서 끝낸 일·새 할 일·막힘이 생길 때 AI가 답하기 전에 적어요. 꺼도 직접 시키면 적어요."));
-    hist.appendChild(el("h5", null, "지금까지 한 일"));
-    var lastDay = "";
-    done.forEach(function (e) {
-      var day = e.at ? L.dayKey(e.at) : "";
-      if (day !== lastDay) { hist.appendChild(el("div", "wc-day", day)); lastDay = day; }
-      var line = el("div", "wc-log");
-      if (e.by === "ai") line.appendChild(pill("ai"));
-      if (e.external_text) extMark(line, t, e.kind, e.index);
-      line.appendChild(el("span", null, e.text));
-      hist.appendChild(line);
-    });
-    hist.appendChild(addLine("한 일 한 줄", 300, function (lines) { return addAll("log_add", t.id, lines); }));
-    hist.appendChild(el("h5", null, "AI가 바꾼 것"));
-    if (!changes.length) hist.appendChild(el("p", "hint", "AI가 바꾼 것이 아직 없어요."));
-    changes.forEach(function (c) {
-      var line = el("div", "wc-change"), body = el("div", "b"), what = L.changeDetail(c, t);
-      if (c.by !== "user") line.appendChild(pill("ai"));
-      (what.lines.length ? what.lines : [L.changeText(c, t.title)]).forEach(function (x) { body.appendChild(el("div", null, x)); });
-      body.appendChild(el("div", "hint", (what.more ? "외 " + what.more + "건 · " : "") + L.relTime(c.at, nowSec())));
-      line.appendChild(body);
-      if (c.undone_at) line.appendChild(el("span", "hint", "되돌림"));
-      else line.appendChild(btn("link", "되돌리기", "이 변경 되돌리기", function () { send("undo", { id: t.id, change_id: c.id }); }));
-      hist.appendChild(line);
-    });
-    folded.appendChild(hist);
+    folded.appendChild(criteriaSection(t));
+    if (t.request) folded.appendChild(askedFold(t));
+    folded.appendChild(changesFold(t));
     box.appendChild(folded);
     if (t.status !== "done" && !t.trashed_at) {
       var fin = btn("wc-finish", null, null, function () { askFinish(t); });
@@ -954,7 +1009,7 @@
   $("wc-cmd-q").addEventListener("keydown", function (e) {
     if (e.key === "ArrowDown") { e.preventDefault(); cmdSel = Math.min(cmdItems.length - 1, cmdSel + 1); renderCmd(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); cmdSel = Math.max(0, cmdSel - 1); renderCmd(); }
-    else if (e.key === "Enter" && cmdItems[cmdSel]) { e.preventDefault(); var x = cmdItems[cmdSel]; closeCmd(); x.run(); }
+    else if (e.key === "Enter" && !composing(e) && cmdItems[cmdSel]) { e.preventDefault(); var x = cmdItems[cmdSel]; closeCmd(); x.run(); }
   });
   $("wc-cmd").addEventListener("click", function (e) { if (e.target === $("wc-cmd")) closeCmd(); });
   $("wc-cmd-btn").addEventListener("click", openCmd);

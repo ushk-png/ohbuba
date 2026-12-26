@@ -50,7 +50,7 @@ def test_status_words_of_blocked_and_waiting_cards_appear_only_in_the_pill():
                                (_card(status="waiting", waiting_for="거래처 답장"), "기다리는 중", "거래처 답장")):
         out = _screen(OPEN + "return {pill: S.byClass('wc-status', d)[0].children.filter(c => c.tagName === 'SPAN')"
                       ".map(c => c.textContent).join(''), top: S.byClass('wc-next', d)[0].textContent, "
-                      "label: S.byClass('wc-label', d).length};", _state(card))
+                      "label: S.byClass('wc-label', S.byClass('wc-next', d)[0]).length};", _state(card))
         assert out["pill"] == word and word not in out["top"] and reason in out["top"] and out["label"] == 0
 
 
