@@ -2159,7 +2159,7 @@
     cat[2].forEach(function (group) {
       var box = settingSection(body, group);
       var shown = group === "자주 쓰는 설정" ? FREQ.filter(function (k) { return k in values && k !== "channels.telegram.enabled"; }) : [];
-      if (group === "자주 쓰는 설정") appendHomeCards(box);
+      if (group === "자주 쓰는 설정") { appendHomeCards(box); appendFolders(box); }
       shown.forEach(function (k) {
         if (seen[k] || HIDDEN_KEYS[k] || k === "channels.telegram.enabled") return;
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
@@ -2205,6 +2205,47 @@
     var again = el("button", "", "처음 실행 안내 다시 보기"); again.type = "button";  // E1: 첫 실행 안내를 언제든 다시 연다
     again.onclick = function () { $("panel-settings").hidden = true; guideStep = 1; loadGuide(true); };
     box.appendChild(again);
+  }
+  function appendFolders(box) {  // 접근 폴더: 작업 폴더 밖에서 읽고(켜면 쓰고) 할 수 있는 폴더. 이 컴퓨터에서만 바꾼다
+    var row = el("div", "set-row"); box.appendChild(row);
+    row.appendChild(el("div", "set-name", "접근 폴더"));
+    row.appendChild(el("div", "hint", "작업 폴더 밖에서도 어부바가 열 수 있는 폴더입니다. 기본은 읽기만입니다."));
+    if (settingsData.local === false) { row.appendChild(el("div", "hint", "이 컴퓨터에서 변경하세요.")); return; }
+    var list = el("div", "hint", "불러오는 중…"); row.appendChild(list);
+    var add = el("div", "row"), input = el("input"), ok = el("button", "primary", "추가"), error = el("p", "error-text");
+    input.type = "text"; input.placeholder = "~/Documents/자료"; input.setAttribute("aria-label", "추가할 폴더의 전체 경로");
+    input.autocomplete = "off"; input.spellcheck = false; ok.type = "button"; error.setAttribute("role", "alert");
+    add.appendChild(input); add.appendChild(ok); row.appendChild(add); row.appendChild(error);
+    var warn = el("div", "hint"); row.appendChild(warn);
+    function show(r) {
+      error.textContent = r.error || "";
+      if (r.error) return;
+      list.textContent = ""; warn.textContent = (r.folders || []).length ? r.warning : "";
+      if (!(r.folders || []).length) list.textContent = "추가한 폴더가 없습니다.";
+      (r.folders || []).forEach(function (f) {
+        var line = el("div", "row"); line.appendChild(el("span", "mono", f.shown));
+        var label = el("label", "set-switch"), box2 = el("input"); box2.type = "checkbox"; box2.checked = f.write;
+        label.appendChild(box2); label.appendChild(document.createTextNode(" 쓰기 허용"));
+        box2.onchange = function () {
+          if (box2.checked && !window.confirm(f.shown + " 폴더의 파일을 어부바가 고치고 지울 수 있게 됩니다. 계속할까요?")) { box2.checked = false; return; }
+          send({ op: "write", path: f.path, write: box2.checked }, function () { box2.checked = !box2.checked; });
+        };
+        var del = el("button", "small", "빼기"); del.type = "button";
+        del.onclick = function () { send({ op: "remove", path: f.path }); };
+        line.appendChild(label); line.appendChild(del); list.appendChild(line);
+        if (f.missing) list.appendChild(el("div", "blocked", "지금은 없는 폴더입니다."));
+        if (f.secrets.length) list.appendChild(el("div", "blocked", "비밀값으로 보이는 파일이 있습니다(읽을 때 승인 카드로 묻습니다): " + f.secrets.join(", ")));
+      });
+    }
+    function send(body, undo) {
+      connectPost("/api/folders", body).then(function (r) { show(r); if (r.error) { if (undo) undo(); } else if (body.op === "add") input.value = ""; },
+        function () { error.textContent = "저장하지 못했습니다."; if (undo) undo(); });
+    }
+    ok.onclick = function () { if (input.value.trim()) send({ op: "add", path: input.value.trim() }); };
+    input.onkeydown = function (e) { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) ok.onclick(); };
+    (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+      .then(function () { return fetch("/api/folders", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }); })
+      .then(function (r) { return r.json(); }).then(show, function () { list.textContent = "목록을 받지 못했습니다."; });
   }
   function appendUsage(box) {  // 오늘 환산 비용(읽기 전용)
     var row = el("div", "set-row field"); row.appendChild(el("div", "set-name", "오늘 사용")); row.appendChild(el("div", "hint", "환산 비용 기준입니다."));

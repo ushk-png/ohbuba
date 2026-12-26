@@ -89,6 +89,7 @@ def read_signature(path: Any, args: dict[str, Any], mtime_ns: int) -> dict[str, 
 
 class FilesRead:
     name = "files_read"
+    extra_folders = "read"  # 설정의 접근 폴더를 받는다
     action_class = ActionClass.READ
     approval_scope = Scope.READ
     path_params = ("path",)
@@ -108,7 +109,7 @@ class FilesRead:
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         ws = env.workspace
-        path = ws.resolve(args["path"], allow_outside=env.outside_ok, allow_uploads=True)
+        path = ws.resolve(args["path"], allow_outside=env.outside_ok, allow_uploads=True, extra="read")
         shown = ws.display(path)
         if ws.fs.is_dir(path):
             raise ToolError(
