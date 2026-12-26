@@ -1315,6 +1315,7 @@ class Kernel:
             session.read_texts.clear()
             session.web_pages.clear()
             session.written_paths.clear()
+            self._env.read_cache.clear()  # 새 대화는 앞 대화에서 읽은 파일 본문을 갖고 있지 않다
             session.pending_answer = ""
             session.history_block = ""
             session.requirements = ()  # 요구사항 목록은 대화 소속: 새 대화로 넘기지 않는다(2F-51)
