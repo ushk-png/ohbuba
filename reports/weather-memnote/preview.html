@@ -480,13 +480,17 @@ sup,sub{font-size:.75em;line-height:0}
 .card-more summary{list-style:none}.card-more summary::before{content:"▸";display:inline-block;margin-right:.35rem;transition:transform .15s}
 .card-more[open] summary::before{transform:rotate(90deg)}
 
-.code{border-radius:12px;overflow:hidden;background:#1e1f24;border:1px solid #2c2e35;margin:.7rem 0}
-.code::before{content:attr(data-lang);display:block;box-sizing:border-box;min-height:2rem;padding:.4rem .85rem;font-size:.72em;letter-spacing:.05em;color:#9aa0ac;background:#26282e;border-bottom:1px solid #2c2e35}
+/* 코드창: 밝은 화면은 따뜻한 아이보리에 검은 글자, 어두운 화면은 화면 바탕에 맞춘 낮은 대비 */
+:root{--code-bg:#F8F6F2;--code-head:#F1EEE8;--code-line:#E7E3DC;--code-fg:#17181D;--code-muted:#626674;--code-s:#2F6B4F;--code-n:#8A4B14;--code-k:#4B3F8F}
+body.theme-dark{--code-bg:#1F2025;--code-head:#26272D;--code-line:#33343C;--code-fg:#E6E8EE;--code-muted:#9AA0AC;--code-s:#8BD5A1;--code-n:#F4B183;--code-k:#C4A7FF}
+@media (prefers-color-scheme:dark){body.theme-system{--code-bg:#1F2025;--code-head:#26272D;--code-line:#33343C;--code-fg:#E6E8EE;--code-muted:#9AA0AC;--code-s:#8BD5A1;--code-n:#F4B183;--code-k:#C4A7FF}}
+.code{border-radius:12px;overflow:hidden;background:var(--code-bg);border:1px solid var(--code-line);margin:.7rem 0}
+.code::before{content:attr(data-lang);display:block;box-sizing:border-box;min-height:2rem;padding:.4rem .85rem;font-size:.72em;letter-spacing:.05em;color:var(--code-muted);background:var(--code-head);border-bottom:1px solid var(--code-line)}
 .code[data-lang=""]::before{content:"코드"}
-.code .copy{top:.28rem;right:.5rem;background:transparent;border:1px solid #3a3d46;color:#c6cad3;border-radius:7px;font-size:.72em}
-.code .copy:hover{background:#31343c}
-.code pre{background:transparent;color:#e6e8ee;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;overflow-x:hidden;line-height:1.55;font-size:.9em;border-radius:0;max-height:30em;overflow-y:auto}
-.code .tk-c{color:#7f8795}.code .tk-s{color:#8bd5a1}.code .tk-n{color:#f4b183}.code .tk-k{color:#c4a7ff}
+.code .copy{top:.28rem;right:.5rem;background:transparent;border:1px solid var(--code-line);color:var(--code-muted);border-radius:7px;font-size:.72em}
+.code .copy:hover{background:var(--code-bg);color:var(--code-fg)}
+.code pre{background:transparent;color:var(--code-fg);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;overflow-x:hidden;line-height:1.55;font-size:.9em;border-radius:0;max-height:30em;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--code-line) transparent}
+.code .tk-c{color:var(--code-muted)}.code .tk-s{color:var(--code-s)}.code .tk-n{color:var(--code-n)}.code .tk-k{color:var(--code-k)}
 .msg code:not(pre code){background:var(--soft);padding:.08rem .35rem;border-radius:6px}
 
 .sb-item{border-radius:10px;margin:1px 0}
