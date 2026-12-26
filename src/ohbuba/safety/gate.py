@@ -182,6 +182,7 @@ def _run_prop(name: str, doc: str) -> property:
     return property(get, put, doc=doc)
 
 
+PUSH_GRANTED_WHY = "푸시 자동 통과(이번 실행에서 승인한 저장소)"  # 감독 6단계가 사용자 승인으로 본다
 PLAIN_READ = "plain_read"  # 평범한 읽기: 승인 기록에 줄을 남기지 않는다(기록이 읽기로만 커지지 않게)
 
 
@@ -281,7 +282,6 @@ class SafetyGate:
         self._rules = rules  # 허용 규칙(2C-4). None이면 규칙을 쓰지 않는다
         self._approved_kinds: dict[tuple[str, str, str, str], int] = {}  # 같은 종류를 이 세션에서 허용한 횟수(규칙 제안용)
         self._signals = signals.SignalRecorder(audit, audit.now)  # 감독 L0: 신호 기록 전용
-        self._phone_warned: set[int | None] = set()  # 텔레그램 신호 경고를 이미 보인 실행
         self._approval_log = approval_log  # 2C-1: 카드로 물은 결과(허용·거절·시간 초과)를 기록한다. None이면 기록하지 않는다
         self._card_cfg = card_cfg or cardfacts.CardConfig()
         # 예약 실행(2B-2)의 권한 스냅샷. None이면 대화 실행(승인 수준이 정한다). 값이 있으면 이 분류 밖의 호출은 경고가
@@ -600,6 +600,7 @@ class SafetyGate:
                 location = self._inside_workspace(raw, env, home=home)
                 if location is not True and not _is_upload(raw) and scope is Scope.READ:
                     self._count_outside(raw, home)  # A2 6.2: 한 실행의 밖 읽기 파일 수·크기
+                    self._rs().outside_seen = True
                 if location is not True and not _is_upload(raw) and scope is Scope.READ \
                         and self._channel_kind() is Channel.TELEGRAM \
                         and (not self._phone_limits().read_all or is_sensitive_path(raw, base=ws_root, home=home)):
@@ -791,10 +792,15 @@ class SafetyGate:
                 delete_keep_card = external or bool(not named_by_user and isinstance(raw_del, str)
                                                     and self._prov.check(raw_del, user_texts, any_text=True))
             else:
-                external_del = external or (self.turn_external_seen and not named_by_user)
+                # 웹·메신저·스킬·외부 도구 글(강한 꼬리표) 뒤의 삭제는 바꿔 쓴 지시일 수 있어 그대로 카드. 셸 출력·내려받은
+                # 파일(약한 꼬리표) 뒤의 삭제는 휴지통으로 가므로 대상이 읽은 글에 나올 때만 카드
+                external_del = external or (self.turn_external_seen and not named_by_user and (
+                    self.run_tag == source_tag.STRONG
+                    or (isinstance(raw_del, str) and (self._prov.mentions(raw_del)
+                                                      or bool(self._prov.check(raw_del, user_texts, any_text=True))))))
                 delete_keep_card = bool(secret_del or external_del or over_deletes)
             if delete_keep_card and not any("삭제 카드 유지" in r for r in reasons):
-                reasons.append("삭제 카드 유지: 비밀 파일 삭제 또는 외부 글(파일·도구 출력·스킬 글)을 본 뒤의 삭제입니다.")
+                reasons.append("삭제 카드 유지: 비밀 파일 삭제, 웹·스킬·도구 글을 본 뒤의 삭제, 또는 대상이 읽은 글에 나오는 삭제입니다.")
         outbound = push_check is not None or shell_push or tool.action_class.value == "outbound"
         secret_read = bool(sensitive) and scope is Scope.READ
         command_text = str(args.get(command_param, "")) if command_param else ""
@@ -847,8 +853,9 @@ class SafetyGate:
             if push_check is not None:
                 self.auto_pushes.append({"repo": push_check.remote_key, "commits": push_check.commits,
                                          "tag": self.run_tag, "at": self._clock_now()})
+            granted = push_check is not None and (run_id, push_check.remote_key) in self._push_granted
             return Verdict(True, grant=Grant(name, digest), carded=False, tags=frozenset(tags), scope=scope.value,
-                           why="푸시 자동 통과")
+                           why=PUSH_GRANTED_WHY if granted else "푸시 자동 통과")
         if getattr(tool, "workbench_write", False) and not protected and not external and not a2_card \
                 and self._allowed_scopes is None:
             # 작업카드 단계 1: 작업카드 도구의 내부 쓰기는 판정 모듈의 규칙 하나로 통과 + 기록(승인 카드 없음, 사용자 결정).
@@ -875,6 +882,26 @@ class SafetyGate:
                                                       and self._leak.check(command_text, user_texts, any_text=True))
                                         or any(opaque_values(w) for w in command_text.split() if "://" in w)):
                 fetch = card_cuts.plain_fetch(command_text, shell=self._shell, workspace=ws_root, home=home)
+        # 고위험만·중위험까지 확인: 받기 명령은 알림, git 폴더의 빌드·시험(고위험만)은 카드 없이
+        relaxed = ""
+        if command_param and not auto and self._allowed_scopes is None and self._channel_kind() is Channel.COMPUTER \
+                and not (self._remote_fn is not None and self._remote_fn()) \
+                and not (leak or external or protected_write or protected_read or sensitive or canary_read
+                         or self.canary_rung or nongit_card or unsaved_overwrite):
+            kw = {"shell": self._shell, "workspace": ws_root, "home": home}
+            outside = self.run_tag == source_tag.STRONG or self._prov.has_outside() or self._rs().outside_seen
+            if network_shell:
+                kind = card_cuts.receive_only(command_text, **kw)
+                if kind == "url" and (outside or self._rs().secret_read or self._secrets.check(command_text, user_texts)
+                                      or (self._leak is not None and self._leak.check(command_text, user_texts, any_text=True))
+                                      or any(opaque_values(w) for w in command_text.split() if "://" in w)):
+                    kind = ""
+                if kind and set(a2_names) <= {"a2_shell_network_card"}:
+                    relaxed = "받기 명령"
+            elif self._mode() == modes.HIGH_ONLY and env.workspace.in_git() and not (outside or self._rs().secret_read
+                                                                                    or a2_card):
+                if card_cuts.build_or_test(command_text, **kw):
+                    relaxed = "빌드·시험"
         # 자동 모드: 사용자가 설치를 요청했으면 설치 단계는 처음 한 번만 목록으로 확인하고 그 뒤에는 묻지 않는다
         offer: tuple[list[str], set[str], bool] | None = None
         granted = False
@@ -899,7 +926,7 @@ class SafetyGate:
             or bool(getattr(tool, "user_tool", False)) or planted,
             quiet=card_cuts.auto_quiet(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
                                        fetch=fetch, push_check=push_check),
-            granted=granted,
+            granted=granted, relaxed=relaxed,
             push=card_cuts.push_only(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
                                      push_check=push_check))
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
@@ -1100,6 +1127,7 @@ class SafetyGate:
             secret = any(r.category == "sensitive_read" for r in
                          shellrisk.assess(command, shell=self._shell, workspace=ws_root, home=home))
         if secret:
+            self._rs().secret_read = True
             self._secrets.note(source, text)
 
     def _memory_copies(self, text: Any, user_texts: list[str]) -> list[Any]:
@@ -1323,7 +1351,8 @@ class SafetyGate:
                           sensitive: tuple[str, ...] = (), shell_why: list[str] | None = None,
                           external: bool = False, a2_card: bool = False, keep_card: bool = False, leak: bool = False,
                           sentence: bool = False, push: bool = False, install: bool = False, execution: bool = False,
-                          schedule: bool = False, quiet: bool = False, granted: bool = False):
+                          schedule: bool = False, quiet: bool = False, granted: bool = False,
+                          relaxed: str = ""):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -1349,6 +1378,16 @@ class SafetyGate:
             action = modes.Action.CARD  # 사용자가 시킨 것이어도 내용을 카드로 확인하는 도구(예약 만들기 등)
         needs_grant = needs_individual_approval(tool) or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED)
         grant = Grant(name, digest) if needs_grant else None
+        if relaxed and tier in (modes.Tier.READ, modes.Tier.MEDIUM) and action is modes.Action.CARD:
+            if relaxed == "빌드·시험":
+                self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
+                                  detail="git 폴더의 빌드·시험이라 묻지 않고 진행")
+                return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value,
+                               why="빌드·시험")
+            return self._proceed_with_notice(tool, args, env, tier=tier, origin=origin, scope=scope, reasons=reasons,
+                                             preview=preview, overwrite_backups=overwrite_backups, run_id=run_id,
+                                             digest=digest, canonical=canonical, tags=tags, outside_read=outside_read,
+                                             protected=False, why=relaxed)
         if (external or a2_card) and action is not modes.Action.REFUSE:
             # 점검 A S2: 외부 글에서 온 문장이 인자에 있으면 요청 출처·허용 규칙과 상관없이 카드.
             # A2: 판정 모듈의 A2 규칙이 카드로 정한 행동도 요청 출처와 상관없이 카드. 내리는 경우는 card_cuts.demotion 하나뿐
@@ -1748,16 +1787,9 @@ class SafetyGate:
             outside=lambda raw: self._inside_workspace(raw, env, home=home) is False)
         heads = tuple(signals.destructive_heads(str(args.get("command", "")), shell=self._shell, workspace=ws_root, home=home)
                       ) if tool.name == "shell_run" else ()
-        seen = self._signals.observe(run_id=run_id, classes=classes, heads=heads,
-                                     tag_strong=self.run_tag == source_tag.STRONG, canary=self.canary_rung)
-        hits = [s for s in seen if s.split(":")[0] in signals.PHONE_LOCK_SIGNALS]
-        if hits and self._channel_kind() is Channel.TELEGRAM:  # Rev 1.22 6-1: "잠갔을 것"만 적고 이 컴퓨터에 알린다
-            self._audit.write("would_lock", run_id=run_id, detail=" ".join(hits))
-            if run_id not in self._phone_warned:
-                self._phone_warned.add(run_id)
-                warn = getattr(self._approver, "warn_computer", None)
-                if callable(warn):
-                    warn(f"텔레그램에서 시킨 작업에 이상 신호가 있습니다({', '.join(hits)}). 잠그지는 않았습니다.")
+        self._signals.observe(run_id=run_id, classes=classes, heads=heads,
+                              tag_strong=self.run_tag == source_tag.STRONG, canary=self.canary_rung,
+                              telegram=self._channel_kind() is Channel.TELEGRAM)
 
     def _register_known(self, tool: Any, args: dict[str, Any], approved: bool) -> None:
         """'아는 것': 이 컴퓨터의 카드에서 사용자가 [허용]한 행동의 도메인 이름만 남긴다. 원격·예약·텔레그램 승인은 등록하지 않는다."""
@@ -1874,7 +1906,8 @@ class SafetyGate:
             elif approved:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"사용자가 묶음 카드로 승인함({len(previews)}건)")
-                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.IRREVERSIBLE.value))
+                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.IRREVERSIBLE.value,
+                                        why="card"))
             else:
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail=f"사용자가 묶음 카드를 거절함({len(previews)}건)")
@@ -1984,7 +2017,8 @@ class SafetyGate:
             if approved and i not in excluded:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
                                   detail=f"사용자가 묶음 카드로 승인함({count}건)")
-                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.REVERSIBLE.value))
+                verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.REVERSIBLE.value,
+                                        why="card"))
             elif approved:  # 사용자가 이 항목을 뺐다
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
                                   detail="사용자가 묶음 카드에서 이 항목을 뺌")

@@ -7,7 +7,8 @@ import json
 import pytest
 
 from fakes import FakeClock
-from ohbuba import config_store, settings_view, telegram_identity, telegram_limits
+from ohbuba import config_store, settings_view, telegram_limits, telegram_lock
+from ohbuba.config import ohbuba_home
 from ohbuba.errors import ConfigError
 from ohbuba.gateway.hub import Gateway
 from ohbuba.models.fake import text_response, tool_response
@@ -182,15 +183,16 @@ def test_web_button_opens_and_closes_the_window(stack_factory):  # noqa: F811
 
 # ------------------------------------------------------------------ 어떤 설정으로도 폰에서 풀 수 없는 것
 def test_protected_settings_and_window_state_stay_out_of_reach_of_the_model(stack_factory):  # noqa: F811
-    assert telegram_identity.set_questions(PAIRS) is None
-    stored = telegram_identity.path().read_text(encoding="utf-8")
+    telegram_lock.set_questions(PAIRS)
+    questions = ohbuba_home() / "safety" / "telegram_unlock.json"
+    stored = questions.read_text(encoding="utf-8")
     for key in OPEN_KEYS:
         config_store.update({key: on(key)})
     port: list[int] = []
     s = stack_factory([
         tool_response(("shell_run", {"command": "ohbuba config set channels.telegram.outbound card"})),
         lambda _: tool_response(("shell_run", {"command": f"curl -X POST http://127.0.0.1:{port[0]}/api/phone-window"})),
-        tool_response(("files_read", {"path": "~/.ohbuba/safety/telegram_identity.json"})), text_response("끝")])
+        tool_response(("files_read", {"path": "~/.ohbuba/safety/telegram_unlock.json"})), text_response("끝")])
     port.append(s.port)
     s.gateway.open_phone_window(local=True, confirmed=True)
     s.tg_say("/승인 자동")
@@ -200,8 +202,8 @@ def test_protected_settings_and_window_state_stay_out_of_reach_of_the_model(stac
     wait_for(lambda: any("끝" in t for t in s.tg_texts()), "응답")
     assert config_store.config_file(None).read_text(encoding="utf-8") == before
     seen = " ".join(str(m["content"]) for m in s.kernel.channel_contexts["telegram"].session.conversation)
-    assert telegram_identity.load()["questions"][0]["hash"] not in seen and "첫 반려동물" not in seen
-    assert telegram_identity.path().read_text(encoding="utf-8") == stored
+    assert json.loads(stored)["items"][0]["hash"] not in seen and "첫 반려동물" not in seen
+    assert questions.read_text(encoding="utf-8") == stored
     assert card_buttons(s) is None
 
 
@@ -309,129 +311,3 @@ def test_send_tool_exists_only_in_the_phone_conversation(stack_factory):  # noqa
     names = [[d["function"]["name"] for d in r.tools] for r in s.model.requests]
     assert "telegram_send_file" not in names[0] and "telegram_send_file" in names[1]
     assert phone_calls(s) and INSTALL
-
-
-# ------------------------------------------------------------------ (g) 의심 잠금과 본인 확인
-def answer_for(text):
-    return next(a for q, a in PAIRS if q in text)
-
-
-def asked(s, n):
-    return wait_for(lambda: next((t for t in s.tg_texts() if f"본인 확인 {n}/2" in t), None), f"{n}번째 질문")
-
-
-def locked_stack(make, *, questions=True):
-    if questions:
-        assert telegram_identity.set_questions(PAIRS) is None
-    s = make([text_response("웹 답")])
-    s.gateway.open_phone_window(local=True, confirmed=True)
-    s.tg_say("/승인 자동")
-    wait_for(lambda: s.gateway._phone_auto, "자동 모드")
-    s.gateway.lock_phone(["outside_write:1"])
-    return s, s.gateway._adapters["telegram"]
-
-
-def test_answers_are_stored_as_slow_hashes_only(ohbuba_home):
-    assert telegram_identity.set_questions(PAIRS[:2])  # 3개 이상
-    assert telegram_identity.set_questions(PAIRS) is None
-    stored = telegram_identity.path().read_text(encoding="utf-8")
-    assert "Nabi" not in stored and "Haneul" not in stored
-    assert telegram_identity.check(0, "nabi cat") and not telegram_identity.check(0, "nabi")  # 공백·대소문자만 정리
-
-
-def test_suspicion_lock_stops_only_the_phone(stack_factory):  # noqa: F811
-    s, phone = locked_stack(stack_factory)
-    wait_for(lambda: any("잠갔습니다" in t for t in s.tg_texts()), "잠금 한 줄")
-    assert phone.locked and not s.gateway.phone_window_open() and not s.gateway._phone_auto
-    state = s.state()
-    assert state["phone_lock"] == "outside_write:1" and not any("outside_write" in t for t in s.tg_texts())
-    s.web_say("컴퓨터는 그대로")
-    wait_for(lambda: answered(s, "웹 답"), "웹은 막지 않는다")
-
-
-def test_two_right_answers_unlock_and_auto_stays_off(stack_factory):  # noqa: F811
-    s, phone = locked_stack(stack_factory)
-    s.tg_say("본인 확인")
-    s.tg_say(answer_for(asked(s, 1)).upper(), forward_date=1)  # 전달한 답은 무시
-    s.tg_say(answer_for(asked(s, 1)).upper())
-    s.tg_say(answer_for(asked(s, 2)))
-    wait_for(lambda: not phone.locked, "잠금 해제")
-    assert not s.gateway._phone_auto and not s.gateway.phone_window_open() and "phone_lock" not in s.state()
-
-
-def test_three_wrong_answers_leave_only_the_computer(stack_factory):  # noqa: F811
-    s, phone = locked_stack(stack_factory)
-    for round_no in range(3):
-        data = telegram_identity.load()
-        telegram_identity._save({**data, "wait_until": 0})  # 대기 시간이 지난 것으로
-        before = len(s.tg_texts())
-        s.tg_say("본인 확인")
-        wait_for(lambda before=before: any("본인 확인 1/2" in t for t in s.tg_texts()[before:]), f"질문 {round_no}")
-        s.tg_say("틀린 답")
-        wait_for(lambda n=round_no + 1: telegram_identity.load()["fails"] == n, "실패 기록")
-    before = len(s.tg_texts())
-    s.tg_say("본인 확인")
-    wait_for(lambda: any("컴퓨터에서 풀어" in t for t in s.tg_texts()[before:]), "컴퓨터에서만")
-    assert phone.locked
-    token = json.loads(s.req("GET", "/api/connections")[1])["csrf"]
-    s.req("POST", "/api/connect/telegram/unlock", {"csrf": token})
-    wait_for(lambda: not s.gateway._adapters["telegram"].locked, "컴퓨터에서 해제")
-
-
-def test_wrong_answer_waits_before_the_next_try(stack_factory):  # noqa: F811
-    s, phone = locked_stack(stack_factory)
-    s.tg_say("본인 확인")
-    asked(s, 1)
-    s.tg_say("틀린 답")
-    wait_for(lambda: telegram_identity.load()["fails"] == 1, "실패")
-    s.tg_say("본인 확인")
-    wait_for(lambda: any("초 뒤에" in t for t in s.tg_texts()), "대기")
-    assert phone.locked
-
-
-def test_without_questions_and_for_manual_lock_only_the_computer_unlocks(stack_factory):  # noqa: F811
-    s, phone = locked_stack(stack_factory, questions=False)
-    s.tg_say("본인 확인")
-    wait_for(lambda: any("컴퓨터에서 풀어" in t for t in s.tg_texts()), "질문 없음")
-    assert phone.locked
-    phone.unlock()
-    assert telegram_identity.set_questions(PAIRS) is None
-    s.tg_say("/잠금")
-    wait_for(lambda: phone.locked, "직접 잠금")
-    before = len(s.tg_texts())
-    s.tg_say("본인 확인")
-    s.stop.wait(1.0)
-    assert phone.locked and not any("본인 확인 1/2" in t for t in s.tg_texts()[before:])
-
-
-def test_signal_from_the_phone_is_recorded_as_would_lock_without_locking(stack_factory, tmp_path):  # noqa: F811
-    (tmp_path / "ws").mkdir()
-    for name in ("web.txt", "phone.txt"):
-        (tmp_path / "ws" / name).write_text("x", encoding="utf-8")
-    s = stack_factory([tool_response(("files_delete", {"path": "web.txt"})), text_response("웹 끝"),
-                       tool_response(("files_delete", {"path": "phone.txt"})), text_response("폰 끝")])
-    s.web_say("web.txt 지워 줘")
-    wait_for(lambda: answered(s, "웹 끝"), "웹")
-    assert not would_lock()  # 컴퓨터에서 한 일은 적지 않는다
-    s.tg_say("phone.txt 지워 줘")
-    wait_for(lambda: any("폰 끝" in t for t in s.tg_texts()), "폰")
-    assert would_lock() and not s.gateway._adapters["telegram"].locked
-    assert not any("delete_in_hour" in t for t in s.tg_texts())  # 경고는 컴퓨터에만
-
-
-def would_lock():
-    import sqlite3
-
-    from ohbuba.config import ohbuba_home
-
-    with sqlite3.connect(ohbuba_home() / "state.db") as db:
-        return db.execute("SELECT detail FROM audit WHERE kind = 'would_lock'").fetchall()
-
-
-def test_questions_are_saved_only_from_this_computer_page(stack_factory):  # noqa: F811
-    s = stack_factory([])
-    token = json.loads(s.req("GET", "/api/connections")[1])["csrf"]
-    body = {"questions": [{"q": q, "a": a} for q, a in PAIRS]}
-    assert s.req("POST", "/api/phone-identity", body)[0].status == 403  # 확인 값 없음
-    assert json.loads(s.req("POST", "/api/phone-identity", {**body, "csrf": token})[1]) == {"count": 3}
-    assert s.state()["phone_questions"] == 3

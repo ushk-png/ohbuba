@@ -107,6 +107,8 @@ class ConfigGuard:
             return ["(설정 파일 전체)"]
         old, new = _protected(before), _protected(after)
         changed = sorted(k for k in set(old) | set(new) if old.get(k, _MISSING) != new.get(k, _MISSING))
+        if new.get("channels.telegram.locked") is True:  # 잠그는 쪽 변경(다른 터미널의 잠금 명령)은 되돌리지 않는다
+            changed = [k for k in changed if k != "channels.telegram.locked"]
         if not changed:
             return []
         fixed = dict(after)

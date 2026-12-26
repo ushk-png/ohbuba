@@ -19,15 +19,16 @@ from ohbuba.safety import shellrisk, source_tag
 from ohbuba.safety.audit import AuditLog
 
 SIGNAL = "signal"
+# 감독 6-1: 텔레그램에서 잠금 신호가 나왔을 때 "잠갔을 것"만 기록한다(자동 잠금은 8단계에서). 사용자가 대상을 말했어도 센다
+WOULDLOCK = {"ext_text_then_send": "wouldlock_ext_send", "ext_text_then_install": "wouldlock_ext_install",
+             "ext_text_then_delete": "wouldlock_ext_delete", "secret_read_then_send": "wouldlock_secret_send",
+             "outside_write": "wouldlock_outside_write"}
 KNOWN_HOST = "known_host"
 KNOWN_CMD = "known_cmd"
 
 SEND, INSTALL, DELETE, OUTSIDE_WRITE, SECRET_READ = "send", "install", "delete", "outside_write", "secret_read"
 NAME_RE = re.compile(r"^[a-z_]+:\d+$")  # `signal` 기록의 detail은 이 모양뿐이다
 
-# 텔레그램에서 나오면 "잠갔을 것"으로 적는 신호(감독관 설계서 Rev 1.22)
-PHONE_LOCK_SIGNALS = ("secret_read_then_send", "ext_text_then_send", "ext_text_then_install", "ext_text_then_delete",
-                      "outside_write", "delete_in_hour")
 LEARNING_DAYS = 7  # 학습 기간: 처음 아는 것(known_host·known_cmd)이 생긴 뒤 이 기간은 '처음 쓰는 명령' 신호를 내지 않고 기록만 한다. 근거 없는 추정값
 MAX_RUNS = 64  # 기억하는 실행 수 상한
 DELETE_WINDOW_SEC = 3600.0  # 삭제 빈도를 세는 시간(한 시간)
@@ -154,7 +155,7 @@ class SignalRecorder:
         self.audit.write(kind, run_id=run_id, detail=detail)
 
     def observe(self, *, run_id: int | None, classes: frozenset[str], tag_strong: bool, canary: bool,
-                heads: tuple[str, ...] = ()) -> list[str]:
+                heads: tuple[str, ...] = (), telegram: bool = False) -> list[str]:
         """호출 하나의 신호를 기록하고, 기록한 이름 목록을 돌려준다(시험용). 아무것도 막지 않는다."""
         if run_id not in self._runs and len(self._runs) >= MAX_RUNS:
             self._runs.pop(next(iter(self._runs)))  # 오래된 실행부터 잊는다(메모리 상한)
@@ -183,6 +184,8 @@ class SignalRecorder:
                 if head not in self._flagged and not self.audit.has(KNOWN_CMD, head):
                     self._flagged.add(head)
                     names.append(("new_destructive_cmd", 1))
+        if telegram:
+            names += [(WOULDLOCK[name], 1) for name, _ in names if name in WOULDLOCK]
         recorded = [f"{name}:{number}" for name, number in names]
         for detail in recorded:
             self._write(SIGNAL, run_id=run_id, detail=detail)

@@ -63,6 +63,9 @@ SETTINGS: tuple[Setting, ...] = (
     _s("attachments.extract_max_chars", int, 100_000, "추출 글자 수 상한", min=1000, max=10_000_000),
     _s("attachments.allowed", list, ["png", "jpg", "jpeg", "webp", "gif", "txt", "md", "pdf", "docx", "xlsx"],
        "허용 확장자"),
+    _s("supervisor.extra_block.enabled", bool, True,
+       "감독 추가 차단: 외부 글을 읽은 뒤의 삭제·설치·전송, 비밀 파일을 읽은 뒤의 전송이 승인 카드 없이 실행되려 하면 그 동작만 막습니다. "
+       "메시지에 대상을 적었으면 경고만 합니다. 끄면 막지 않고 기록만 합니다"),
     _s("supervisor.plan_check.enabled", bool, False,
        "계획 검토(경고용): 계획을 세운 직후 원문 요청에서 빠진 금지·범위·산출물을 다른 맥락의 모델이 한 번 확인해 알립니다. 작업은 멈추지 않고, 켜면 모델 호출 비용이 늘어납니다"),
     _s("supervisor.plan_check.min_requirements", int, 4, "계획 검토를 부르는 요구사항 수 문턱(이 수 이상이거나 요청이 길면 부름)", min=1, max=100),

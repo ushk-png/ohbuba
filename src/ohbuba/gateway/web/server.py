@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from ohbuba import telegram_lock
 from ohbuba.attachments.store import format_hint
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow, FlowResult
@@ -594,7 +595,7 @@ def _static(name: str) -> bytes:
 CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(E4·E1)
 # 설정·승인 값을 바꾸는 POST(2F-8 R2). 모두 이 컴퓨터에서만 되는 경로라 원격은 각 처리기가 CSRF와 상관없이 거부한다
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
-                             "/api/approvals/level", "/api/stopcard", "/api/phone-window", "/api/phone-identity", "/api/config/confirm",
+                             "/api/approvals/level", "/api/stopcard", "/api/phone-window", "/api/config/confirm",
                              "/api/config/cancel", "/api/config/undo"})
 
 
@@ -1058,25 +1059,6 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     return
             self._json(HTTPStatus.OK, {"open": gw.phone_window_open()})
 
-        def _phone_identity(self, data: dict[str, Any]) -> None:
-            """본인 확인 질문·답 저장(이 컴퓨터에서만). 저장한 것은 다시 보여 주지 않고 개수만 알려 준다."""
-            from ohbuba import telegram_identity
-
-            if not self._local():
-                self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
-                return
-            rows = data.get("questions")
-            if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
-                self._json(HTTPStatus.BAD_REQUEST, {"error": "질문 목록이 필요합니다"})
-                return
-            problem = telegram_identity.set_questions([(str(r.get("q", "")), str(r.get("a", ""))) for r in rows])
-            if problem:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": problem})
-                return
-            if adapter.gateway is not None:
-                adapter.gateway.note_phone_lock(f"본인 확인 질문 {telegram_identity.count()}개 저장")
-            self._json(HTTPStatus.OK, {"count": telegram_identity.count()})
-
         def _config_get(self) -> None:
             from ohbuba.config import load_config
             from ohbuba.config_schema import SETTINGS
@@ -1194,13 +1176,6 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             if gw is not None:  # 2F-35: 열려 있는 모든 창이 현재 승인 모드를 같이 보이게(읽기만, 쓰기 경로 아님)
                 state["approval_mode"] = gw.approval_mode
                 state["phone_window_open"] = gw.phone_window_open()
-                from ohbuba import telegram_identity
-
-                phone = telegram_identity.load()
-                state["phone_questions"] = len(phone["questions"])
-                if self._local() and phone["kind"] == telegram_identity.SUSPICION \
-                        and any(getattr(a, "locked", False) for a in getattr(gw, "_adapters", {}).values()):
-                    state["phone_lock"] = phone["detail"]
             state["agent"] = server.agent_state()
             state["lan"] = server.lan
             lim = adapter.attach_limits
@@ -1352,8 +1327,6 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"result": "ok"})
             elif path == "/api/schedules":
                 self._schedules(data, read=False)
-            elif path == "/api/phone-identity":
-                self._phone_identity(data)
             elif path == "/api/phone-window":
                 self._phone_window(data)
             elif path == "/api/conversations":  # 이름·고정·삭제·복구·새 대화·이어가기(이 컴퓨터에서만. 읽기는 GET)
@@ -1502,6 +1475,15 @@ def _public_pairing(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _lock_changed(flow: ConnectFlow, server: WebServer) -> Any:
+    rt = server.telegram_runtime
+    if rt is not None:
+        rt.sync()
+        if rt.adapter is not None:
+            rt.adapter.refresh_lock()  # 잠그면 텔레그램 작업을 바로 멈춘다
+    return flow.telegram_state(rt)
+
+
 def _dispatch_connect(flow: ConnectFlow, path: str, data: dict[str, Any], server: WebServer) -> Any:
     if path == "/api/connect/telegram/token":
         return flow.verify_token(str(data.get("token") or ""))
@@ -1514,12 +1496,28 @@ def _dispatch_connect(flow: ConnectFlow, path: str, data: dict[str, Any], server
             rt.sync()
         return flow.telegram_state(rt)
     if path == "/api/connect/telegram/unlock":
-        from ohbuba.telegram_runtime import unlock
-        unlock(flow.ctx.config_path)
-        rt = server.telegram_runtime
-        if rt is not None:
-            rt.sync()
-        return flow.telegram_state(rt)
+        telegram_lock.unlock(flow.ctx.config_path)
+        return _lock_changed(flow, server)
+    if path == "/api/connect/telegram/lock":
+        telegram_lock.lock(flow.ctx.config_path)
+        return _lock_changed(flow, server)
+    if path == "/api/connect/telegram/questions/list":
+        return FlowResult(True, "", {"questions": telegram_lock.questions()})
+    if path == "/api/connect/telegram/questions":
+        raw = data.get("items")
+        try:
+            telegram_lock.set_questions([(str(i.get("q") or ""), str(i.get("a") or "")) for i in raw or []
+                                         if isinstance(i, dict)], config_path=flow.ctx.config_path)
+        except ValueError as exc:
+            raise ConnectError(str(exc), "질문을 저장하지 않았습니다.", "고친 뒤 다시 저장하세요.") from None
+        return FlowResult(True, "본인 확인 질문을 저장했습니다.", {})
+    if path == "/api/connect/telegram/answer":
+        answers = data.get("answers")
+        result = telegram_lock.unlock_with_answers([str(a) for a in answers] if isinstance(answers, list) else [],
+                                                   config_path=flow.ctx.config_path)
+        if result != telegram_lock.OK:
+            raise ConnectError(telegram_lock.TEXT[result], "잠금은 그대로입니다.", "다시 답하거나 [잠금 풀기]를 누르세요.")
+        return _lock_changed(flow, server)
     if path == "/api/connect/telegram/users/remove":
         return flow.remove_user(str(data.get("user_id") or ""))
     if path == "/api/connect/disconnect":

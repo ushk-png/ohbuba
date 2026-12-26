@@ -1259,31 +1259,6 @@
     postPhoneWindow(phoneOpen ? { op: "close" } : { op: "open", confirm: true });
   };
   $("btn-phone-window-close").onclick = function () { postPhoneWindow({ op: "close" }); };
-  (function () {  // 본인 확인 질문 입력 칸 다섯 줄(저장한 값은 다시 채우지 않는다)
-    for (var i = 0; i < 5; i++) {
-      var row = el("div", "row");
-      var q = el("input", "phone-q"); q.type = "text"; q.placeholder = "질문 " + (i + 1); q.autocomplete = "off";
-      var a = el("input", "phone-a"); a.type = "password"; a.placeholder = "답 " + (i + 1); a.autocomplete = "new-password";
-      row.appendChild(q); row.appendChild(a); $("phone-q-rows").appendChild(row);
-    }
-  })();
-  $("btn-phone-q-save").onclick = function () {
-    var qs = document.querySelectorAll(".phone-q"), as = document.querySelectorAll(".phone-a");
-    var rows = Array.prototype.map.call(qs, function (q, i) { return { q: q.value, a: as[i].value }; });
-    connectPost("/api/phone-identity", { questions: rows }).then(function (r) {
-      if (r.error) { $("phone-q-note").textContent = "실패: " + r.error; return; }
-      Array.prototype.forEach.call(qs, function (q, i) { q.value = ""; as[i].value = ""; });
-      $("phone-q-note").textContent = "저장했습니다(" + r.count + "개).";
-    });
-  };
-  function syncPhoneLock(detail, count) {
-    $("phone-lock-banner").hidden = detail === undefined;
-    if (detail !== undefined) $("phone-lock-text").textContent = "텔레그램을 잠갔습니다. 신호: " + detail;
-    if (count !== undefined) $("phone-q-count").textContent = "저장된 질문: " + count + "개";
-  }
-  $("btn-phone-unlock").onclick = function () {
-    connectPost("/api/connect/telegram/unlock", {}).then(function () { $("phone-lock-banner").hidden = true; });
-  };
   $("btn-auto-off").onclick = function () {
     modeTouchedAt = Date.now();
     connectPost("/api/approvals/level", { mode: "off_auto" }).then(function () { loadSettings(); });
@@ -2040,11 +2015,49 @@
     $("tg-token-row").hidden = !!tg.has_token && !retoken;
     $("tg-pair").hidden = !(tg.has_token && !tg.users && !tg.locked);
     $("tg-unlock").hidden = !tg.locked;
+    $("tg-lock").hidden = !tg.has_token || !!tg.locked;
+    $("tg-answer-open").hidden = !(tg.locked && tg.questions && tg.tries_left);
+    $("tg-questions-open").hidden = !!tg.locked;
   }
   var retoken = false;
   $("tg-retoken").onclick = function () { retoken = true; $("tg-token-row").hidden = false; $("tg-token").focus(); };
   $("tg-reconnect").onclick = function () { connectPost("/api/connect/telegram/reconnect", {}).then(function (r) { showConnectResult(r); loadSettings(); }); };
   $("tg-unlock").onclick = function () { connectPost("/api/connect/telegram/unlock", {}).then(function (r) { showConnectResult(r); loadSettings(); }); };
+  $("tg-lock").onclick = function () { connectPost("/api/connect/telegram/lock", {}).then(function (r) { showConnectResult(r); loadSettings(); }); };
+  function qaField(form, label, type) {
+    var row = el("label", "", label), input = el("input");
+    input.type = type; input.autocomplete = "off";
+    row.style.display = "block"; row.appendChild(input); form.appendChild(row);
+    return input;
+  }
+  function qaForm(submitText, onSubmit) {
+    var form = $("tg-qa");
+    form.textContent = ""; form.hidden = false;
+    var button = el("button", "primary", submitText);
+    button.type = "submit";
+    form.onsubmit = function (e) { e.preventDefault(); onSubmit(); };
+    return { form: form, button: button };
+  }
+  $("tg-questions-open").onclick = function () {
+    var made = [], qa = qaForm("질문 저장", function () {
+      var items = made.map(function (p) { return { q: p[0].value.trim(), a: p[1].value }; }).filter(function (i) { return i.q || i.a; });
+      connectPost("/api/connect/telegram/questions", { items: items }).then(function (r) { showConnectResult(r); if (r.ok) { qa.form.hidden = true; loadSettings(); } });
+    });
+    qa.form.appendChild(el("p", "hint", "1~3개를 정합니다. 빈 칸은 빼고 저장하며, 있던 질문은 바뀝니다. 답은 다시 볼 수 없습니다."));
+    for (var i = 1; i <= 3; i++) made.push([qaField(qa.form, "질문 " + i, "text"), qaField(qa.form, "답 " + i, "password")]);
+    qa.form.appendChild(qa.button);
+  };
+  $("tg-answer-open").onclick = function () {
+    connectPost("/api/connect/telegram/questions/list", {}).then(function (r) {
+      var made = [], qa = qaForm("답하고 풀기", function () {
+        connectPost("/api/connect/telegram/answer", { answers: made.map(function (i) { return i.value; }) })
+          .then(function (res) { showConnectResult(res); if (res.ok) { qa.form.hidden = true; }
+            loadSettings(); });
+      });
+      (r.questions || []).forEach(function (q) { made.push(qaField(qa.form, q, "password")); });
+      qa.form.appendChild(qa.button);
+    });
+  };
 
 
   // ---------------------------------------------------------------- 예약 탭(2B-5)
@@ -2208,7 +2221,7 @@
   window.addEventListener("hashchange", openScheduleFromHash);
   setInterval(loadModel, 5000);
   refreshFiles();  // 화면을 다시 열어도 만든 파일이 보인다
-  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); syncPhoneWindow(s.phone_window_open, s.channels); syncPhoneLock(s.phone_lock, s.phone_questions); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
+  setInterval(function () { api("/api/state").then(function (s) { syncMode(s.approval_mode); syncPhoneWindow(s.phone_window_open, s.channels); if (s.agent && (!progressData || $("progress-line").hidden || ["done", "stopped"].indexOf((progressData.step || {}).kind) >= 0)) setAgent(s.agent); }); }, 3000);
   loadSettings();
   loadModel();
   init();

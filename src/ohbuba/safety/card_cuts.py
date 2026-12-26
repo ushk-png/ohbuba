@@ -16,7 +16,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from ohbuba.safety import modes, shellrisk
+from ohbuba.safety import modes, plan_grant, shellrisk
 from ohbuba.safety.decision import A2_RULES, VerdictKind
 from ohbuba.safety.paths import resolve_home
 
@@ -149,6 +149,43 @@ def plain_fetch(command: str, *, shell: str, workspace: str, home: str) -> bool:
                 return False
         fetched = True
     return fetched
+
+
+# ------------------------------------------------------------ 고위험만·중위험까지 확인: 받기 명령은 알림, 빌드·시험은 카드 없음
+_MAKE_TARGETS = frozenset({"build", "test", "tests", "check", "lint", "all"})
+
+
+def _looks_like_data(part: str) -> bool:
+    return len(part) >= 24 and "." not in part and any(c.isdigit() for c in part) and any(c.isalpha() for c in part) \
+        and "-" not in part
+
+
+def receive_only(command: str, *, shell: str, workspace: str, home: str) -> str:
+    """받기만 하는 명령인가: "git"(설정된 원격의 fetch·pull, 주소 없음) / "url"(주소를 적는 받기) / ""(아니다).
+    주소에 물음표·골뱅이·조각(#)이 있으면 데이터를 실어 보낼 수 있어 아니다."""
+    if not plain_fetch(command, shell=shell, workspace=workspace, home=home) or any(c in command for c in "?@#"):
+        return ""
+    if any(_looks_like_data(part) for w in command.split() if "://" in w for part in w.split("://", 1)[1].split("/")[1:]):
+        return ""  # 경로에 긴 무작위 값: 데이터를 실어 보낼 수 있다
+    for seg in shellrisk._split(command, shell):
+        if seg.words[0] == "cd":
+            continue
+        if seg.words[0] != "git" or seg.words[1] == "clone" or any(":" in w for w in seg.words[2:]):
+            return "url"
+    return "git"
+
+
+def build_or_test(command: str, *, shell: str, workspace: str, home: str) -> bool:
+    """git 폴더의 빌드·시험 명령인가. 계획 단위 승인의 빌드·시험 판정을 그대로 쓰고, make는 빌드·시험 대상만,
+    cd는 받지 않는다(받아 온 다른 폴더의 스크립트를 돌리지 않게)."""
+    for seg in shellrisk._split(command, shell):
+        words = seg.words[shellrisk._first_cmd(seg.words):]
+        if not words or words[0] == "cd":
+            return False
+        if shellrisk._base(words[0]) == "make" and not set(words[1:]) <= _MAKE_TARGETS:
+            return False
+    grant = plan_grant.create_plan_grant(workspace, {"build_test"}, now=0.0)
+    return plan_grant.match_plan_grant(grant, command, shell=shell, workspace=workspace, home=home, now=0.0) == "build_test"
 
 
 def auto_quiet(matched: Iterable[str], *, outbound: bool, secret_read: bool, shell_push: bool, fetch: bool,

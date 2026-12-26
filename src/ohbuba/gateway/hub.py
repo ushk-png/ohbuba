@@ -418,6 +418,17 @@ class Gateway:
                     self.notify(text, channel)
         return len(dropped)
 
+    def stop_channel(self, channel: str) -> None:
+        """그 채널에서 시작한 작업만 멈추고 대기 중인 것도 버린다(채널 잠금). 다른 채널의 작업은 그대로다."""
+        for st in self.task_states:
+            with self._cond:
+                st.queue.drop_channel(channel)
+                running = st.queue.running
+                if running is not None and running.channel == channel:
+                    st.stop_requested = True
+                    st.stop_task = running
+                    self._cond.notify_all()
+
     def reachable_channels(self) -> list[tuple[str, bool]]:
         """지금 알림을 받을 수 있는 채널 (이름, 원격인가). 오류 상태, 잠긴 채널, 보는 사람이 없는 웹은 뺀다(2B-4 예약 알림)."""
         out: list[tuple[str, bool]] = []
@@ -544,26 +555,6 @@ class Gateway:
 
     def phone_window_open(self) -> bool:
         return self._phone_window
-
-    def lock_phone(self, names: list[str]) -> None:
-        """의심 잠금(Rev 1.22): 텔레그램 채널만. 텔레그램 대화의 작업을 멈추고 카드를 무효로 하고 허용 창을 닫는다. 웹·터미널은 그대로다.
-
-        감독 L1의 '의심' 분류가 부르는 곳이다(12절 8단계). 지금(6-1)은 부르는 곳이 없고 시험만 부른다."""
-        detail = ", ".join(names)  # 신호 이름과 숫자만(내용·경로 없음)
-        phones = [(n, a) for n, a in self._adapters.items() if self._own_only(n)]
-        self.notify(f"텔레그램을 잠갔습니다(신호: {detail}). 설정 > 연결의 [잠금 풀기]로 풉니다.", "web")  # 컴퓨터에 먼저
-        for name, adapter in phones:
-            with self.channel_scope(name):
-                self.request_stop(shown_to=name)
-            self._safe(name, lambda a=adapter: a.suspicion_lock(detail))
-        self.note_phone_lock(f"의심 잠금: {detail}")
-
-    def warn_computer(self, text: str) -> None:
-        """이 컴퓨터 화면에만 보이는 경고(폰에는 보내지 않는다)."""
-        self.notify(text, "web")
-
-    def note_phone_lock(self, detail: str) -> None:
-        self._record_mode("telegram_lock", detail)
 
     def set_phone_auto(self, on: bool) -> str:
         """텔레그램에서 직접 친 /승인 자동(끄기). 텔레그램 대화에 묶인 스레드가 부른다. 답할 문구를 돌려준다."""

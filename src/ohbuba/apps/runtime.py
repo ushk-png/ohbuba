@@ -61,8 +61,52 @@ def tools_hash(tools: list[dict[str, Any]]) -> str:
     return text_hash(json.dumps(sorted(rows, key=lambda r: str(r["name"])), ensure_ascii=False, sort_keys=True))
 
 
+def _plain_argument(spec: dict[str, Any]) -> dict[str, Any] | None:
+    """카드에 실을 인자 형식. 문자열·정수·실수·불리언·문자열 배열만 받는다.
+
+    선택 인자는 그 형식과 null만 있는 합(anyOf, 또는 type 배열)이다. null은 빼고 같은 형식으로 본다.
+    객체나 서로 다른 형식의 합이면 None."""
+    kind = spec.get("type")
+    if isinstance(kind, list):
+        kinds = [item for item in kind if item != "null"]
+        if len(kinds) != 1 or any(item not in (*SIMPLE_TYPES, "array", "null") for item in kind):
+            return None
+        spec = {**spec, "type": kinds[0]}
+        kind = kinds[0]
+    if kind in SIMPLE_TYPES:
+        clean: dict[str, Any] = {"type": kind}
+        if isinstance(spec.get("enum"), list) and all(isinstance(v, (str, int, float)) for v in spec["enum"]):
+            clean["enum"] = spec["enum"][:50]
+        for bound in ("minimum", "maximum"):
+            if isinstance(spec.get(bound), (int, float)) and not isinstance(spec.get(bound), bool):
+                clean[bound] = spec[bound]
+        return clean
+    if kind == "array" and isinstance(spec.get("items"), dict) and spec["items"].get("type") == "string":
+        return {"type": "array", "items": {"type": "string"}}
+    if kind:
+        return None
+    options = spec.get("anyOf")
+    if not isinstance(options, list) or not options:
+        return None
+    chosen: dict[str, Any] | None = None
+    saw_null = False
+    for option in options:
+        if not isinstance(option, dict):
+            return None
+        if option.get("type") == "null":
+            saw_null = True
+            continue
+        if chosen is not None:
+            return None
+        chosen = option
+    if chosen is None or not saw_null:
+        return None
+    return _plain_argument(chosen)
+
+
 def summarize_tool(app: str, tool: dict[str, Any]) -> dict[str, Any]:
     """카드와 모델에 쓸 요약: 설명은 200자까지, 인자 형식은 이름·형식·필수·고를 값만(설명 글은 싣지 않는다).
+    선택 인자(단순 형식 또는 null)는 그 단순 형식으로 받는다.
     어부바가 검사할 수 없는 인자 형식이면 unusable에 이유를 적는다."""
     name = str(tool.get("name") or "")
     model_name = f"{TOOL_PREFIX}{app}_{name}"
@@ -77,19 +121,12 @@ def summarize_tool(app: str, tool: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(spec, dict) or not re.match(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$", str(key)):
             unusable = unusable or f"인자 `{key}`의 형식을 읽을 수 없음"
             continue
-        kind = spec.get("type")
-        if kind in SIMPLE_TYPES:
-            clean: dict[str, Any] = {"type": kind}
-            if isinstance(spec.get("enum"), list) and all(isinstance(v, (str, int, float)) for v in spec["enum"]):
-                clean["enum"] = spec["enum"][:50]
-            for bound in ("minimum", "maximum"):
-                if isinstance(spec.get(bound), (int, float)) and not isinstance(spec.get(bound), bool):
-                    clean[bound] = spec[bound]
-            props[str(key)] = clean
-        elif kind == "array" and isinstance(spec.get("items"), dict) and spec["items"].get("type") == "string":
-            props[str(key)] = {"type": "array", "items": {"type": "string"}}
-        else:
-            unusable = unusable or f"인자 `{key}`의 형식({kind or '복합'})은 어부바가 검사하지 못함"
+        plain = _plain_argument(spec)
+        if plain is None:
+            shown = spec.get("type") or "복합"
+            unusable = unusable or f"인자 `{key}`의 형식({shown})은 어부바가 검사하지 못함"
+            continue
+        props[str(key)] = plain
     required = [r for r in schema.get("required") or [] if isinstance(r, str) and r in props]
     return {"name": name, "model_name": model_name, "summary": summary or "(설명 없음)",
             "parameters": {"type": "object", "properties": props, "required": required}, "unusable": unusable,

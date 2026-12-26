@@ -54,10 +54,6 @@
       <div id="slash" hidden></div>
       <div id="files-bar" class="files-bar" hidden></div>
       <div id="progress-line" hidden><span id="progress-toggle" class="progress-toggle" role="status"></span></div>
-      <div id="phone-lock-banner" class="auto-banner" hidden>
-        <span id="phone-lock-text"></span>
-        <button type="button" id="btn-phone-unlock" class="auto-indicator">잠금 풀기</button>
-      </div>
       <div id="phone-window-banner" class="auto-banner" hidden>
         <span>텔레그램 자동 모드 허용 창이 열려 있습니다(닫을 때까지).</span>
         <button type="button" id="btn-phone-window-close" class="auto-indicator">허용 창 닫기</button>
@@ -209,16 +205,14 @@
         <div class="row">
           <button type="button" id="tg-reconnect">다시 연결</button>
           <button type="button" id="tg-retoken">토큰 다시 입력</button>
+          <button type="button" id="tg-lock" hidden>지금 잠그기</button>
           <button type="button" id="tg-unlock" hidden>잠금 풀기</button>
+          <button type="button" id="tg-answer-open" hidden>질문에 답해 풀기</button>
+          <button type="button" id="tg-questions-open">본인 확인 질문 정하기</button>
           <button type="button" id="tg-disconnect">연결 끊기</button>
         </div>
         <p id="tg-lock-note" class="hint" hidden></p>
-        <h3>본인 확인 질문</h3>
-        <p class="hint">텔레그램이 의심 때문에 잠겼을 때 폰에서 풀 수 있는 질문입니다. 3개 이상(권장 5개). 답은 해시로만 저장하고 다시 보여 주지 않습니다. 저장하면 전부 새로 바뀝니다.</p>
-        <p id="phone-q-count" class="hint"></p>
-        <div id="phone-q-rows"></div>
-        <button type="button" id="btn-phone-q-save">질문 저장</button>
-        <p id="phone-q-note" class="hint"></p>
+        <form id="tg-qa" hidden autocomplete="off"></form>
       </div>
       <div id="web-block" hidden>
         <label class="row"><input type="checkbox" id="web-lan"> 같은 와이파이에서 접속</label>

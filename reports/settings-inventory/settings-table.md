@@ -186,10 +186,11 @@
 | 180 | 알림 기본값 | `schedule.default_notify` | 알림 기본값: always / on_issue / digest | always / {always,on_issue,digest} | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘) |
 | 181 | 하루 요약 보내는 시각 | `schedule.digest_time` | notify: digest 예약의 하루 요약을 보내는 시각(HH:MM, default_timezone 기준) | 21:00 /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 상관없음/작음 | 고급(접힘) |
 | 182 | 동시에 일하는 대화 수 | `limits.max_concurrent_conversations` | 동시에 실행할 수 있는 대화 수(2F-54) | 1 / [1,2] | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | - | 상관없음/작음 | 말로 조정(한도류)+고급 |
-| 183 | 텔레그램에서 외부 행동 | `channels.telegram.outbound` | 텔레그램에서 시킨 외부 행동(푸시·발송): deny / card(승인 카드) | deny / {deny,card} | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
-| 184 | 텔레그램에서 작업 공간 밖 읽기 | `channels.telegram.read_all` | 텔레그램에서도 작업 공간 밖을 이 컴퓨터처럼 읽는다(비밀 경로는 거부) | False /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
-| 185 | 텔레그램으로 파일 보내기 | `channels.telegram.send_files` | 결과 파일을 텔레그램으로 보낸다(형식 제한 없음, 10MB 이하, outbound=card일 때만) | False /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
-| 186 | 예약 카드를 텔레그램으로 받기 | `channels.telegram.schedule_cards` | 예약 실행의 승인 카드를 텔레그램으로도 보낸다 | True /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
+| 184 | 텔레그램에서 외부 행동 | `channels.telegram.outbound` | 텔레그램에서 시킨 외부 행동(푸시·발송): deny / card(승인 카드) | deny / {deny,card} | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
+| 185 | 텔레그램에서 작업 공간 밖 읽기 | `channels.telegram.read_all` | 텔레그램에서도 작업 공간 밖을 이 컴퓨터처럼 읽는다(비밀 경로는 거부) | False /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
+| 186 | 텔레그램으로 파일 보내기 | `channels.telegram.send_files` | 결과 파일을 텔레그램으로 보낸다(형식 제한 없음, 10MB 이하, outbound=card일 때만) | False /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
+| 187 | 예약 카드를 텔레그램으로 받기 | `channels.telegram.schedule_cards` | 예약 실행의 승인 카드를 텔레그램으로도 보낸다 | True /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |
 
 표 밖(스키마에 없고 `DEFAULTS`에만 있는 키)은 보고서 6절 "발견한 것"에 있습니다.
 보임 15개, 그 밖 166개(집계는 위 규칙에 따름).
+| 183 | 감독 추가 차단 | `supervisor.extra_block.enabled` | 외부 글 뒤 삭제·설치·전송, 비밀 파일 뒤 전송이 카드 없이 실행되려 하면 그 동작만 막는다(끄면 기록만) | True /  | 파일에서만 | 웹 저장(/api/config, 이 컴퓨터만) | 보호 | 커짐 가능(켜거나 풀면 승인·보호 범위가 넓어짐) | 고급(접힘)·보안 성격 |

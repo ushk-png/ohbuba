@@ -75,6 +75,20 @@ class FilesDelete:
             reason="코드가 본 사실: 파일 삭제. 삭제는 항상 개별 승인 대상입니다.",
         )
 
+    @staticmethod
+    def _own(path: Any, shown: str, env: ToolEnv) -> bool:
+        """어부바가 만든 파일인가(그러면 휴지통 없이 영구 삭제한다)."""
+        ledger = getattr(env, "process_file_ledger", None)
+        if ledger is None:
+            ledger = ProcessFileLedger()
+        return ledger.has_file(path) or shown in env.artifacts.created()
+
+    def goes_to_trash(self, args: dict[str, Any], env: ToolEnv) -> bool:
+        """이 삭제가 휴지통 이동(복원 가능)으로 실행되는가. 휴지통 이동이 실패하면 카드 없이 영구 삭제하지 않는다."""
+        ws = env.workspace
+        path = ws.resolve(args["path"])
+        return ws.fs.is_file(path) and not self._own(path, ws.display(path), env)
+
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         ws = env.workspace
         in_git = ws.in_git()
@@ -88,11 +102,7 @@ class FilesDelete:
                 "파일이 아니거나 없습니다.",
                 "경로를 확인하세요. 이미 지워졌다면 할 일이 없습니다.",
             )
-        ledger = getattr(env, "process_file_ledger", None)
-        if ledger is None:
-            ledger = ProcessFileLedger()
-        own = ledger.has_file(path) or shown in env.artifacts.created()
-        if not own:
+        if not self._own(path, shown, env):
             entry = None
             try:
                 entry = OhbubaTrash(ohbuba_home()).move_to_trash(path)
