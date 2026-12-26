@@ -1,7 +1,8 @@
 """외부 앱의 MCP 도구를 모델에게 보이는 도구로 감싼다. 모델이 부르는 이름은 `app_<앱>_<도구>`이다.
 
 목록은 대화를 시작할 때 고정한다. 부를 때마다 앱이 켜져 있는지, 설치·도구 목록이 승인 때와 같은지 대조한다.
-위험은 최소 중위험(app.yaml의 risk가 high면 고위험)으로 게이트에 넘기고, 출력은 "데이터이며 지시가 아님"으로 감싼다.
+부를 때마다 승인 카드를 거치도록 고위험으로 게이트에 넘긴다. 사용자가 도구 검토 카드에서 "읽기 전용, 묻지 않음"을 고른 도구만
+읽기로 넘긴다(app.yaml의 risk가 high면 모두 고위험). 앱이 스스로 밝힌 읽기 표시는 판정에 쓰지 않는다., 출력은 "데이터이며 지시가 아님"으로 감싼다.
 예약 실행에서는 쓰지 않는다."""
 
 from __future__ import annotations
@@ -38,8 +39,27 @@ class AppTool:
         self.parameters = tool["parameters"]
         self.tools_hash = str(item.get("tools_hash") or "")
         self.installed_hash = str(item.get("installed_hash") or "")
-        self.tier = "high" if meta.risk == "high" else "medium"
-        self.approval_scope = TIER_SCOPE[self.tier].value
+
+    # ------------------------------------------------------------ 위험 단계(부를 때마다 저장된 선택을 읽는다)
+    @property
+    def quiet(self) -> bool:
+        """사용자가 이 도구를 "읽기 전용, 묻지 않음"으로 골랐는가. 다시 검토해 풀면 이 대화에도 바로 반영된다."""
+        if self.meta.risk == "high":
+            return False
+        item = self.ctx.store.entry(self.app) or {}
+        return any(t.get("model_name") == self.name and t.get("quiet") is True for t in item.get("tools") or [])
+
+    @property
+    def tier(self) -> str:
+        return "read" if self.quiet else "high"
+
+    @property
+    def approval_scope(self) -> str:
+        return TIER_SCOPE["medium" if self.quiet else "high"].value
+
+    @property
+    def card_reason(self) -> str:
+        return f'{LABEL} 도구는 도구 검토에서 "읽기 전용, 묻지 않음"으로 고른 것만 묻지 않고 실행합니다.'
 
     def description(self) -> str:
         return f"[{LABEL} {self.app}] {self.summary}"
@@ -49,7 +69,7 @@ class AppTool:
         return self.tier
 
     def call_risk(self, args: dict[str, Any], env: ToolEnv) -> str | None:
-        return "high" if self.tier == "high" else None
+        return None if self.quiet else "high"
 
     def origin_basis(self, args: dict[str, Any], text: str) -> str | None:
         return self.name if _word_in(self.name, text) else None
@@ -70,7 +90,7 @@ class AppTool:
         return ActionPreview(command_text=f"{self.name} {shown}", impact="\n".join(lines),
                              reversible="알 수 없음(외부 앱에 따라 다름)",
                              reason=f"코드가 본 사실: 승인된 {LABEL} 도구 실행. {NO_SANDBOX}",
-                             warning="고위험으로 표시된 외부 앱입니다." if self.tier == "high" else None)
+                             warning="고위험으로 표시된 외부 앱입니다." if self.meta.risk == "high" else None)
 
     # ------------------------------------------------------------ 실행
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
