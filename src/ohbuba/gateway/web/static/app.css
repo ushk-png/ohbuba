@@ -937,7 +937,7 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 .notice-table td:first-child{text-align:left}
 
 /* 동시 대화(상한 2): 카드의 대화 색 띠와 번호, 다른 대화의 승인 대기 띠. 대화가 하나뿐이면 아무것도 붙지 않는다 */
-.card.conv-mark{box-shadow:inset 6px 0 0 var(--conv);padding-left:1.2rem}
+#chat>.card.conv-mark{border-top:6px solid var(--conv)}  /* 왼쪽 띠는 위험 표시라 그대로 두고 위에 대화 색 */
 .card.conv-c1{--conv:var(--accent)}.card.conv-c2{--conv:var(--ok)}.card.conv-c3{--conv:var(--warn)}
 .card.conv-mark .conv-line{color:var(--conv);font-weight:600}
 .other-alert{width:auto;margin:.5rem .75rem 0;position:static}

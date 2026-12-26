@@ -11,14 +11,16 @@ STATIC = Path(__file__).resolve().parents[1] / "src" / "ohbuba" / "gateway" / "w
 NOW = 1798270000
 
 STUB = """<script>
-var SC = location.hash.indexOf("one") >= 0 ? "one" : location.hash.indexOf("full") >= 0 ? "full" : "two";
+var SC = location.hash.indexOf("#one") === 0 ? "one" : location.hash.indexOf("full") >= 0 ? "full" : "two";
 var DATA = __DATA__;
+DATA.items.two.concat(DATA.items.one).forEach(function (i) { if (i.expires_at) i.expires_at = Date.now() / 1000 + 900; });
 window.EventSource = function () { var l = {}; this.addEventListener = function (n, f) { l[n] = f; }; this.close = function () {}; };
 window.fetch = function (url) {
   url = String(url); var b = {};
   if (url.indexOf("/api/state") === 0) b = DATA.state[SC];
   else if (url.indexOf("/api/history") === 0) b = { items: DATA.items[SC], last_seq: 9, local: true };
   else if (url.indexOf("/api/conversations") === 0) b = url.indexOf("op=open") >= 0 ? DATA.open : url.indexOf("kind=scheduled") >= 0 ? { items: [] } : DATA.list[SC];
+  else if (url.indexOf("/api/model") === 0) b = { model: "grok-4.7", effort: "", models: [], efforts: [] };
   else if (url.indexOf("/api/commands") === 0) b = { commands: [] };
   return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(JSON.parse(JSON.stringify(b))); } });
 };
