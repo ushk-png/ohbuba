@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from ohbuba import telegram_lock
 from ohbuba.attachments.store import format_hint
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.connect_flow import LAN_DENIED, ConnectError, ConnectFlow, FlowResult
@@ -1456,6 +1457,15 @@ def _public_pairing(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _lock_changed(flow: ConnectFlow, server: WebServer) -> Any:
+    rt = server.telegram_runtime
+    if rt is not None:
+        rt.sync()
+        if rt.adapter is not None:
+            rt.adapter.refresh_lock()  # 잠그면 텔레그램 작업을 바로 멈춘다
+    return flow.telegram_state(rt)
+
+
 def _dispatch_connect(flow: ConnectFlow, path: str, data: dict[str, Any], server: WebServer) -> Any:
     if path == "/api/connect/telegram/token":
         return flow.verify_token(str(data.get("token") or ""))
@@ -1468,12 +1478,28 @@ def _dispatch_connect(flow: ConnectFlow, path: str, data: dict[str, Any], server
             rt.sync()
         return flow.telegram_state(rt)
     if path == "/api/connect/telegram/unlock":
-        from ohbuba.telegram_runtime import unlock
-        unlock(flow.ctx.config_path)
-        rt = server.telegram_runtime
-        if rt is not None:
-            rt.sync()
-        return flow.telegram_state(rt)
+        telegram_lock.unlock(flow.ctx.config_path)
+        return _lock_changed(flow, server)
+    if path == "/api/connect/telegram/lock":
+        telegram_lock.lock(flow.ctx.config_path)
+        return _lock_changed(flow, server)
+    if path == "/api/connect/telegram/questions/list":
+        return FlowResult(True, "", {"questions": telegram_lock.questions()})
+    if path == "/api/connect/telegram/questions":
+        raw = data.get("items")
+        try:
+            telegram_lock.set_questions([(str(i.get("q") or ""), str(i.get("a") or "")) for i in raw or []
+                                         if isinstance(i, dict)], config_path=flow.ctx.config_path)
+        except ValueError as exc:
+            raise ConnectError(str(exc), "질문을 저장하지 않았습니다.", "고친 뒤 다시 저장하세요.") from None
+        return FlowResult(True, "본인 확인 질문을 저장했습니다.", {})
+    if path == "/api/connect/telegram/answer":
+        answers = data.get("answers")
+        result = telegram_lock.unlock_with_answers([str(a) for a in answers] if isinstance(answers, list) else [],
+                                                   config_path=flow.ctx.config_path)
+        if result != telegram_lock.OK:
+            raise ConnectError(telegram_lock.TEXT[result], "잠금은 그대로입니다.", "다시 답하거나 [잠금 풀기]를 누르세요.")
+        return _lock_changed(flow, server)
     if path == "/api/connect/telegram/users/remove":
         return flow.remove_user(str(data.get("user_id") or ""))
     if path == "/api/connect/disconnect":

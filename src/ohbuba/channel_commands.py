@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from ohbuba import config_store
+from ohbuba import config_store, telegram_lock
 from ohbuba.gateway.events import USER_MESSAGE, Event
 from ohbuba.gateway.registry import SecurityDecl
 from ohbuba.gateway.telegram import BotApi, TelegramAdapter, connect_telegram
@@ -172,6 +172,7 @@ def attach_telegram(config: Any, gateway: Any, err: TextIO, *, config_path: Path
     api = (api_factory or (lambda value: BotApi(value, base_url=base, timeout=40)))(token)
     adapter_kw.setdefault("limits", _limits_controller(config, gateway, config_path))
     adapter = TelegramAdapter.from_config(api, config.raw, locked=bool(tg.get("locked")), on_lock=persist_lock,
-                                          **adapter_kw)
+                                          lock_state=lambda: telegram_lock.is_locked(config_path), **adapter_kw)
     connect_telegram(gateway, adapter)
+    adapter.on_stop_work = lambda: gateway.stop_channel(adapter.name)
     return adapter

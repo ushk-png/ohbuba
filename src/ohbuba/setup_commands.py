@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
-from ohbuba import config_store
+from ohbuba import config_store, telegram_lock
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, load_config
 from ohbuba.config_schema import SETTINGS
@@ -187,7 +187,7 @@ class TelegramSetup:
             if where == FILE:
                 ctx.say("  OS 보안 저장소를 쓰려면 keyring을 설치하세요: pip install 'ohbuba[channels]'")
         if tg.get("locked"):
-            ctx.update({"channels.telegram.locked": False})
+            telegram_lock.unlock(ctx.config_path)
             ctx.say("잠금을 풀었습니다. 다시 Telegram으로 쓸 수 있습니다.")
         allowed = [str(u) for u in tg.get("allowed_user_ids") or []]
         if allowed and not getattr(args, "pair", False):
@@ -532,6 +532,53 @@ def _doctor(ctx: SetupContext, args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def _telegram(ctx: SetupContext, args: argparse.Namespace) -> int:
+    if args.action == "lock":
+        telegram_lock.lock(ctx.config_path)
+        ctx.say("Telegram을 잠갔습니다. 켜져 있는 ohbuba web에도 곧 적용됩니다. 풀기: ohbuba telegram unlock")
+        return 0
+    if args.action == "questions":
+        return _set_questions(ctx)
+    if not args.answer:
+        telegram_lock.unlock(ctx.config_path)
+        ctx.say(telegram_lock.TEXT[telegram_lock.OK])
+        return 0
+    answers = [ctx.getpass(f"{q} ") for q in telegram_lock.questions()] if telegram_lock.tries_left() else []
+    result = telegram_lock.unlock_with_answers(answers, config_path=ctx.config_path)
+    ctx.say(telegram_lock.TEXT[result])
+    return 0 if result == telegram_lock.OK else 1
+
+
+def _set_questions(ctx: SetupContext) -> int:
+    ctx.say(f"본인 확인 질문을 정합니다(1~{telegram_lock.MAX_QUESTIONS}개, 있던 질문은 바뀝니다). "
+            "질문을 비우고 Enter를 누르면 끝납니다.")
+    pairs: list[tuple[str, str]] = []
+    while len(pairs) < telegram_lock.MAX_QUESTIONS:
+        question = ctx.ask(f"질문 {len(pairs) + 1}: ").strip()
+        if not question:
+            break
+        answer = ctx.getpass("답(화면에 보이지 않습니다): ")
+        if ctx.getpass("답 다시: ") != answer:
+            ctx.say("두 답이 다릅니다. 이 질문을 다시 입력하세요.")
+            continue
+        pairs.append((question, answer))
+    if not pairs:
+        ctx.say("바꾼 것은 없습니다.")
+        return 1
+    try:
+        telegram_lock.set_questions(pairs, config_path=ctx.config_path)
+    except ValueError as exc:
+        ctx.say(str(exc))
+        return 1
+    ctx.say(f"질문 {len(pairs)}개를 저장했습니다. 답은 해시로만 남습니다.")
+    return 0
+
+
+def _telegram_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("action", choices=("lock", "unlock", "questions"), help="잠그기, 풀기, 본인 확인 질문 정하기")
+    parser.add_argument("--answer", action="store_true", help="unlock: 본인 확인 질문에 답해 풀기")
+
+
 def _channel_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("channel", help="채널 이름(" + ", ".join(CHANNEL_SETUPS.names()) + ")")
 
@@ -558,6 +605,7 @@ for _command in (
     LocalCommand("channels", "채널 연결 상태 보기", lambda p: None, _channels),
     LocalCommand("disconnect", "채널 연결 끊기(Telegram은 허용 목록과 토큰 삭제)", _disconnect_args, _disconnect),
     LocalCommand("doctor", "설정과 채널 점검", _doctor_args, _doctor),
+    LocalCommand("telegram", "Telegram 잠금과 본인 확인 질문", _telegram_args, _telegram),
 ):
     LOCAL_COMMANDS.register(_command.name, _command, security=LOCAL_SECURITY)
 

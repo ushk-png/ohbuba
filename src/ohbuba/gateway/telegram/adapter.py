@@ -135,6 +135,7 @@ class _CardMessages:
 
 class TelegramAdapter(ChannelAdapter):
     name = "telegram"
+    lock_state: Callable[[], bool] | None = None  # 없으면 잠금 값을 다시 읽지 않는다
 
     def __init__(self, api: BotApi, *, clock: Clock | None = None, allowed_user_ids: Iterable[str | int] = (),
                  pairing: Pairing | None = None, max_parts: int = 5, poll_timeout: int = 25,
@@ -142,7 +143,8 @@ class TelegramAdapter(ChannelAdapter):
                  download_dir: Path | None = None, commands: Registry | None = None, locked: bool = False,
                  on_paired: Callable[[str], None] | None = None, on_lock: Callable[[bool], None] | None = None,
                  typing_every_sec: float = 4.0, max_backoff_sec: float = 60.0,
-                 limits: telegram_limits.Controller | None = None) -> None:
+                 limits: telegram_limits.Controller | None = None,
+                 lock_state: Callable[[], bool] | None = None) -> None:
         self.api = api
         self.limits = limits  # A2 6.1.1: /폴더·/분량·/되돌리기 처리(없으면 기본값으로 보낼 양만 지킨다)
         self._clock = clock or SystemClock()
@@ -155,6 +157,9 @@ class TelegramAdapter(ChannelAdapter):
         self._download_dir = download_dir
         self.commands = commands
         self.locked = locked
+        self.lock_state = lock_state  # 설정 파일의 잠금 값(다른 프로세스의 CLI가 바꾼 것도 따른다)
+        self._lock_seen = locked
+        self.on_stop_work: Callable[[], None] | None = None  # 잠길 때 텔레그램에서 시작한 작업을 멈춘다
         self.on_paired = on_paired
         self.on_lock = on_lock
         self.on_allowed_change: Callable[[set[str]], None] | None = None
@@ -240,6 +245,7 @@ class TelegramAdapter(ChannelAdapter):
         failures = 0
         while not self._stop.is_set():
             try:
+                self.refresh_lock()
                 self.flush_progress()
                 self.poll_once()
                 failures = 0
@@ -295,6 +301,7 @@ class TelegramAdapter(ChannelAdapter):
             if self.pairing is not None and text.startswith("/start"):
                 return self._try_pair(uid, chat_id, text)
             return self._ignore()
+        self.refresh_lock()
         if self.locked:
             self._locked_notice(chat_id)
             return "locked"
@@ -356,12 +363,37 @@ class TelegramAdapter(ChannelAdapter):
             self._last_lock_notice = now
             self._say(chat_id, LOCKED_TEXT, even_locked=True)
 
-    def lock(self) -> None:
+    def refresh_lock(self) -> None:
+        """저장된 잠금 값이 바뀌었으면 따른다. 읽지 못하면 지금 상태를 둔다."""
+        if self.lock_state is None:
+            return
+        try:
+            value = bool(self.lock_state())
+        except Exception:
+            return
+        if value == self._lock_seen:
+            return
+        self._lock_seen = value
+        if value:
+            self._enter_lock()
+        else:
+            self.locked = False
+            self._last_lock_notice = None
+
+    def _enter_lock(self) -> None:
         self.locked = True
         self._confirm.clear()
+        self._status_msgs.clear()
+        self._pending_status = None
         self._stop_typing()
+        if self.on_stop_work:
+            self.on_stop_work()
+
+    def lock(self) -> None:
+        self._enter_lock()
         if self.on_lock:
             self.on_lock(True)
+            self._lock_seen = True
 
     def unlock(self) -> None:
         """다시 열기. 컴퓨터에서만 부른다(ohbuba connect telegram)."""
@@ -369,6 +401,7 @@ class TelegramAdapter(ChannelAdapter):
         self._last_lock_notice = None
         if self.on_lock:
             self.on_lock(False)
+            self._lock_seen = False
 
     def _command(self, uid: str, chat_id: int, text: str, *, typed: bool = True) -> str:
         head, _, args = text.partition(" ")
@@ -474,6 +507,7 @@ class TelegramAdapter(ChannelAdapter):
         if uid not in self._allowed or chat.get("type") != "private":
             return self._ignore()
         chat_id = int(chat["id"])
+        self.refresh_lock()
         if self.locked:
             self._answer(cq, "")
             self._locked_notice(chat_id)
@@ -541,6 +575,7 @@ class TelegramAdapter(ChannelAdapter):
     # ---------------------------------------------------------------- 진행 상황 (U6)
     def on_progress(self, step: dict[str, Any]) -> None:
         """상태 메시지 하나를 고쳐 현재 단계를 보인다. 갱신은 5초 이상 간격. 승인·오류·정지는 따로 보낸다."""
+        self.refresh_lock()
         if self.locked:
             return
         kind = str(step.get("kind"))
@@ -584,6 +619,7 @@ class TelegramAdapter(ChannelAdapter):
 
     # ---------------------------------------------------------------- 나가는 것
     def send(self, event: Event) -> None:
+        self.refresh_lock()
         if self.locked:
             return
         payload = event.payload
@@ -642,6 +678,7 @@ class TelegramAdapter(ChannelAdapter):
         return last
 
     def present_approval(self, view: ApprovalView) -> None:
+        self.refresh_lock()
         if self.locked:
             return None
         text = _clean(self._card_text(view))[:MESSAGE_MAX_CHARS]
@@ -700,7 +737,7 @@ class TelegramAdapter(ChannelAdapter):
         """처리됐거나 만료된 카드의 버튼을 없애고 결과를 붙인다."""
         with self._lock:
             held = self._cards.pop(card_id, None)
-        if held is None:
+        if held is None or self.locked:  # 잠긴 동안에는 카드 내용을 다시 보내지 않는다
             return
         label = OUTCOME_TEXT.get(outcome, "처리됨")
         for chat_id, message_id in held.messages:

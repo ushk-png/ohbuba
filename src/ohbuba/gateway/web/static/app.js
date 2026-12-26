@@ -1991,11 +1991,49 @@
     $("tg-token-row").hidden = !!tg.has_token && !retoken;
     $("tg-pair").hidden = !(tg.has_token && !tg.users && !tg.locked);
     $("tg-unlock").hidden = !tg.locked;
+    $("tg-lock").hidden = !tg.has_token || !!tg.locked;
+    $("tg-answer-open").hidden = !(tg.locked && tg.questions && tg.tries_left);
+    $("tg-questions-open").hidden = !!tg.locked;
   }
   var retoken = false;
   $("tg-retoken").onclick = function () { retoken = true; $("tg-token-row").hidden = false; $("tg-token").focus(); };
   $("tg-reconnect").onclick = function () { connectPost("/api/connect/telegram/reconnect", {}).then(function (r) { showConnectResult(r); loadSettings(); }); };
   $("tg-unlock").onclick = function () { connectPost("/api/connect/telegram/unlock", {}).then(function (r) { showConnectResult(r); loadSettings(); }); };
+  $("tg-lock").onclick = function () { connectPost("/api/connect/telegram/lock", {}).then(function (r) { showConnectResult(r); loadSettings(); }); };
+  function qaField(form, label, type) {
+    var row = el("label", "", label), input = el("input");
+    input.type = type; input.autocomplete = "off";
+    row.style.display = "block"; row.appendChild(input); form.appendChild(row);
+    return input;
+  }
+  function qaForm(submitText, onSubmit) {
+    var form = $("tg-qa");
+    form.textContent = ""; form.hidden = false;
+    var button = el("button", "primary", submitText);
+    button.type = "submit";
+    form.onsubmit = function (e) { e.preventDefault(); onSubmit(); };
+    return { form: form, button: button };
+  }
+  $("tg-questions-open").onclick = function () {
+    var made = [], qa = qaForm("질문 저장", function () {
+      var items = made.map(function (p) { return { q: p[0].value.trim(), a: p[1].value }; }).filter(function (i) { return i.q || i.a; });
+      connectPost("/api/connect/telegram/questions", { items: items }).then(function (r) { showConnectResult(r); if (r.ok) { qa.form.hidden = true; loadSettings(); } });
+    });
+    qa.form.appendChild(el("p", "hint", "1~3개를 정합니다. 빈 칸은 빼고 저장하며, 있던 질문은 바뀝니다. 답은 다시 볼 수 없습니다."));
+    for (var i = 1; i <= 3; i++) made.push([qaField(qa.form, "질문 " + i, "text"), qaField(qa.form, "답 " + i, "password")]);
+    qa.form.appendChild(qa.button);
+  };
+  $("tg-answer-open").onclick = function () {
+    connectPost("/api/connect/telegram/questions/list", {}).then(function (r) {
+      var made = [], qa = qaForm("답하고 풀기", function () {
+        connectPost("/api/connect/telegram/answer", { answers: made.map(function (i) { return i.value; }) })
+          .then(function (res) { showConnectResult(res); if (res.ok) { qa.form.hidden = true; }
+            loadSettings(); });
+      });
+      (r.questions || []).forEach(function (q) { made.push(qaField(qa.form, q, "password")); });
+      qa.form.appendChild(qa.button);
+    });
+  };
 
 
   // ---------------------------------------------------------------- 예약 탭(2B-5)

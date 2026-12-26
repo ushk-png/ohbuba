@@ -200,10 +200,14 @@
         <div class="row">
           <button type="button" id="tg-reconnect">다시 연결</button>
           <button type="button" id="tg-retoken">토큰 다시 입력</button>
+          <button type="button" id="tg-lock" hidden>지금 잠그기</button>
           <button type="button" id="tg-unlock" hidden>잠금 풀기</button>
+          <button type="button" id="tg-answer-open" hidden>질문에 답해 풀기</button>
+          <button type="button" id="tg-questions-open">본인 확인 질문 정하기</button>
           <button type="button" id="tg-disconnect">연결 끊기</button>
         </div>
         <p id="tg-lock-note" class="hint" hidden></p>
+        <form id="tg-qa" hidden autocomplete="off"></form>
       </div>
       <div id="web-block" hidden>
         <label class="row"><input type="checkbox" id="web-lan"> 같은 와이파이에서 접속</label>

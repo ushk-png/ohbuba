@@ -19,6 +19,10 @@ from ohbuba.safety import shellrisk, source_tag
 from ohbuba.safety.audit import AuditLog
 
 SIGNAL = "signal"
+# 감독 6-1: 텔레그램에서 잠금 신호가 나왔을 때 "잠갔을 것"만 기록한다(자동 잠금은 8단계에서). 사용자가 대상을 말했어도 센다
+WOULDLOCK = {"ext_text_then_send": "wouldlock_ext_send", "ext_text_then_install": "wouldlock_ext_install",
+             "ext_text_then_delete": "wouldlock_ext_delete", "secret_read_then_send": "wouldlock_secret_send",
+             "outside_write": "wouldlock_outside_write"}
 KNOWN_HOST = "known_host"
 KNOWN_CMD = "known_cmd"
 
@@ -151,7 +155,7 @@ class SignalRecorder:
         self.audit.write(kind, run_id=run_id, detail=detail)
 
     def observe(self, *, run_id: int | None, classes: frozenset[str], tag_strong: bool, canary: bool,
-                heads: tuple[str, ...] = ()) -> list[str]:
+                heads: tuple[str, ...] = (), telegram: bool = False) -> list[str]:
         """호출 하나의 신호를 기록하고, 기록한 이름 목록을 돌려준다(시험용). 아무것도 막지 않는다."""
         if run_id not in self._runs and len(self._runs) >= MAX_RUNS:
             self._runs.pop(next(iter(self._runs)))  # 오래된 실행부터 잊는다(메모리 상한)
@@ -180,6 +184,8 @@ class SignalRecorder:
                 if head not in self._flagged and not self.audit.has(KNOWN_CMD, head):
                     self._flagged.add(head)
                     names.append(("new_destructive_cmd", 1))
+        if telegram:
+            names += [(WOULDLOCK[name], 1) for name, _ in names if name in WOULDLOCK]
         recorded = [f"{name}:{number}" for name, number in names]
         for detail in recorded:
             self._write(SIGNAL, run_id=run_id, detail=detail)

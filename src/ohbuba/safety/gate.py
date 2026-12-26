@@ -1766,7 +1766,8 @@ class SafetyGate:
         heads = tuple(signals.destructive_heads(str(args.get("command", "")), shell=self._shell, workspace=ws_root, home=home)
                       ) if tool.name == "shell_run" else ()
         self._signals.observe(run_id=run_id, classes=classes, heads=heads,
-                              tag_strong=self.run_tag == source_tag.STRONG, canary=self.canary_rung)
+                              tag_strong=self.run_tag == source_tag.STRONG, canary=self.canary_rung,
+                              telegram=self._channel_kind() is Channel.TELEGRAM)
 
     def _register_known(self, tool: Any, args: dict[str, Any], approved: bool) -> None:
         """'아는 것': 이 컴퓨터의 카드에서 사용자가 [허용]한 행동의 도메인 이름만 남긴다. 원격·예약·텔레그램 승인은 등록하지 않는다."""

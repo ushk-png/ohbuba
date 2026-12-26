@@ -96,5 +96,9 @@ class TaskQueue:
             self._waiting.clear()
             return dropped
 
+    def drop_channel(self, channel: str) -> None:
+        with self._lock:
+            self._waiting = deque(t for t in self._waiting if t.channel != channel)
+
     def waiting(self) -> int:
         return len(self._waiting)

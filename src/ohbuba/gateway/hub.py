@@ -407,6 +407,17 @@ class Gateway:
                     self.notify(text, channel)
         return len(dropped)
 
+    def stop_channel(self, channel: str) -> None:
+        """그 채널에서 시작한 작업만 멈추고 대기 중인 것도 버린다(채널 잠금). 다른 채널의 작업은 그대로다."""
+        for st in self.task_states:
+            with self._cond:
+                st.queue.drop_channel(channel)
+                running = st.queue.running
+                if running is not None and running.channel == channel:
+                    st.stop_requested = True
+                    st.stop_task = running
+                    self._cond.notify_all()
+
     def reachable_channels(self) -> list[tuple[str, bool]]:
         """지금 알림을 받을 수 있는 채널 (이름, 원격인가). 오류 상태, 잠긴 채널, 보는 사람이 없는 웹은 뺀다(2B-4 예약 알림)."""
         out: list[tuple[str, bool]] = []
