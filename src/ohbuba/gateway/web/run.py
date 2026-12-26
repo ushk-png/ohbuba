@@ -520,7 +520,8 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
 
     return {"context.": context, "approvals.mode": default_mode, "memory.save_mode": save_mode, "ui.": browser,
             "limits.": limits, "commands.": commands, "history.": history,
-            "supervisor.": limits}  # 계획 검토는 호출할 때 설정을 읽는다
+            "supervisor.": limits,  # 계획 검토는 호출할 때 설정을 읽는다
+            "guards.": limits, "plan.": limits, "reasoning.raise_on_failure": limits, "escalation.": limits}
 
 
 def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:

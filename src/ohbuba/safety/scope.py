@@ -73,6 +73,8 @@ PROTECTED_CONFIG_KEYS: tuple[str, ...] = (
     "model.",  # 기본 모델과 공급자(모델의 도구가 바꾸지 못한다, Rev 2.13)
     "reasoning.",  # 추론 강도 시작값(비용에 닿음, 하네스 1-1c)
     "plan.",  # 단계 순서 강제(비용에 닿음)
+    "guards.",  # 같은 실패 호출 차단
+    "escalation.",  # 강한 추론에 넘기기(비용에 닿음)
     "memory.save_mode",
     "memory.enabled",
     "budget.",  # 하루 예산
