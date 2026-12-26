@@ -17,6 +17,7 @@ SUMMARY_MAX = 60  # 프롬프트 목록에 들어가는 한 줄(skills.summary_m
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 NO_NOT_FOR = "쓰지 말 상황 없음"
 AUTO_SUMMARY = "한 줄 없음(자동 요약)"  # summary가 없는 예전 승인 스킬의 화면 표시
+APP_NAME_MAX = 24  # apps.meta.NAME_LEN과 같다
 NAMES_ONLY_NOTICE = "승인된 스킬이 {n}개를 넘어 모델에게는 목록에 이름만 전달됩니다(skill_find로 찾습니다)."
 
 
@@ -28,6 +29,7 @@ class SkillMeta:
     version: int | None
     body: str  # 앞부분을 뺀 본문
     summary: str = ""  # 프롬프트 목록 한 줄. 예전에 승인한 스킬에는 없을 수 있다
+    apps: tuple[str, ...] = ()  # 쓰는 외부 앱 이름(안내에만 쓴다)
 
 
 def split_front(text: str) -> tuple[dict[str, Any] | None, str, str | None]:
@@ -114,10 +116,16 @@ def parse(text: str, builtin: frozenset[str] | set[str] = frozenset(),
     if version is not None and (not isinstance(version, int) or isinstance(version, bool) or version < 1):
         problems.append("version은 1 이상의 정수여야 합니다(승인할 때 코드가 정합니다)")
         version = None
+    apps = data.get("apps")
+    apps = [] if apps is None else apps
+    if not isinstance(apps, list) or not all(isinstance(a, str) and NAME_RE.match(a) and len(a) <= APP_NAME_MAX for a in apps):
+        problems.append(f"apps는 외부 앱 이름(소문자·숫자·-, {APP_NAME_MAX}자 이하) 목록이어야 합니다")
+        apps = []
     if not body.strip():
         problems.append("본문(지침)이 비어 있습니다")
     meta = SkillMeta(str(name or ""), redact(" ".join(str(desc).split())), redact(" ".join(not_for.split())),
-                     version, body, redact(" ".join(summary.split())))
+                     version, body, redact(" ".join(summary.split())),
+                     tuple(dict.fromkeys(apps)))
     return meta, problems
 
 

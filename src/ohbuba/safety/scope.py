@@ -197,6 +197,8 @@ def is_auth_file(raw: str) -> bool:
         return True  # A1 8절 보호 항목: 판정 규칙·비밀 경로 목록·장부·승인 해시 기록·휴지통
     if path.endswith(("/state.db", "/state.db-wal", "/state.db-shm")):
         return True  # 대화 기록·감사 기록 DB(Rev 2.12): 대화 내용과 도구 인자 원문이 들어 있어 모델의 파일 도구가 읽거나 고치지 못한다
+    if path.endswith("/apps/registry.json"):
+        return True  # 외부 앱 등록부: 승인 선택(묻지 않기)이 들어 있어 모델이 읽거나 고치지 못한다
     if path.endswith("/config.yaml"):
         return True  # 설정 파일: approvals.·safety.·예산 같은 보호 설정이 들어 있어 모델의 파일 도구가 읽지 못한다
     name = path.rsplit("/", 1)[-1]

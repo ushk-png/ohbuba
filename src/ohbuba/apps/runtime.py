@@ -153,11 +153,21 @@ class AppContext:
     servers: dict[str, McpServer] = field(default_factory=dict)
     relay: Relay | None = None
     listed: tuple[str, ...] = ()
+    builtin: frozenset[str] = frozenset()  # 내장 도구 이름(별칭이 겹치지 못한다)
 
     def __post_init__(self) -> None:
         atexit.register(self.close_all)
 
     # ------------------------------------------------------------ 상태
+    def state_word(self, name: str) -> str:
+        """스킬의 "쓰는 외부 앱" 줄에 붙이는 지금 상태. 승인 때와 다름·도구 검토 전은 꺼짐이다."""
+        item = self.store.entry(name)
+        if item is None:
+            return "설치 안 됨"
+        on = (self.settings.enabled and item.get("enabled") and item.get("status") != "mismatch"
+              and item.get("tools_approved_at"))
+        return "켜짐" if on else "꺼짐"
+
     def verify(self, name: str) -> str:
         """띄우기 전 대조. 문제가 없으면 빈 글, 있으면 이유(그리고 그 앱을 끈다)."""
         item = self.store.entry(name)
@@ -177,6 +187,7 @@ class AppContext:
             i["enabled"] = False
             i["status"] = "mismatch"
             i["mismatch_reason"] = why
+            i.pop("quiet_all", None)  # 다시 설치·검토해야 다시 켤 수 있다
         self.store.update(name, change)
         self.stop(name)
 

@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ohbuba import locks, prefetch, telegram_limits, workbench, worktree
+from ohbuba.apps.aliases import block as build_app_block
 from ohbuba.attachments.names import uploads_root
 from ohbuba.checks.constraints import constraints_from
 from ohbuba.checks.replay import run_cases
@@ -538,6 +539,7 @@ class Kernel:
     _cloned_dirs = _ctx_property("cloned_dirs", "활성 대화의 cloned_dirs")
     _memory_block = _ctx_property("memory_block", "활성 대화의 memory_block")
     _skill_notes = _ctx_property("skill_notes", "활성 대화의 skill_notes")
+    _app_block = _ctx_property("app_block", "활성 대화의 app_block")
     _tools = _ctx_property("tools", "활성 대화의 tools")
     _tool_defs = _ctx_property("tool_defs", "활성 대화의 tool_defs")
     _hidden_tools = _ctx_property("hidden_tools", "활성 대화의 hidden_tools")
@@ -746,8 +748,9 @@ class Kernel:
                                 channel=lambda: str(self.turn_origin[0] or "cli")
                                 + (":web-remote" if self.turn_origin[1] == "web-remote" else ""),
                                 message=lambda: self._session.turn_message, defer=self.defer_command,
-                                unattended=unattended is not None, log=approval_log)
+                                unattended=unattended is not None, log=approval_log, builtin=frozenset(tools.names))
         self._env.apps = self._apps
+        self._skills.app_state = self._apps.state_word
         self._refresh_skill_block()
         self._load_memory_prefix()
         self._prefix_notes = [*self._history_notes, *self._prefix_notes, *self._restart_notes()]  # 보관 기간 정리·재시작 복원 알림도 첫 응답에 한 번 붙는다
@@ -1034,6 +1037,8 @@ class Kernel:
         self._hidden_tools = frozenset(hidden)
         self._tool_defs = self._visible_defs()
         self._session.tools_hash = definitions_hash(self._tool_defs)
+        self._app_block = build_app_block(self._apps)  # 도구 목록과 같은 때에만 다시 만든다
+        self._compose_prompt()
 
     def _visible_defs(self) -> list[dict[str, Any]]:
         return [d for d in self._tools.definitions() if d["function"]["name"] not in self._hidden_tools]
@@ -1400,12 +1405,14 @@ class Kernel:
         return block
 
     def _compose_prompt(self) -> None:
-        """시스템 지시 = 기본 지시 + 기억 블록 + 스킬 목록 블록(둘 다 고정 앞부분)."""
+        """시스템 지시 = 기본 지시 + 기억 블록 + 스킬 목록 블록 + 외부 앱 안내 블록(모두 고정 앞부분)."""
         parts = [self._base_prompt]
         if self._memory_block:
             parts.append(self._memory_block)
         if self._skills.block:
             parts.append(self._skills.block)
+        if self._app_block:
+            parts.append(self._app_block)
         self._session.system_prompt = "\n\n".join(parts)
 
     def _refresh_skill_block(self) -> None:

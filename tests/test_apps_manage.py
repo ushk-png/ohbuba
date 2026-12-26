@@ -181,14 +181,14 @@ def test_screen_shows_state_and_allows_only_what_the_commands_allow():
             _app("bad", enabled=False, mismatch=True, mismatch_reason="바뀜")]
     v = _view({"local": True, "enabled": True, "apps": apps})
     buttons = [dict(r["buttons"]) for r in v["rows"]]
-    assert buttons[0] == {"끄기": False, "도구 다시 검토": False, "삭제": False}
-    assert buttons[1] == {"켜기": False, "도구 다시 검토": False, "삭제": False}
-    assert buttons[2] == {"켜기": True, "도구 다시 검토": False, "삭제": False}
-    assert buttons[3] == {"켜기": True, "도구 다시 검토": True, "삭제": False}
+    assert buttons[0] == {"끄기": False, "도구 다시 검토": False, "묻지 않기 켜기": False, "삭제": False}
+    assert buttons[1] == {"켜기": False, "도구 다시 검토": False, "묻지 않기 켜기": False, "삭제": False}
+    assert buttons[2] == {"켜기": True, "도구 다시 검토": False, "묻지 않기 켜기": True, "삭제": False}
+    assert buttons[3] == {"켜기": True, "도구 다시 검토": True, "묻지 않기 켜기": True, "삭제": False}
     for row, word in zip(v["rows"], ("켜짐", "꺼짐", "도구 검토 전", "승인과 다름"), strict=True):
         assert word in row["text"] and "사용 2회(그중 실패 1회)" in row["text"]
     assert "바뀜" in v["rows"][3]["text"] and v["added"] == 1
-    assert "남을 수 있습니다" in v["asked"][0] and {"op": "delete", "name": "on", "confirm": True} in v["acts"]
+    assert any("지웁니다" in t and "남을 수 있습니다" in t for t in v["asked"]) and {"op": "delete", "name": "on", "confirm": True} in v["acts"]
 
 
 def test_screen_does_not_delete_without_the_confirmation_and_has_no_buttons_remotely():

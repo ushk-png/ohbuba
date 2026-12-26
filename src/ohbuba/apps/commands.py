@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from ohbuba.apps import installer
+from ohbuba.apps import aliases, installer
 from ohbuba.apps.meta import LATEST, MODEL_LABELS, parse, with_default_model
 from ohbuba.apps.names import COMMAND, LABEL, META_FILE, QUIET_PREFIX
 from ohbuba.apps.review import install_card, tools_card
@@ -26,15 +26,17 @@ from ohbuba.apps.store import text_hash
 from ohbuba.errors import ToolError
 
 USAGE = (f"사용법: {COMMAND} · {COMMAND} 보기 <앱> · {COMMAND} 설치 <{META_FILE} 경로> · {COMMAND} 업데이트 <{META_FILE} 경로> · "
-         f"{COMMAND} 검토 <앱> · {COMMAND} 켜기|끄기 <앱> · {COMMAND} 삭제 <앱> 확인")
-SUBS = ("목록", "보기", "설치", "업데이트", "검토", "켜기", "끄기", "삭제")
-REMOTE_REFUSED = f"{LABEL} 설치·검토·켜기·끄기·삭제는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
+         f"{COMMAND} 검토 <앱> · {COMMAND} 켜기|끄기 <앱> · {COMMAND} 묻지않기 <앱> 켜기 확인|끄기 · {COMMAND} 삭제 <앱> 확인")
+SUBS = ("목록", "보기", "설치", "업데이트", "검토", "켜기", "끄기", "묻지않기", "삭제")
+REMOTE_REFUSED = f"{LABEL} 설치·검토·켜기·끄기·묻지 않기·삭제는 이 컴퓨터(CLI나 이 컴퓨터의 웹 화면)에서 해 주세요."
 MODEL_REFUSED = f"{LABEL} 명령은 사용자가 직접 입력해야 합니다. 모델은 말 명령 '{LABEL} 설치'로 설치만 시작할 수 있습니다."
 MODEL_MARK = "@모델"  # 말 명령으로 시작한 설치(카드에 표시만 바꾼다. 승인 규칙은 같다)
 
 
 NEW_CHAT = "새 대화를 열면 바로 쓸 수 있어요(이 대화에서는 안 보입니다)"  # 설치·검토 승인 결과 끝. 웹은 이 글 뒤에 [새 대화]를 둔다
 LEFTOVER = "앱이 따로 만든 파일은 어부바가 알 수 없어 남을 수 있습니다."
+QUIET_WARNING = ("샌드박스가 없어 외부 앱은 사용자 계정 권한으로 파일을 읽고 쓰고 네트워크로 보낼 수 있습니다. "
+                 "켜면 이 앱의 도구는 묻지 않고 실행됩니다.")
 
 CARD_WHY = {"rejected": "카드를 거절했습니다", "pending": "카드에 답이 없어 만료됐습니다(기본 15분)",
             "changes": "카드에서 수정을 요청했습니다"}
@@ -70,7 +72,8 @@ def _list(ctx: AppContext, *, remote: bool) -> str:
     for i in items:
         tools = [t["model_name"] for t in i.get("tools") or [] if t.get("enabled")]
         lines.append(f"- {i['name']} ({i.get('package')} {i.get('version')}) [{_state(i)}] 도구: {', '.join(tools) or '없음'}"
-                     f" · 실행 {i.get('use_count') or 0}회(실패 {i.get('fail_count') or 0}회)")
+                     f" · 실행 {i.get('use_count') or 0}회(실패 {i.get('fail_count') or 0}회)"
+                     + (" · 묻지 않기(앱 전체)" if i.get("quiet_all") else ""))
     return "\n".join(lines)
 
 
@@ -82,6 +85,9 @@ def _show(ctx: AppContext, name: str) -> str:
     lines = [f"{name} ({item.get('package')} {item.get('version')}) [{_state(item)}]", f"설명: {meta.description}",
              "MCP 실행 명령: " + " ".join(meta.command), "모델: " + MODEL_LABELS[meta.model]
              + (f" · {meta.model_name}" if meta.model_name else ""),
+             *([f"별칭: {', '.join(meta.alias)}"] if meta.alias else []),
+             *([f"언제 쓰는 앱: {meta.use_when}"] if meta.use_when else []),
+             *(["묻지 않기(앱 전체): 켜짐"] if item.get("quiet_all") else []),
              f"설치 {item.get('installed_at', '')} · 파일 sha256 {str(item.get('file_sha256', ''))[:16]}…"]
     for t in item.get("tools") or []:
         lines.append(f"  {t['model_name']}: {t['summary']}" + (" (켜짐)" if t.get("enabled") else "") + (" (묻지 않음)" if t.get("quiet") else "")
@@ -111,6 +117,9 @@ def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
     meta, problems = parse(text)
     if meta is None:
         return f"{META_FILE} 검사에서 멈췄습니다: " + "; ".join(problems)
+    clashes = aliases.overlap_problems(meta, ctx)
+    if clashes:
+        return f"{META_FILE} 검사에서 멈췄습니다: " + "; ".join(clashes)
     resolved = ""
     if meta.version == LATEST:  # 최신 버전을 PyPI에서 읽어 정확한 버전으로 바꿔 적는다(카드와 기록에는 정한 버전만)
         resolved = installer.latest_version(meta.package)
@@ -181,12 +190,37 @@ def review(kernel: Any, name: str) -> str:
         i["tools_hash"] = digest
         i["tools_approved_at"] = ctx.store.now()
         i["enabled"] = True
+        i.pop("quiet_all", None)  # 검토를 새로 승인하면 앱 단위 묻지 않기는 다시 켜야 한다
     ctx.store.update(name, change)
     kernel.drop_app_rules([t["model_name"] for t in summaries])
     on = [t["model_name"] for t in summaries if t["enabled"]]
     quiet = [t["model_name"] for t in summaries if t["quiet"]]
     return (f"도구 {len(on)}개를 켰습니다: {', '.join(on) or '없음'}. 묻지 않음 {len(quiet)}개, 나머지는 부를 때마다 확인합니다. "
             f"{NEW_CHAT}")
+
+
+def quiet_all(ctx: AppContext, item: dict[str, Any], rest: str) -> str:
+    """`묻지않기 <앱> 켜기 확인|끄기`. 켜기는 "확인"이 있어야 하고 고위험 앱·검토 전·승인과 다름은 켜지 않는다."""
+    name = str(item["name"])
+    usage = f"사용법: {COMMAND} 묻지않기 {name} 켜기 확인 · {COMMAND} 묻지않기 {name} 끄기"
+    words = rest.split()
+    if words == ["끄기"]:
+        ctx.store.update(name, lambda i: i.pop("quiet_all", None))
+        return f"{LABEL} {name}의 묻지 않기를 껐습니다. 도구 검토에서 고른 선택대로 확인합니다."
+    if not words or words[0] != "켜기" or len(words) > 2 or (len(words) == 2 and words[1] != "확인"):
+        return usage
+    meta = ctx.store.meta(name)
+    if meta is None or meta.risk == "high":
+        return f"고위험으로 표시된 {LABEL}은 묻지 않기를 켤 수 없습니다(risk: high)."
+    if item.get("status") == "mismatch" or not item.get("tools_approved_at"):
+        return f"도구 검토를 승인한 앱에서만 켤 수 있습니다(승인 때와 달라졌으면 다시 설치). `{COMMAND} 보기 {name}`"
+    if len(words) == 1:
+        return f"{QUIET_WARNING} 켜려면 `{COMMAND} 묻지않기 {name} 켜기 확인`을 입력하세요."
+    if ctx.unattended:
+        return f"{LABEL} 묻지 않기는 예약 실행에서 바꿀 수 없습니다."
+    ctx.store.update(name, lambda i: i.__setitem__("quiet_all", True))
+    return (f"{LABEL} {name}의 묻지 않기를 켰습니다. {QUIET_WARNING} 원격 채널에서는 지금처럼 확인하고, "
+            "외부 글의 문장이 인자에 있으면 카드가 뜹니다.")
 
 
 def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, telegram: bool = False) -> str:
@@ -203,7 +237,7 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, tele
         return REMOTE_REFUSED if sub != "보기" else f"{LABEL} 내용은 이 컴퓨터에서 볼 수 있습니다."
     if sub == "보기":
         return _show(ctx, arg) if arg else f"사용법: {COMMAND} 보기 <앱>"
-    if not ctx.settings.enabled and sub in ("설치", "업데이트", "검토", "켜기"):
+    if not ctx.settings.enabled and (sub in ("설치", "업데이트", "검토", "켜기") or (sub == "묻지않기" and " 켜기" in arg)):
         return f"{LABEL} 기능이 꺼져 있습니다(apps.enabled). 켜는 것은 사용자가 설정에서 합니다."
     try:
         if sub in ("설치", "업데이트"):
@@ -227,6 +261,8 @@ def handle(rest: str, kernel: Any, *, remote: bool, by_model: bool = False, tele
                 return f"도구 검토 전입니다. `{COMMAND} 검토 {name}`으로 도구 목록을 먼저 승인해 주세요."
             ctx.store.update(name, lambda i: i.__setitem__("enabled", True))
             return f"{LABEL} {name}을(를) 켰습니다. 모델의 도구 목록에는 다음 새 대화부터 보입니다."
+        if sub == "묻지않기":
+            return quiet_all(ctx, item, arg.partition(" ")[2])
         if sub == "삭제":
             if arg.partition(" ")[2].strip() != "확인":
                 return (f"{LABEL} {name}을(를) 지울까요? 전용 가상환경과 설치 기록, 이 앱 도구의 허용 규칙, 이 앱의 xAI 키(넣었다면), "

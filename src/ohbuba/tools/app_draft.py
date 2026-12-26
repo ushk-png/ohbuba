@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ohbuba.apps.aliases import overlap_problems
 from ohbuba.apps.meta import parse, with_default_model
 from ohbuba.apps.names import COMMAND, LABEL, META_FILE
 from ohbuba.errors import ToolError
@@ -56,6 +57,9 @@ class AppDraftWrite:
         meta, problems = parse(text)
         if meta is None:
             raise ToolError(f"{META_FILE} 초안 검사에서 막힘", "; ".join(problems), "고쳐서 다시 쓰세요. 모르는 값은 지어내지 말고 사용자에게 물으세요.")
+        clashes = overlap_problems(meta, ctx)
+        if clashes:
+            raise ToolError(f"{META_FILE} 초안 검사에서 막힘", "; ".join(clashes), "다른 별칭으로 고치거나 별칭을 빼고 다시 쓰세요.")
         env.counters["app_draft"] = count + 1
         drafts = ctx.store.draft_dir()
         drafts.mkdir(parents=True, exist_ok=True)
