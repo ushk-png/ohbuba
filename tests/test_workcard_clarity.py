@@ -102,6 +102,32 @@ def test_messages_with_content_are_not_register_only(text):
     assert not workbench.register_only(text)
 
 
+@pytest.mark.parametrize("text", [
+    "이작업 작업카드 등록해줘", "이 작업 작업카드 등록해 줘", "이대화 작업카드 등록 해줘", "이일 작업카드로 만들어줘",
+    "이거 작업 카드로 등록 해 주세요", "이걸 작업카드에 등록해줘", "이건 할 일에 넣어줘", "방금 한 거 작업카드로 등록해줘",
+    "지금 한 일 작업카드에 올려 줘", "지금한거 작업카드 등록해줘", "위 내용 작업카드로 만들어 줘", "위내용 작업창에 넣어 줘",
+    "위에서 한 일 작업카드 등록해줘", "카드로 등록 해주세요", "카드로 등록해 줘", "작업카드 등록 해줘", "할일로 넣어 줘",
+    "작업창에 올려 놔줘", "이거를 작업카드로 등록해 주라", "방금 했던 거 작업카드에 추가해줘", "이것도 할 일에 추가해 주세요"])
+def test_register_only_with_pointing_words_and_voice_spacing(text):
+    assert workbench.register_only(text)
+
+
+@pytest.mark.parametrize("text", [
+    "설정 화면 고치는 일 작업카드로 등록해줘", "지금 한 일 중 로그인 오류를 작업카드로 만들어줘", "이작업 끝나면 메일 보내기 작업카드 등록해줘",
+    "위에서 말한 예산안 검토 할 일에 넣어줘", "한 시 회의 할 일에 넣어줘", "교통 카드 등록해줘", "신용카드로 결제해줘", "카드 만들어줘",
+    "이거 등록해줘", "지금 한 일 뭐야", "위 내용 정리해줘", "방금 한 거 다시 해줘", "일 좀 해줘", "작업카드 보여줘", "이 일 어떻게 해"])
+def test_sentences_with_content_or_without_a_target_are_not_register_only(text):
+    assert not workbench.register_only(text)
+
+
+def test_the_users_own_words_reach_the_card_and_are_refused_as_a_title(home, tmp_path):
+    said = "이작업 작업카드 등록해줘"
+    _, task = _run(tmp_path, TOPIC, said)
+    assert task["request"] == TOPIC
+    with pytest.raises(workbench.WorkbenchError):
+        workbench.ai_create(title=said)
+
+
 def test_a_title_made_of_the_request_words_is_refused_and_a_topic_title_passes(home, tmp_path):
     rig = make_rig(tmp_path, [tool_response(("workbench_create", {"title": "작업카드 등록"})), tool_response(CREATE),
                               text_response("끝")])
