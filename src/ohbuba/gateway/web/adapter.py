@@ -56,6 +56,8 @@ class WebAdapter(ChannelAdapter):
         self.type_stats_fn: Callable[[], dict[str, Any]] | None = None  # 유형별 화면(4단계)
         self.stopcard_fn: Callable[[str, str], dict[str, Any]] | None = None  # 멈춤 제안 카드 단추(2F-50 PR-2): (카드 번호, 동작)
         self._stop_seq: dict[str, int] = {}
+        self._move_seq: dict[str, int] = {}
+        self.single_card_mode: bool = True
         self.notice_fn: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 알림 표시·집계(run.py)
         self.improve_fn: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 감독관 개선 후보·장부(run.py)
         self._notice_seq: dict[int, int] = {}  # 알림 번호 → 화면 항목 번호
@@ -150,12 +152,20 @@ class WebAdapter(ChannelAdapter):
             return {"items": items, "last_seq": self._seq}
 
     def view_item(self, item: dict[str, Any], local: bool) -> dict[str, Any]:
-        """연결한 쪽(로컬/원격)에 맞는 승인 가능 여부를 붙인다."""
+        """연결한 쪽(로컬/원격)에 맞는 승인 가능 여부와 기다리는 카드 수를 붙인다."""
         if item.get("type") != "card":
             return item
         can, chars, why = self.policy.decide(risk_of(item.get("risk")), "high" if local else "medium",
                                              user_tool=bool(item.get("user_tool")))
-        return {**item, "can_approve": can, "confirm_chars": chars, "blocked_reason": why}
+        waiting = 0
+        queued = False
+        if item.get("state") == "pending":
+            pending = self.pending_cards()
+            waiting = max(0, len(pending) - 1)
+            if self.single_card_mode and pending and pending[0]["card_id"] != item.get("card_id"):
+                queued = True
+        return {**item, "can_approve": can, "confirm_chars": chars, "blocked_reason": why,
+                "waiting_cards": waiting, "card_queued": queued}
 
     def pending_cards(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -175,6 +185,23 @@ class WebAdapter(ChannelAdapter):
     def show_stop_card(self, card: dict[str, Any]) -> None:
         """멈춤 제안 카드를 대화에 한 번 보인다(코드가 만든 카드만 받는다)."""
         self._stop_seq[card["card_id"]] = self._emit("item", card)
+
+    def show_move_batch(self, batch: dict[str, Any]) -> None:
+        """파일 이동 목록과 [중지]·[전체 되돌리기] 카드를 대화에 보인다(5단계 다)."""
+        bid = str(batch.get("batch_id", ""))
+        item = {"type": "move_batch", **batch}
+        if bid and bid in self._move_seq:
+            self._update(self._move_seq[bid], **item)
+        else:
+            seq = self._emit("item", item)
+            if bid:
+                self._move_seq[bid] = seq
+
+    def update_move_batch(self, batch: dict[str, Any]) -> None:
+        bid = str(batch.get("batch_id", ""))
+        seq = self._move_seq.get(bid)
+        if seq is not None:
+            self._update(seq, **batch)
 
     def update_stop_card(self, card_id: str, **changes: Any) -> None:
         seq = self._stop_seq.get(card_id)

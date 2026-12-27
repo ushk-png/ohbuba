@@ -601,7 +601,8 @@ CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
                              "/api/approvals/level", "/api/stopcard", "/api/phone-auto-off", "/api/config/confirm",
                              "/api/config/cancel", "/api/config/undo", "/api/notice-mark",
-                             "/api/improvements", "/api/folders", "/api/intent", "/api/prohibit-undo", "/api/rating"})
+                             "/api/improvements", "/api/folders", "/api/intent", "/api/prohibit-undo", "/api/rating",
+                             "/api/moves/stop", "/api/moves/undo"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -968,6 +969,12 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 self._connect_get()
             elif path == "/api/connect/doctor":
                 self._connect_get(doctor=True)
+            elif path == "/api/moves":
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서만 이동 기록을 볼 수 있습니다")
+                else:
+                    from ohbuba.tools.files_move import MoveStore
+                    self._json(HTTPStatus.OK, {"batches": [b.to_dict() for b in MoveStore().list_recent()]})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
 
@@ -1502,6 +1509,28 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 else:
                     self._json(HTTPStatus.OK, fn(data.get("id")))
+            elif path == "/api/moves/stop":  # 파일 이동 [중지]: 이 컴퓨터 + CSRF
+                if not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서만 중지할 수 있습니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    from ohbuba.tools.files_move import request_stop
+                    bid = str(data.get("batch_id", ""))
+                    self._json(HTTPStatus.OK, {"ok": True, "stopped": request_stop(bid), "batch_id": bid})
+            elif path == "/api/moves/undo":  # 파일 이동 [전체 되돌리기]: 이 컴퓨터 + CSRF
+                if not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서만 되돌릴 수 있습니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    from ohbuba.tools.files_move import MoveStore, undo_move_batch
+                    bid = str(data.get("batch_id", ""))
+                    res = undo_move_batch(bid)
+                    updated = MoveStore().load(bid)
+                    if updated is not None:
+                        adapter.update_move_batch(updated.to_dict())
+                    self._json(HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND, res)
             elif path == "/api/stopcard":  # 멈춤 제안 카드 단추(2F-50 PR-2): 쿠키·Origin(문지기) + 이 컴퓨터 + CSRF. 값은 받지 않고 카드 번호와 동작만 받는다
                 fn = adapter.stopcard_fn
                 if fn is None or not local:
