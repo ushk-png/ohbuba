@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ohbuba import workbench
-from ohbuba.kernel import intent, prohibit_hooks
+from ohbuba.kernel import intent, methods, prohibit_hooks
 from ohbuba.kernel.work_contract import NOTICE_HEAD, Requirement
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.readonly_shell import classify_shell_command
@@ -227,10 +227,12 @@ def _scale(run: Any) -> str:
 
 
 def _config_parts(kernel: Any) -> dict[str, Any]:
+    table, gear = kernel._active_context().methods_on or (False, False)
+    block = methods.prompt(gear) if table else ""
     instructions = (kernel._base_prompt + intent.PROMPT).encode("utf-8")
     return {
         "instructions": hashlib.sha256(instructions).hexdigest()[:16],
-        "method_table": "",  # 3단계에서 채운다
+        "method_table": hashlib.sha256(block.encode("utf-8")).hexdigest()[:16] if block else "",
         "model": kernel._model_name,
         "supervisor": kernel._config.raw.get("supervisor") or {},
         "signals": {n: v for n, v in vars(meta_rules).items() if n.isupper() and isinstance(v, (int, float))},
@@ -253,6 +255,8 @@ def _finish(kernel: Any, run: Any) -> None:
     live = current.active()
     for item in live:
         item.risk = max(item.risk, state.risk)  # 어느 항목의 도구인지는 가를 수 없어 실행 전체의 값을 적는다
+        if run.method.item in (0, item.no):
+            item.gear = max(item.gear, run.method.gear)
     now = kernel._clock.time()
     skilled = bool(session.task_skills or kernel._skills.required
                    or workbench.current_brief(session.conversation_id))

@@ -49,3 +49,16 @@ PATH를 잠그는 방식은 `sh` 스크립트와 심볼릭 링크를 쓰므로 m
 ## 상한
 
 건별 상한은 질문 파일의 `limits`(시간, 환산 비용), 전체 상한은 `--total-limit`입니다. 비용 상한은 **호출 전** 누적값을 보므로 마지막 호출만큼 넘을 수 있습니다.
+
+## 방법표 비교 (작업 설계서 5단계)
+
+같은 12문제를 방법표를 끄고 3번, 켜고 3번 돌려 통과 횟수를 합쳐 봅니다. 실제 모델을 부릅니다.
+
+```sh
+CASES=A1,A2,A3,A4,A5,A6,B1,B2,E1,E2,F1,F2
+python evals/phase1/run.py --only $CASES --trials 3 --methods off --out reports/methods/off --total-limit 7
+python evals/phase1/run.py --only $CASES --trials 3 --methods on  --out reports/methods/on  --total-limit 7
+python evals/phase1/methods_compare.py reports/methods/off/results.json reports/methods/on/results.json
+```
+
+36번 가운데 6번 이상 줄면 "나빠짐"입니다. 검토·글 가공 답은 두 `results.json`의 `answers`를 어느 쪽인지 가리고 나란히 보여 사용자가 고릅니다.

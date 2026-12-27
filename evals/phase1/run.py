@@ -153,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"한 번 돌리고 실패하거나 지난 판정과 달라진 건만 {tr.ESCALATE_TRIALS}번(--trials가 더 크면 그 수)까지 올린다")
     parser.add_argument("--skip-preflight", action="store_true", help="(시험용) 사전 점검을 건너뜀. 실제 평가에서는 쓰지 않는다")
     parser.add_argument("--keep", action="store_true", help="임시 폴더를 지우지 않는다")
+    parser.add_argument("--methods", choices=("on", "off"), default="off", help="방법표를 켜고 돌릴지(비교용)")
     args = parser.parse_args(argv)
     if args.trials < 1:
         parser.error("--trials는 1 이상이어야 합니다")
@@ -167,6 +168,11 @@ def main(argv: list[str] | None = None) -> int:
             print("사전 점검 실패: 모델 호출을 시작하지 않습니다.")
             return 2
         print("사전 점검 통과\n", flush=True)
+
+    if args.methods == "on":
+        import harness  # noqa: PLC0415
+
+        harness.METHODS_CONFIG = "methods:\n  enabled: true\n"
 
     specs = load_specs()
     wanted = select(specs, args.only, args.which)
@@ -195,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
             summary = tr.summarize([r["pass"] for r in records], planned)
             results[case_id] = {**combine(records, planned), "run": {
                 "model": record["measure"].get("model"), "commit": commit, "case_version": version,
-                "settings": {"trials": args.trials, "escalate": args.escalate, "total_limit_usd": args.total_limit,
+                "settings": {"methods": args.methods, "trials": args.trials, "escalate": args.escalate, "total_limit_usd": args.total_limit,
                              "case_limits": spec.get("limits", {}), "pass_rule": spec.get("pass_rule", ""),
                              "judge": "코드 판정(모델 판정 없음)", "pass_k": "정한 횟수를 모두 성공해야 통과"}}}
             results_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")

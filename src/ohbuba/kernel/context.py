@@ -43,6 +43,8 @@ class ConversationContext:
     passed_checks: list[str] = field(default_factory=list)
     intent_on: bool | None = None  # 이해 기록을 켠 대화인가(처음 볼 때 설정에서 정하고 대화 동안 고정)
     intent_items: Any = None  # kernel.intent.Items: 이 대화의 지금 항목
+    methods_on: tuple[bool, bool] | None = None  # (방법표, 기어): 이 대화의 첫 확인 때 고정
+    gear: int = 0  # 마지막 실행의 기어(/재개·/계속이 잇는다)
     prohibit_rules: Any = None  # list[kernel.prohibit.Rule]: 이 대화의 금지(처음 볼 때 기록 DB에서 읽는다)
     model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(승인 카드에 참고로만 붙는다)
     last_patch_hash: str | None = None
