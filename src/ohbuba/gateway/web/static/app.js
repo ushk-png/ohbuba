@@ -343,6 +343,7 @@
       }
     }
     else if (item.type === "stopcard") { node = renderStopCard(item); }
+    else if (item.type === "prohibit_undo") { node = renderUndoCard(item); }
     else if (item.type === "card") { node = renderCard(item); }
     else if (item.type === "noticecard") { node = el("div", "noticecard"); fillNoticeCard(node, item); }
     else return;
@@ -653,6 +654,8 @@
     reasonIn.maxLength = 300; reasonIn.autocomplete = "off"; reasonLab.appendChild(reasonIn); slot.appendChild(reasonLab);
     var actions = el("div", "actions");
     var no = el("button", "", "거절"), yes = el("button", "ok", "허용");
+    if (c.no_label) no.textContent = c.no_label;
+    if (c.ok_label) yes.textContent = c.ok_label;
     no.onclick = function () { decide(c, false, "", false, "", reasonIn.value); };
     yes.onclick = function () { decide(c, true, confirmInput ? confirmInput.value : "", "", "", "", excludedOf(checks)); };
     actions.appendChild(no);
@@ -725,6 +728,20 @@
     else if (pending) button("확인", "dismiss");
     else if (item.state === "applied") button("원래대로", "undo");
     if (row.children.length) node.appendChild(row);
+  }
+  // 금지한 파일을 셸 명령이 바꿨을 때(작업 설계서 3단계): 알리고 [되돌리기]만 준다. 단추는 항목 번호만 보낸다
+  function renderUndoCard(item) {
+    var node = el("div", "stopcard"); node.setAttribute("role", "group"); node.setAttribute("aria-label", "금지한 파일 변경");
+    node.appendChild(el("div", "stopcard-title", item.title || ""));
+    node.appendChild(el("div", "hint", (item.files || []).join(", ")));
+    var note = el("div", "hint"), row = el("div", "stopcard-actions"), b = el("button", "small", "되돌리기"); b.type = "button";
+    b.onclick = function () {
+      b.disabled = true;
+      connectPost("/api/prohibit-undo", { id: item.card_id }).then(function (r) {
+        note.textContent = r.message || r.error || "처리하지 못했어요."; if (!r.ok) b.disabled = false; else row.remove();
+      }, function () { note.textContent = "처리하지 못했어요."; b.disabled = false; });
+    };
+    row.appendChild(b); node.appendChild(row); node.appendChild(note); return node;
   }
   var NOTICE_MARKS = { irrelevant: "무관함", real: "실제 문제였음" };
   function fillNoticeCard(node, item) {  // 알림 카드(하네스 묶음 3). 누르지 않아도 된다. 다시 누르면 마지막 선택으로 바뀐다
@@ -1682,7 +1699,7 @@
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
-    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "verify."]],
+    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "prohibit.", "verify."]],
     ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning."]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
     ["화면", ["ui."]],
@@ -1878,6 +1895,7 @@
     "approvals.max_total_wait_min": ["승인 대기 시간 합계 한도", "한 작업의 승인 대기 합계가 이를 넘으면 다음 승인 요청을 거절해요."],
     "approvals.card_ttl_min": ["승인 카드 유효 시간", "이 시간이 지나면 카드가 만료됩니다."],
     "memory.enabled": ["기억 사용", "기억 기능을 켜거나 끕니다."],
+    "prohibit.enabled": ["금지 사항 확인", "\"건드리지 마\"처럼 말한 대상은 바꾸기 직전에 확인해 막아요."],
     "intent.enabled": ["이해 기록", "요청을 어떻게 이해했는지 적어 항목과 유형을 보여 줘요. 바꾸면 새 대화부터 적용돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],

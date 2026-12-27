@@ -38,6 +38,7 @@ def _script():
 def _off() -> Config:
     raw = copy.deepcopy(DEFAULTS)
     raw["supervisor"]["extra_block"]["enabled"] = False
+    raw["prohibit"]["enabled"] = False  # "설치하지 마"는 금지 확인이 먼저 막는다. 여기서는 이 모듈만 본다(test_prohibit)
     return Config(raw)
 
 

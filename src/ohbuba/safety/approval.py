@@ -67,6 +67,8 @@ class Card:
     user_tool: bool = False  # 사용자 도구(2-E) 호출 카드. skills.tools_remote_any면 고위험이어도 원격에서 승인할 수 있다
     nongit: bool = False  # 비git 폴더의 편집·기존 파일 덮어쓰기(Rev 1.6/2.5): 모두 허용에서도 카드와 백업
     alt: str | None = None  # 세 번째 선택지의 버튼 이름. 누르면 거절로 처리되고 `choice`가 "alt"로 남는다(웹 화면)
+    ok_label: str = ""  # 승인·거절 버튼의 이름(비면 기본 이름, 웹 화면)
+    no_label: str = ""
     # --- 2-C 카드 개선(코드가 만든 사실). 모델이 쓴 말은 model_note에만 담긴다 ---
     risk_text: str = ""  # 읽기 / 되돌릴 수 있음 / 되돌릴 수 없음(글자로도 표시)
     plain: str = ""  # 쉬운 한 줄 설명(코드가 명령에서 뽑은 표시 문구, 판정에 쓰지 않음)

@@ -51,6 +51,7 @@ class WebAdapter(ChannelAdapter):
         self.apps_fn: Callable[[bool], dict[str, Any]] | None = None  # 사이드바 '연결된 도구'의 외부 앱 목록(읽기)
         self.apps_write_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 외부 앱 단추
         self.intent_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None  # 이해 기록 유형·합치기·빼기
+        self.prohibit_undo_fn: Callable[[str], dict[str, Any]] | None = None  # 금지 파일 [되돌리기]
         self.rating_fn: Callable[[dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 항목별 평가(4단계)
         self.type_stats_fn: Callable[[], dict[str, Any]] | None = None  # 유형별 화면(4단계)
         self.stopcard_fn: Callable[[str, str], dict[str, Any]] | None = None  # 멈춤 제안 카드 단추(2F-50 PR-2): (카드 번호, 동작)
@@ -248,6 +249,7 @@ class WebAdapter(ChannelAdapter):
             "risk": view.risk, "expires_at": view.expires_at, "state": "pending",
             "user_tool": bool(getattr(card, "user_tool", False)),
             "alt": redact(card.alt) if getattr(card, "alt", None) else None,
+            "ok_label": card.ok_label, "no_label": card.no_label,
             "risk_text": redact(card.risk_text), "plain": redact(getattr(card, "plain", "") or ""), "model_note": redact(card.model_note) if card.model_note else None,
             "mismatch": redact(card.mismatch) if card.mismatch else None, "diff": [redact(d) for d in card.diff],
             "diff_more": card.diff_more, "redacted": bool(card.redacted),

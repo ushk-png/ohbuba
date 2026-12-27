@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import test_2b_followup as followup
 from ohbuba.commands import HELP
 from ohbuba.config import ohbuba_home
@@ -21,6 +23,12 @@ from test_2b_followup import _run, make, store
 
 clock = followup.clock  # 픽스처를 그대로 쓴다
 isolated = followup.isolated
+
+
+# 공용 문구의 "파일은 고치지 마"는 금지 확인이 승인 단계보다 먼저 막는다. 여기서는 승인·백업 동작을 본다.
+@pytest.fixture(autouse=True)
+def no_ban_in_prompt(monkeypatch):
+    monkeypatch.setattr(followup, "PROMPT", "상태를 읽고 정리해줘.")
 
 
 def _confirmed(tmp_path: Path):
