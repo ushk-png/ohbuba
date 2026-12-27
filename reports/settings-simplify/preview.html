@@ -1004,6 +1004,13 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 .ts-row{font-size:.84em;color:var(--muted);overflow-wrap:anywhere}
 .ts-reasons{color:var(--fg)}
 
+/* 5단계(다): 카드 한 장씩·기다리는 수 배지 및 파일 이동 카드(380px 모바일 대응) */
+.card.card-queued{display:none}
+.card-waiting-badge{display:inline-block;padding:.15rem .5rem;border-radius:999px;background:#eef3ff;color:#1d4ed8;font-size:.8rem;font-weight:600;margin-bottom:.35rem}
+.move-batch-card .move-list{list-style:none;margin:.45rem 0;padding:0;max-height:11rem;overflow:auto;font-size:.82rem;word-break:break-all}
+.move-batch-card .move-item{padding:.2rem 0;border-bottom:1px solid rgba(0,0,0,.06)}
+.move-batch-card .move-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.55rem}
+
 .pv{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:1rem;max-width:44rem;background:var(--bg);color:var(--fg)}
 .pv.narrow{max-width:22rem}body{display:block;height:auto;overflow:auto}
 </style></head><body class="theme-light">

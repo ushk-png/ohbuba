@@ -7,6 +7,7 @@ from ohbuba.tools.base import ToolRegistry
 from ohbuba.tools.doc_read import DocRead
 from ohbuba.tools.files_delete import FilesDelete
 from ohbuba.tools.files_edit import FilesEdit
+from ohbuba.tools.files_move import FilesMove
 from ohbuba.tools.files_read import FilesRead
 from ohbuba.tools.files_search import FilesSearch
 from ohbuba.tools.git_push import GitPush
@@ -27,7 +28,7 @@ from ohbuba.tools.workbench_tools import WorkbenchCreate, WorkbenchFind, Workben
 
 
 def default_registry() -> ToolRegistry:
-    return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), ShellRun(), GitStatus(), GitLog(), GitDiff(), GitShow(), GitPush(), PlanSet(), LedgerRecord(), WebFetch(),
+    return ToolRegistry([FilesRead(), FilesSearch(), FilesEdit(), FilesDelete(), FilesMove(), ShellRun(), GitStatus(), GitLog(), GitDiff(), GitShow(), GitPush(), PlanSet(), LedgerRecord(), WebFetch(),
                           SessionSearch(), MemorySave(), MemoryUpdate(), MemoryForget(), MemorySearch(),
                           ScheduleCreate(), OhbubaCommand(), SkillLoad(), SkillFind(), SkillDraftWrite(), ToolDraftWrite(),
                           AppDraftWrite(), KnowhowDraftWrite(), ScreenCapture(), WorkbenchFind(), WorkbenchCreate(), WorkbenchUpdate(), DocRead(),

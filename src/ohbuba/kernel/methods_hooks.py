@@ -16,7 +16,7 @@ from ohbuba.kernel import intent, intent_hooks, methods
 from ohbuba.safety import origin
 from ohbuba.safety.portshare import pid_dead
 
-_WRITE_TOOLS = frozenset({"files_edit", "files_delete"})
+_WRITE_TOOLS = frozenset({"files_edit", "files_delete", "files_move"})
 
 
 @dataclass

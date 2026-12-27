@@ -73,6 +73,7 @@ from ohbuba.kernel import (
     prohibit_hooks,
     restore,
     stall_notice,
+    step5c_hooks,
     stopreason,
     stuck,
     supervisor_hooks,
@@ -417,6 +418,7 @@ class _RunState:
     mixed_remote_web: bool = False  # 이번 턴에 텔레그램 외 원격 채널 말이 섞였는가
     intent: intent_hooks.State = field(default_factory=intent_hooks.State)  # 이해 기록(작업 설계서 2단계)
     prohibit: prohibit_hooks.State = field(default_factory=prohibit_hooks.State)  # 금지 사항(작업 설계서 3단계)
+    step5c: step5c_hooks.State = field(default_factory=step5c_hooks.State)  # 여러 항목·파일 이동·예약 보조(5단계 다)
     method: methods_hooks.State = field(default_factory=methods_hooks.State)  # 방법표·기어(작업 설계서 5단계)
     intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
     verify: verify_status.RunTrace = field(default_factory=verify_status.RunTrace)  # 확인 상태 도구 기록(4단계)
@@ -1140,6 +1142,8 @@ class Kernel:
             hidden.add("knowhow_draft_write")
         if not intent_hooks.enabled(self):
             hidden.add(intent_hooks.TOOL_NAME)
+        if not step5c_hooks.enabled(self):
+            hidden.add(step5c_hooks.TOOL_NAME)
         self._hidden_tools = frozenset(hidden)
         self._tool_defs = self._visible_defs()
         self._session.tools_hash = definitions_hash(self._tool_defs)
@@ -1472,6 +1476,7 @@ class Kernel:
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
             intent_hooks.new_conversation(self)  # 항목 목록과 켜짐 여부는 대화의 것
             prohibit_hooks.new_conversation(self)
+            step5c_hooks.new_conversation(self)
             methods_hooks.new_conversation(self)
             self._session.prohibitions = ()
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
@@ -1945,6 +1950,9 @@ class Kernel:
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
         intent_hooks.finish_run(self, run)
+        step5c_tail = step5c_hooks.finish_run(self, run, ending.run_status)
+        if step5c_tail and ending.text:
+            ending = replace(ending, text=ending.text + step5c_tail)
         verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
@@ -3183,11 +3191,15 @@ class Kernel:
         forbidden = prohibit_hooks.check(self, run, prepared)  # 승인 카드보다 먼저: 허용한 뒤에 막지 않는다
         if forbidden is not None:
             return forbidden
+        blocked_retry, step5c_hint = step5c_hooks.before_tool(self, run, name, args)
+        if blocked_retry is not None:
+            return ToolResult(False, blocked_retry, keep_full=True)
         if verdict is None:
             verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
                                         user_texts=self._session.user_texts, model_note=self._model_note)
             self._note_approval_timeout(run, verdict.carded and not verdict.proceed)
         if not verdict.proceed:
+            step5c_hooks.record_denial(self, run, name, args, reason=verdict.message, expired=self._gate.approval_expired(), carded=verdict.carded)
             return ToolResult(False, verdict.message, keep_full=True)
         intent_hooks.note_call(run, name, args, verdict.scope, intent_hooks.items(self))
         if getattr(tool, "writes_files", False):
@@ -3287,6 +3299,9 @@ class Kernel:
         if name == "shell_run" and result.ok and not verdict.carded \
                 and getattr(self._approver, "approval_mode", None) in (AUTO, HIGH_ONLY):
             run.auto_installs.extend(shellrisk.package_installs(str(args.get("command", "")), shell=self._gate._shell))
+        step5c_hooks.after_tool(self, run, name, args, ok=result.ok)
+        if step5c_hint:
+            result = replace(result, text=result.text + "\n\n" + step5c_hint, keep_full=True)
         if prohibit_note:
             result = replace(result, text=result.text + prohibit_note, keep_full=True)
         self._count_receipt(run, name, tool, result)  # 여기까지 온 호출만 실제로 실행됐다(거절·인자 오류는 세지 않는다)

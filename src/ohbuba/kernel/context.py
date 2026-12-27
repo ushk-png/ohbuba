@@ -42,6 +42,7 @@ class ConversationContext:
     last_run_warnings: tuple[str, ...] = ()
     passed_checks: list[str] = field(default_factory=list)
     intent_on: bool | None = None  # 이해 기록을 켠 대화인가(처음 볼 때 설정에서 정하고 대화 동안 고정)
+    multi_item_on: bool | None = None  # 5단계(다) 여러 항목·파일 이동·예약 보조를 켠 대화인가(대화 동안 고정)
     intent_items: Any = None  # kernel.intent.Items: 이 대화의 지금 항목
     methods_on: tuple[bool, bool] | None = None  # (방법표, 기어): 이 대화의 첫 확인 때 고정
     gear: int = 0  # 마지막 실행의 기어(/재개·/계속이 잇는다)
