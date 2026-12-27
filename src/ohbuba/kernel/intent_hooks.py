@@ -231,7 +231,9 @@ def _config_parts(kernel: Any) -> dict[str, Any]:
     table, gear = kernel._active_context().methods_on or (False, False)
     block = methods.prompt(gear) if table else ""
     instructions = (kernel._base_prompt + intent.PROMPT).encode("utf-8")
+    extra = {"ask_rules": True} if kernel._active_context().ask_rules_on else {}  # 끄면 설정 번호가 전과 같다
     return {
+        **extra,
         "instructions": hashlib.sha256(instructions).hexdigest()[:16],
         # 방법표를 켠 대화에서는 앞부분에 붙인 방법표 글의 지문, 끄면 빈 값. 표를 고치면 설정 번호가 달라진다
         "method_table": hashlib.sha256(block.encode("utf-8")).hexdigest()[:16] if block else "",

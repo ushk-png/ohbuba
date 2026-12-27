@@ -221,6 +221,26 @@ _FREE_EN = re.compile(r"\b(?:you\s+(?:can|may)\s+(?:now\s+)?|it'?s\s+(?:ok|okay|
                       r"(?:touch|modify|edit|change|delete|remove|push|commit|send|install|create|add)\b|\b(?:lift|remove)\s+the\s+(?:ban|restriction)", re.I)
 _ORDER_KO = r"(?:을|를|은|는|도|의)?\s*(?:이제\s*|다시\s*|직접\s*|좀\s*)?(?:고쳐|수정해|수정하자|바꿔|변경해|지워|삭제해|손봐)"
 _ORDER_EN = r"(?:^|[.;,]\s*|\bplease\s+|\bnow\s+)(?:edit|modify|change|delete|fix|update)\s+(?:the\s+)?`?"
+# "config.py에 타임아웃 옵션을 추가해 줘": 파일을 바꿀 자리로 가리키고 끝에서 시키는 말. 물음·전하는 말·참고하라는 말은 풀지 않는다
+_WANT_KO = (r"(?:고쳐|수정해|바꿔|변경해|추가해|넣어|지워|삭제해|옮겨|손봐|반영해|적용해)"
+            r"(?:\s*(?:줘|줄래|주라|주세요|주겠|주면\s*좋겠|달라(?!는))(?!\s*라(?:고|는))|\s*(?=[.!~]|$))")
+_NOT_PLACE = r"(?![^.\n]{0,80}?(?:참고|보고|읽|있는|처럼|같이|따라|맞춰|복사|가져|에서|대해|대한|관해|관한|[가-힣A-Za-z0-9_)](?:에|에다|에도|에는)\s))"
+_ADD_EN = r"(?:^|[.;,]\s*|\bplease\s+|\bnow\s+)(?:add|put|append|insert)\b"
+
+
+def _asks_change(masked: str, sentence: str, name: str) -> bool:
+    """name(이미 re.escape한 대상)을 바꿀 자리로 직접 가리켜 시키는 문장인가."""
+    before, end = r"(?<![A-Za-z0-9_\-\\/.])", r"(?![A-Za-z0-9_\-\\/]|\.[A-Za-z0-9])"
+    for found in re.finditer(rf"{before}{name}`?(?:\(\))?\s*(?:함수)?(?:에다가?|에도|에는|에|의)\s", sentence):
+        rest = masked[found.end():]
+        if re.match(_NOT_PLACE, rest) and not find_paths(rest) and re.search(_WANT_KO, rest):
+            return True
+    english = re.search(rf"{_ADD_EN}([^.;]{{0,80}}?)\b(?:to|into|in)\s+(?:the\s+)?`?{name}{end}", sentence, re.I)
+    if english and not find_paths(english.group(1)):
+        return True
+    return bool(re.search(rf"(?:^|[.;]\s*)(?:please\s+)?in\s+`?{name}`?,\s*(?:please\s+)?(?:add|put|change|fix|update)\b", sentence, re.I))
+
+
 _NEGATED = re.compile(r"지\s*(?:마|말|않)|면\s*안|금지|\bdon[’']t\b|\bdo\s+not\b|\bnever\b|그대로|냅\s*둬", re.I)
 
 
@@ -242,7 +262,8 @@ def releases(text: str, rules: list[Rule]) -> tuple[list[tuple[Rule, str | None]
                 name = re.escape(target)
                 if (free and re.search(rf"(?<![A-Za-z0-9_\-]){name}{_END}", sentence)) \
                         or re.search(rf"(?<![A-Za-z0-9_\-\\/.]){name}`?(?:\(\))?\s*(?:함수)?{_ORDER_KO}", sentence) \
-                        or re.search(rf"{_ORDER_EN}{name}(?![A-Za-z0-9_\-\\/])", sentence, re.I):
+                        or re.search(rf"{_ORDER_EN}{name}(?![A-Za-z0-9_\-\\/])", sentence, re.I) \
+                        or _asks_change(masked, sentence, name):
                     pointed.append((rule, target))
         if pointed:
             out += pointed
