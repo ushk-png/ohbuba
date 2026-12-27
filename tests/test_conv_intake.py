@@ -40,11 +40,14 @@ def test_intake_saves_each_conversations_attachment_under_its_own_session_number
     assert sid_a != sid_b
     out = {}
 
-    def run(ctx, key, name):
-        with bind_conversation(env.gw, k, ctx):
-            out[key] = intake.prepare(attach(tmp_path, name))[0]
+    # 올라온 파일은 스레드를 띄우기 전에 만든다. drop()은 개수로 이름을 정해, 동시에 부르면 같은 파일을 쓸 수 있다
+    tasks = {"a": attach(tmp_path, "a.txt"), "b": attach(tmp_path, "b.txt")}
 
-    threads = [threading.Thread(target=run, args=(ctx_a, "a", "a.txt")), threading.Thread(target=run, args=(ctx_b, "b", "b.txt"))]
+    def run(ctx, key):
+        with bind_conversation(env.gw, k, ctx):
+            out[key] = intake.prepare(tasks[key])[0]
+
+    threads = [threading.Thread(target=run, args=(ctx_a, "a")), threading.Thread(target=run, args=(ctx_b, "b"))]
     for t in threads:
         t.start()
     for t in threads:
