@@ -664,6 +664,9 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.approvals_fn = lambda op, data, local: approvals_api(kernel, op, data, local)
     adapter.model_fn = lambda op, data, local: model_api(kernel, op, data, local)
     adapter.intent_fn = lambda data: intent_hooks.edit(kernel, data)
+    from ohbuba.kernel import verify_status
+    adapter.rating_fn = lambda data: verify_status.rate_item_api(kernel, data)
+    adapter.type_stats_fn = lambda: verify_status.type_stats_api(kernel)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)
     adapter.notice_fn = lambda op, data: notice_api(kernel, adapter, op, data)

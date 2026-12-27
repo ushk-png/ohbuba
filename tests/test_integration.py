@@ -172,7 +172,14 @@ def test_questions_on_both_channels_are_answered_on_their_own_channel(stack_fact
 
 
 def card_buttons(s):
-    sent = [p for p in s.fake.of("sendMessage") if p.get("reply_markup", {}).get("inline_keyboard")]
+    sent = [
+        p for p in s.fake.of("sendMessage")
+        if p.get("reply_markup", {}).get("inline_keyboard")
+        and not all(
+            str(b.get("callback_data", "")).startswith(("rg:", "rb:"))
+            for b in p["reply_markup"]["inline_keyboard"][0]
+        )
+    ]
     return sent[-1]["reply_markup"]["inline_keyboard"][0] if sent else None
 
 

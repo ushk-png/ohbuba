@@ -107,6 +107,7 @@ PHOTO_HINT_TEXT = "사진은 Telegram이 압축할 수 있습니다. 원본이 �
 MORE_TEXT = "\n\n(이하 생략: 전체는 컴퓨터의 웹 화면에서 보세요)"
 UNWIRED_COMMAND_TEXT = "이 명령은 아직 이 채널에 연결되지 않았습니다."
 APPROVE, DENY = "a", "d"
+RATE_GOOD, RATE_BAD = "rg", "rb"
 # 승인 응답 결과(게이트웨이가 돌려주는 코드) → 사용자에게 보일 글
 RESULT_TEXT = {
     "approved": "승인했습니다.",
@@ -171,6 +172,7 @@ class TelegramAdapter(ChannelAdapter):
         self.lock_state = lock_state  # 설정 파일의 잠금 값(다른 프로세스의 CLI가 바꾼 것도 따른다)
         self._lock_seen = locked
         self.on_stop_work: Callable[[], None] | None = None  # 잠길 때 텔레그램에서 시작한 작업을 멈춘다
+        self.on_rating: Callable[[int, str], None] | None = None  # 항목별 평가 버튼(4단계): (run_id, 'good'|'bad')
         self.on_paired = on_paired
         self.on_lock = on_lock
         self.on_allowed_change: Callable[[set[str]], None] | None = None
@@ -630,6 +632,19 @@ class TelegramAdapter(ChannelAdapter):
             self._answer(cq, "")
             self._say(chat_id, text)
             return "limits"
+        if action in (RATE_GOOD, RATE_BAD) and card_id.isdigit():
+            run_id = int(card_id)
+            rating = "good" if action == RATE_GOOD else "bad"
+            if self.on_rating is not None:
+                try:
+                    self.on_rating(run_id, rating)
+                except Exception:  # noqa: BLE001
+                    self._answer(cq, "평가를 저장하지 못했습니다.")
+                    return "rating_error"
+            msg = ("좋았어요로 기록했습니다." if rating == "good"
+                   else "아쉬워요로 기록했습니다. 이유는 컴퓨터 화면에서 고를 수 있습니다.")
+            self._answer(cq, msg)
+            return f"rating:{rating}"
         if action not in (APPROVE, DENY) or not card_id:
             self._answer(cq, "")
             return "ignored"
@@ -736,10 +751,18 @@ class TelegramAdapter(ChannelAdapter):
         payload = event.payload
         if event.kind == PROGRESS and not payload.get("persist"):
             return  # 지나가는 진행 안내는 상태 메시지(on_progress)가 대신한다
+        markup: dict[str, Any] | None = None
         if event.kind == AGENT_RESPONSE:
             self._status_msgs.clear()
             self._pending_status = None
             texts = self._response_part(payload)
+            footer = payload.get("footer")
+            if isinstance(footer, dict) and isinstance(footer.get("run_id"), int):
+                rid = footer["run_id"]
+                markup = {"inline_keyboard": [[
+                    {"text": "좋았어요", "callback_data": f"{RATE_GOOD}:{rid}"},
+                    {"text": "아쉬워요", "callback_data": f"{RATE_BAD}:{rid}"},
+                ]]}
             if int(payload.get("part") or 1) >= min(int(payload.get("parts") or 1), self.max_parts):
                 self._stop_typing()
         elif event.kind in (PROGRESS, ERROR):
@@ -749,8 +772,8 @@ class TelegramAdapter(ChannelAdapter):
         else:
             return
         for chat_id in self._chats():
-            for text in texts:
-                self._say(chat_id, text)
+            for idx, text in enumerate(texts):
+                self._say(chat_id, text, markup=markup if idx == len(texts) - 1 else None)
 
     def _response_part(self, payload: dict[str, Any]) -> list[str]:
         """게이트웨이가 나눈 조각 하나를 보낼 메시지로 바꾼다. 최대 조각 수를 넘으면 마지막 조각에 생략 안내를 붙인다."""

@@ -71,6 +71,7 @@ from ohbuba.kernel import (
     stopreason,
     stuck,
     supervisor_hooks,
+    verify_status,
 )
 from ohbuba.kernel.compact import (
     CAPTURE_HEAD,
@@ -410,6 +411,7 @@ class _RunState:
     mixed_remote_web: bool = False  # 이번 턴에 텔레그램 외 원격 채널 말이 섞였는가
     intent: intent_hooks.State = field(default_factory=intent_hooks.State)  # 이해 기록(작업 설계서 2단계)
     intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
+    verify: verify_status.RunTrace = field(default_factory=verify_status.RunTrace)  # 확인 상태 도구 기록(4단계)
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -779,6 +781,7 @@ class Kernel:
             remote=lambda: self._turn_remote(), off=self._knowhow_off)
         self._env.knowhow = self._knowhow
         self._intent_store: Any = None  # kernel.intent.Store: 처음 저장할 때 만든다
+        self._verify_store: Any = None  # kernel.verify_status.VerifyStore: 처음 저장할 때 만든다
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._memory_block = ""
         self._experience_block = ""
@@ -1922,6 +1925,7 @@ class Kernel:
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
         intent_hooks.finish_run(self, run)
+        verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
@@ -1948,6 +1952,7 @@ class Kernel:
                           *self.drain_skill_notices()),
             receipt=receipt,
             stop_report=stop_report,
+            footer=verify_footer,
         )
 
     def _failed_report(self, run: _RunState, exc: Exception) -> dict[str, Any]:
@@ -2969,6 +2974,7 @@ class Kernel:
         blocked = (verdict is not None and not verdict.proceed) or self._audit.denied_after(audit_from, run.run_id)
         executed = prepared is not None and not blocked
         test_run = executed and name == "shell_run" and bool(_TEST_COMMAND.search(str(prepared.args.get("command", ""))))
+        verify_status.note_tool(run, name, prepared, result, executed=executed)
         contract_hooks.record_evidence(self, name, prepared, result, blocked=blocked, test_run=test_run,
                                        error_key=None if result.ok else limitreview.error_key(result.text))
         meta_notice.add_step(

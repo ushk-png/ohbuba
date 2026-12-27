@@ -288,12 +288,23 @@ def handle_command(line: str, kernel: Kernel, observer: Observer, channel: str |
         return kernel.continue_after_limit()
 
     if name == "/평가":
+        if by_model:
+            return "모델은 평가를 기록하거나 바꿀 수 없습니다."
         if kernel.last_run_id is None:
             return "평가할 실행이 아직 없습니다."
-        if rest not in ("성공", "실패"):
-            return "사용법: /평가 성공 또는 /평가 실패"
-        observer.set_success(kernel.last_run_id, rest == "성공")
-        return f"run #{kernel.last_run_id}을 {rest}으로 기록했습니다."
+        head, _, note = rest.partition(" ")
+        if head not in ("성공", "실패", "좋았어요", "아쉬워요"):
+            return "사용법: /평가 성공|실패 또는 /평가 좋았어요|아쉬워요 [이유]"
+        good = head in ("성공", "좋았어요")
+        from ohbuba.kernel import verify_status
+
+        reasons = [r for r in verify_status.BAD_REASONS if not good and r in note]
+        verify_status.rate_run_all(
+            kernel, kernel.last_run_id,
+            verify_status.GOOD if good else verify_status.BAD,
+            reasons=reasons, note="" if good else note.strip(), source="command",
+        )
+        return f"run #{kernel.last_run_id}을 {head}으로 기록했습니다."
 
     if name == "/고침":
         if kernel.last_run_id is None:

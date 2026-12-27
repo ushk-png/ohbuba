@@ -189,6 +189,116 @@
     return box;
   }
 
+  function renderVerifyFooter(footer) {
+    if (!footer || !footer.items || !footer.items.length) return null;
+    var box = el("div", "verify-foot");
+    var multi = footer.items.length > 1;
+    var reasons = footer.reasons || ["잘못 이해하거나 빠뜨림", "결과가 틀림", "방법이 나쁨", "느리거나 승인이 많음", "말투나 형식"];
+    footer.items.forEach(function (it) {
+      var wrap = el("div", "verify-item");
+      var row = el("div", "verify-line");
+      if (multi) row.appendChild(el("span", "verify-no", "#" + it.item_no));
+      row.appendChild(el("span", "verify-type", it.type_name || "미정"));
+      var stCls = it.status === "확인됨" ? "is-ok" : (it.status === "모델 검사만 통과" ? "is-model" : "is-unv");
+      row.appendChild(el("span", "verify-status " + stCls, it.status || "미확인"));
+      if (it.reason) row.appendChild(el("span", "verify-reason", it.reason));
+      row.appendChild(el("span", "verify-kh", "노하우 " + (it.knowhow_count || 0)));
+      var acts = el("span", "verify-acts");
+      var bGood = el("button", "verify-btn" + (it.rating === "good" ? " is-picked" : ""), "좋았어요");
+      bGood.type = "button";
+      var bBad = el("button", "verify-btn" + (it.rating === "bad" ? " is-picked" : ""), "아쉬워요");
+      bBad.type = "button";
+      var savedNote = el("span", "verify-saved", "");
+      var badBox = el("div", "verify-bad-box"); badBox.hidden = true;
+      var checks = [];
+      var list = el("div", "verify-bad-reasons");
+      reasons.forEach(function (r) {
+        var lbl = el("label", "verify-bad-opt");
+        var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = r;
+        checks.push(cb);
+        lbl.appendChild(cb); lbl.appendChild(el("span", "", r));
+        list.appendChild(lbl);
+      });
+      badBox.appendChild(list);
+      var noteRow = el("div", "verify-bad-row");
+      var noteIn = document.createElement("input"); noteIn.type = "text"; noteIn.className = "verify-bad-note";
+      noteIn.placeholder = "한 줄 이유 (선택)"; noteIn.maxLength = 200; noteIn.setAttribute("aria-label", "아쉬웠던 이유 한 줄");
+      var bSave = el("button", "small", "저장"); bSave.type = "button";
+      noteRow.appendChild(noteIn); noteRow.appendChild(bSave);
+      badBox.appendChild(noteRow);
+      function sendRating(rating, pickedReasons, noteText) {
+        bGood.disabled = true; bBad.disabled = true; bSave.disabled = true;
+        api("/api/rating", {
+          run_id: footer.run_id, item_id: it.item_id || 0, rating: rating,
+          reasons: pickedReasons || [], note: noteText || ""
+        }).then(function (r) {
+          bGood.disabled = false; bBad.disabled = false; bSave.disabled = false;
+          if (r && r.ok) {
+            it.rating = rating;
+            bGood.classList.toggle("is-picked", rating === "good");
+            bBad.classList.toggle("is-picked", rating === "bad");
+            savedNote.textContent = rating === "good" ? "기록됨" : "이유 기록됨";
+            if (rating === "good" || pickedReasons !== null) badBox.hidden = true;
+          }
+        }, function () { bGood.disabled = false; bBad.disabled = false; bSave.disabled = false; });
+      }
+      bGood.onclick = function () { badBox.hidden = true; sendRating("good", [], ""); };
+      bBad.onclick = function () {
+        badBox.hidden = !badBox.hidden;
+        if (!badBox.hidden) sendRating("bad", null, "");
+      };
+      bSave.onclick = function () {
+        var picked = checks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+        sendRating("bad", picked, noteIn.value.trim());
+      };
+      acts.appendChild(bGood); acts.appendChild(bBad); acts.appendChild(savedNote);
+      row.appendChild(acts);
+      wrap.appendChild(row);
+      wrap.appendChild(badBox);
+      box.appendChild(wrap);
+    });
+    return box;
+  }
+
+  function loadTypeStats() {
+    var box = $("type-stats-view");
+    if (!box) return;
+    box.textContent = "불러오는 중…";
+    fetch("/api/type_stats", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        box.textContent = "";
+        var rows = (data && data.types) || [];
+        if (!rows.length) {
+          box.appendChild(el("p", "hint", "아직 쌓인 확인·평가 기록이 없습니다."));
+          return;
+        }
+        rows.forEach(function (t) {
+          var card = el("div", "ts-card");
+          var head = el("div", "ts-head");
+          head.appendChild(el("strong", "ts-name", t.type_name));
+          head.appendChild(el("span", "ts-count", t.total + "건"));
+          var rateText = t.completion_rate === null || t.completion_rate === undefined
+            ? "완료율 — (코드 확인 대상 없음)"
+            : "완료율 " + Math.round(t.completion_rate * 100) + "% (" + t.checkable_verified + "/" + t.checkable + ")";
+          head.appendChild(el("span", "ts-rate", rateText));
+          card.appendChild(head);
+          var st = el("div", "ts-row",
+            "확인 상태 · 확인됨 " + t.verified + " · 모델 검사만 " + t.model_only + " · 미확인 " + t.unverified);
+          var rt = el("div", "ts-row",
+            "평가 · 좋았어요 " + t.good + " · 아쉬워요 " + t.bad + " · 중립 " + t.neutral);
+          card.appendChild(st); card.appendChild(rt);
+          var reasons = t.bad_reasons || {};
+          var rKeys = Object.keys(reasons);
+          if (rKeys.length) {
+            var rLine = rKeys.map(function (k) { return k + " " + reasons[k]; }).join(" · ");
+            card.appendChild(el("div", "ts-row ts-reasons", "아쉬웠던 이유 · " + rLine));
+          }
+          box.appendChild(card);
+        });
+      }, function () { box.textContent = "유형별 현황을 불러오지 못했습니다."; });
+  }
+
   function render(item) {
     var node;
     if (item.type === "user") { node = el("div", "msg me", item.text); }
@@ -203,6 +313,7 @@
       node.appendChild(body);
       if (item.auto_summary && item.auto_summary.length) node.appendChild(renderAutoSummary(item.auto_summary));
       if (item.outcome === "paused") node.appendChild(resumeButton());
+      if (item.footer) { var vf = renderVerifyFooter(item.footer); if (vf) node.appendChild(vf); }
       var foot = messageActions(node, body, takeSteps());
       node.appendChild(foot);
       (item.memory_notes || []).forEach(function (n) {
@@ -850,18 +961,20 @@
   $("set-alert").onclick = function () { var c = pendingCard(); $("panel-settings").hidden = true; if (c) c.node.scrollIntoView({ block: "center" }); };
 
   function toggle(id) {
-    var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; $("panel-tools").hidden = true; p.hidden = !open;
+    var p = $(id); var open = p.hidden; $("panel-settings").hidden = true; $("panel-memory").hidden = true; $("panel-schedule").hidden = true; $("panel-tools").hidden = true; $("panel-type-stats").hidden = true; p.hidden = !open;
     $("sb-tools").setAttribute("aria-expanded", String(id === "panel-tools" && open));
     $("sb-memory").setAttribute("aria-expanded", String(id === "panel-memory" && open));
     $("sb-schedule").setAttribute("aria-expanded", String(id === "panel-schedule" && open));
+    $("sb-type-stats").setAttribute("aria-expanded", String(id === "panel-type-stats" && open));
     if (open && id !== "panel-settings" && window.OhbubaHistory) { OhbubaHistory.closeView(); OhbubaHistory.closeDrawer(); }  // 가운데에 하나만, 좁은 화면은 서랍을 닫고 전체 화면으로
     if (id === "panel-settings") { fieldNote = {}; $("set-q").value = ""; $("set-q-clear").hidden = true; updateSettingsAlert(); refreshStatus(); loadSettings(); }
     if (id === "panel-memory") loadMemory();
     if (id === "panel-schedule" && open) loadSchedules();
     if (id === "panel-tools" && open) loadToolsView();
+    if (id === "panel-type-stats" && open) loadTypeStats();
     if (open) { var head = p.querySelector("[data-close]"); if (head) head.focus(); }  // 연 패널로 초점을 옮긴다(점검 A 낮음 4-20)
   }
-  var OPENERS = { "panel-settings": "btn-settings", "panel-memory": "sb-memory", "panel-schedule": "sb-schedule", "panel-tools": "sb-tools" };
+  var OPENERS = { "panel-settings": "btn-settings", "panel-memory": "sb-memory", "panel-schedule": "sb-schedule", "panel-tools": "sb-tools", "panel-type-stats": "sb-type-stats" };
   function closePanel(id) {  // 닫기 단추와 Esc가 같이 쓴다. 닫으면 연 단추로 초점을 돌려준다
     $(id).hidden = true;
     if (id !== "panel-settings") $(OPENERS[id]).setAttribute("aria-expanded", "false");
@@ -869,7 +982,7 @@
   }
 
   function closeMainPanels() {  // 대화로 이동할 때 가운데를 덮은 판(기억·예약작업·연결된 도구)을 모두 닫는다
-    ["panel-memory", "panel-schedule", "panel-tools"].forEach(function (id) {
+    ["panel-memory", "panel-schedule", "panel-tools", "panel-type-stats"].forEach(function (id) {
       $(id).hidden = true; $(OPENERS[id]).setAttribute("aria-expanded", "false");
     });
   }
@@ -1020,6 +1133,7 @@
     $("sb-memory").onclick = function () { toggle("panel-memory"); };
     $("sb-schedule").onclick = function () { toggle("panel-schedule"); };
     $("sb-tools").onclick = function () { toggle("panel-tools"); };
+    $("sb-type-stats").onclick = function () { toggle("panel-type-stats"); };
     $("mem-mode").onchange = function () { memCall({ op: "mode", mode: $("mem-mode").value }); };
     $("mem-undo").onclick = function () { memCall({ op: "undo" }); };
     $("btn-settings").onclick = function () { toggle("panel-settings"); };
@@ -1568,7 +1682,7 @@
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
-    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent."]],
+    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "verify."]],
     ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning."]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
     ["화면", ["ui."]],
@@ -1765,6 +1879,7 @@
     "approvals.card_ttl_min": ["승인 카드 유효 시간", "이 시간이 지나면 카드가 만료됩니다."],
     "memory.enabled": ["기억 사용", "기억 기능을 켜거나 끕니다."],
     "intent.enabled": ["이해 기록", "요청을 어떻게 이해했는지 적어 항목과 유형을 보여 줘요. 바꾸면 새 대화부터 적용돼요."],
+    "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
     "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],
     "channels.web.lan": ["같은 와이파이에서 접속", "다른 기기에서 웹 화면을 열 수 있게 합니다."],
