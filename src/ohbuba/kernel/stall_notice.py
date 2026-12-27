@@ -196,7 +196,7 @@ def _denial_kind(kernel: Any, detail: str, approvals_before: int) -> str | None:
         if last.get("result") == "expired":
             return "timeout"
         return None if last.get("by") == "user" else "auto"
-    if detail.startswith(_BATCH_USER_PREFIX):  # 묶음 카드는 시간 만료도 "사용자가 …거절함"으로 적는다
+    if detail.startswith(_BATCH_USER_PREFIX):  # 예전 기록(과 항목 빼기): 묶음 카드는 시간 만료도 "사용자가 …거절함"으로 적었다
         return "timeout" if _expired(kernel) else None
     if detail.startswith(_USER_PREFIXES):
         return None

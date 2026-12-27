@@ -113,7 +113,7 @@ from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety import canary, dryrun_block, origin, shellrisk, source_tag
 from ohbuba.safety.actions import ActionClass
-from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
+from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash, unanswered
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
@@ -1729,7 +1729,12 @@ class Kernel:
             action_hash=digest,
             args={"summary": summary},
         )
-        return bool(self._approver.ask(card))
+        approved = bool(self._approver.ask(card))
+        why = "" if approved else unanswered(self._approver)
+        if why:  # 거절이 아니다: 기억 관리자의 "거절함" 오류 대신 사실대로 말한다
+            raise ToolError(f"기억을 저장하지 않음({why})", "사용자의 답이 없었습니다. 사용자가 거절한 것은 아닙니다.",
+                            "바로 다시 저장하려 하지 말고, 저장하지 못한 것을 답에 적으세요.")
+        return approved
 
     def _log_message(self, run: _RunState | None, role: str, text: str) -> None:
         if self._session_log is None or not self.history_settings.enabled:
@@ -3124,7 +3129,7 @@ class Kernel:
             if not self._approver.ask(card):
                 self._audit.finish_intent(intent.id, "declined")
                 self._audit.write("recovery", tool=intent.tool, args=intent.args, action_hash=intent.action_hash,
-                                  ok=False, detail="다시 실행하지 않기로 함")
+                                  ok=False, detail=unanswered(self._approver) or "다시 실행하지 않기로 함")
                 notes.append(f"이전에 시도한 {intent.tool}은(는) 다시 실행하지 않았습니다.")
                 continue
             notes.append(self._rerun(intent, args))

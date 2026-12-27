@@ -23,7 +23,15 @@ from ohbuba.safety import plan_grant as plan_grant_mod
 from ohbuba.safety import rules as rules_mod
 from ohbuba.safety.actions import ActionClass, ActionPreview, needs_individual_approval
 from ohbuba.safety.allow_ledger import ActionLog, AllowLedger, ProcessFileLedger
-from ohbuba.safety.approval import Approver, Card, Grant, action_hash
+from ohbuba.safety.approval import (
+    NO_ANSWER,
+    Approver,
+    Card,
+    Grant,
+    action_hash,
+    unanswered,
+    unanswered_text,
+)
 from ohbuba.safety.approvallog import CARDLESS, ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, shell_writes, truncating_overwrites
@@ -89,6 +97,7 @@ MODE_HINT_TEXT = ("지금 승인 모드가 '중위험까지 확인'이라 삭제
                   "바꿀지는 정하시면 됩니다.")
 PAUSE_ASKED_DETAIL = "자동 모드: 고위험 작업이 많아 멈췄고 사용자가 계속하지 않음"
 PAUSE_AUTO_DETAIL = "자동 모드: 고위험 작업이 일시 멈춤 기준을 넘어 묻지 않고 실행하지 않음"
+PAUSE_WHAT = "자동 모드: 고위험 작업이 많아 멈춤"
 PAUSE_AUTO_TEXT = ("오류: 고위험 작업이 일시 멈춤 기준(approvals.auto.pause_after_high_risk)을 넘어 실행하지 않았습니다.\n"
                    "다음: 같은 행동을 다시 시도하지 말고 사용자에게 알리세요.")
 AUTO_NO_CARD_TEXT = ("오류: 자동 모드에서는 승인 카드를 띄우지 않으므로 이 행동은 하지 않았습니다.\n"
@@ -1103,7 +1112,8 @@ class SafetyGate:
             if reusable:
                 card = replace(card, reasons=[*card.reasons, card_cuts.REUSE_HINT])
             approved = self._approver.ask(card)
-            self._decision.allow_ledger.record_approval_hash(digest, name, decision="approved" if approved else "denied")
+            refused = "no_answer" if unanswered(self._approver) else "denied"
+            self._decision.allow_ledger.record_approval_hash(digest, name, decision="approved" if approved else refused)
             self._log_decision(card, tool, args, approved, source=origin[0].label if origin is not None else "판정 안 함",
                                basis=origin[0].basis if origin is not None else "")
         if not approved and getattr(card, "alt", None) and getattr(self._approver, "last_choice", "") == "alt" \
@@ -1113,11 +1123,11 @@ class SafetyGate:
             return Verdict(False, tool.alt_result(args, env), carded=True, scope=scope.value, protected=bool(protected))
         if not approved:
             custom = getattr(self._approver, "denial_message", None)  # 무인 승인은 거절 이유를 따로 알려 준다
+            prefix, text = self._refusal()
+            if isinstance(custom, str) and custom:
+                prefix, text = "예약 실행에서 하지 않음: ", custom
             self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
-                              detail=("예약 실행에서 하지 않음: " if isinstance(custom, str) and custom
-                                      else "응답 없음(시간 초과, 안전하게 거절 처리): " if self.approval_expired() else "사용자가 거절함: ")
-                              + " | ".join(reasons))
-            text = custom if isinstance(custom, str) and custom else self._denial_text()
+                              detail=prefix + " | ".join(reasons))
             if shell_push:  # 올바른 경로 안내는 거부 뒤에도 그대로 알린다(A2 4.1.5)
                 text += "\n안내: " + SHELL_PUSH_GUIDE
             return Verdict(False, text, carded=True, scope=scope.value, protected=bool(protected))
@@ -1253,7 +1263,7 @@ class SafetyGate:
         approved = bool(self._approver.ask(card))
         self._audit.write("approval" if approved else "denial", run_id=run_id, tool=tool.name, args=canonical,
                           action_hash=digest, ok=approved,
-                          detail="trash_failed: 영구 삭제 " + ("승인" if approved else "거절 또는 응답 없음"))
+                          detail="trash_failed: 영구 삭제 " + ("승인" if approved else unanswered(self._approver) or "거절"))
         return approved
 
     def _channel_kind(self) -> Channel:
@@ -1789,11 +1799,14 @@ class SafetyGate:
         proceed = True
         if unasked and tier is modes.Tier.HIGH and self._pause_needed():
             if not self._ask_continue_auto(tool, args):
+                why_not = "" if auto else unanswered(self._approver)
+                prefix, text_no = ("", "") if not why_not else self._refusal()
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
-                                  detail=PAUSE_AUTO_DETAIL if auto else PAUSE_ASKED_DETAIL)
-                self._log_row(tool, args, tier, origin, "거절")
-                return Verdict(False, PAUSE_AUTO_TEXT if auto else "오류: 고위험 작업이 많아 사용자가 계속하지 않기로 했습니다.\n"
-                                      "다음: 같은 행동을 다시 시도하지 말고 사용자에게 어떻게 할지 물으세요.", scope=scope.value)
+                                  detail=PAUSE_AUTO_DETAIL if auto else prefix + PAUSE_WHAT if why_not else PAUSE_ASKED_DETAIL)
+                self._log_row(tool, args, tier, origin, "시간 초과" if why_not == NO_ANSWER else "건너뜀" if why_not else "거절")
+                return Verdict(False, PAUSE_AUTO_TEXT if auto else text_no if why_not else
+                               "오류: 고위험 작업이 많아 사용자가 계속하지 않기로 했습니다.\n"
+                               "다음: 같은 행동을 다시 시도하지 말고 사용자에게 어떻게 할지 물으세요.", scope=scope.value)
         notice = getattr(self._approver, "notice", None)
         if callable(notice):
             proceed = bool(notice(text, delay_sec=0.0 if why else self._policy.notice_delay_sec,
@@ -1853,7 +1866,15 @@ class SafetyGate:
 
     def approval_expired(self) -> bool:
         """방금 물은 카드가 시간 초과로 끝났는가(측정 이벤트용. 승인 판단에는 쓰지 않는다)."""
-        return getattr(self._approver, "last_outcome", None) == "expired"
+        return unanswered(self._approver) == NO_ANSWER
+
+    def _refusal(self) -> tuple[str, str]:
+        """카드가 거부된 뒤의 (감사 기록 앞부분, 모델에게 줄 말). 답이 없었으면 거절이라고 하지 않는다."""
+        why = unanswered(self._approver)
+        if not why:
+            return "사용자가 거절함: ", self._denial_text()
+        prefix = "응답 없음(시간 초과, 안전하게 거절 처리): " if why == NO_ANSWER else f"{why}: "
+        return prefix, unanswered_text(why)
 
     def _denial_text(self) -> str:
         text = ("오류: 사용자가 이 행동을 거절했습니다.\n이유: 승인 카드에서 거절되어 실행하지 않았습니다.\n"
@@ -1899,7 +1920,8 @@ class SafetyGate:
         card_id = str(getattr(self._approver, "last_card_id", "") or "")
         if outcome is not None and not card_id:
             return  # 승인 수준이 카드 없이 통과시킨 호출: 사용자가 결정한 것이 아니다
-        result = "시간 초과" if outcome == "expired" else ("허용" if approved else "거절")
+        timed_out = outcome == "expired" or unanswered(self._approver) == NO_ANSWER
+        result = "시간 초과" if timed_out else ("허용" if approved else "거절")
         channel = str(getattr(self._approver, "last_channel", "") or ("cli" if outcome is None else ""))
         target = card.command_text if count == 1 else f"{tool.name} {count}건"
         log.write(tool=tool.name, target=target, tier=card.risk_text or card.scope, source=source,
@@ -1990,9 +2012,17 @@ class SafetyGate:
                 verdicts.append(Verdict(True, grant=Grant(name, digest), carded=True, scope=Scope.IRREVERSIBLE.value,
                                         why="card"))
             else:
+                prefix, text = self._refusal()
+                custom = getattr(self._approver, "denial_message", None)
+                if isinstance(custom, str) and custom:
+                    detail, text = f"예약 실행에서 하지 않음: 묶음 카드 {len(previews)}건", custom
+                elif unanswered(self._approver):
+                    detail = f"{prefix}묶음 카드 {len(previews)}건"
+                else:  # "사용자가 묶음 카드"로 시작하지 않는다: 그 앞부분은 만료도 거절로 적던 예전 기록이다
+                    detail = f"사용자가 거절함(묶음 카드 {len(previews)}건)"
                 self._audit.write("denial", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=False,
-                                  detail=f"사용자가 묶음 카드를 거절함({len(previews)}건)")
-                verdicts.append(Verdict(False, self._denial_text(), carded=True))
+                                  detail=detail)
+                verdicts.append(Verdict(False, text, carded=True))
         return verdicts
 
     def _grouped_notice(self, tool: Any, args_list: list[dict[str, Any]], previews: list[ActionPreview], env: ToolEnv, *,

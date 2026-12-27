@@ -24,6 +24,31 @@ def action_hash(tool: str, args: dict[str, Any]) -> str:
     return hashlib.sha256(f"{tool}\n{canonical_json(args)}".encode()).hexdigest()
 
 
+NO_ANSWER = "응답 없음"
+# 승인자의 last_skip: 사용자의 답이 없는 이유. 카드를 띄우지 않았거나(auto·limit) 띄웠는데 만료됐다(expired, 예약 실행)
+_UNANSWERED = {"auto": "자동 모드라 묻지 않고 하지 않음", "limit": "상한에 닿아 묻지 않고 하지 않음", "expired": NO_ANSWER}
+_UNANSWERED_WHY = {
+    NO_ANSWER: "사용자가 답하지 않아 실행하지 않았습니다",
+    _UNANSWERED["auto"]: "자동 모드라 묻지 않고 하지 않았습니다",
+    _UNANSWERED["limit"]: "승인 상한에 닿아 묻지 않고 하지 않았습니다",
+}
+
+
+def unanswered(approver: Any) -> str:
+    """방금 거부된 확인에 사용자가 답한 적이 없으면 그 분류, 사용자가 답했으면 빈 글."""
+    skip = getattr(approver, "last_skip", "")
+    if skip in _UNANSWERED:
+        return _UNANSWERED[skip]
+    return NO_ANSWER if getattr(approver, "last_outcome", None) == "expired" else ""
+
+
+def unanswered_text(why: str) -> str:
+    """`unanswered()`가 값을 돌려줄 때 모델에게 주는 말."""
+    return (f"오류: {_UNANSWERED_WHY[why]}.\n이유: 사용자의 답이 없었습니다. 사용자가 거절한 것은 아닙니다.\n"
+            "다음: 같은 행동을 바로 다시 시도하지 말고, 다른 길로 같은 결과를 내지도 마세요. "
+            "이 일을 빼고 할 수 있는 일을 이어 한 뒤, 못 한 일을 답에 적으세요.")
+
+
 @dataclass
 class Card:
     title: str
