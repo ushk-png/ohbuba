@@ -41,6 +41,8 @@ class ConversationContext:
     last_stop: dict[str, Any] | None = None  # 방금 끝난 실행의 멈춤 기록(제안 카드가 읽고 비운다)
     last_run_warnings: tuple[str, ...] = ()
     passed_checks: list[str] = field(default_factory=list)
+    intent_on: bool | None = None  # 이해 기록을 켠 대화인가(처음 볼 때 설정에서 정하고 대화 동안 고정)
+    intent_items: Any = None  # kernel.intent.Items: 이 대화의 지금 항목
     model_note: str | None = None  # 이번 응답에서 도구 호출 앞에 모델이 한 말(승인 카드에 참고로만 붙는다)
     last_patch_hash: str | None = None
     exec_sec: float = 0.0  # 직전 도구 호출의 실행 시간(승인 대기 제외)

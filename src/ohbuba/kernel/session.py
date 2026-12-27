@@ -69,6 +69,11 @@ class Session:
     provider: str | None = None  # 이 세션이 쓰는 공급자와 모델. 한 번 정하면 세션 도중에는 바꾸지 않는다
     model_name: str | None = None
 
+    @property
+    def general_requirements(self) -> tuple[Requirement, ...]:
+        """이해 기록에서 온 항목을 뺀 요구사항. 재촉·대조표·계획 상태·정지 보고·이어 보이기는 이것만 본다."""
+        return tuple(r for r in self.requirements if not r.intent)
+
     def bind_model(self, provider: str, model: str) -> None:
         """공급자와 모델을 세션에 고정한다. 도중에 다른 값으로 바꾸려 하면 거절한다(캐시 보존)."""
         if self.provider is not None and (self.provider, self.model_name) != (provider, model):

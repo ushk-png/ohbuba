@@ -104,7 +104,7 @@ class PlanSet:
         # 작업 도중 사용자가 방향을 바꿔 요구사항 목록을 새로 쓰면, 이전 목록에서 끝나지 않은 항목을
         # 완료 대조표에 열린 상태로 계속 보여 주기 위해 따로 기억한다(2F-29). 상태 자체는 바꾸지 않는다.
         session = getattr(getattr(actions, "_k", None), "_session", None)
-        before = tuple(getattr(session, "requirements", ()) or ()) if session is not None else ()
+        before = tuple(getattr(session, "general_requirements", ()) or ()) if session is not None else ()
         set_plan_fn = actions.set_plan
         try:
             set_plan_fn(args["goal"].strip(), steps, completed, requirements=reqs)

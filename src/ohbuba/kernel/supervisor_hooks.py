@@ -25,7 +25,8 @@ NOTICE_KINDS = ("nudge", "seed", "open_notice",  # 기존 재촉, 시드 알림,
                 "meta_compaction",  # 하네스 묶음 1-1a(kernel/meta_notice.py)
                 "meta_evidence", "failure_summary",  # 하네스 묶음 1-1b
                 "checkpoint", "verify",  # 하네스 묶음 1-2차(kernel/checkpoint_hooks.py)
-                "escalation")  # 막혔을 때의 조언(kernel/stuck.py)
+                "escalation",  # 막혔을 때의 조언(kernel/stuck.py)
+                "intent_edit")  # 사용자가 화면에서 뺀·합친 항목(kernel/intent_hooks.py)
 LIMIT_KINDS = ("time", "cost", "steps")
 STOP_STATUS = "supervisor_stop"  # 실행 상태 이름(runs.status). 사용자에게 보이는 문구가 아니다
 STOP_NEXT = "이어서 하려면 `/재개` 또는 `이어서 해줘`라고 입력하세요."  # 정지 보고의 기존 이어 가기 문구와 같다
@@ -60,7 +61,7 @@ def get_run_state(run: Any) -> RunStateSnapshot:
     """요구사항·계획 상태·한도 사용량의 읽기 전용 스냅샷. 돌려준 값을 바꿔도 세션은 바뀌지 않는다."""
     kernel = _kernel(run)
     session = kernel._session
-    requirements = tuple(Requirement(r.id, r.text, r.status, r.evidence) for r in session.requirements)
+    requirements = tuple(Requirement(r.id, r.text, r.status, r.evidence) for r in session.general_requirements)
     current = getattr(kernel, "_run", None)
     limits: dict[str, LimitUsage] = {}
     for kind in LIMIT_KINDS:

@@ -268,7 +268,7 @@ def _plan_mark(kernel: Any) -> tuple[Any, ...] | None:
     plan = getattr(session, "plan", None)
     if plan is None:
         return None
-    reqs = tuple((getattr(r, "id", None), getattr(r, "status", None)) for r in getattr(session, "requirements", ()) or ())
+    reqs = tuple((getattr(r, "id", None), getattr(r, "status", None)) for r in getattr(session, "general_requirements", ()) or ())
     return (getattr(plan, "goal", None), tuple(getattr(plan, "steps", ()) or ()), getattr(plan, "completed", None),
             getattr(session, "plan_status", None), reqs)
 

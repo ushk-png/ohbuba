@@ -399,7 +399,7 @@ class PlanCheck:
         kernel, session = self._k, self._k._session
         if kernel._unattended is not None or session.kind == "scheduled":
             return self._skip(run.run_id, "scheduled")
-        requirements = [(r.id, r.text) for r in session.requirements]
+        requirements = [(r.id, r.text) for r in session.general_requirements]
         if not requirements:
             return self._skip(run.run_id, "no_requirements")
         request = user_text(session.turn_message).strip()

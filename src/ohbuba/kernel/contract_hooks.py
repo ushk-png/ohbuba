@@ -141,7 +141,7 @@ def failure_notice(kernel: Any) -> str | None:
 def carry_state(kernel: Any) -> str:
     """새 대화로 이어 갈 때 쓸 상태(JSON). 남길 것이 없으면 빈 글."""
     session = kernel._session
-    reqs, failures = session.requirements, list(session.records.failures.values())
+    reqs, failures = session.general_requirements, list(session.records.failures.values())
     if not reqs and not failures:
         return ""
     checks = _check_labels(kernel, reqs)
@@ -166,7 +166,7 @@ def _pending_info(kernel: Any) -> tuple[int, float]:
 def seed_requirements(kernel: Any, run: Any, message: str) -> None:
     """모델이 요구사항 목록을 만들지 않아도, 요청의 제출물·개수 요구를 코드가 뽑아 목록으로 둔다(2F-20)."""
     session = kernel._session
-    if session.requirements or kernel._unattended is not None or session.kind == "scheduled":
+    if session.general_requirements or kernel._unattended is not None or session.kind == "scheduled":
         return
     items = extract_deliverables(message)
     if not items:
@@ -181,7 +181,7 @@ def seed_requirements(kernel: Any, run: Any, message: str) -> None:
 def maybe_nudge_or_check_requirements(kernel: Any, run: Any, text: str) -> bool:
     """최종 답 직전에 되묻기 알림과 미표시 요구사항 알림을 검사한다. True면 루프를 한 번 더 진행한다."""
     session = kernel._session
-    reqs = session.requirements
+    reqs = session.general_requirements
     if not reqs:
         return False
     pending_count, _ = _pending_info(kernel)
@@ -218,7 +218,7 @@ def finalize_answer_contract(kernel: Any, run: Any, assembled_text: str) -> str:
     session = kernel._session
     grant = kernel._gate.plan_grant
     grant_runs = grant.used_runs if grant is not None else 0
-    reqs = session.requirements
+    reqs = session.general_requirements
     carried = tuple(getattr(session, "carried_open_requirements", ()) or ())
     if reqs or carried:
         checked = verify_file_claims(reqs, kernel._session.workspace.primary)
@@ -269,11 +269,11 @@ def build_stop_report(kernel: Any, run: Any, ending: Any) -> str | None:
         reason=reason,
         tool_calls=run.tool_uses,
         changed_files=changed,
-        requirements=kernel._session.requirements,
+        requirements=kernel._session.general_requirements,
         remaining_steps=remaining_steps,
         pending_approvals=pending_count,
         longest_wait_sec=longest_wait,
         plan_grant_runs=grant_runs,
         how_to_continue=how,
-        checks=_check_labels(kernel, kernel._session.requirements),
+        checks=_check_labels(kernel, kernel._session.general_requirements),
     )

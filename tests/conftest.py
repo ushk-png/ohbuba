@@ -14,6 +14,20 @@ def ohbuba_home(tmp_path, monkeypatch):
     return home
 
 
+@pytest.fixture(autouse=True)
+def no_intent_reminder(request):
+    """대본 모델(FakeModel)은 intent_set을 부르지 않아, "기록 없는 첫 쓰기를 한 번 되돌리기"가 있으면 대본이 어긋난다.
+    그 되돌림만 끈다(도구·지시문·숨은 줄 처리는 켜진 채다). 되돌림은 @pytest.mark.intent_reminder 시험이 확인한다."""
+    if "intent_reminder" in request.keywords:
+        yield
+        return
+    from ohbuba.kernel import intent_hooks
+
+    with pytest.MonkeyPatch.context() as patch:  # 시험이 monkeypatch.undo()를 불러도 남게 따로 둔다
+        patch.setattr(intent_hooks, "hold_writes", lambda *args: frozenset())
+        yield
+
+
 @pytest.fixture
 def clock():
     return FakeClock()
