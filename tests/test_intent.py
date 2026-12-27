@@ -214,8 +214,18 @@ def test_first_write_without_a_record_is_returned_once_then_runs(tmp_path):
 ])
 def test_reads_are_not_held(tmp_path, first):
     rig = make_rig(tmp_path, [tool_response(*first), text_response("끝")])
+    rig.kernel._gate._shell = "posix"  # 읽기 전용 셸 명령은 posix에서만 가릴 수 있다
     rig.kernel.handle("찾아줘")
     assert intent_hooks.REMINDER_TEXT not in tool_messages(rig)
+
+
+@pytest.mark.intent_reminder
+def test_on_windows_shells_any_command_counts_as_a_write(tmp_path):
+    """PowerShell에서는 읽기 전용을 가릴 수 없어(게이트도 같다) 첫 셸 명령을 한 번 되돌린다."""
+    rig = make_rig(tmp_path, [tool_response(("shell_run", {"command": "ls"})), text_response("끝")])
+    rig.kernel._gate._shell = "powershell"
+    rig.kernel.handle("찾아줘")
+    assert tool_messages(rig)[0] == intent_hooks.REMINDER_TEXT
 
 
 @pytest.mark.intent_reminder
