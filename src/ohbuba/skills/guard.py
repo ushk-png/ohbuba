@@ -67,7 +67,7 @@ def shell_denied(command: str, *, ohbuba_home: str, home: str) -> bool:
     expanded = text.replace("${HOME}", home).replace("$HOME", home).replace("~/", home + "/")
     for var in ("$env:USERPROFILE", "$env:HOME", "%USERPROFILE%"):
         expanded = expanded.replace(var, home)
-    low = expanded.lower()
+    low = expanded.replace("\\", "/").lower()  # 펼쳐 넣은 Windows 홈의 역슬래시까지 맞춘다
     reads = _only_reads(expanded)
     roots = {r.replace("\\", "/").lower() for r in home_dirs(ohbuba_home)}
     roots.add((home.replace("\\", "/").rstrip("/") + "/.ohbuba").lower())

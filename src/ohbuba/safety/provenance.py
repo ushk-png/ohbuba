@@ -35,6 +35,7 @@ _QUOTES = re.compile(r"[\"'`]")
 _BLANKS = re.compile(r"[ \t]+")
 _SHORT_OPTIONS = re.compile(r"(?<![\w-])-[A-Za-z]{1,3}(?: -[A-Za-z]{1,3})*(?![\w-])")
 _RELATIVE = re.compile(r"(?<![\w/.~$])\.{1,2}/[^\s;|&<>]*")
+_DRIVE_PATH = re.compile(r"(?<![A-Za-z])[A-Za-z]:\\[^\s;|&<>]*")  # Windows 절대 경로(C:\...)
 _DOT_SLASH = re.compile(r"(?<![\w/.~$])\./(?=\w)")
 
 
@@ -49,9 +50,10 @@ def normalize(text: str, base: str | None = None) -> str:
     같게). 둘 다 상대 경로면 base 없이 견준다: 같은 폴더 접두어가 겹침 글자 수를 부풀리지 않게 하려는 것이다.
     줄바꿈은 그대로 둔다(상용구 판정이 줄 단위로 본다)."""
     text = _BLANKS.sub(" ", _QUOTES.sub("", text))
+    text = _DRIVE_PATH.sub(lambda m: m.group().replace("\\", "/"), text)
     text = _SHORT_OPTIONS.sub(lambda m: "-" + "".join(sorted(set(re.sub(r"[^A-Za-z]", "", m.group())))), text)
     if base:
-        text = _RELATIVE.sub(lambda m: posixpath.normpath(posixpath.join(base, m.group())), text)
+        text = _RELATIVE.sub(lambda m: posixpath.normpath(posixpath.join(base.replace("\\", "/"), m.group())), text)
     return _DOT_SLASH.sub("", text)
 
 

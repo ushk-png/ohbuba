@@ -139,6 +139,7 @@ class _CardMessages:
     view: ApprovalView
     text: str
     messages: list[tuple[int, int]] = field(default_factory=list)  # (채팅 ID, 메시지 ID)
+    outcome: str | None = None  # 보내는 동안 이미 처리된 카드의 결과
 
 
 class TelegramAdapter(ChannelAdapter):
@@ -798,7 +799,12 @@ class TelegramAdapter(ChannelAdapter):
                 self._say(chat_id, piece)  # 하나라도 못 보내면 예외가 나서 버튼도 가지 않는다
             sent = self._say(chat_id, pieces[-1], markup=markup)
             if isinstance(sent, dict) and "message_id" in sent:
-                held.messages.append((chat_id, int(sent["message_id"])))
+                message = (chat_id, int(sent["message_id"]))
+                with self._lock:
+                    held.messages.append(message)
+                    outcome = held.outcome
+                if outcome is not None:  # 다른 화면에서 먼저 답했다: 방금 보낸 버튼을 여기서 없앤다
+                    self._close_message(held, *message, outcome)
         return None
 
     def _card_text(self, view: ApprovalView) -> str:
@@ -848,18 +854,25 @@ class TelegramAdapter(ChannelAdapter):
         """처리됐거나 만료된 카드의 버튼을 없애고 결과를 붙인다."""
         with self._lock:
             held = self._cards.pop(card_id, None)
-        if held is None or self.locked:  # 잠긴 동안에는 카드 내용을 다시 보내지 않는다
+            if held is None:
+                return
+            held.outcome = outcome
+            messages = list(held.messages)
+        for chat_id, message_id in messages:
+            self._close_message(held, chat_id, message_id, outcome)
+
+    def _close_message(self, held: _CardMessages, chat_id: int, message_id: int, outcome: str) -> None:
+        if self.locked:  # 잠긴 동안에는 카드 내용을 다시 보내지 않는다
             return
         label = OUTCOME_TEXT.get(outcome, "처리됨")
-        for chat_id, message_id in held.messages:
-            try:
-                self.api.send("editMessageText", {
-                    "chat_id": chat_id, "message_id": message_id,
-                    "text": f"{held.text}\n\n결과: {label}"[:MESSAGE_MAX_CHARS],
-                    "reply_markup": {"inline_keyboard": []},
-                })
-            except TelegramError as exc:
-                self.errors.append(f"edit:{exc.code}")
+        try:
+            self.api.send("editMessageText", {
+                "chat_id": chat_id, "message_id": message_id,
+                "text": f"{held.text}\n\n결과: {label}"[:MESSAGE_MAX_CHARS],
+                "reply_markup": {"inline_keyboard": []},
+            })
+        except TelegramError as exc:
+            self.errors.append(f"edit:{exc.code}")
 
     # ---------------------------------------------------------------- 입력 중 표시
     def _start_typing(self, chat_id: int) -> None:

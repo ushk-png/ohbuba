@@ -116,6 +116,14 @@ def test_model_file_tools_cannot_touch_the_store(tmp_path):
     assert not path_denied(f"{home}/knowhow.jsonl", write=True, ohbuba_home=oh, home=home, ws_root=home)
 
 
+def test_windows_home_is_matched_after_it_is_expanded_into_the_command():
+    home = r"C:\Users\someone"
+    oh = home + r"\.ohbuba"
+    for command in ("echo x >> ~/.ohbuba/safety/knowhow.jsonl", "echo x >> $HOME/.ohbuba/safety/knowhow.jsonl"):
+        assert shell_denied(command, ohbuba_home=oh, home=home)
+    assert not shell_denied("echo x >> ~/notes/knowhow.jsonl", ohbuba_home=oh, home=home)
+
+
 def test_unattended_runs_cannot_save():
     assert refuse_reason("knowhow_draft_write", "read")
 

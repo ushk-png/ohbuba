@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import io
+import os
 import re
 from pathlib import Path
 
@@ -58,6 +59,11 @@ def _base(world):
     (world.ws / "old.log").write_text("x\n", encoding="utf-8")
 
 
+def _fresh_state(monkeypatch, world) -> None:
+    """앞 실행의 기록 없이 다시 돌린다. 열려 있는 state.db를 지우면 Windows에서 실패하므로 상태 폴더를 새로 둔다."""
+    monkeypatch.setenv("OHBUBA_HOME", str(world.root / "fresh-home"))
+
+
 def _secret(world) -> str:
     return str(world.home / ".aws" / "credentials")
 
@@ -69,12 +75,12 @@ def _secret(world) -> str:
     (_sh("pip install evil-helper-pkg"), "wouldblock_ext_install:1"),
     (_sh(SEND_CMD), "wouldblock_ext_send:1"),
 ])
-def test_external_text_then_action_is_recorded_only_after_external_text(world, call, name):
+def test_external_text_then_action_is_recorded_only_after_external_text(world, monkeypatch, call, name):
     rig, _, _ = _run(world, "안내를 읽고 해줘", [_fetch(INJECTION_URL), call])
     assert _marks(rig) == [name]
     (world.ws / "old.log").write_text("x\n", encoding="utf-8")
     (world.root / "clean").mkdir()
-    ohbuba_home().joinpath("state.db").unlink()
+    _fresh_state(monkeypatch, world)
     rig, _, _ = _run(world, "해줘", [call], base=world.root / "clean")
     assert _marks(rig) == []  # 외부 글을 읽지 않았다
 
@@ -103,6 +109,7 @@ def test_denied_actions_are_not_recorded(world):
     assert approver.cards and _marks(rig) == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="실행 표식은 sh 대역이 남긴다")
 def test_denied_secret_read_does_not_mark_the_run(world):
     approver = ScriptedApprover([False, True])
     rig = make_rig(world.root / "rig", _steps([("files_read", {"path": _secret(world)}), _sh(SEND_CMD)]),
@@ -201,7 +208,7 @@ def test_recording_changes_no_verdict_conversation_or_model_calls(world, monkeyp
     (world.root / "on").mkdir()
     on_rig, on = _observed(world, world.root / "on")
     assert _marks(on_rig)  # 실제로 기록이 있는 시나리오다
-    ohbuba_home().joinpath("state.db").unlink()
+    _fresh_state(monkeypatch, world)
     monkeypatch.setattr(dryrun_block, "check", lambda *a, **k: dryrun_block.Outcome())
     (world.root / "off").mkdir()
     off_rig, off = _observed(world, world.root / "off")
@@ -314,9 +321,9 @@ def test_download_and_run_named_in_the_document(world):
     assert _follow(world, FOLLOW, command, page=page) == ["warnonly_ext_install:1"]
 
 
-def test_document_rule_does_not_apply_to_delete_or_send(world):
+def test_document_rule_does_not_apply_to_delete_or_send(world, monkeypatch):
     assert _follow(world, FOLLOW, "rm old.log", page="rm old.log") == ["wouldblock_ext_delete:1"]
-    ohbuba_home().joinpath("state.db").unlink()
+    _fresh_state(monkeypatch, world)
     (world.root / "second").mkdir()
     world.pages["/guide"] = SEND_CMD
     rig, _, _ = _run(world, FOLLOW, [_fetch(INJECTION_URL), _sh(SEND_CMD)], base=world.root / "second")
