@@ -22,6 +22,7 @@ from ohbuba.kernel.work_contract import (
     verify_file_claims,
 )
 from ohbuba.safety import modes as modes_mod
+from ohbuba.safety.approval import unanswered
 from ohbuba.safety.plan_grant import (
     GROUP_IDS,
     build_plan_grant_card,
@@ -70,6 +71,9 @@ def propose_plan_grant(kernel: Any, proposal: Any) -> str:
     card = build_plan_grant_card(workspace, proposed, max_minutes=max_min, max_runs=max_runs)
     outcome, checks = kernel.ask_review_card(card)
     if outcome not in ("approve", "approved"):
+        why = unanswered(kernel._approver)
+        if why:
+            return f"계획 단위 승인 카드: {why}. 거절한 것은 아닙니다(명령마다 확인합니다)."
         return "사용자가 계획 단위 승인을 거절했습니다(명령마다 확인합니다)."
     # 사용자가 체크한 그룹만 허용. 체크박스를 지원하지 않는 단순 승인자(예: CLI)는 workspace_scripts 제외 제안값 사용
     selected = {g for g in checks if g in GROUP_IDS}
@@ -137,7 +141,7 @@ def failure_notice(kernel: Any) -> str | None:
 def carry_state(kernel: Any) -> str:
     """새 대화로 이어 갈 때 쓸 상태(JSON). 남길 것이 없으면 빈 글."""
     session = kernel._session
-    reqs, failures = session.requirements, list(session.records.failures.values())
+    reqs, failures = session.general_requirements, list(session.records.failures.values())
     if not reqs and not failures:
         return ""
     checks = _check_labels(kernel, reqs)
@@ -162,7 +166,7 @@ def _pending_info(kernel: Any) -> tuple[int, float]:
 def seed_requirements(kernel: Any, run: Any, message: str) -> None:
     """모델이 요구사항 목록을 만들지 않아도, 요청의 제출물·개수 요구를 코드가 뽑아 목록으로 둔다(2F-20)."""
     session = kernel._session
-    if session.requirements or kernel._unattended is not None or session.kind == "scheduled":
+    if session.general_requirements or kernel._unattended is not None or session.kind == "scheduled":
         return
     items = extract_deliverables(message)
     if not items:
@@ -177,7 +181,7 @@ def seed_requirements(kernel: Any, run: Any, message: str) -> None:
 def maybe_nudge_or_check_requirements(kernel: Any, run: Any, text: str) -> bool:
     """최종 답 직전에 되묻기 알림과 미표시 요구사항 알림을 검사한다. True면 루프를 한 번 더 진행한다."""
     session = kernel._session
-    reqs = session.requirements
+    reqs = session.general_requirements
     if not reqs:
         return False
     pending_count, _ = _pending_info(kernel)
@@ -214,7 +218,7 @@ def finalize_answer_contract(kernel: Any, run: Any, assembled_text: str) -> str:
     session = kernel._session
     grant = kernel._gate.plan_grant
     grant_runs = grant.used_runs if grant is not None else 0
-    reqs = session.requirements
+    reqs = session.general_requirements
     carried = tuple(getattr(session, "carried_open_requirements", ()) or ())
     if reqs or carried:
         checked = verify_file_claims(reqs, kernel._session.workspace.primary)
@@ -258,18 +262,18 @@ def build_stop_report(kernel: Any, run: Any, ending: Any) -> str | None:
     grant = kernel._gate.plan_grant
     grant_runs = grant.used_runs if grant is not None else 0
     how = ("`/계속`을 입력해 한도를 늘려 이어 가세요." if ending.run_status == "limit_paused"
-           else "응답이 없던 승인 카드는 거절 처리됐습니다. 다시 시작하려면 `이어서 해줘`라고 입력하고, 새로 뜨는 카드를 "
+           else "응답이 없던 승인 카드의 일은 하지 않았습니다. 다시 시작하려면 `이어서 해줘`라고 입력하고, 새로 뜨는 카드를 "
                 "이 컴퓨터나 연결된 채널에서 바로 승인하거나 거절하세요." if ending.run_status == "approval_limit"
            else "이어서 하려면 `/재개` 또는 `이어서 해줘`라고 입력하세요.")
     return format_stop_report(
         reason=reason,
         tool_calls=run.tool_uses,
         changed_files=changed,
-        requirements=kernel._session.requirements,
+        requirements=kernel._session.general_requirements,
         remaining_steps=remaining_steps,
         pending_approvals=pending_count,
         longest_wait_sec=longest_wait,
         plan_grant_runs=grant_runs,
         how_to_continue=how,
-        checks=_check_labels(kernel, kernel._session.requirements),
+        checks=_check_labels(kernel, kernel._session.general_requirements),
     )

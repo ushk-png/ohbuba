@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ohbuba.safety.approval import Card, action_hash
+from ohbuba.safety.approval import Card, action_hash, unanswered
 from ohbuba.skills import hints as hints_mod
 from ohbuba.skills.meta import AUTO_SUMMARY, NO_NOT_FOR
 from ohbuba.skills.store import Draft
@@ -99,7 +99,7 @@ def outcome_of(approver: Any, approved: bool) -> tuple[str, str]:
     if approved:
         return "approved", ""
     last = getattr(approver, "last_outcome", None)
-    if last == "expired" or (last is None and not hasattr(approver, "last_reason")):
+    if unanswered(approver) or (last is None and not hasattr(approver, "last_reason")):  # 거절이 아니면 초안을 지우지 않는다
         return "pending", ""  # 답을 받지 못했다: 초안은 남고 설정 화면의 [검토]에서 이어 간다
     choice = getattr(approver, "last_choice", "")
     reason = " ".join(str(getattr(approver, "last_reason", "") or "").split())[:300]

@@ -63,6 +63,7 @@ from ohbuba.kernel import (
     checkpoint_hooks,
     contract_hooks,
     guards,
+    intent_hooks,
     limitreview,
     meta_notice,
     restore,
@@ -113,7 +114,7 @@ from ohbuba.observe import Observer
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety import canary, dryrun_block, origin, shellrisk, source_tag
 from ohbuba.safety.actions import ActionClass
-from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash
+from ohbuba.safety.approval import Approver, Card, DenyApprover, Grant, action_hash, unanswered
 from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.backup import BackupConfig, BackupStore
@@ -407,6 +408,8 @@ class _RunState:
     mixed_remote: bool = False  # 이번 턴에 원격 채널 말이 섞였는가
     mixed_telegram: bool = False  # 이번 턴에 텔레그램 말이 섞였는가
     mixed_remote_web: bool = False  # 이번 턴에 텔레그램 외 원격 채널 말이 섞였는가
+    intent: intent_hooks.State = field(default_factory=intent_hooks.State)  # 이해 기록(작업 설계서 2단계)
+    intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -486,11 +489,14 @@ class _Actions:
     def has_plan_or_requirements(self) -> bool:
         """이미 계획이나 요구사항 목록이 있는 세션인가(2F-24: 이런 세션의 갱신은 도구 호출 수와 상관없이 허용)."""
         s = self._k._session
-        return s.plan is not None or bool(s.requirements)
+        return s.plan is not None or bool(s.general_requirements)
 
     @property
     def requirements_count(self) -> int:
-        return len(self._k._session.requirements)
+        return len(self._k._session.general_requirements)
+
+    def intent_record(self, args: dict[str, Any]) -> str:
+        return intent_hooks.record(self._k, args)
 
     @property
     def turn_message(self) -> str:
@@ -498,7 +504,7 @@ class _Actions:
 
     def requirements_status_text(self) -> str:
         from ohbuba.kernel.work_contract import format_requirements_table
-        table = format_requirements_table(tuple(self._k._session.requirements), include_disclaimer=False)
+        table = format_requirements_table(self._k._session.general_requirements, include_disclaimer=False)
         return table
 
     def plan_matches(self, goal: str, steps: list[str]) -> bool:
@@ -772,6 +778,7 @@ class Kernel:
             review=None if unattended is not None else self._review_knowhow,
             remote=lambda: self._turn_remote(), off=self._knowhow_off)
         self._env.knowhow = self._knowhow
+        self._intent_store: Any = None  # kernel.intent.Store: 처음 저장할 때 만든다
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._memory_block = ""
         self._experience_block = ""
@@ -1117,6 +1124,8 @@ class Kernel:
             hidden.add("skill_find")
         if self._knowhow.review is None or not self._memory.settings.enabled:
             hidden.add("knowhow_draft_write")
+        if not intent_hooks.enabled(self):
+            hidden.add(intent_hooks.TOOL_NAME)
         self._hidden_tools = frozenset(hidden)
         self._tool_defs = self._visible_defs()
         self._session.tools_hash = definitions_hash(self._tool_defs)
@@ -1447,6 +1456,7 @@ class Kernel:
             session.conversation_id = cid
             self._active_context().context_cap = None  # 올린 맥락 상한은 새 대화·/정리·이어가기에서 설정 값으로 돌아간다(권한에 가까워 이어받지 않는다)
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
+            intent_hooks.new_conversation(self)  # 항목 목록과 켜짐 여부는 대화의 것
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
             self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
@@ -1528,6 +1538,8 @@ class Kernel:
     def _compose_prompt(self) -> None:
         """시스템 지시 = 기본 지시 + 기억 블록 + 경험 메모 + 스킬 목록 블록 + 외부 앱 안내 블록(모두 고정 앞부분)."""
         parts = [self._base_prompt]
+        if intent_hooks.enabled(self):  # 기억·스킬·앱 블록보다 앞(대화마다 바뀌지 않는 글)
+            parts.append(intent_hooks.PROMPT)
         if self._memory_block:
             parts.append(self._memory_block)
         if self._experience_block:
@@ -1556,7 +1568,7 @@ class Kernel:
     def _previous_answer(self) -> str:
         for message in reversed(self._session.conversation[:-1]):
             if message.get("role") == "assistant" and isinstance(message.get("content"), str):
-                return message["content"]
+                return intent_hooks.visible(self, message["content"])
         return ""
 
     def _knowhow_off(self) -> str:
@@ -1754,7 +1766,12 @@ class Kernel:
             action_hash=digest,
             args={"summary": summary},
         )
-        return bool(self._approver.ask(card))
+        approved = bool(self._approver.ask(card))
+        why = "" if approved else unanswered(self._approver)
+        if why:  # 거절이 아니다: 기억 관리자의 "거절함" 오류 대신 사실대로 말한다
+            raise ToolError(f"기억을 저장하지 않음({why})", "사용자의 답이 없었습니다. 사용자가 거절한 것은 아닙니다.",
+                            "바로 다시 저장하려 하지 말고, 저장하지 못한 것을 답에 적으세요.")
+        return approved
 
     def _log_message(self, run: _RunState | None, role: str, text: str) -> None:
         if self._session_log is None or not self.history_settings.enabled:
@@ -1803,6 +1820,8 @@ class Kernel:
             effort=self._call_effort(),
         )
         run.effort = stuck.start_effort(self, run.effort)
+        run.intent_fresh = resume is None
+        intent_hooks.items(self).risk = 0
         stall_notice.begin_run(self, run)  # 감독 4단계: 실행 시작 때의 감사 줄 위치를 기억한다
         if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
             run.granted, run.history = resume.granted, list(resume.history)
@@ -1902,6 +1921,7 @@ class Kernel:
         improve_ledger.record_run(self, run.run_id)
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
+        intent_hooks.finish_run(self, run)
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
@@ -2055,7 +2075,7 @@ class Kernel:
                 instructions=tuple(e.text for e in self._ledger.entries(kind="instruction")),
                 pending_instructions=pending, warnings=tuple(dict.fromkeys(self._standing_warnings + self._last_run_warnings)),
                 test_command=self._test_label(),
-                requirements=tuple({"id": r.id, "text": r.text, "status": r.status, "evidence": r.evidence} for r in session.requirements),
+                requirements=tuple({"id": r.id, "text": r.text, "status": r.status, "evidence": r.evidence} for r in session.general_requirements),
                 plan_status=session.plan_status,
                 **budget,
             )
@@ -2072,7 +2092,7 @@ class Kernel:
             pending_instructions=pending,
             warnings=tuple(dict.fromkeys(self._standing_warnings + tuple(run.warnings))),
             test_command=self._test_label(),
-            requirements=tuple({"id": r.id, "text": r.text, "status": r.status, "evidence": r.evidence} for r in session.requirements),
+            requirements=tuple({"id": r.id, "text": r.text, "status": r.status, "evidence": r.evidence} for r in session.general_requirements),
             plan_status=session.plan_status,
             **budget,
         )
@@ -2532,6 +2552,8 @@ class Kernel:
             if self._midrun_available():
                 self._apply_midrun(run)
             self._plan_check.poll(run)
+            for notice in intent_hooks.take_notices(self):  # 사용자가 화면에서 뺀·합친 항목
+                supervisor_hooks.inject_notice(self, "intent_edit", notice)
             signals = meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
             checkpoint_hooks.check(self, run, signals)  # F: 결정 지점 점검(기본 꺼짐)
             assembled = assemble(
@@ -2581,6 +2603,8 @@ class Kernel:
                 self._note_stop(run, "model_error", cause=str(getattr(exc, "kind", "") or type(exc).__name__))
                 return _Ending("error", "model_error", error=exc)
             latency = self._clock.monotonic() - mono_start
+            raw_text = response.text or ""  # 대화 문맥에는 원문을, 그 밖에는 숨은 줄을 뗀 글을 쓴다
+            response = intent_hooks.strip(self, run, response)
             if was_cut(response.text or ""):
                 run.stream_guard_fired = True
                 self._observer.note_event(run.run_id, "stream_guard_fired", "cuts=1")  # 반복 출력 차단이 글을 잘랐다(횟수만)
@@ -2615,7 +2639,7 @@ class Kernel:
                 started_at=wall_start,
                 latency_sec=latency,
                 usage=usage,
-                tool_calls=len(response.tool_calls),
+                tool_calls=sum(c.name != intent_hooks.TOOL_NAME for c in response.tool_calls),
                 slow=slow,
                 cost_usd=cost,
             )
@@ -2633,7 +2657,7 @@ class Kernel:
 
             if run.calls == 1 and response.tool_calls and (response.text or "").strip():
                 _call(self._approver, "ack_event", ack_line(response.text))  # 도구를 쓰기 전에 한 말을 대화창에 먼저 보인다
-            assistant: dict[str, Any] = {"role": "assistant", "content": redact(response.text or "")}
+            assistant: dict[str, Any] = {"role": "assistant", "content": redact(raw_text)}
             if response.reasoning_items:
                 assistant["x_reasoning"] = list(response.reasoning_items)
             if response.tool_calls:
@@ -2655,7 +2679,8 @@ class Kernel:
                     continue
                 wait0 = self._approval_wait()
                 stall_batch_approvals = stall_notice.approvals_mark(self)
-                batched = self._batch_verdicts(run, response.tool_calls)
+                held = intent_hooks.hold_writes(self, run, response.tool_calls)  # 기록 없는 첫 쓰기는 한 번만 되돌린다
+                batched = self._batch_verdicts(run, [c for c in response.tool_calls if c.id not in held])
                 self._batch_wait = max(0.0, self._approval_wait() - wait0)
                 interrupted = False
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
@@ -2670,6 +2695,13 @@ class Kernel:
                                 }
                             )
                         return self._time_limit(run)
+                    if call.id in held:
+                        session.conversation.append(
+                            {"role": "tool", "tool_call_id": call.id, "content": intent_hooks.REMINDER_TEXT})
+                        continue
+                    if call.name == intent_hooks.TOOL_NAME and intent_hooks.enabled(self):
+                        session.conversation.append(self._run_intent(call.id, call.arguments))
+                        continue
                     session.conversation.append(
                         self._run_tool(run, call.id, call.name, call.arguments, batched.get(call.id)))
                     if call.id in batched:  # 묶음 카드의 거부 줄은 도구 처리 전에 생기지만, 지난번 확인 뒤의 줄이라 함께 본다
@@ -2990,6 +3022,14 @@ class Kernel:
                 text += MIDRUN_STALE_READ_NOTE
         return {"role": "tool", "tool_call_id": call_id, "content": text}
 
+    def _run_intent(self, call_id: str, raw_args: str) -> dict[str, Any]:
+        """이해 기록은 컴퓨터를 건드리지 않는다: 게이트·카드·백업 없이 적고, 호출 횟수·영수증·정체 신호에 세지 않는다."""
+        try:
+            text = self._tools.get(intent_hooks.TOOL_NAME).run(json.loads(raw_args or "{}"), self._env).text
+        except (ValueError, ToolError, AttributeError, TypeError):
+            text = "기록하지 못했습니다. 다시 부르지 말고 작업을 진행하세요."
+        return {"role": "tool", "tool_call_id": call_id, "content": text}
+
     def _attach_capture_images(self, session: Any) -> None:
         """screen_capture가 찍은 이미지를 표시 문구가 붙은 사용자 역할 메시지로 붙인다. 대화에는 최근 1장만 남긴다."""
         shots, self._pending_captures = self._pending_captures, []
@@ -3095,6 +3135,7 @@ class Kernel:
             self._note_approval_timeout(run, verdict.carded and not verdict.proceed)
         if not verdict.proceed:
             return ToolResult(False, verdict.message, keep_full=True)
+        intent_hooks.note_call(run, name, args, verdict.scope, intent_hooks.items(self))
         if getattr(tool, "writes_files", False):
             blocked = self._replay_block()
             if blocked is not None:
@@ -3257,7 +3298,7 @@ class Kernel:
             if not self._approver.ask(card):
                 self._audit.finish_intent(intent.id, "declined")
                 self._audit.write("recovery", tool=intent.tool, args=intent.args, action_hash=intent.action_hash,
-                                  ok=False, detail="다시 실행하지 않기로 함")
+                                  ok=False, detail=unanswered(self._approver) or "다시 실행하지 않기로 함")
                 notes.append(f"이전에 시도한 {intent.tool}은(는) 다시 실행하지 않았습니다.")
                 continue
             notes.append(self._rerun(intent, args))
@@ -3545,7 +3586,7 @@ class Kernel:
             usage=usage, tool_calls=0, slow=False, cost_usd=cost,
         )
         locks.BUDGET.leave()
-        text = response.text or ""
+        text = intent_hooks.visible(self, response.text or "")
         revise = any(item.upper() == "REVISE" for item in re.findall(r"판정:\s*(PASS|REVISE)", text))
         recognized = bool(re.findall(r"판정:\s*(PASS|REVISE)", text))
         self._observer.end_run(run_id, "review_revise" if revise else "review_pass")

@@ -21,6 +21,7 @@ class TaskState:
     last_choice: str = ""  # 마지막 카드에서 거절과 함께 고른 다른 선택지
     last_reason: str = ""  # 거절하며 적은 이유(데이터)
     last_outcome: str = ""  # 마지막 카드의 결과: approved / denied / expired
+    last_skip: str = ""  # 카드를 띄우지 않고 돌려준 이유: auto / limit
     last_card_id: str = ""
     last_channel: str = ""
     last_local: bool = False  # 마지막 카드를 이 컴퓨터(터미널, 로컬 웹)에서 답했는가

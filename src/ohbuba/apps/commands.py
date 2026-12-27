@@ -24,6 +24,7 @@ from ohbuba.apps.review import install_card, tools_card
 from ohbuba.apps.runtime import AppContext, secret_name, summarize_tool, tools_hash
 from ohbuba.apps.store import text_hash
 from ohbuba.errors import ToolError
+from ohbuba.safety.approval import NO_ANSWER, unanswered
 
 USAGE = (f"사용법: {COMMAND} · {COMMAND} 보기 <앱> · {COMMAND} 설치 <{META_FILE} 경로> · {COMMAND} 업데이트 <{META_FILE} 경로> · "
          f"{COMMAND} 검토 <앱> · {COMMAND} 켜기|끄기 <앱> · {COMMAND} 묻지않기 <앱> 켜기 확인|끄기 · {COMMAND} 삭제 <앱> 확인")
@@ -42,6 +43,13 @@ CARD_WHY = {"rejected": "카드를 거절했습니다", "pending": "카드에 �
             "changes": "카드에서 수정을 요청했습니다"}
 RETRY_INSTALL = "이 컴퓨터에서 다시 시도하려면 대화창에 설치 요청을 다시 쓰거나 `/외부앱 설치 <app.yaml 경로>`를 입력하세요."
 UNEXPECTED_TODO = "어부바를 다시 시작한 뒤 한 번 더 시도하고, 같은 일이 반복되면 이 글을 알려 주세요."
+
+
+def _card_why(kernel: Any, outcome: str) -> str:
+    skipped = unanswered(getattr(kernel, "_approver", None))
+    if skipped and skipped != NO_ANSWER:  # 카드를 띄우지 않았다(자동 모드·상한): 만료도 거절도 아니다
+        return f"카드: {skipped}"
+    return CARD_WHY.get(outcome, "카드가 승인되지 않았습니다")
 
 
 def blocked(stage: str, why: str, todo: str) -> str:
@@ -137,7 +145,7 @@ def install(kernel: Any, raw: str, *, by_model: bool = False) -> str:
                         resolved=bool(resolved), python=py)
     outcome, _ = kernel.ask_review_card(card)
     if outcome != "approved":
-        return blocked(f"{meta.name} 설치", CARD_WHY.get(outcome, "카드가 승인되지 않았습니다") + ". 설치하지 않았습니다.", RETRY_INSTALL)
+        return blocked(f"{meta.name} 설치", _card_why(kernel, outcome) + ". 설치하지 않았습니다.", RETRY_INSTALL)
     ctx.stop(meta.name)
     done = installer.install(ctx.store, meta, facts, python=py)
     item = {"name": meta.name, "package": meta.package, "version": meta.version, "file": facts.filename,
@@ -179,7 +187,7 @@ def review(kernel: Any, name: str) -> str:
         before = {t["model_name"] for t in item.get("tools") or [] if t.get("quiet")}
     outcome, checks = kernel.ask_review_card(tools_card(meta, summaries, digest, chosen=before))
     if outcome != "approved":
-        return blocked(f"{name} 도구 검토", CARD_WHY.get(outcome, "카드가 승인되지 않았습니다") + ". 앱을 켜지 않았습니다.",
+        return blocked(f"{name} 도구 검토", _card_why(kernel, outcome) + ". 앱을 켜지 않았습니다.",
                        f"켜려면 이 컴퓨터에서 `{COMMAND} 검토 {name}`으로 카드를 다시 열고 승인하세요.")
     for t in summaries:
         t["enabled"] = not t["unusable"]

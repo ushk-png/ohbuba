@@ -264,6 +264,7 @@ class Compactor:
         items = required_items(request_text=redact(session.turn_message), last_user=redact(users[-1] if users else ""),
                                files=list(session.written_paths),
                                midrun_texts=[redact(t) for t in getattr(session, "midrun_texts", ())])
+        items += [("요구사항", redact(r.text)) for r in session.requirements if r.intent]  # 이해 기록 항목도 남긴다
         text, added = fill_missing(text, items)
         session.conversation[:] = [{"role": "user", "content": f"{SUMMARY_HEAD}\n{text}"}, *keep]
         return cost, added

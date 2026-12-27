@@ -66,7 +66,7 @@ def on_compaction(run: Any) -> None:
 
 def _progress_counts(kernel: Any) -> tuple[int, int]:
     """(항목 수, 완료 수). 요구사항이 있으면 요구사항, 없으면 계획. 목록이 없으면 (0, 0)."""
-    reqs = kernel._session.requirements
+    reqs = kernel._session.general_requirements
     if reqs:
         return len(reqs), sum(r.status == "done" for r in reqs)
     plan = kernel._session.plan
@@ -76,11 +76,11 @@ def _progress_counts(kernel: Any) -> tuple[int, int]:
 def _mark(kernel: Any) -> tuple[Any, ...]:
     plan = kernel._session.plan
     steps = None if plan is None else (plan.goal, tuple(plan.steps), plan.completed)
-    return (steps, tuple((r.id, r.status) for r in kernel._session.requirements))
+    return (steps, tuple((r.id, r.status) for r in kernel._session.general_requirements))
 
 
 def _mismatched(kernel: Any) -> list[int]:
-    checks = contract_hooks.evidence_checks(kernel, kernel._session.requirements)
+    checks = contract_hooks.evidence_checks(kernel, kernel._session.general_requirements)
     return [i for i, v in checks.items() if v == evidence_rules.MISMATCH]
 
 
@@ -112,7 +112,7 @@ def _conditions(kernel: Any, run: Any) -> dict[str, dict[str, Any]]:
 
 
 def _requirement_note(kernel: Any) -> str:
-    ids = [str(r.id) for r in kernel._session.requirements if r.status != "done"]
+    ids = [str(r.id) for r in kernel._session.general_requirements if r.status != "done"]
     if not ids:
         return ""
     more = f" 외 {len(ids) - MAX_REQ_IDS}개" if len(ids) > MAX_REQ_IDS else ""
@@ -204,7 +204,7 @@ def _send(kernel: Any, run: Any, kind: str, facts: dict[str, Any]) -> None:
 
 def _mismatch_card(kernel: Any, run: Any, wrong: list[int]) -> None:
     """답의 표에 "근거 불일치"가 남으면 [실제 문제였음] 카드. 같은 근거 글은 한 번만."""
-    reqs = {(r.id, r.evidence) for r in kernel._session.requirements if r.id in wrong}
+    reqs = {(r.id, r.evidence) for r in kernel._session.general_requirements if r.id in wrong}
     shown = getattr(kernel, "_carded_evidence", set())
     if reqs <= shown:
         return
@@ -241,7 +241,7 @@ def finish_run(kernel: Any, run: Any) -> None:
         _compare_compactions(kernel, run, final=True)
         _judge_reactions(kernel, run, final=True)
         run.meta.seen.update(_conditions(kernel, run))
-        verdicts = list(contract_hooks.evidence_checks(kernel, kernel._session.requirements).values())
+        verdicts = list(contract_hooks.evidence_checks(kernel, kernel._session.general_requirements).values())
         wrong = _mismatched(kernel)
         if wrong and enabled(kernel._config, rules.EVIDENCE):
             _mismatch_card(kernel, run, wrong)

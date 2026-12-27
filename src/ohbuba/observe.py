@@ -125,6 +125,11 @@ class Observer:
                 if column not in tool_cols:  # 2F-14: 이전 줄은 비워 둔다(알 수 없음)
                     self._db.execute(f"ALTER TABLE tool_calls ADD COLUMN {column} {ddl}")
 
+    @property
+    def db(self) -> SharedDb:
+        """같은 기록 파일을 쓰는 다른 표(이해 기록)를 위한 연결."""
+        return self._db
+
     def close(self) -> None:
         self._db.close()
 

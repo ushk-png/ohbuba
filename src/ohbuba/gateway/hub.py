@@ -86,7 +86,7 @@ def remind_text(card: Card, nth: int, waited_sec: float, left_sec: float) -> str
     left = max(0, int(left_sec // 60))
     when = f"약 {left}분 안에" if left >= 1 else "곧"  # 만료가 재알림과 겹치면(예: 간격 5분·만료 10분) "곧"
     return (f"승인 카드가 {max(1, int(waited_sec // 60))}분째 응답을 기다립니다({nth}번째 알림): {card.title[:60]}. "
-            f"{when} 응답하지 않으면 거절로 처리됩니다.")
+            f"{when} 응답하지 않으면 실행하지 않습니다.")
 
 
 def alert_text(left_sec: float) -> str:
@@ -94,7 +94,7 @@ def alert_text(left_sec: float) -> str:
     left = max(0, int(left_sec // 60))
     when = f"약 {left}분 안에" if left >= 1 else "곧"
     return (f"컴퓨터의 승인 카드가 응답을 기다립니다. 컴퓨터에서 확인해 주세요. "
-            f"{when} 응답하지 않으면 거절로 처리됩니다.")
+            f"{when} 응답하지 않으면 실행하지 않습니다.")
 
 
 def _state_property(name: str, doc: str) -> property:
@@ -115,6 +115,7 @@ class Gateway:
     last_choice = _state_property("last_choice", "마지막 카드에서 고른 다른 선택지")
     last_reason = _state_property("last_reason", "마지막 거절 이유")
     last_outcome = _state_property("last_outcome", "마지막 카드 결과")
+    last_skip = _state_property("last_skip", "마지막 확인을 묻지 않은 이유")
     last_card_id = _state_property("last_card_id", "마지막 카드 번호")
     last_channel = _state_property("last_channel", "마지막 카드를 답한 채널")
     last_local = _state_property("last_local", "마지막 카드를 이 컴퓨터에서 답했는가")
@@ -946,7 +947,7 @@ class Gateway:
         self.last_choice = ""
         self.last_reason = ""
         self.last_outcome = ""  # 이번 카드의 결과: approved / denied / expired (승인 기록이 읽는다)
-        self.last_card_id = self.last_channel = ""
+        self.last_skip = self.last_card_id = self.last_channel = ""
         self.last_local = False
         why = self._auto_allowed(card)
         if why is not None:
@@ -956,6 +957,7 @@ class Gateway:
             return True
         if self.approval_mode == modes_mod.AUTO:  # 자동 모드는 카드를 띄우지 않는다: 여기까지 온 확인은 하지 않고 남겨 둔다
             self.last_outcome = "expired"  # 거절이 아니다(검토 대기 초안은 남는다)
+            self.last_skip = "auto"
             self.notify(f"자동 모드라 확인 카드를 띄우지 않고 하지 않았습니다: {card.title}. 승인 방식을 바꾼 뒤 다시 하세요.")
             return False
         self.progress_event("approval", "승인을 기다리는 중")
@@ -963,11 +965,13 @@ class Gateway:
         wait.count += max(1, len(getattr(card, "items", None) or []))  # 묶음 카드는 항목 수만큼 센다(2-C)
         if wait.count > self.policy.max_approvals_per_task:
             self.limit_info = ("approvals.max_approvals_per_task", wait.count, self.policy.max_approvals_per_task, "count")
+            self.last_skip = "limit"
             self.limit_reached = f"승인 요청이 한 작업에 {self.policy.max_approvals_per_task}건을 넘었습니다. 카드를 묶어 요청하거나 설정 approvals.max_approvals_per_task로 상한을 올릴 수 있습니다."
             return False
         if wait.seconds >= self._max_wait_sec:
             self.limit_info = ("approvals.max_total_wait_min", wait.seconds / 60, self._max_wait_sec / 60, "min")
             self.limit_reached = f"승인 대기 시간 합계가 {self._max_wait_sec / 60:g}분을 넘었습니다."
+            self.last_skip = "limit"
             return False
         state = self.present(card, wait)
         self.last_outcome = state

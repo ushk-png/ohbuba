@@ -6,7 +6,7 @@ kernel/loop.py에는 호출 한 줄씩만 두고, 실제 규칙과 서식은 이
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 VALID_REQ_STATUSES = ("open", "done", "partial", "not_done")
@@ -37,6 +37,10 @@ class Requirement:
     text: str
     status: str = "open"  # open / done / partial / not_done
     evidence: str = ""
+    type: int = 0  # 이해 기록의 유형 번호(kernel.intent.TYPES). 0 미정
+    risk: int = 0  # 0 읽기, 1 되돌릴 수 있음, 2 되돌리기 어려움
+    order: int = 0
+    intent: bool = False  # 이해 기록에서 온 항목(대조표·재촉 등에서 뺀다)
 
 
 def _parse_requirement_str(idx: int, raw: str) -> dict[str, Any]:
@@ -275,7 +279,7 @@ def verify_file_claims(requirements: tuple[Requirement, ...], root: Any) -> tupl
     if has_installer(root):
         return requirements
     return tuple(
-        Requirement(r.id, r.text, "not_done", "코드 확인: 작업 폴더에 설치 파일(.dmg, .pkg, .exe, .msi)이 없음")
+        replace(r, status="not_done", evidence="코드 확인: 작업 폴더에 설치 파일(.dmg, .pkg, .exe, .msi)이 없음")
         if "설치 파일" in r.text and r.status == "done" else r
         for r in requirements)
 

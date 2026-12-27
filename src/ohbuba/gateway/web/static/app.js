@@ -667,16 +667,18 @@
     };
     es.addEventListener("item", function (e) {
       var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); if (!items[d.seq]) render(d);
+      refreshIntent();
       if ((d.type === "assistant" || d.type === "user") && window.OhbubaHistory) window.OhbubaHistory.refresh();  // 목록의 시각·상태를 새로 읽는다
     });
     es.addEventListener("reset", function (e) {  // 대화가 바뀜(/정리, 새 대화, 이어가기): 화면의 대화를 비운다
       chat.textContent = ""; items = {}; markTitle(); progressNode = null; modelDirty = false; loadModel(); loadHome();  // 새 대화는 기본 모델로 돌아가므로 [적용] 전의 고름은 버린다
       if (JSON.parse(e.data).multi) { progressData = null; $("progress-line").hidden = true; showStop(false); $("app").classList.remove("awaiting"); }  // 앞 대화의 진행 표시는 지운다
+      intentSeen = ""; intentChecked = {}; drawIntent(null); refreshIntent();
       lastResetAt = Date.now(); if (pastPending) { var p = pastPending; pastPending = null; drawPast(p); cardsLast(); }
       if (window.OhbubaHistory) window.OhbubaHistory.refresh();
     });
     es.addEventListener("update", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, +e.lastEventId || 0); applyUpdate(d); });
-    es.addEventListener("progress", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); setProgress(d.text); });
+    es.addEventListener("progress", function (e) { var d = JSON.parse(e.data); lastSeq = Math.max(lastSeq, d.seq); setProgress(d.text); refreshIntent(); });
     es.addEventListener("progress_state", function (e) { showProgress(JSON.parse(e.data)); });
   }
   var lastResetAt = 0, pastPending = null;
@@ -1061,6 +1063,58 @@
       var n = $(id); if (n) n.disabled = !on;
     });
   }
+  // ---------------------------------------------------------------- 이해 기록: 유형(작게, 눌러 바꿈)과 항목 목록(합치기·빼기). 답을 기다리지 않는다
+  var intentTimer = null, intentSeen = "", intentChecked = {};
+  function refreshIntent() {
+    if (intentTimer || sessionOver) return;
+    intentTimer = setTimeout(function () {
+      intentTimer = null;
+      api("/api/state").then(function (s) { drawIntent(s.intent); });
+    }, 300);
+  }
+  function editIntent(body) {
+    connectPost("/api/intent", body).then(function (r) {
+      if (!r.ok) setProgress(r.message || r.error || "바꾸지 못했어요.");
+      intentSeen = ""; intentChecked = {}; refreshIntent();
+    });
+  }
+  function typeSelect(types, item) {
+    var sel = el("select", "intent-type"); sel.setAttribute("aria-label", "유형: " + item.goal);
+    types.forEach(function (name, n) { var o = el("option", "", name); o.value = n; sel.appendChild(o); });
+    sel.value = item.type;
+    sel.onchange = function () { editIntent({ op: "type", ids: [item.id], type: +sel.value }); };
+    return sel;
+  }
+  function drawIntent(v) {
+    var key = JSON.stringify(v || null);
+    if (key === intentSeen) return;  // 같으면 다시 그리지 않는다(고르는 중인 선택 상자가 닫히지 않게)
+    intentSeen = key;
+    var bar = $("intent-bar"); bar.textContent = ""; bar.hidden = !v;
+    if (!v) return;
+    if (!v.show_list) {
+      var line = el("div", "intent-line"); line.appendChild(el("span", "intent-label", "유형"));
+      v.items.forEach(function (item) { var s = typeSelect(v.types, item); s.title = item.goal; line.appendChild(s); });
+      bar.appendChild(line); return;
+    }
+    var box = el("details", "intent-list"); box.open = true;
+    box.appendChild(el("summary", "", "이렇게 이해했어요 · " + v.items.length + "개"));
+    var merge = el("button", "small", "고른 항목 합치기"); merge.type = "button";
+    function picked() { return v.items.map(function (i) { return i.id; }).filter(function (id) { return intentChecked[id]; }); }
+    var rows = el("div", "intent-rows");
+    v.items.forEach(function (item) {
+      var row = el("div", "intent-row"), label = el("label", "intent-goal"), check = el("input");
+      check.type = "checkbox"; check.checked = !!intentChecked[item.id];
+      check.onchange = function () { intentChecked[item.id] = check.checked; merge.disabled = picked().length < 2; };
+      label.appendChild(check); label.appendChild(el("span", "", item.goal));
+      var drop = el("button", "small", "빼기"); drop.type = "button";
+      drop.onclick = function () { editIntent({ op: "remove", ids: [item.id] }); };
+      row.appendChild(label); row.appendChild(typeSelect(v.types, item)); row.appendChild(drop); rows.appendChild(row);
+    });
+    merge.disabled = picked().length < 2;
+    merge.onclick = function () { editIntent({ op: "merge", ids: picked() }); };
+    box.appendChild(rows); box.appendChild(merge); bar.appendChild(box);
+  }
+
   function connectPost(path, extra) {  // 아직 CSRF를 받지 않았으면 먼저 받는다(설정·승인 저장도 이 길로 보낸다, 2F-8 R2)
     return (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
       .then(function () { var body = extra || {}; body.csrf = csrf; return api(path, body); })
@@ -1514,7 +1568,7 @@
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
-    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation."]],
+    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent."]],
     ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning."]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
     ["화면", ["ui."]],
@@ -1710,6 +1764,7 @@
     "approvals.max_total_wait_min": ["승인 대기 시간 합계 한도", "한 작업의 승인 대기 합계가 이를 넘으면 다음 승인 요청을 거절해요."],
     "approvals.card_ttl_min": ["승인 카드 유효 시간", "이 시간이 지나면 카드가 만료됩니다."],
     "memory.enabled": ["기억 사용", "기억 기능을 켜거나 끕니다."],
+    "intent.enabled": ["이해 기록", "요청을 어떻게 이해했는지 적어 항목과 유형을 보여 줘요. 바꾸면 새 대화부터 적용돼요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
     "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],
     "channels.web.lan": ["같은 와이파이에서 접속", "다른 기기에서 웹 화면을 열 수 있게 합니다."],
