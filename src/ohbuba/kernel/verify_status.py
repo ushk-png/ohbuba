@@ -223,15 +223,8 @@ def _removed_lines(diff_text: str) -> list[tuple[str, str, list[str]]]:
 _NEW_DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z]\w*)")
 
 
-def untested_new_names(
-    diff_text: str,
-    code_files: tuple[str, ...],
-    new_files: tuple[str, ...],
-    root: Path | None,
-) -> tuple[str, ...]:
-    """파이썬 코드에 새로 생긴 최상위 함수·클래스 가운데 어떤 시험 파일에도 이름이 없는 것."""
-    if root is None:
-        return ()
+def new_names(diff_text: str, code_files: tuple[str, ...], new_files: tuple[str, ...], root: Path) -> list[str]:
+    """고치기 전(기준 커밋)에는 없던 파이썬 최상위 함수·클래스 이름."""
     targets = {p for p in code_files if p.endswith(".py")}
     added: list[str] = []
     removed: set[str] = set()
@@ -252,7 +245,30 @@ def untested_new_names(
         except OSError:
             continue
         added += [m.group(1) for m in map(_NEW_DEF.match, lines) if m]
-    names = [n for n in dict.fromkeys(added) if n not in removed and n != "main"]
+    return [n for n in dict.fromkeys(added) if n not in removed and n != "main"]
+
+
+def names_at_run_start(workspace: Any) -> frozenset[str]:
+    """앞선 실행이 작업 복사본에 이미 만든 이름. 이번 실행의 새 함수로 치지 않는다."""
+    diff_text, _base, root, untracked = _git_diff_for_run(workspace)
+    if root is None:
+        return frozenset()
+    files = tuple(line.split()[3].removeprefix("b/") for line in diff_text.splitlines()
+                  if line.startswith("diff --git ") and len(line.split()) >= 4)
+    return frozenset(new_names(diff_text, (*files, *untracked), untracked, root))
+
+
+def untested_new_names(
+    diff_text: str,
+    code_files: tuple[str, ...],
+    new_files: tuple[str, ...],
+    root: Path | None,
+    prior: frozenset[str] = frozenset(),
+) -> tuple[str, ...]:
+    """이번에 새로 생긴 이름 가운데 어떤 시험 파일에도 없는 것."""
+    if root is None:
+        return ()
+    names = [n for n in new_names(diff_text, code_files, new_files, root) if n not in prior]
     if not names:
         return ()
     tests = []
@@ -1046,7 +1062,8 @@ def _finish_inner(
 
     pre_edit_ok: bool | None = None
     forbidden = tests_forbidden_now(session)
-    untested = untested_new_names(diff_text, test_diff.changed_code_files, untracked_files, repo_root)
+    untested = untested_new_names(diff_text, test_diff.changed_code_files, untracked_files, repo_root,
+                                  getattr(session, "run_prior_names", frozenset()))
     if (test_diff.common_test_changed and trace.last_test_ok_seq > 0 and trace.last_test_command
             and not forbidden):
         pre_edit_ok = rerun_pre_edit_tests(

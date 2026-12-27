@@ -65,9 +65,40 @@
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function scrollDown() { chat.scrollTop = chat.scrollHeight; }
 
-  // 접힌 근거 목록의 글도 복사·저장에 들어가도록 잠깐 펼치고 읽는다
+  // 작업 횟수·파일 목록·패치처럼 코드가 붙인 작업 기록은 "작업 내역"에 접는다. 실패·보안 거부·알림 줄은 그대로 보인다
+  var WORK_LINE = /^(이번 작업에서 실제로 한 일: |만든 파일: |파일 그대로 내보내기 필요\(|부산물\(컴파일|변경 패치\()/;
+  function workLog(body) {
+    var box = body.querySelector("details.work-log");
+    if (!box) { box = el("details", "work-log"); box.appendChild(el("summary", "", "작업 내역")); body.appendChild(box); }
+    return box;
+  }
+  function foldWork(body) {
+    var patch = false, moved = [];
+    // 통과한 검사 이름 줄은 접고, 시험을 돌렸는지 알려 주는 줄은 남긴다
+    var head = body.firstElementChild, list = head && head.nextElementSibling;
+    if (list && list.matches("ul") && /^검사 통과/.test(head.textContent)) {
+      var passed = Array.prototype.filter.call(list.children, function (li) { return /^[a-z_]+: 통과$/.test(li.textContent); });
+      if (passed.length) {
+        var names = el("ul", "");
+        passed.forEach(function (li) { names.appendChild(li); });
+        moved.push(names);
+        if (!list.children.length) list.remove();
+      }
+    }
+    Array.prototype.slice.call(body.children).forEach(function (n) {
+      var text = n.textContent;
+      if (n.matches("p") && text.indexOf("변경 패치(") === 0) patch = true;
+      if (patch) moved.push(n);
+      else if (n.matches("p.meta-line") && WORK_LINE.test(text) && !/실패 [1-9]|시간 초과|실행하지 않음/.test(text)) moved.push(n);
+    });
+    if (!moved.length) return;
+    if (patch) body.appendChild(el("p", "meta-line", "원본은 아직 바뀌지 않았습니다. 합치는 법은 작업 내역에 있습니다."));
+    var box = workLog(body);
+    moved.forEach(function (n) { box.appendChild(n); });
+  }
+  // 접힌 근거 목록·작업 내역의 글도 복사·저장에 들어가도록 잠깐 펼치고 읽는다
   function answerText(body) {
-    var closed = Array.prototype.slice.call(body.querySelectorAll("details.cites:not([open])"));
+    var closed = Array.prototype.slice.call(body.querySelectorAll("details.cites:not([open]), details.work-log:not([open])"));
     closed.forEach(function (d) { d.open = true; });
     var text = body.innerText;
     closed.forEach(function (d) { d.open = false; });
@@ -195,68 +226,70 @@
     var multi = footer.items.length > 1;
     var reasons = footer.reasons || ["잘못 이해하거나 빠뜨림", "결과가 틀림", "방법이 나쁨", "느리거나 승인이 많음", "말투나 형식"];
     footer.items.forEach(function (it) {
-      var wrap = el("div", "verify-item");
       var row = el("div", "verify-line");
       if (multi) row.appendChild(el("span", "verify-no", "#" + it.item_no));
       row.appendChild(el("span", "verify-type", it.type_name || "미정"));
       var stCls = it.status === "확인됨" ? "is-ok" : (it.status === "모델 검사만 통과" ? "is-model" : "is-unv");
       row.appendChild(el("span", "verify-status " + stCls, it.status || "미확인"));
       if (it.reason) row.appendChild(el("span", "verify-reason", it.reason));
-      row.appendChild(el("span", "verify-kh", "노하우 " + (it.knowhow_count || 0)));
-      var acts = el("span", "verify-acts");
-      var bGood = el("button", "verify-btn" + (it.rating === "good" ? " is-picked" : ""), "좋았어요");
-      bGood.type = "button";
-      var bBad = el("button", "verify-btn" + (it.rating === "bad" ? " is-picked" : ""), "아쉬워요");
-      bBad.type = "button";
-      var savedNote = el("span", "verify-saved", "");
-      var badBox = el("div", "verify-bad-box"); badBox.hidden = true;
-      var checks = [];
-      var list = el("div", "verify-bad-reasons");
-      reasons.forEach(function (r) {
-        var lbl = el("label", "verify-bad-opt");
-        var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = r;
-        checks.push(cb);
-        lbl.appendChild(cb); lbl.appendChild(el("span", "", r));
-        list.appendChild(lbl);
-      });
-      badBox.appendChild(list);
-      var noteRow = el("div", "verify-bad-row");
-      var noteIn = document.createElement("input"); noteIn.type = "text"; noteIn.className = "verify-bad-note";
-      noteIn.placeholder = "한 줄 이유 (선택)"; noteIn.maxLength = 200; noteIn.setAttribute("aria-label", "아쉬웠던 이유 한 줄");
-      var bSave = el("button", "small", "저장"); bSave.type = "button";
-      noteRow.appendChild(noteIn); noteRow.appendChild(bSave);
-      badBox.appendChild(noteRow);
-      function sendRating(rating, pickedReasons, noteText) {
-        bGood.disabled = true; bBad.disabled = true; bSave.disabled = true;
-        api("/api/rating", {
+      if (it.knowhow_count) row.appendChild(el("span", "verify-kh", "노하우 " + it.knowhow_count));
+      box.appendChild(row);
+    });
+    // 평가는 답 전체에 한 번. 같은 값이 모든 항목에 저장된다
+    var picked0 = footer.items[0].rating;
+    if (footer.items.some(function (it) { return it.rating !== picked0; })) picked0 = "";
+    var acts = el("div", "verify-acts");
+    var bGood = el("button", "verify-btn" + (picked0 === "good" ? " is-picked" : ""), "좋았어요");
+    bGood.type = "button";
+    var bBad = el("button", "verify-btn" + (picked0 === "bad" ? " is-picked" : ""), "아쉬워요");
+    bBad.type = "button";
+    var savedNote = el("span", "verify-saved", "");
+    var badBox = el("div", "verify-bad-box"); badBox.hidden = true;
+    var checks = [];
+    var list = el("div", "verify-bad-reasons");
+    reasons.forEach(function (r) {
+      var lbl = el("label", "verify-bad-opt");
+      var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = r;
+      checks.push(cb);
+      lbl.appendChild(cb); lbl.appendChild(el("span", "", r));
+      list.appendChild(lbl);
+    });
+    badBox.appendChild(list);
+    var noteRow = el("div", "verify-bad-row");
+    var noteIn = document.createElement("input"); noteIn.type = "text"; noteIn.className = "verify-bad-note";
+    noteIn.placeholder = "한 줄 이유 (선택)"; noteIn.maxLength = 200; noteIn.setAttribute("aria-label", "아쉬웠던 이유 한 줄");
+    var bSave = el("button", "small", "저장"); bSave.type = "button";
+    noteRow.appendChild(noteIn); noteRow.appendChild(bSave);
+    badBox.appendChild(noteRow);
+    function sendRating(rating, pickedReasons, noteText) {
+      bGood.disabled = true; bBad.disabled = true; bSave.disabled = true;
+      Promise.all(footer.items.map(function (it) {
+        return connectPost("/api/rating", {
           run_id: footer.run_id, item_id: it.item_id || 0, rating: rating,
           reasons: pickedReasons || [], note: noteText || ""
-        }).then(function (r) {
-          bGood.disabled = false; bBad.disabled = false; bSave.disabled = false;
-          if (r && r.ok) {
-            it.rating = rating;
-            bGood.classList.toggle("is-picked", rating === "good");
-            bBad.classList.toggle("is-picked", rating === "bad");
-            savedNote.textContent = rating === "good" ? "기록됨" : "이유 기록됨";
-            if (rating === "good" || pickedReasons !== null) badBox.hidden = true;
-          }
-        }, function () { bGood.disabled = false; bBad.disabled = false; bSave.disabled = false; });
-      }
-      bGood.onclick = function () { badBox.hidden = true; sendRating("good", [], ""); };
-      bBad.onclick = function () {
-        badBox.hidden = !badBox.hidden;
-        if (!badBox.hidden) sendRating("bad", null, "");
-      };
-      bSave.onclick = function () {
-        var picked = checks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-        sendRating("bad", picked, noteIn.value.trim());
-      };
-      acts.appendChild(bGood); acts.appendChild(bBad); acts.appendChild(savedNote);
-      row.appendChild(acts);
-      wrap.appendChild(row);
-      wrap.appendChild(badBox);
-      box.appendChild(wrap);
-    });
+        }).then(function (r) { if (!r || !r.ok) throw new Error((r && r.error) || "평가를 저장하지 못했습니다"); it.rating = rating; });
+      })).then(function () {
+        bGood.disabled = false; bBad.disabled = false; bSave.disabled = false;
+        bGood.classList.toggle("is-picked", rating === "good");
+        bBad.classList.toggle("is-picked", rating === "bad");
+        savedNote.textContent = rating === "good" ? "기록됨" : (rating === "bad" ? "이유 기록됨" : "");
+      }, function (e) {
+        bGood.disabled = false; bBad.disabled = false; bSave.disabled = false;
+        savedNote.textContent = (e && e.message) || "평가를 저장하지 못했습니다";
+      });
+    }
+    bGood.onclick = function () { badBox.hidden = true; sendRating("good", [], ""); };
+    bBad.onclick = function () {
+      badBox.hidden = !badBox.hidden;
+      if (!badBox.hidden) sendRating("bad", [], "");
+    };
+    bSave.onclick = function () {
+      var picked = checks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+      sendRating("bad", picked, noteIn.value.trim());
+      badBox.hidden = true;
+    };
+    acts.appendChild(bGood); acts.appendChild(bBad); acts.appendChild(savedNote);
+    box.appendChild(acts); box.appendChild(badBox);
     return box;
   }
 
@@ -311,6 +344,7 @@
         node.classList.add("stopped");
       }
       node.appendChild(body);
+      foldWork(body);
       if (item.auto_summary && item.auto_summary.length) node.appendChild(renderAutoSummary(item.auto_summary));
       if (item.outcome === "paused") node.appendChild(resumeButton());
       if (item.footer) { var vf = renderVerifyFooter(item.footer); if (vf) node.appendChild(vf); }
@@ -363,6 +397,7 @@
       var grp = list.parentNode, count = grp.querySelectorAll(".work").length;
       grp.querySelector("summary").textContent = "작업 과정 · " + count + "단계";  // 누르면 아래로 펼쳐진다(팝업 아님)
     } else chat.appendChild(node);
+    if (item.type === "assistant") refreshFiles();
     scrollDown();
     if (item.type === "card") { markTitle(); updateSettingsAlert(); api("/api/state").then(syncRoster); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
   }
@@ -821,7 +856,7 @@
   function pastNode(m) {  // 저장된 메시지 한 개의 모양. 이어 가는 대화와 읽기 전용 보기가 같이 쓴다
     if (m.role === "user") return el("div", "msg me", m.text);
     var n = el("div", "msg bot"), body = el("div", "body", m.text);
-    if (m.html) body.innerHTML = m.html;  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
+    if (m.html) { body.innerHTML = m.html; foldWork(body); }  // render()와 같이 서버가 이스케이프해 만든 HTML만. 없으면(이전 서버) 글자 그대로
     n.appendChild(body); return n;
   }
   window.OhbubaChat = { hasMessages: function () { return !!chat.querySelector(".msg"); }, say: function (text) { setProgress(text); },
@@ -885,7 +920,6 @@
       if (r.error) { setProgress(r.error); return; }
       if (r.result === "run" || r.result === "queued" || r.result === "midrun") {
         if (input.value.trim() === text) { input.value = ""; autosize(); }
-        if (r.result === "run" && $("files-bar")) $("files-bar").hidden = true;  // 새 실행이 시작되면 앞 실행의 파일 목록은 내려놓는다
         staged = staged.filter(function (s) { return sent.indexOf(s) < 0; }); renderChips();
         setMidrunMode("now"); showStop(runActive);
       } else if (r.result !== "busy") setProgress("메시지를 받지 못했습니다. 다시 보내세요.");  // busy는 서버가 이유를 알린다
@@ -1442,13 +1476,14 @@
   }
   // 만든 파일 내려받기(Rev 1.4 B3). 작업 복사본은 숨김 폴더라 사용자가 직접 찾기 어렵다
   function refreshFiles() {
-    var bar = $("files-bar"); if (!bar) return;
     fetch("/api/files", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : { files: [] }; }).then(function (d) {
       var files = (d.files || []).filter(function (f) { return !f.byproduct && !f.too_big; });
-      bar.textContent = "";
-      if (!files.length) { bar.hidden = true; return; }
-      bar.hidden = false;
-      bar.appendChild(el("div", "files-title", "만든 파일 " + files.length + "개 — 내 폴더는 바뀌지 않았습니다. 필요한 파일을 받아 가세요."));
+      Array.prototype.forEach.call(chat.querySelectorAll(".files-bar"), function (old) { old.remove(); });
+      if (!files.length) return;
+      var logs = chat.querySelectorAll(".msg.bot details.work-log"), bots = chat.querySelectorAll(".msg.bot .body");
+      if (!logs.length && !bots.length) return;
+      var bar = el("div", "files-bar");
+      bar.appendChild(el("div", "files-title", "만든 파일 " + files.length + "개"));
       files.slice(0, 12).forEach(function (f) {
         var row = el("div", "files-row");
         var a = el("a", "link", f.name + " (" + (f.size < 1024 ? f.size + "B" : Math.round(f.size / 1024) + "KB") + ")");
@@ -1459,7 +1494,8 @@
       if (files.length > 1) {
         var z = el("a", "link", "모두 한꺼번에 받기(zip)"); z.href = "/api/files/zip"; z.setAttribute("download", ""); bar.appendChild(z);
       }
-    }).catch(function () { bar.hidden = true; });
+      (logs.length ? logs[logs.length - 1] : workLog(bots[bots.length - 1])).appendChild(bar);
+    }).catch(function () {});
   }
   function showProgress(d) {
     progressData = d; progressShownAt = Date.now();
