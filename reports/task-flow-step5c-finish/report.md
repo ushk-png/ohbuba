@@ -38,8 +38,11 @@
 - 로컬 전체 `pytest -q -n auto`: 3회. 1회차 5건 실패(미리보기 HTML 3종이 오래됨, 설정 분류 시험 1건, 조사표의 분류 칸을 잘못 고친 것 1건) → 고친 뒤 2회차 7404 passed → 바로 적용을 더한 뒤 3회차 7413 passed, 3 skipped, 5 xfailed
 - 웹에서 저장한 뒤 재시작 없이 커널 동작이 바뀌는 시험: `tests/test_workstyle_live_apply.py`(9개). 등록을 빼면 8개가 실패함을 확인하고 되돌림
 - 새 판정 코드 변형 확인 5개: 모두 시험이 적발(카드 조회의 방식 확인은 처음에 살아남아 시험을 추가함). 모두 원래대로 되돌림
-- 전체 CI(workflow_dispatch): 실행 뒤 갱신
-- 실행 횟수: 로컬 전체 시험 2회, 수동 전체 CI (갱신 예정), 실제 모델 호출 0회
+- 전체 CI(workflow_dispatch) 1회차: [실행 52184562767](https://github.com/ushk-png/ohbuba/actions/runs/52184562767)(`047529e`). 7개 중 5개 통과, `ubuntu / py3.13`과 `windows / py3.11`은 `test_conv_intake.py` 1건씩 실패. 시험 도우미 `drop()`이 파일 개수로 이름을 정해 두 스레드가 같은 임시 파일을 쓰던 경합(이번 기능과 무관)이며, 같은 상황을 재현한 뒤 첨부를 스레드 시작 전에 만들도록 고침(`0c4f185`)
+- 전체 CI 2회차(재시작 없이 적용을 더한 뒤, 사용자 요청): [실행 52187781206](https://github.com/ushk-png/ohbuba/actions/runs/52187781206)(`5eb7e75`)
+  - 통과: `ubuntu` py3.11·3.13, `windows` py3.11·3.13·3.13 locale
+  - **못 끝남:** `macos-self-hosted / py3.13`이 30분 넘게 멈춤(pytest 프로세스 CPU 0%, 전부터 있던 현상. 프로세스는 죽이지 않음), `macos-self-hosted / py3.11`은 그 뒤에서 대기. 같은 코드의 macOS 결과는 로컬 전체 시험(7413 passed)뿐이고, 1회차(`047529e`)에서는 macOS 두 작업 모두 통과
+- 실행 횟수: 로컬 전체 시험 2회, 수동 전체 CI 2회, 실제 모델 호출 0회
 
 ## 결정한 것
 
