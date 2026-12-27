@@ -9,6 +9,7 @@ import pytest
 
 from fakes import FakeClock, ScriptedApprover, make_rig
 from gitrepo import make_repo, use_fixture_identity
+from ohbuba.apps import commands as app_commands
 from ohbuba.gateway.base import ApprovalReply
 from ohbuba.gateway.cards import ApprovalPolicy
 from ohbuba.gateway.hub import Gateway
@@ -16,6 +17,7 @@ from ohbuba.gateway.registry import Capabilities
 from ohbuba.kernel import contract_hooks, stall_notice
 from ohbuba.safety import modes
 from ohbuba.safety.approval import unanswered
+from ohbuba.safety.approvallog import ApprovalLog
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.gate import RequestPolicy, SafetyGate
 from ohbuba.safety.provenance import Provenance
@@ -246,3 +248,27 @@ def test_old_and_new_records_are_still_read():
     assert stall_notice._denial_kind(_Kernel, "사용자가 거절함(묶음 카드 3건)", 0) is None
     assert stall_notice._denial_kind(_Kernel, "응답 없음(시간 초과, 안전하게 거절 처리): x", 0) == "timeout"
     assert stall_notice._denial_kind(_Kernel, "상한에 닿아 묻지 않고 하지 않음: x", 0) == "auto"
+
+
+@pytest.mark.parametrize(("skip", "word"), [("auto", "자동 모드라"), ("limit", "상한에 닿아"), ("", "만료"), (None, "거절")])
+def test_app_card_reason_matches_what_happened(skip, word):
+    class _Kernel:
+        _approver = ScriptedApprover(False) if skip is None else _Skips(skip)
+
+    if skip is not None:
+        _Kernel._approver.ask(card_for())
+    outcome = "rejected" if skip is None else "pending"
+    assert word in app_commands._card_why(_Kernel, outcome)
+
+
+@pytest.mark.parametrize(("skip", "result"), [("expired", "시간 초과"), ("", "거절")])
+def test_scheduled_card_expiry_is_not_logged_as_a_rejection(tmp_path, skip, result):
+    approver = ScriptedApprover(False)  # 예약 실행 승인자처럼 last_outcome 없이 last_skip만 남긴다
+    approver.last_skip = skip
+    approver.denial_message = "오류: 예약 실행이라 이 행동을 하지 않았습니다."
+    gate, env, audit, _ = _gate(tmp_path, approver)
+    log = ApprovalLog(tmp_path / "home")
+    gate._approval_log = log
+    verdict = gate.review(ShellRun(), UPLOAD, env, run_id=1, user_texts=[])
+    assert not verdict.proceed and _denials(audit)[0].startswith("예약 실행에서 하지 않음: ")
+    assert [r["result"] for r in log.rows()] == [result]

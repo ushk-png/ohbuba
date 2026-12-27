@@ -46,7 +46,7 @@ UNEXPECTED_TODO = "어부바를 다시 시작한 뒤 한 번 더 시도하고, �
 
 
 def _card_why(kernel: Any, outcome: str) -> str:
-    skipped = unanswered(kernel._approver)
+    skipped = unanswered(getattr(kernel, "_approver", None))
     if skipped and skipped != NO_ANSWER:  # 카드를 띄우지 않았다(자동 모드·상한): 만료도 거절도 아니다
         return f"카드: {skipped}"
     return CARD_WHY.get(outcome, "카드가 승인되지 않았습니다")
