@@ -55,6 +55,8 @@ def before_tool(kernel: Any, run: Any, name: str, args: dict[str, Any]) -> tuple
     if not enabled(kernel):
         return None, None
     state: State = run.step5c
+    if name == TOOL_NAME:  # 옮기기 전에 목록과 [중지]를 화면에 보인다
+        kernel._env.on_move_batch = _viewer(kernel)
 
     # 1) 사용자가 거절한 행동을 다른 길로 다시 시도하는지 차단
     denied_hit = state.denied.match(name, args)
@@ -80,6 +82,13 @@ def before_tool(kernel: Any, run: Any, name: str, args: dict[str, Any]) -> tuple
     return None, hint
 
 
+def _viewer(kernel: Any) -> Any:
+    emit = kernel.move_emit  # 웹 화면이 있을 때만 붙는다
+    if emit is None:
+        return None
+    return lambda batch: emit(batch.to_dict())
+
+
 def record_denial(kernel: Any, run: Any, name: str, args: dict[str, Any], *, reason: str = "", expired: bool = False, carded: bool = True) -> None:
     """사용자가 카드를 거절했을 때 기록한다(시간 초과/미응답이나 카드 없는 규칙 차단은 기록하지 않는다)."""
     if not enabled(kernel) or expired or not carded:
@@ -87,11 +96,13 @@ def record_denial(kernel: Any, run: Any, name: str, args: dict[str, Any], *, rea
     run.step5c.denied.record(name, args, reason=reason)
 
 
-def after_tool(kernel: Any, run: Any, name: str, args: dict[str, Any], *, ok: bool) -> None:
+def after_tool(kernel: Any, run: Any, name: str, args: dict[str, Any], *, ok: bool, data: Any = None) -> None:
     """도구 실행 직후: 요청에 없던 핵심 파일(인증, 설정, DB) 변경 감지(알림만, 묻지 않음)."""
     if not enabled(kernel) or not ok:
         return
     state: State = run.step5c
+    if name == TOOL_NAME and data and kernel.move_emit is not None:
+        kernel.move_emit(data)  # 끝난 상태로 고쳐 [전체 되돌리기]를 켠다
     touched: list[str] = []
     if name in ("files_edit", "files_delete"):
         p = str(args.get("path", "")).strip()

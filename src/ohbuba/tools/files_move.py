@@ -10,6 +10,9 @@
   못 되돌린 것은 목록으로 알린다.
 - 셸로 5개 이상 옮기려 하면 이 도구를 쓰라고 한 번 알린다.
 - action_class = WORKSPACE_WRITE, approval_scope = REVERSIBLE로 기존 승인 방식을 그대로 따른다.
+- 카드 없이 도는 도구라 작업 공간과 쓰기를 허용한 접근 폴더 안의 보통 파일만 옮긴다(files_edit와 같은 경로 규칙).
+  폴더, 링크, `.git`·`.ohbuba` 안, 어부바 설정 폴더, 비밀·보호 경로는 빼고 이유를 보인다.
+- git 작업 공간에서는 files_edit처럼 작업 복사본에서 옮긴다.
 """
 
 from __future__ import annotations
@@ -30,8 +33,10 @@ from typing import Any
 
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
+from ohbuba.safety import canary
 from ohbuba.safety.actions import ActionClass
-from ohbuba.safety.scope import Scope
+from ohbuba.safety.paths import is_sensitive_path
+from ohbuba.safety.scope import Scope, is_a1_protected_path, under_ohbuba_home
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 
 BULK_SHELL_MOVE_THRESHOLD = 5
@@ -268,6 +273,7 @@ def execute_move_batch(
     moves: Sequence[tuple[Path, Path]],
     *,
     excluded: Sequence[tuple[str, str]] = (),
+    blocked: Sequence[tuple[str, str, str]] = (),
     store: MoveStore | None = None,
     on_preview: Callable[[MoveBatch], None] | None = None,
     on_before_item: Callable[[MoveEntry, MoveBatch], None] | None = None,
@@ -306,6 +312,7 @@ def execute_move_batch(
             if fp is not None:
                 entry.size, entry.sha256 = fp
         batch.entries.append(entry)
+    batch.entries.extend(MoveEntry(src=s, dst=d, status="excluded", reason=why) for s, d, why in blocked)
 
     move_store = store or MoveStore()
     move_store.save(batch)
@@ -352,6 +359,7 @@ def execute_move_batch(
             else:
                 entry.status = "failed"
                 entry.reason = code
+            move_store.save(batch)  # 도중에 끊겨도 옮긴 것은 되돌릴 수 있게 하나마다 적는다
         batch.status = "stopped" if stop_ev.is_set() else "completed"
         move_store.save(batch)
         return batch
@@ -479,20 +487,50 @@ class FilesMove:
         return load_description(self.name)
 
     def _resolve(self, raw: str, env: ToolEnv) -> Path:
-        p = Path(os.path.expanduser(str(raw)))
-        if p.is_absolute():
-            return p
-        return (env.workspace.primary / p).resolve()
+        """옮겨도 되는 파일 경로로 바꾼다. 안 되면 ToolError(files_edit와 같은 작업 공간·접근 폴더 규칙에 더해 보호 항목을 뺀다)."""
+        ws = env.workspace
+        candidate = Path(os.path.expanduser(raw))
+        if not candidate.is_absolute():
+            candidate = ws.primary / candidate
+        if candidate.is_symlink():
+            raise ToolError("링크는 옮기지 않음", "링크를 따라가면 다른 파일이 옮겨집니다.", "실제 파일 경로를 지정하세요.")
+        path = ws.resolve(raw, extra="write")
+        if path.is_dir():
+            raise ToolError("폴더는 옮기지 않음", "files_move는 파일만 옮깁니다.", "파일 경로를 하나씩 지정하세요.")
+        folder = ws.extra_folder(path)
+        roots = [Path(folder.path)] if folder is not None else ws.roots
+        parts: tuple[str, ...] = path.parts
+        for root in roots:
+            if path.is_relative_to(root):
+                parts = path.relative_to(root).parts
+                break
+        lowered = {part.casefold() for part in parts}
+        home, base, oh_home = os.path.expanduser("~"), ws.primary.as_posix(), str(ohbuba_home())
+        text = path.as_posix()
+        if (lowered & {".git", ".ohbuba"}
+                or under_ohbuba_home(text, ohbuba_home=oh_home, home=home)
+                or is_a1_protected_path(text, ohbuba_home=oh_home, home=home, base=base)
+                or canary.is_decoy(text, ohbuba_home=oh_home, home=home, base=base)
+                or is_sensitive_path(raw, base=base, home=home) or is_sensitive_path(text, base=base, home=home)):
+            raise ToolError("보호하는 파일이라 옮기지 않음", "git·어부바 내부 파일과 비밀 파일은 이 도구로 옮기지 않습니다.",
+                            "재시도하지 말고 사용자에게 알리세요.")
+        return path
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         raw_moves = args.get("moves")
         if not isinstance(raw_moves, list) or not raw_moves:
             raise ToolError("옮길 목록이 비어 있습니다", "moves 배열에 최소 1개의 {src, dst}가 필요합니다.", "원본과 대상 경로를 넣어 다시 호출하세요.")
+        if env.workspace.in_git():  # files_edit와 같다: 고치는 순간부터 작업 복사본에서 일한다
+            env.workspace.ensure_worktree(env.session_id)
         pairs: list[tuple[Path, Path]] = []
+        blocked: list[tuple[str, str, str]] = []
         for idx, item in enumerate(raw_moves):
             if not isinstance(item, Mapping) or not item.get("src") or not item.get("dst"):
                 raise ToolError(f"moves[{idx}] 형식이 올바르지 않습니다", "각 항목에 src와 dst가 모두 있어야 합니다.", "{src, dst} 형태로 다시 보내세요.")
-            pairs.append((self._resolve(str(item["src"]), env), self._resolve(str(item["dst"]), env)))
+            try:
+                pairs.append((self._resolve(str(item["src"]), env), self._resolve(str(item["dst"]), env)))
+            except ToolError as exc:
+                blocked.append((str(item["src"]), str(item["dst"]), exc.what))
 
         raw_exc = args.get("exclude") or []
         excluded: list[tuple[str, str]] = []
@@ -501,8 +539,7 @@ class FilesMove:
                 if isinstance(x, Mapping) and x.get("path"):
                     excluded.append((str(x["path"]), str(x.get("reason") or "제외")))
 
-        on_preview = getattr(env, "on_move_batch", None)
-        batch = execute_move_batch(pairs, excluded=excluded, on_preview=on_preview)
+        batch = execute_move_batch(pairs, excluded=excluded, blocked=blocked, on_preview=env.on_move_batch)
 
         moved = [e for e in batch.entries if e.status == "moved"]
         skipped = [e for e in batch.entries if e.status not in ("moved", "planned")]
@@ -514,4 +551,4 @@ class FilesMove:
             lines.append(f"- 건너뜀 [{e.status}]: {e.src} -> {e.dst} ({e.reason})")
         if len(skipped) > 20:
             lines.append(f"- … 외 {len(skipped) - 20}건")
-        return ToolResult(ok=True, text="\n".join(lines), data=batch.to_dict())
+        return ToolResult(ok=True, text="\n".join(lines), meta={"batch": batch.to_dict()})
