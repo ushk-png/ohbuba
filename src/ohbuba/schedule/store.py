@@ -38,7 +38,7 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _RUN_NAME = re.compile(r"^\d{8}T\d{6}Z")  # 실행 기록 파일 이름(실행 칸의 UTC 시각, 수동 실행은 뒤에 M)
 FIELDS = ("id", "name", "schedule", "timezone", "prompt", "workdir", "limits", "approval_scope",
           "on_approval_needed", "memory", "notify", "enabled", "expires", "created_by", "nongit_edit_confirmed", "grace_level",
-          "skills", "tools")
+          "skills", "tools", "stop_on_spike")
 ON_APPROVAL = ("stop", "skip", "wait")
 MEMORY = ("read", "off")  # 저장을 허용하는 선택지는 두지 않는다
 NOTIFY = ("always", "on_issue", "digest")
@@ -91,6 +91,7 @@ class Schedule:
     grace_level: int | None = None  # 한도 재검토 유예 수준(0~3)을 이 예약만 덮어씀(Rev 2.3). 없으면 설정의 level_scheduled
     skills: list[str] = field(default_factory=list)  # 이 예약에서 쓸 승인된 스킬(2-E). 없으면 스킬 목록 없이 실행
     tools: list[str] = field(default_factory=list)  # 이 예약에서 쓸 승인된 도구(2-E 도구). 없으면 도구 없이 실행
+    stop_on_spike: bool = False  # 값 급변 때 멈춤(5단계 다: 예약마다 선택, 기본 끔)
     spec: Spec | None = None  # 읽을 때 계산(파일에는 쓰지 않음)
     warnings: list[str] = field(default_factory=list)
     error: str | None = None  # 파일이 깨졌으면 사유. 이때 예약은 꺼진 것으로 본다
@@ -124,6 +125,8 @@ class Schedule:
             data.pop("skills")
         if not data["tools"]:
             data.pop("tools")
+        if not data["stop_on_spike"]:
+            data.pop("stop_on_spike")
         return yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
 
 
@@ -239,6 +242,10 @@ def from_dict(raw: Any, cfg: dict[str, Any], *, file_id: str | None = None) -> S
     if not isinstance(skills_raw, list):
         warnings.append(f"skills 형식이 올바르지 않아 스킬 없이 실행합니다: {skills_raw!r}")
     tools = _name_list(raw.get("tools"), "tools", "도구", warnings)
+    stop_on_spike = raw.get("stop_on_spike", False)
+    if not isinstance(stop_on_spike, bool):
+        warnings.append(f"stop_on_spike 값 {stop_on_spike!r}이(가) 참/거짓이 아니라 꺼진 것으로 봅니다")
+        stop_on_spike = False
     name = raw.get("name") or sid
     sched = Schedule(
         id=sid, name=str(name), schedule=raw["schedule"], prompt=prompt, workdir=workdir, timezone=str(tz_name),
@@ -249,7 +256,7 @@ def from_dict(raw: Any, cfg: dict[str, Any], *, file_id: str | None = None) -> S
         memory=_choice(raw, "memory", MEMORY, d.get("default_memory", "read"), warnings),
         notify=_choice(raw, "notify", NOTIFY, d.get("default_notify", "always"), warnings),
         enabled=enabled, expires=expires, created_by=created_by, nongit_edit_confirmed=nongit_ok, grace_level=grace,
-        skills=skills, tools=tools, spec=spec,
+        skills=skills, tools=tools, stop_on_spike=stop_on_spike, spec=spec,
         warnings=warnings)
     if expires is not None:
         try:

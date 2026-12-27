@@ -378,6 +378,7 @@
     }
     else if (item.type === "stopcard") { node = renderStopCard(item); }
     else if (item.type === "prohibit_undo") { node = renderUndoCard(item); }
+    else if (item.type === "move_batch") { node = renderMoveBatch(item); }
     else if (item.type === "card") { node = renderCard(item); }
     else if (item.type === "noticecard") { node = el("div", "noticecard"); fillNoticeCard(node, item); }
     else return;
@@ -397,6 +398,7 @@
       var grp = list.parentNode, count = grp.querySelectorAll(".work").length;
       grp.querySelector("summary").textContent = "작업 과정 · " + count + "단계";  // 누르면 아래로 펼쳐진다(팝업 아님)
     } else chat.appendChild(node);
+    if (item.type === "card") syncPendingCardQueue();
     if (item.type === "assistant") refreshFiles();
     scrollDown();
     if (item.type === "card") { markTitle(); updateSettingsAlert(); api("/api/state").then(syncRoster); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
@@ -420,6 +422,47 @@
     });
   }
 
+  function syncPendingCardQueue() {  // 승인 카드는 한 장씩 보여 주고 기다리는 수를 함께 표시(5단계 다)
+    var cards = Array.prototype.slice.call(document.querySelectorAll("#chat .card[data-card-state='pending']"));
+    var waiting = Math.max(0, cards.length - 1);
+    cards.forEach(function (node, idx) {
+      node.classList.toggle("card-queued", idx > 0);
+      var badge = node.querySelector(".card-waiting-badge");
+      if (badge) {
+        badge.hidden = idx > 0 || waiting <= 0;
+        if (!badge.hidden) badge.textContent = "기다리는 카드 " + waiting + "장";
+      }
+    });
+  }
+  function renderMoveBatch(m) {  // 파일 이동 목록과 [중지]·[전체 되돌리기] 카드(5단계 다)
+    var node = el("div", "card move-batch-card");
+    fillMoveBatch(node, m);
+    return node;
+  }
+  function fillMoveBatch(node, m) {
+    node.textContent = "";
+    var entries = m.entries || [], moved = entries.filter(function (e) { return e.status === "moved"; }).length;
+    var skipped = entries.filter(function (e) { return e.status !== "moved" && e.status !== "planned" && e.status !== "undone"; }).length;
+    node.appendChild(el("h3", "", "파일 이동 · " + (m.status || "running")));
+    node.appendChild(el("div", "meta", "총 " + entries.length + "개 · 이동 " + moved + "개 · 건너뜀/충돌 " + skipped + "개"));
+    var ul = el("ul", "move-list");
+    entries.slice(0, 20).forEach(function (e) {
+      var li = el("li", "move-item move-st-" + (e.status || "planned"));
+      li.textContent = "[" + (e.status || "planned") + "] " + e.src + " -> " + e.dst + (e.reason ? " (" + e.reason + ")" : "");
+      ul.appendChild(li);
+    });
+    if (entries.length > 20) ul.appendChild(el("li", "move-item", "… 외 " + (entries.length - 20) + "건"));
+    node.appendChild(ul);
+    var acts = el("div", "move-actions");
+    var stopBtn = el("button", "small", "중지"); stopBtn.type = "button";
+    stopBtn.disabled = m.status !== "running";
+    stopBtn.onclick = function () { stopBtn.disabled = true; api("/api/moves/stop", { batch_id: m.batch_id }); };
+    var undoBtn = el("button", "small", "전체 되돌리기"); undoBtn.type = "button";
+    undoBtn.disabled = moved === 0 || m.status === "undone";
+    undoBtn.onclick = function () { undoBtn.disabled = true; api("/api/moves/undo", { batch_id: m.batch_id }); };
+    acts.appendChild(stopBtn); acts.appendChild(undoBtn);
+    node.appendChild(acts);
+  }
   function renderAutoCard(text) {  // 서버가 보낸 알림 글("…진행합니다: 제목\n  명령\n  위험: …\n  요청 출처: …")을 카드 모양으로 바꾼다(글자만 쓴다)
     var lines = String(text).split("\n").map(function (l) { return l.trim(); }), head = lines[0] || "";
     var auto = head.indexOf("자동 모드로") === 0, node = el("div", "card auto-card");
@@ -435,6 +478,11 @@
     var node = el("div", "card " + (c.risk === "high" ? "high" : ""));
     if (c.mismatch) node.appendChild(el("div", "warn", "⚠ " + c.mismatch));
     if (c.conversation_label) node.appendChild(el("div", "meta conv-line", "대화: " + c.conversation_label));  // 대화가 둘 이상일 때만 온다
+    node.dataset.cardState = c.state || "pending";
+    var waitBadge = el("div", "meta card-waiting-badge", "");
+    waitBadge.hidden = !(c.waiting_cards > 0);
+    if (c.waiting_cards > 0) waitBadge.textContent = "기다리는 카드 " + c.waiting_cards + "장";
+    node.appendChild(waitBadge);
     node.appendChild(el("h3", "", "승인 요청 · " + c.title));
     var plain = c.plain || (/작업 세트 상한/.test(c.title) ? "대화가 길어져 AI에게 더 많은 내용을 보냅니다. 비용이 조금 더 듭니다. 모르겠으면 승인해도 됩니다(작업 폴더 밖에는 영향이 없습니다)." : "");
     if (plain) node.appendChild(el("div", "card-plain", plain));
@@ -802,7 +850,8 @@
     if (entry.item.type === "card") { if (u.alerted) ring(entry.item); markTitle(); }
     if (entry.item.type === "stopcard") { fillStopCard(entry.node, entry.item); return; }
     if (entry.item.type === "noticecard") { fillNoticeCard(entry.node, entry.item); return; }
-    if (entry.item.type === "card") { fillCard(entry.node, entry.item); updateSettingsAlert(); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
+    if (entry.item.type === "move_batch") { fillMoveBatch(entry.node, entry.item); return; }
+    if (entry.item.type === "card") { entry.node.dataset.cardState = entry.item.state || ""; fillCard(entry.node, entry.item); syncPendingCardQueue(); updateSettingsAlert(); if (window.OhbubaHistory) window.OhbubaHistory.refresh(); }
   }
 
   var esRetry = 0, esTimer = null, sessionOver = false;
@@ -1735,7 +1784,7 @@
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
-    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "prohibit.", "verify."]],
+    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "prohibit.", "verify.", "multi_item."]],
     ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning."]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
     ["화면", ["ui."]],
@@ -1934,6 +1983,7 @@
     "prohibit.enabled": ["금지 사항 확인", "\"건드리지 마\"처럼 말한 대상은 바꾸기 직전에 확인해 막아요."],
     "intent.enabled": ["이해 기록", "요청을 어떻게 이해했는지 적어 항목과 유형을 보여 줘요. 바꾸면 새 대화부터 적용돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
+    "multi_item.enabled": ["여러 항목·파일 이동·예약 보조", "항목별 수행·미루기, 파일 이동 도구, 카드 한 장씩, 핵심 파일 알림, 예약 이어하기를 켜요. 끄면 기존과 같아요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
     "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],
     "channels.web.lan": ["같은 와이파이에서 접속", "다른 기기에서 웹 화면을 열 수 있게 합니다."],

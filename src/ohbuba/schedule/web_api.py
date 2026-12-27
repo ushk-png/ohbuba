@@ -306,6 +306,11 @@ class ScheduleWeb:
                 raw["expires"] = value
             else:
                 raw.pop("expires", None)
+        if "stop_on_spike" in f:
+            if bool(f.get("stop_on_spike")):
+                raw["stop_on_spike"] = True
+            else:
+                raw.pop("stop_on_spike", None)
         if raw.get("created_by") not in CREATED_BY:
             raw["created_by"] = "user_command"
         sched = from_dict(raw, self.cfg())

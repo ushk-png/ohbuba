@@ -206,6 +206,90 @@ class UnattendedRunner:
         return status
 
 
+    def resume_run(
+        self,
+        sched: Schedule,
+        stopped_run: dict[str, Any],
+        record: dict[str, Any],
+        *,
+        data_mode: str = "saved",
+        extra_budget_usd: float = 0.0,
+        requested_scope: Any = None,
+    ) -> str:
+        """멈춘 예약을 이어 실행한다(5단계 다): 권한은 예약 범위 그대로, 예산은 남은 금액 + 사용자가 더한 금액만."""
+        from ohbuba.checks.runtime import BoundChecks
+        from ohbuba.kernel.loop import Kernel
+        from ohbuba.kernel.session import new_session
+        from ohbuba.ledger import Ledger
+        from ohbuba.safety.audit import AuditLog
+        from ohbuba.schedule.step5c import build_resume_plan
+        from ohbuba.tools.workspace import Workspace, refuse_unsafe_root
+
+        plan = build_resume_plan(
+            sched, stopped_run, data_mode=data_mode, extra_budget_usd=extra_budget_usd, requested_scope=requested_scope
+        )
+        sid, rid = str(record.get("schedule_id")), str(record.get("run_id"))
+        home = ohbuba_home()
+        approver = UnattendedApprover(sched, ohbuba_home=home, gateway=self.gateway,
+                                      policy=self.config.approval_policy(), clock=self.clock)
+        # 권한은 예약 범위를 절대 넓히지 않는다
+        approver.allowed = frozenset(approver.allowed & plan.allowed_scope)
+        approver.max_cost_usd = plan.budget_usd
+        approver.max_cost_ceiling_usd = plan.budget_usd
+        approver.cost_reason = "이어하기 예산 상한(남은 금액 + 추가 금액)"
+        self.last_approver = approver
+        base = {
+            "unattended": True,
+            "resumed_from": plan.parent_run_id,
+            "resume_data_mode": plan.data_mode,
+            "approval_scope": sorted(approver.allowed),
+            "memory": approver.memory,
+            "on_approval_needed": approver.mode,
+            "cost_allowance_usd": plan.budget_usd,
+            "remaining_budget_usd": plan.remaining_budget_usd,
+            "extra_budget_usd": plan.extra_budget_usd,
+        }
+        try:
+            root = Path(sched.workdir).expanduser().resolve()
+            refuse_unsafe_root(root)
+        except OhbubaError as exc:
+            self.store.update_run(sid, rid, **base, note=f"작업 폴더를 쓸 수 없음: {exc.what}")
+            return "error"
+        cfg = run_config(self.config, sched)
+        session = new_session(Workspace([root]), self.profile)
+        session.kind = "scheduled"
+        session.bind_model(cfg.provider, cfg.model_name)
+        sink = _Capture()
+        ledger = Ledger(home / "state.db", session.session_id, self.clock)
+        audit = AuditLog(home / "state.db", session.session_id, self.clock)
+        run_status: str | None = None
+        pause_kind: str | None = None
+        self._progress_begin(sched)
+        try:
+            kernel = Kernel(config=cfg, model=self.model, tools=unattended_registry(self.tools_factory(), approver.memory),
+                            observer=self.observer, ledger=ledger, audit=audit, approver=approver, sink=sink,
+                            session=session, clock=self.clock, sleep=self.sleep, unattended=approver,
+                            skills_allowed=plan.allowed_skills, tools_allowed=plan.allowed_tools)
+            kernel.completion_checks = BoundChecks(ledger, cfg.limit("check_timeout_sec"), None).as_list()
+            kernel.handle(plan.resume_prompt)
+            run_status = kernel.last_run_status
+            pause_kind = kernel.paused_kind
+        finally:
+            audit.close()
+            ledger.close()
+            self._progress_end(sched)
+        response = sink.responses[-1] if sink.responses else None
+        status = final_status(response, run_status, approver)
+        text = redact(response.text)[:RESULT_MAX_CHARS] if response is not None else ""
+        self.store.update_run(
+            sid, rid, **base, session_id=session.session_id, outcome=response.outcome if response else None,
+            run_status=run_status, result=text, approvals=approver.approvals, prepared=approver.prepared,
+            waited_sec=round(approver.waited_sec, 1), stop_reason=approver.stop_reason,
+            cost_usd=round(self.observer.spend_usd_for_session(session.session_id), 6),
+            pause_kind=pause_kind,
+        )
+        return status
+
     def _progress_begin(self, sched: Schedule) -> None:
         """상단 상태와 진행 줄(U6)을 예약 실행에 다시 쓴다. 사용자 작업이 없을 때만 실행되므로 겹치지 않는다."""
         gw = self.gateway
