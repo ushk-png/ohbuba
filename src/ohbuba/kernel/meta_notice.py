@@ -214,20 +214,25 @@ def _mismatch_card(kernel: Any, run: Any, wrong: list[int]) -> None:
                            buttons=notice_cards.REAL_ONLY)
 
 
-def check(kernel: Any, run: Any) -> set[str]:
+def check(kernel: Any, run: Any, choose: Any = None) -> set[str]:
     """모델 호출 전(대화가 도구 결과까지 온전한 지점)에 부른다. 지금 참인 신호 종류를 돌려준다."""
     try:
         _compare_compactions(kernel, run, final=False)
         _judge_reactions(kernel, run, final=False)
         found = _conditions(kernel, run)
-        for kind, facts in found.items():
+        ready: list[str] = []
+        for kind in found:
             if kind not in run.meta.seen:
                 run.meta.seen.add(kind)
                 _event(kernel, run, "meta_signal", {"kind": kind, "call": run.calls})
             if (kind not in run.meta.sent
                     and not rules.is_short_run(run.calls + 1, rules.tuning(kernel._config.raw).short_run_calls)
                     and enabled(kernel._config, kind)):
-                _send(kernel, run, kind, facts)
+                ready.append(kind)
+        if choose is not None:  # 5단계(나): 신호 순서표에 따라 하나만. 밀린 것은 다음 호출에 다시 본다
+            ready = choose(ready)
+        for kind in ready:
+            _send(kernel, run, kind, found[kind])
         return set(found)
     except Exception as exc:  # noqa: BLE001 - 알림 실패가 작업을 막지 않는다
         with contextlib.suppress(Exception):
