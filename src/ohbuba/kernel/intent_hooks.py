@@ -113,14 +113,15 @@ def record(kernel: Any, raw: Any, *, path: str = "tool") -> str:
     current = items(kernel)
     if run is not None and run.intent.delivered and run.intent.recorded and parsed["relation"] == "새 일":
         parsed = {**parsed, "relation": "이어가기"}  # 작업 중에 더해진 일이 남은 항목을 지우지 않게 한다
-    touched = current.apply(parsed)
-    sync_requirements(kernel._session, current)
-    if run is not None:
-        state = run.intent
-        state.recorded, state.path, state.relation = True, path, parsed["relation"]
-        state.guesses = tuple(parsed["guesses"])
-        state.nudge = False
-        _safe(kernel, "저장", lambda: _save(kernel, run.run_id, touched))
+    with current.lock:  # 화면이 번호(row_id) 0인 항목을 읽지 않게, 저장해 번호를 받을 때까지 잡는다
+        touched = current.apply(parsed)
+        sync_requirements(kernel._session, current)
+        if run is not None:
+            state = run.intent
+            state.recorded, state.path, state.relation = True, path, parsed["relation"]
+            state.guesses = tuple(parsed["guesses"])
+            state.nudge = False
+            _safe(kernel, "저장", lambda: _save(kernel, run.run_id, touched))
     listed = "; ".join(f"{i.no}) {i.goal}" for i in current.active())
     return "기록했습니다." + (f" 지금 항목: {listed}" if listed else "")
 
@@ -277,14 +278,15 @@ def view(kernel: Any) -> dict[str, Any] | None:
     if not enabled(kernel):
         return None
     current = items(kernel)
-    live = current.active()
-    if not live:
-        return None
-    return {
-        "types": list(intent.TYPES),
-        "show_list": len(live) >= intent.LIST_ITEMS or current.risk >= 2,
-        "items": [{"id": i.row_id, "no": i.no, "goal": i.goal, "type": i.shown_type} for i in live],
-    }
+    with current.lock:  # record가 항목을 반영하고 저장하는 사이를 읽지 않는다
+        live = current.active()
+        if not live:
+            return None
+        return {
+            "types": list(intent.TYPES),
+            "show_list": len(live) >= intent.LIST_ITEMS or current.risk >= 2,
+            "items": [{"id": i.row_id, "no": i.no, "goal": i.goal, "type": i.shown_type} for i in live],
+        }
 
 
 def edit(kernel: Any, data: dict[str, Any]) -> dict[str, Any]:
