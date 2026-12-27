@@ -154,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-preflight", action="store_true", help="(시험용) 사전 점검을 건너뜀. 실제 평가에서는 쓰지 않는다")
     parser.add_argument("--keep", action="store_true", help="임시 폴더를 지우지 않는다")
     parser.add_argument("--methods", choices=("on", "off"), default="off", help="방법표를 켜고 돌릴지(비교용)")
+    parser.add_argument("--ask-rules", choices=("on", "off"), default="off", help="질문 규칙을 켜고 돌릴지(비교용)")
     args = parser.parse_args(argv)
     if args.trials < 1:
         parser.error("--trials는 1 이상이어야 합니다")
@@ -173,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
         import harness  # noqa: PLC0415
 
         harness.METHODS_CONFIG = "methods:\n  enabled: true\n"
+    if args.ask_rules == "on":
+        import harness  # noqa: PLC0415
+
+        harness.METHODS_CONFIG += "ask_rules:\n  enabled: true\n"
 
     specs = load_specs()
     wanted = select(specs, args.only, args.which)
@@ -201,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             summary = tr.summarize([r["pass"] for r in records], planned)
             results[case_id] = {**combine(records, planned), "run": {
                 "model": record["measure"].get("model"), "commit": commit, "case_version": version,
-                "settings": {"methods": args.methods, "trials": args.trials, "escalate": args.escalate, "total_limit_usd": args.total_limit,
+                "settings": {"methods": args.methods, "ask_rules": args.ask_rules, "trials": args.trials, "escalate": args.escalate, "total_limit_usd": args.total_limit,
                              "case_limits": spec.get("limits", {}), "pass_rule": spec.get("pass_rule", ""),
                              "judge": "코드 판정(모델 판정 없음)", "pass_k": "정한 횟수를 모두 성공해야 통과"}}}
             results_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")

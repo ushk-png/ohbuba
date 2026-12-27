@@ -41,6 +41,7 @@ _LIMIT = frozenset({
 
 _PLAIN = frozenset({
     "intent.enabled", "verify.enabled", "multi_item.enabled", "methods.enabled", "gear.enabled",
+    "ask_rules.enabled", "type_check.enabled", "read_write_check.enabled",
     "guards.block_repeats", "plan.enforce_steps", "reasoning.raise_on_failure", "escalation.enabled",
     "tuning.same_call_repeats", "tuning.short_run_calls", "tuning.no_progress_time_ratio",
     "approvals.scope_presets", "attachments.extract_max_chars", "attachments.keep_days", "attachments.max_file_mb",

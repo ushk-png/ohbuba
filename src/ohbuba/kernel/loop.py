@@ -66,6 +66,7 @@ from ohbuba.kernel import (
     checkpoint_hooks,
     contract_hooks,
     guards,
+    intent_checks,
     intent_hooks,
     limitreview,
     meta_notice,
@@ -419,6 +420,7 @@ class _RunState:
     intent: intent_hooks.State = field(default_factory=intent_hooks.State)  # 이해 기록(작업 설계서 2단계)
     prohibit: prohibit_hooks.State = field(default_factory=prohibit_hooks.State)  # 금지 사항(작업 설계서 3단계)
     step5c: step5c_hooks.State = field(default_factory=step5c_hooks.State)  # 여러 항목·파일 이동·예약 보조(5단계 다)
+    checks: intent_checks.State = field(default_factory=intent_checks.State)  # 4단계 보완
     method: methods_hooks.State = field(default_factory=methods_hooks.State)  # 방법표·기어(작업 설계서 5단계)
     intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
     verify: verify_status.RunTrace = field(default_factory=verify_status.RunTrace)  # 확인 상태 도구 기록(4단계)
@@ -1479,6 +1481,7 @@ class Kernel:
             prohibit_hooks.new_conversation(self)
             step5c_hooks.new_conversation(self)
             methods_hooks.new_conversation(self)
+            intent_checks.new_conversation(self)
             self._session.prohibitions = ()
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
@@ -1563,6 +1566,7 @@ class Kernel:
         parts = [self._base_prompt]
         if intent_hooks.enabled(self):  # 기억·스킬·앱 블록보다 앞(대화마다 바뀌지 않는 글)
             parts.append(intent_hooks.PROMPT)
+        parts += intent_checks.prompt_parts(self)  # 질문 규칙: 켰을 때만
         parts += methods_hooks.prompt_parts(self)  # 방법표: 켰을 때만, 대화 동안 그대로
         if self._memory_block:
             parts.append(self._memory_block)
@@ -1954,7 +1958,10 @@ class Kernel:
         step5c_tail = step5c_hooks.finish_run(self, run, ending.run_status)
         if step5c_tail and ending.text:
             ending = replace(ending, text=ending.text + step5c_tail)
+        guess_line = intent_checks.finish_run(self, run, ending.text or "", answered=ending.outcome == "answer")
         verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
+        if guess_line:  # 확인 상태 판정은 모델의 답만 보도록 뒤에 붙인다
+            ending = replace(ending, text=ending.text + guess_line)
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
@@ -2601,6 +2608,8 @@ class Kernel:
                 supervisor_hooks.inject_notice(self, "intent_edit", notice)
             for notice in prohibit_hooks.take_notices(run):
                 supervisor_hooks.inject_notice(self, "prohibit", f"{NOTICE_HEAD} {notice}")
+            for notice in intent_checks.take_notices(self, run):  # 빠진 산출물은 한 번만
+                supervisor_hooks.inject_notice(self, "intent_check", notice)
             for notice in methods_hooks.take_notices(self, run):  # 기어 1의 순서는 대화 끝에
                 supervisor_hooks.inject_notice(self, "gear", notice)
             signals = meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
@@ -2734,7 +2743,8 @@ class Kernel:
                 held = intent_hooks.hold_writes(self, run, response.tool_calls)  # 기록 없는 첫 쓰기는 한 번만 되돌린다
                 batched = self._batch_verdicts(run, [
                     c for c in response.tool_calls
-                    if c.id not in held and not prohibit_hooks.concerns(self, c.name, c.arguments)])
+                    if c.id not in held and not prohibit_hooks.concerns(self, c.name, c.arguments)
+                    and not intent_checks.concerns(self, run, c.name, c.arguments)])
                 self._batch_wait = max(0.0, self._approval_wait() - wait0)
                 interrupted = False
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
@@ -3192,6 +3202,9 @@ class Kernel:
         forbidden = prohibit_hooks.check(self, run, prepared)  # 승인 카드보다 먼저: 허용한 뒤에 막지 않는다
         if forbidden is not None:
             return forbidden
+        check_first = intent_checks.before_tool(self, run, name, args, tool)  # 읽기 유형의 첫 쓰기
+        if check_first is not None:
+            return ToolResult(False, check_first, keep_full=True)
         blocked_retry, step5c_hint = step5c_hooks.before_tool(self, run, name, args)
         if blocked_retry is not None:
             return ToolResult(False, blocked_retry, keep_full=True)
@@ -3300,6 +3313,7 @@ class Kernel:
         if name == "shell_run" and result.ok and not verdict.carded \
                 and getattr(self._approver, "approval_mode", None) in (AUTO, HIGH_ONLY):
             run.auto_installs.extend(shellrisk.package_installs(str(args.get("command", "")), shell=self._gate._shell))
+        intent_checks.after_tool(self, run, name, args, tool, ok=result.ok)
         step5c_hooks.after_tool(self, run, name, args, ok=result.ok, data=result.meta.get("batch"))
         if step5c_hint:
             result = replace(result, text=result.text + "\n\n" + step5c_hint, keep_full=True)
