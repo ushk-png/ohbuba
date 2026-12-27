@@ -11,6 +11,8 @@ import os
 import re
 from pathlib import Path
 
+from ohbuba.fileio import write_private
+
 REPRO_PARTS = (".ohbuba", "repro")
 
 TABLE = """방법표(일하는 순서. intent_set에 적은 유형의 줄을 따릅니다. 스킬을 쓰는 동안에는 스킬 절차가 앞섭니다):
@@ -31,7 +33,7 @@ TABLE = """방법표(일하는 순서. intent_set에 적은 유형의 줄을 따
 - 막히면 멈추거나 묻기 전에, 실패한 가정을 적고 대안 1~2개를 견줘 가장 나은 것을 한 번만 해 봅니다. 금지된 일, 사용자가 거절한 행동, 되돌리기 어려운 일, 밖에 영향을 주는 일은 대안에서 뺍니다. 스킬에서는 이 시도도 두 번의 고치기에 넣습니다.
 - 끝내기 전에 빠진 요구와 틀릴 수 있는 가정을 답을 쓰면서 한 번 봅니다. 스스로 한 점검은 "확인됨"의 근거가 아닙니다.
 - 참고 제안은 답의 맨 끝에 따로 둡니다. 본문은 물은 것만 답합니다. 일하면서 확인한 근거에서 나온 개선안, 주의점, 다음에 할 일이 있을 때만 2~3줄로 쓰고 이유와 단점을 하나씩 붙입니다. 제안만 하고 실행하지 않습니다. 근거가 없거나 사용자가 "이것만"이라고 하면 쓰지 않습니다.
-- 재현용 임시 파일은 작업 폴더의 .ohbuba/repro/ 아래에 만듭니다(끝나면 지워집니다)."""
+- 재현용 임시 파일은 파일 도구로 작업 폴더의 .ohbuba/repro/ 아래에 만듭니다(파일 도구로 만든 것은 끝나면 지워집니다)."""
 
 GEAR_HINT = ("\n- 기어는 사용자만 올립니다. 스스로 올리지 말고, 막혔으면 \"기어 1로 더 볼 수 있다\"고 한 줄로 알리기만 합니다.")
 
@@ -51,12 +53,19 @@ def prompt(gear: bool) -> str:
 
 
 # ------------------------------------------------------------------ 올려 달라는 말
-_WORD = r"(?:깊게|깊이(?:\s*있게)?|다각도로)"
+# 애매하면 올리지 않는다: 올려 달라는 말은 깊게·다각도로 바로 뒤에 부탁하는 말이 올 때, 또는 그 말만 있을 때다
+_FILL = r"(?:(?:좀|조금|더|한\s*번|다시|이번엔|이번에는)\s*)*"
+_WORD = r"(?:깊게|깊이\s*있게|다각도로)"
+_DO = (r"\s*(?:좀\s*)?(?:부탁|하자|해\s*(?:줘|줄래|줄\s*수|주(?:세요|십|시|라|겠)|봐(?![도야])|보자)"
+       r"|해서\s*(?:답|알려|말)|해(?=\s*(?:[.!~)(]|$)))")
+_SEE = r"(?:살펴|따져|알아|들어가|풀어)\s*(?:봐(?![도야서])|보자|보아|줘|주(?:세요|십|시|라|겠))"
 _ASK = re.compile(
-    rf"{_WORD}\s*(?:[가-힣A-Za-z]{{1,10}}\s+){{0,2}}?"
-    r"(?:봐|보[아고자]|살펴|분석|검토|생각|고민|조사|따져|파\s*[보봐]|풀어|점검|알아|해\s*(?:줘|주|봐|보)|들어가|부탁)"
-    rf"|^\s*(?:더\s*)?{_WORD}\s*(?:요|부탁)?\s*[.!~]*\s*$", re.M)
-_NOT = re.compile(rf"{_WORD}[^.!?\n]{{0,20}}?(?:지\s*(?:마|말|않)|필요\s*(?:는\s*)?없|말고|안\s*해도)")
+    rf"{_WORD}\s*{_FILL}(?:(?:분석|검토|생각|고민|조사|점검){_DO}|봐(?![도야서])|보자|{_SEE}|부탁)"
+    # "깊이"만 쓰면 물의 깊이일 수 있어, 문장 첫머리나 "~을/를" 뒤의 분석·검토·생각·고민만 받는다
+    rf"|(?:^|[을를은는]\s+){_FILL}깊이\s*{_FILL}(?:분석|검토|생각|고민){_DO}"
+    rf"|^\s*{_FILL}깊게\s*해\s*(?:줘|주세요|봐(?![도야]))"
+    rf"|^\s*{_FILL}{_WORD}\s*(?:요|부탁(?:해|해요|드려요)?)?\s*[.!~]*\s*(?:\(항목\s*\d{{1,2}}\))?$", re.M)
+_NOT = re.compile(r"(?:깊게|깊이(?:\s*있게)?|다각도로)[^.!?\n]{0,20}?(?:지\s*(?:마|말|않)|필요\s*(?:는\s*)?없|말고|안\s*해도)")
 _QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|'[^'\n]*'|‘[^’\n]*’|`[^`\n]*`")
 
 
@@ -80,16 +89,6 @@ def repro_dir(root: Path) -> Path:
     return root.joinpath(*REPRO_PARTS)
 
 
-def repro_files(root: Path) -> set[str]:
-    folder = repro_dir(root)
-    if folder.is_symlink() or not folder.is_dir():
-        return set()
-    found: set[str] = set()
-    for base, _dirs, files in os.walk(folder):  # 링크 폴더는 따라가지 않는다
-        found.update(str(Path(base) / name) for name in files)
-    return found
-
-
 def _read(manifest: Path) -> list[dict[str, object]]:
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -103,25 +102,30 @@ def _write(manifest: Path, entries: list[dict[str, object]]) -> None:
         manifest.unlink(missing_ok=True)
         return
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")
+    write_private(manifest, json.dumps(entries, ensure_ascii=False))
 
 
-def remember(manifest: Path, root: Path, paths: set[str], owner: str) -> None:
-    """이번 실행이 만든 파일을 적는다(어부바가 중간에 꺼져도 다음에 지울 수 있게)."""
-    _write(manifest, _read(manifest) + [{"root": str(root), "path": p, "owner": owner} for p in sorted(paths)])
+def remember(folder: Path, root: Path, path: Path, owner: str) -> None:
+    """만든 파일을 주인의 기록에 적는다(어부바가 중간에 꺼져도 다음에 지울 수 있게).
+    주인(프로세스-대화)마다 파일이 따로라 잠금이 필요 없다."""
+    manifest = folder / f"{owner}.json"
+    _write(manifest, _read(manifest) + [{"root": str(root), "path": str(path)}])
 
 
-def clean(manifest: Path, mine) -> None:
-    """mine(owner)가 참인 기록의 파일을 지운다. .ohbuba/repro 밖으로 나가는 경로는 지우지 않는다."""
-    keep = []
-    for entry in _read(manifest):
-        if not mine(str(entry.get("owner", ""))):
-            keep.append(entry)
+def clean(folder: Path, mine) -> None:
+    """mine(owner)가 참인 기록의 파일을 지운다. .ohbuba/repro 밖과 남의 기록에도 있는 경로는 지우지 않는다."""
+    manifests = list(folder.glob("*.json"))
+    held = {e["path"] for f in manifests if not mine(f.stem) for e in _read(f)}
+    for manifest in manifests:
+        if not mine(manifest.stem):
             continue
-        folder, path = repro_dir(Path(str(entry["root"]))), Path(str(entry["path"]))
-        if os.path.realpath(path.parent).startswith(os.path.realpath(folder)) and not folder.is_symlink():
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                keep.append(entry)
-    _write(manifest, keep)
+        keep = []
+        for entry in _read(manifest):
+            root, path = repro_dir(Path(str(entry["root"]))), Path(str(entry["path"]))
+            inside = os.path.realpath(path.parent).startswith(os.path.realpath(root)) and not root.is_symlink()
+            if inside and entry["path"] not in held:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    keep.append(entry)
+        _write(manifest, keep)

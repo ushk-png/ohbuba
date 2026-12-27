@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
+import subprocess
+import sys
+import threading
 
 import pytest
 
 from fakes import make_rig
+from gitrepo import make_repo
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.kernel import intent, intent_hooks, methods
 from ohbuba.models.fake import text_response, tool_response
@@ -111,6 +114,7 @@ def test_the_config_number_tells_the_table_apart(tmp_path, monkeypatch):
 @pytest.mark.parametrize("text", [
     "깊게 봐 줘", "더 깊게", "더 깊게 봐 줘 (항목 2)", "이 설계를 다각도로 검토해 줘", "다각도로 분석해",
     "깊게 생각해서 답해", "이번엔 좀 깊게 따져 봐", "깊이 분석해줘",
+    "좀 더 깊게", "이 설계를 좀 더 깊이 검토해 주세요", "깊게 부탁해", "깊게 해 줘",
 ])
 def test_words_that_ask_for_gear_one(text):
     assert methods.wants_deeper(text)
@@ -118,7 +122,10 @@ def test_words_that_ask_for_gear_one(text):
 
 @pytest.mark.parametrize("text", [
     "땅을 깊게 파는 방법 알려줘", "깊게 볼 필요 없어", "깊게 하지 마", "깊게 말고 빠르게 해 줘", '"깊게 봐 줘"라는 문구를 지워',
-    "`더 깊게` 버튼을 만들어", "물의 깊이가 얼마야?", "이 다각형을 그려 줘", "", "고쳐 줘",
+    "`더 깊게` 버튼을 만들어", "물의 깊이가 얼마야?",
+    "깊게 안 봐도 돼", "화분에 구근을 깊게 심어도 되는지 알아봐 줘", "잠을 깊이 자는 방법 알아봐 줘",
+    "수심이 깊게 보이는 사진 조사해줘", "수심 깊이 조사해 줘", "수심 깊이 분석해 줘", "칼집을 깊게 해 줘",
+    "깊게 분석해 주는 도구 알려줘", "깊게 생각해야 하나?", "깊게 봐야 해?", "이 다각형을 그려 줘", "", "고쳐 줘",
 ])
 def test_words_that_do_not(text):
     assert not methods.wants_deeper(text)
@@ -212,20 +219,100 @@ def test_repro_files_made_by_ohbuba_are_removed_and_the_users_are_not(tmp_path):
     (folder / "mine.py").write_text("x\n", encoding="utf-8")
     rig.kernel.handle("재현해 줘")
     assert not (folder / "try.py").exists() and (folder / "mine.py").exists()
-    assert not (ohbuba_home() / "repro.json").exists()
+    assert not list((ohbuba_home() / "repro").glob("*.json"))
 
 
-def test_leftovers_are_removed_next_time_and_nothing_outside_the_folder(tmp_path):
+@pytest.mark.parametrize("in_git", [False, True])
+def test_the_same_repro_path_is_removed_every_time(tmp_path, in_git):
+    step = tool_response(add(".ohbuba/repro/try.py", "print(1)\n"))
+    rig = rig_with(tmp_path, [step, text_response("끝"), step, text_response("끝")], table=True)
+    if in_git:  # 파일을 고치면 작업 복사본에서 일한다
+        make_repo(rig.workspace_root, {"a.txt": "a\n"})
+    for said in ("재현해 줘", "한 번 더"):
+        rig.kernel.handle(said)
+        primary = rig.kernel._env.workspace.primary
+        assert any("새 파일을 만들었습니다" in str(m.get("content")) for m in rig.model.requests[-1].messages)
+        assert (primary != rig.workspace_root) == in_git
+        assert not (methods.repro_dir(primary) / "try.py").exists()
+
+
+def test_a_file_that_was_already_there_stays_even_if_edited(tmp_path):
+    edit = ("files_edit", {"path": ".ohbuba/repro/mine.py", "start_line": 1, "end_line": 1,
+                           "old_text": "x", "new_text": "y"})
+    rig = rig_with(tmp_path, [tool_response(edit), text_response("끝")], table=True)
+    mine = methods.repro_dir(rig.workspace_root) / "mine.py"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("x\n", encoding="utf-8")
+    rig.kernel.handle("고쳐 줘")
+    assert mine.read_text(encoding="utf-8") == "y\n"
+
+
+def other_process(code: str) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-c", code])
+
+
+@pytest.mark.parametrize("alive", [True, False])
+def test_leftovers_go_only_when_their_process_is_surely_gone(tmp_path, alive):
     root = tmp_path / "ws"
     folder = methods.repro_dir(root)
     folder.mkdir(parents=True)
     left, outside = folder / "left.py", root / "keep.py"
     left.write_text("1\n", encoding="utf-8")
     outside.write_text("2\n", encoding="utf-8")
-    methods.remember(ohbuba_home() / "repro.json", root, {str(left), str(outside)}, f"{os.getpid() + 1}:1")
-    rig = rig_with(tmp_path, [text_response("답")], table=True)
-    rig.kernel.handle("안녕")
-    assert not left.exists() and outside.exists()
+    proc = other_process("import time; time.sleep(60)" if alive else "pass")
+    try:
+        if not alive:
+            proc.wait()
+        for path in (left, outside):
+            methods.remember(ohbuba_home() / "repro", root, path, f"{proc.pid}-c")
+        rig_with(tmp_path, [text_response("답")], table=True).kernel.handle("안녕")
+        # Windows에서는 죽었는지 확인하지 않아 남긴다
+        assert left.exists() == (alive or sys.platform == "win32") and outside.exists()
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_a_file_that_appears_while_a_tool_runs_is_not_taken(tmp_path):
+    slow = f'"{sys.executable}" -c "import time; time.sleep(2)"'
+    if sys.platform == "win32":
+        slow = "& " + slow
+    rig = rig_with(tmp_path, [tool_response(("shell_run", {"command": slow})), text_response("끝")], table=True)
+    folder = methods.repro_dir(rig.workspace_root)
+    folder.mkdir(parents=True)
+    other = threading.Timer(1.0, lambda: (folder / "other.py").write_text("x", encoding="utf-8"))  # 다른 대화가 만든 것
+    other.start()
+    rig.kernel.handle("실행해")
+    other.join()
+    assert (folder / "other.py").exists()
+
+
+def test_conversations_recording_at_once_lose_nothing(tmp_path):
+    store = tmp_path / "repro"
+
+    def record_many(owner):
+        for i in range(100):
+            methods.remember(store, tmp_path, tmp_path / f"{owner}-{i}", owner)
+
+    threads = [threading.Thread(target=record_many, args=(o,)) for o in ("1-a", "1-b")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(len(methods._read(f)) for f in store.glob("*.json")) == 200
+
+
+def test_a_path_another_conversation_also_recorded_is_kept(tmp_path):
+    store, folder = tmp_path / "repro", methods.repro_dir(tmp_path)
+    folder.mkdir(parents=True)
+    both = folder / "same.py"
+    both.write_text("x", encoding="utf-8")
+    for owner in ("1-a", "1-b"):
+        methods.remember(store, tmp_path, both, owner)
+    methods.clean(store, lambda o: o == "1-a")
+    assert both.exists()
+    methods.clean(store, lambda o: o == "1-b")
+    assert not both.exists()
 
 
 # ------------------------------------------------------------------ 따랐는지 기록

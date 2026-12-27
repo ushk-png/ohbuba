@@ -6,13 +6,15 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ohbuba.config import ohbuba_home
 from ohbuba.kernel import intent, intent_hooks, methods
 from ohbuba.safety import origin
+from ohbuba.safety.portshare import pid_dead
 
 _WRITE_TOOLS = frozenset({"files_edit", "files_delete"})
 
@@ -27,7 +29,7 @@ class State:
     ran: bool = False  # 셸이나 시험을 한 번이라도 돌렸다
     wrote: bool = False  # 프로젝트 파일을 바꿨다
     wrote_first: bool = False  # 무엇도 돌려 보기 전에 바꿨다
-    repro: set[str] = field(default_factory=set)  # 도구를 돌리기 직전에 있던 재현 파일
+    mark: int = 0  # 도구를 돌리기 직전의 산출물 장부 길이
 
 
 def settings(kernel: Any) -> tuple[bool, bool]:
@@ -54,12 +56,19 @@ def _scheduled(kernel: Any) -> bool:
     return kernel._unattended is not None or kernel._session.kind == "scheduled"
 
 
-def _manifest() -> Path:
-    return ohbuba_home() / "repro.json"
+def _manifests() -> Path:
+    return ohbuba_home() / "repro"
 
 
-def _owner(run: Any) -> str:
-    return f"{os.getpid()}:{run.run_id}"
+def _owner(kernel: Any) -> str:
+    """재현 파일 기록의 주인: 프로세스-대화. 동시에 도는 대화는 서로 다른 기록을 쓴다."""
+    return f"{os.getpid()}-{re.sub(r'[^A-Za-z0-9_-]', '_', str(kernel._session.conversation_id))}"
+
+
+def _gone(owner: str) -> bool:
+    """주인 프로세스가 확실히 죽었는가. 알 수 없으면(Windows 등) 남긴다."""
+    pid = owner.split("-", 1)[0]
+    return pid.isdigit() and int(pid) != os.getpid() and pid_dead(int(pid))
 
 
 # ------------------------------------------------------------------ 실행의 시작과 끝
@@ -68,7 +77,7 @@ def begin_run(kernel: Any, run: Any, *, resume: bool) -> None:
         run.method.gear, run.method.told = kernel._active_context().gear, True
     if not getattr(kernel, "repro_swept", False):  # 지난번에 남은 재현 파일은 처음 일할 때 지운다
         kernel.repro_swept = True
-        _safe(kernel, "정리", lambda: methods.clean(_manifest(), lambda o: not o.startswith(f"{os.getpid()}:")))
+        _safe(kernel, "정리", lambda: methods.clean(_manifests(), _gone))
 
 
 def user_said(kernel: Any, run: Any, text: str) -> None:
@@ -96,23 +105,32 @@ def take_notices(kernel: Any, run: Any) -> list[str]:
 
 def before_tool(kernel: Any, run: Any) -> None:
     if settings(kernel)[0]:
-        run.method.repro = methods.repro_files(kernel._env.workspace.primary)
+        run.method.mark = len(kernel._env.artifacts.since(0))
 
 
 def after_tool(kernel: Any, run: Any, name: str, prepared: Any, *, executed: bool) -> None:
     if not settings(kernel)[0]:
         return
-    state, root = run.method, kernel._env.workspace.primary
-    made = methods.repro_files(root) - state.repro
-    if made:
-        _safe(kernel, "기록", lambda: methods.remember(_manifest(), root, made, _owner(run)))
     if not executed or prepared is None:
         return
+    state = run.method
+    if name == "files_edit":
+        _safe(kernel, "기록", lambda: _note_repro(kernel, state.mark, str(prepared.args.get("path", ""))))
     if name == "shell_run":
         state.ran = True
     elif name in _WRITE_TOOLS and ".ohbuba" not in str(prepared.args.get("path", "")):
         state.wrote = True
         state.wrote_first = state.wrote_first or not state.ran
+
+
+def _note_repro(kernel: Any, mark: int, raw: str) -> None:
+    """파일 도구가 이번 호출에서 새로 만든 재현 파일만 어부바 것으로 적는다. 셸이 만든 파일은
+    누가 만들었는지 가릴 수 없어(다른 대화, 사용자) 적지 않고 남긴다."""
+    ws = kernel._env.workspace
+    path = ws.resolve(raw, extra="write")
+    if (ws.display(path), "생성") in kernel._env.artifacts.since(mark) and path.is_relative_to(
+            methods.repro_dir(ws.primary)):
+        methods.remember(_manifests(), ws.primary, path, _owner(kernel))
 
 
 def finish_run(kernel: Any, run: Any, *, paused: bool) -> None:
@@ -121,7 +139,7 @@ def finish_run(kernel: Any, run: Any, *, paused: bool) -> None:
     if table:
         _safe(kernel, "기록", lambda: _record(kernel, run))
         if not paused:  # 이어 할 일이 남으면 재현 파일을 둔다
-            _safe(kernel, "정리", lambda: methods.clean(_manifest(), lambda o: o == _owner(run)))
+            _safe(kernel, "정리", lambda: methods.clean(_manifests(), lambda o: o == _owner(kernel)))
 
 
 def _record(kernel: Any, run: Any) -> None:
