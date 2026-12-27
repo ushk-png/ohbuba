@@ -38,6 +38,7 @@ _TIMEOUT_PREFIX = "응답 없음(시간 초과"
 _USER_PREFIXES = ("사용자가 ", "자동 모드: 고위험 작업이 많아 멈췄고 사용자가")
 _BATCH_USER_PREFIX = "사용자가 묶음 카드"
 _SCHEDULED_ASK_PREFIX = "예약 실행에서 하지 않음"
+_LIMIT_PREFIX = "상한에 닿아"  # 승인 상한: 작업이 멈추고 멈춤 보고가 이유를 알린다
 
 
 def _schedule(delay: float, fn: Callable[[], None]) -> Any:
@@ -186,6 +187,8 @@ def watch_model_call(kernel: Any, run: Any) -> Iterator[None]:
 # ---------------------------------------------------------------- 거부
 def _denial_kind(kernel: Any, detail: str, approvals_before: int) -> str | None:
     """거부 줄 하나를 timeout / auto / None(알리지 않음)으로 가른다."""
+    if detail.startswith(_LIMIT_PREFIX):
+        return None
     if detail.startswith(_TIMEOUT_PREFIX):
         return "timeout"
     if detail.startswith(_SCHEDULED_ASK_PREFIX):  # 예약 실행: 정책 거부와 사용자 거절이 같은 앞부분이라 승인 기록으로 가른다

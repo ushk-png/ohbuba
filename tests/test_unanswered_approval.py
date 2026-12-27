@@ -247,7 +247,7 @@ def test_old_and_new_records_are_still_read():
     assert stall_notice._denial_kind(_Kernel, "사용자가 묶음 카드를 거절함(3건)", 0) == "timeout"
     assert stall_notice._denial_kind(_Kernel, "사용자가 거절함(묶음 카드 3건)", 0) is None
     assert stall_notice._denial_kind(_Kernel, "응답 없음(시간 초과, 안전하게 거절 처리): x", 0) == "timeout"
-    assert stall_notice._denial_kind(_Kernel, "상한에 닿아 묻지 않고 하지 않음: x", 0) == "auto"
+    assert stall_notice._denial_kind(_Kernel, "상한에 닿아 묻지 않고 하지 않음: x", 0) is None
 
 
 @pytest.mark.parametrize(("skip", "word"), [("auto", "자동 모드라"), ("limit", "상한에 닿아"), ("", "만료"), (None, "거절")])
@@ -272,3 +272,30 @@ def test_scheduled_card_expiry_is_not_logged_as_a_rejection(tmp_path, skip, resu
     verdict = gate.review(ShellRun(), UPLOAD, env, run_id=1, user_texts=[])
     assert not verdict.proceed and _denials(audit)[0].startswith("예약 실행에서 하지 않음: ")
     assert [r["result"] for r in log.rows()] == [result]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_a_card_refused_at_the_cap_gets_no_automatic_rule_notice(tmp_path, batch):
+    gw, _, ch = _gateway(ApprovalPolicy(max_approvals_per_task=0))
+    if batch:
+        work, audit = _batch(tmp_path, gw)
+    else:
+        gate, env, audit, _ = _gate(tmp_path, gw)
+
+        def work():
+            return gate.review(ShellRun(), UPLOAD, env, run_id=1, user_texts=[])
+
+    warnings: list[str] = []
+    kernel = type("K", (), {"_audit": audit, "_approver": gw})()
+    run = type("R", (), {"run_id": 1, "warn": staticmethod(warnings.append)})()
+    stall_notice._runs.clear()
+    stall_notice.begin_run(kernel, run)
+    work()
+    assert all(d.startswith("상한에 닿아 묻지 않고") for d in _denials(audit)) and _denials(audit)
+    stall_notice.after_tool(kernel, run, "shell_run", 0)
+    assert warnings == [] and not [t for t in ch.texts("progress") if t and "자동 규칙" in t]
+    # 틀린 예시: 진짜 자동 규칙 거부는 계속 알린다
+    audit.write("denial", run_id=1, tool="shell_run", ok=False, detail="자동 규칙: 보호 경로")
+    stall_notice.after_tool(kernel, run, "shell_run", 0)
+    assert warnings == [stall_notice.AUTO_RULE_TEXT.format(tool="shell_run")]
+    stall_notice._runs.clear()
