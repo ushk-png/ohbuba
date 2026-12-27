@@ -57,11 +57,12 @@ def test_draw_past_uses_html_for_answers_and_text_for_everything_else():
                 {"role": "assistant", "text": "**답**", "html": "<p><strong>답</strong></p>"},
                 {"role": "assistant", "text": "**옛 서버**"}]
     code = """
+function foldWork() {}
 function el(tag, cls, text) {
   return { cls: cls, textContent: text === undefined ? "" : text, innerHTML: null, kids: [], appendChild(k) { this.kids.push(k); } };
 }
 var chat = el("div", "chat");
-function noticeIcon() {} function scrollDown() {}
+function noticeIcon() {} function foldWork() {} function scrollDown() {}
 """ + JS[start:end] + """
 drawPast(__MESSAGES__);
 const dump = (n) => ({ cls: n.cls, text: n.textContent, html: n.innerHTML, kids: n.kids.map(dump) });

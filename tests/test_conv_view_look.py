@@ -25,6 +25,7 @@ def test_read_only_view_draws_messages_like_the_chat():
       var els = {{}}, window = {{ OhbubaChat: {{}} }}, state = {{}}, CHAN = {{}};
       function $(id) {{ if (!els[id]) {{ els[id] = document.createElement("div"); document.createElement("div").appendChild(els[id]); }} return els[id]; }}
       function el(tag, cls, text) {{ var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }}
+      function foldWork() {{}}
       function get() {{ return {{ then: function (f) {{ f({json.dumps(opened)}); }} }}; }}
       function note() {{}} function setContinue() {{}} function closePanels() {{}} function closeDrawer() {{}}
       {_fn(APP, "pastNode")}

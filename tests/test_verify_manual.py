@@ -106,3 +106,28 @@ def test_import_line_growth_is_not_a_test_change(removed, added, modified):
     report = classify_test_diff(_diff(removed, added), ("test_calc.py",))
     assert report.existing_test_modified is modified
     assert isinstance(report, TestDiffReport)
+
+
+def test_later_run_does_not_blame_a_function_added_earlier(tmp_path, monkeypatch):
+    monkeypatch.setenv("OHBUBA_HOME", str(tmp_path / "h"))
+    use_fixture_identity(monkeypatch)
+    ws = make_repo(tmp_path / "ws", {"calc.py": ADD + "\n", "test_calc.py": ADD_TEST})
+    cfg = Config()
+    cfg.raw["intent"] = {"enabled": False}
+    with_square = ADD + "\n\ndef square(a):\n    return a * a"
+    steps = [tool_response(("files_edit", {"path": "calc.py", "start_line": 1, "end_line": 2,
+                                           "old_text": ADD, "new_text": with_square})),
+             text_response("했습니다"),
+             tool_response(("files_edit", {"path": "calc.py", "start_line": 1, "end_line": 1,
+                                           "old_text": "def add(a, b):", "new_text": "def add(a, b):  # 합"})),
+             text_response("했습니다")]
+    rig = make_rig(tmp_path, steps, config=cfg, workspace_root=ws, approver=ScriptedApprover(True))
+    rig.session.profile = "coder"
+    checks = BoundChecks(rig.ledger, 30, approver=ScriptedApprover(True))
+    rig.kernel.completion_checks = [NamedCheck("tests", checks.tests)]
+    rig.kernel.handle("제곱 함수를 추가해 줘. 시험은 돌리지 마")
+    assert "- 시험은 돌리지 않음" in rig.sink.responses[-1].text
+    assert "tests: 통과" not in rig.sink.responses[-1].text
+    rig.kernel.handle("주석을 달아 줘")
+    item = rig.sink.responses[-1].footer["items"][0]
+    assert item["status"] == VERIFIED, item

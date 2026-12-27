@@ -37,6 +37,7 @@ from ohbuba.checks.runtime import (
     model_tests_fresh,
     run_result_files,
     snapshot_changes,
+    tests_forbidden_now,
     unverified_notes,
     workspace_fingerprint,
 )
@@ -1868,6 +1869,7 @@ class Kernel:
             self._session.program_ran = False
         if resume is None:  # 완료 검사는 이번 실행에서 바꾼 파일만 본다(/재개로 이어 가면 같은 실행이다)
             self._session.run_baseline = snapshot_changes(self._session)
+            self._session.run_prior_names = verify_status.names_at_run_start(self._session.workspace)
         self._daily_maintenance()
         for note in getattr(self, "_prefix_notes", []):  # 세션 시작 때 기억을 불러오며 생긴 알림(한 번만)
             run.warn(note)
@@ -3533,6 +3535,8 @@ class Kernel:
             if name == "tests":
                 if confirmed:
                     out.append(f"- {confirmed}")
+                elif tests_forbidden_now(self._session):
+                    out.append("- 시험은 돌리지 않음")
                 elif not self._session.tests_unspecified:
                     out.append("- tests: 통과")
                 continue
