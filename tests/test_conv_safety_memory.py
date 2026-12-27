@@ -239,25 +239,23 @@ def test_audit_masking_covers_the_values_of_every_kept_conversation(tmp_path):
 
 
 def test_masking_adds_little_time_to_an_audit_write(tmp_path):
+    """가리기에 드는 시간만 잰다. DB 쓰기까지 재면 디스크 속도 흔들림이 기준보다 커진다(Windows 실행기)."""
     import time
 
     approver = ScriptedApprover([True, False])
     rig, _, _ = _secret_in_a(tmp_path, approver)
     audit = rig.audit
+    assert audit.maskers  # 값 1개를 기억한 상태: 가리기가 걸려 있다
     text = "GET https://docs.example.com/page?x=1 " * 5
     loops = 2000
 
-    def per_write():
-        start = time.perf_counter()
-        for _ in range(loops):
-            audit.write("warning", tool="x", args=text, detail=text)
-        return (time.perf_counter() - start) / loops
-
-    with_masker = per_write()
-    audit.maskers.clear()
-    without = per_write()
-    print(f"감사 기록 한 번: 가리기 있음 {with_masker * 1e6:.0f}us, 없음 {without * 1e6:.0f}us")
-    assert with_masker - without < 0.005  # 한 번에 5ms 넘게 늘지 않는다(값 1개 기억 상태)
+    start = time.perf_counter()
+    for _ in range(loops):
+        audit._mask(text)  # 기록 한 번은 args와 detail 두 글을 가린다
+        audit._mask(text)
+    per_write = (time.perf_counter() - start) / loops
+    print(f"감사 기록 한 번의 가리기: {per_write * 1e6:.0f}us")
+    assert per_write < 0.005  # 한 번에 5ms 넘게 늘지 않는다
 
 
 def test_secret_values_mask_hides_plain_and_percent_encoded_forms_of_every_value():
