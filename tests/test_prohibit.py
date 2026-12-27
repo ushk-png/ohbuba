@@ -289,8 +289,9 @@ def test_editing_the_named_function_is_blocked_and_others_are_not(tmp_path):
 
 
 def test_a_shell_change_in_the_function_is_shown_not_reverted(tmp_path):
-    rig = rig_with(tmp_path, [tool_response(shell("sed -i.bak 's/return 1/return 9/' a.py")), text_response("끝")],
-                   files={"a.py": CODE})
+    change = "from pathlib import Path\np = Path('a.py')\np.write_text(p.read_text().replace('return 1', 'return 9'))\n"
+    rig = rig_with(tmp_path, [tool_response(shell("python3 s.py")), text_response("끝")],  # Windows에는 sed가 없다
+                   files={"a.py": CODE, "s.py": change})
     rig.kernel.handle("바꿔. login 함수는 건드리지 마")
     assert "return 9" in read(rig, "a.py") and "a.py의 login()" in tool_texts(rig)[0]
 
