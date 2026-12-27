@@ -24,6 +24,9 @@ TOOL_NAME = "intent_set"
 PROMPT = intent.PROMPT
 REMINDER_TEXT = ("아직 실행하지 않았습니다. 이해 기록이 없습니다. intent_set을 먼저 부르고 같은 호출을 다시 보내세요."
                  "(이 안내는 한 번만 합니다. 다시 보내면 그대로 진행합니다.)")
+MIDRUN_REMINDER_TEXT = ("아직 실행하지 않았습니다. 작업 중 새 말이 온 뒤 이해 기록이 그대로입니다. 추가나 정정이면 intent_set을 부르고 "
+                        "같은 호출을 다시 보내세요. 바뀔 것이 없으면 호출만 다시 보내세요.(이 안내는 한 번만 합니다.)")
+MIDRUN_HINT = "추가나 정정이면 intent_set도 함께 부르세요(도구 없이 답하면 답 끝의 @@intent)."
 _NOT_WRITES = frozenset({"plan_set", "ledger_record", TOOL_NAME})
 _TEST_COMMAND = re.compile(r"\b(pytest|unittest|npm (run )?test|go test|cargo test|make test|jest|vitest)\b")
 
@@ -38,6 +41,10 @@ class State:
     guesses: tuple[str, ...] = ()
     line: str | None = None  # 마지막으로 본 숨은 줄(도구 기록이 없으면 실행 끝에 반영)
     reminded: bool = False
+    reminder: str = REMINDER_TEXT  # 이번에 되돌린 호출에 붙일 글
+    delivered: bool = False  # 이 실행에 작업 중 새 말이 전달됐다
+    waiting: tuple[int, ...] = ()  # 전달했고 아직 기록과 잇지 않은 말의 번호
+    nudge: bool = False  # 전달한 뒤 기록이 바뀌지 않았다: 다음 쓰기 전에 한 번 알린다
     edits: int = 0
     tests: int = 0
     risk: int = 0
@@ -103,12 +110,15 @@ def record(kernel: Any, raw: Any, *, path: str = "tool") -> str:
         return "기록하지 못했습니다(relation은 새 일, 이어가기, 정정 중 하나). 다시 부르지 말고 작업을 진행하세요."
     run = kernel._run
     current = items(kernel)
+    if run is not None and run.intent.delivered and run.intent.recorded and parsed["relation"] == "새 일":
+        parsed = {**parsed, "relation": "이어가기"}  # 작업 중에 더해진 일이 남은 항목을 지우지 않게 한다
     touched = current.apply(parsed)
     sync_requirements(kernel._session, current)
     if run is not None:
         state = run.intent
         state.recorded, state.path, state.relation = True, path, parsed["relation"]
         state.guesses = tuple(parsed["guesses"])
+        state.nudge = False
         _safe(kernel, "저장", lambda: _save(kernel, run.run_id, touched))
     listed = "; ".join(f"{i.no}) {i.goal}" for i in current.active())
     return "기록했습니다." + (f" 지금 항목: {listed}" if listed else "")
@@ -118,6 +128,26 @@ def _save(kernel: Any, run_id: int, touched: list[intent.Item]) -> None:
     session, db = kernel._session, store(kernel)
     db.record(run_id, session.conversation_id, kernel._clock.time())
     db.save_items(run_id, session.conversation_id, touched)
+    _link(kernel, kernel._run, [i.row_id for i in touched if not i.changed])
+
+
+def _link(kernel: Any, run: Any, item_ids: list[int]) -> None:
+    seqs, run.intent.waiting = list(run.intent.waiting), ()
+    if seqs:
+        store(kernel).link(run.run_id, kernel._session.conversation_id, seqs, item_ids)
+
+
+def midrun_delivered(kernel: Any, run: Any, seq: int) -> str:
+    """작업 중에 온 말 하나를 모델에게 전달할 때. 돌려주는 글은 그 말 아래에 덧붙인다."""
+    if not enabled(kernel):
+        return ""
+    state = run.intent
+    if not state.recorded and state.line is not None:
+        record(kernel, state.line, path="line")  # 보내지 않게 된 답에 적혀 있던 기록
+    state.line = None  # 이 뒤에 적은 줄만 새 말을 반영한 것으로 본다
+    state.delivered, state.nudge = True, True
+    state.waiting += (seq,)
+    return MIDRUN_HINT
 
 
 def sync_requirements(session: Any, current: intent.Items) -> None:
@@ -147,15 +177,21 @@ def _is_write(kernel: Any, name: str, raw_args: str) -> bool:
 
 
 def hold_writes(kernel: Any, run: Any, calls: Any) -> frozenset[str]:
-    """그 턴의 첫 쓰기 전에 기록이 없으면 이번 응답의 쓰기 호출을 한 번만 되돌린다(돌려줄 호출 번호)."""
+    """이번 응답의 쓰기 호출을 한 번만 되돌린다(돌려줄 호출 번호). 첫 쓰기 전에 기록이 없거나, 작업 중 새 말을
+    전달한 뒤 기록이 바뀌지 않았을 때다. 되돌린 호출에 붙일 글은 run.intent.reminder."""
     state = run.intent
-    if (not enabled(kernel) or state.recorded or state.reminded or run.final_turn or not run.intent_fresh
-            or any(c.name == TOOL_NAME for c in calls)):
+    if not enabled(kernel) or run.final_turn or any(c.name == TOOL_NAME for c in calls):
+        return frozenset()
+    missing = not state.recorded and not state.reminded and run.intent_fresh
+    if not (missing or state.nudge):
         return frozenset()
     held = frozenset(c.id for c in calls if _is_write(kernel, c.name, c.arguments))
     if held:
-        state.reminded = True
-        kernel._observer.record_event(run.run_id, "intent_reminder", f"calls={len(held)}")
+        state.reminder = MIDRUN_REMINDER_TEXT if state.nudge else REMINDER_TEXT
+        kind = "intent_midrun_reminder" if state.nudge else "intent_reminder"
+        state.nudge = False
+        state.reminded = state.reminded or not state.recorded  # 기록이 없어도 두 번 되돌리지 않는다
+        kernel._observer.record_event(run.run_id, kind, f"calls={len(held)}")
     return held
 
 
@@ -205,8 +241,9 @@ def finish_run(kernel: Any, run: Any) -> None:
     if not enabled(kernel):
         return
     state = run.intent
-    if not state.recorded and state.line is not None:
+    if state.line is not None and (not state.recorded or state.waiting):
         record(kernel, state.line, path="line")
+    _safe(kernel, "저장", lambda: _link(kernel, run, []))  # 기록이 따라오지 않은 말도 번호는 남긴다
     _safe(kernel, "저장", lambda: _finish(kernel, run))
 
 

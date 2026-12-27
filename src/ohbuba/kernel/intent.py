@@ -210,13 +210,20 @@ CREATE TABLE IF NOT EXISTS intent_configs (
     parts TEXT NOT NULL,
     ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS intent_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL,
+    conversation_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,               -- 작업 중에 온 말의 번호(실행마다 1부터)
+    item_id INTEGER NOT NULL DEFAULT 0  -- intent_items.id. 0은 이어진 항목 없음
+);
 """
 
 _ITEM_COLUMNS = ("goal", "type", "research_first", "done_when", "done_source", "risk", "changed", "user_type")
 
 
 class Store:
-    """기존 기록 DB(state.db)의 새 표 셋. 글은 저장 전에 가린다."""
+    """기존 기록 DB(state.db)의 새 표 넷. 글은 저장 전에 가린다."""
 
     def __init__(self, db: Any) -> None:
         self._db = db
@@ -251,6 +258,13 @@ class Store:
                         (run_id, conversation_id, item.no, *values))
                     item.row_id = int(cur.lastrowid or 0)
 
+    def link(self, run_id: int, conversation_id: str, seqs: list[int], item_ids: list[int]) -> None:
+        with self._db:
+            for seq in seqs:
+                for item in item_ids or [0]:
+                    self._db.execute("INSERT INTO intent_messages (run_id, conversation_id, seq, item_id) VALUES (?,?,?,?)",
+                                     (run_id, conversation_id, seq, item))
+
     def config_no(self, parts: dict[str, Any], ts: float) -> int:
         """지시문·방법표·모델·감독관 설정·신호 기준의 조합마다 번호 하나."""
         text = redact(json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str))
@@ -261,7 +275,7 @@ class Store:
 
     def rows(self, table: str) -> list[dict[str, Any]]:
         """읽기용(시험)."""
-        if table not in {"intent_records", "intent_items", "intent_configs"}:
+        if table not in {"intent_records", "intent_items", "intent_configs", "intent_messages"}:
             raise ValueError(table)
         order = "run_id" if table == "intent_records" else "id"
         return [dict(r) for r in self._db.execute(f"SELECT * FROM {table} ORDER BY {order}").fetchall()]

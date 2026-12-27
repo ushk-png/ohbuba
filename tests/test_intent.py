@@ -14,6 +14,7 @@ from ohbuba.kernel import contract_hooks, intent, intent_hooks
 from ohbuba.kernel.work_contract import Requirement
 from ohbuba.models.fake import text_response, tool_response
 from test_integration import wait_for
+from test_midrun_apply import HookModel, _make_gw, _rig_with_gw, _run_turn_via_gw, _user_event
 
 
 def item(goal: str, type_: str = "고치기", **extra):
@@ -449,3 +450,132 @@ def test_the_model_cannot_bring_back_a_removed_item(tmp_path):
     intent_hooks.edit(rig.kernel, {"op": "remove", "ids": [intent_hooks.view(rig.kernel)["items"][1]["id"]]})
     rig.kernel.handle("계속")
     assert [i["goal"] for i in intent_hooks.view(rig.kernel)["items"]] == ["A"]
+
+
+# ------------------------------------------------------------------ 작업 중에 온 말(B)
+def midrun_rig(tmp_path, steps):
+    gw, web, _ = _make_gw()
+    model = HookModel([step(gw) if getattr(step, "takes_gateway", False) else step for step in steps])
+    rig = _rig_with_gw(tmp_path, model, gw)
+    rig.kernel._gate._shell = "posix"
+    return gw, web, rig
+
+
+def says(text: str, response):
+    """모델 호출 중에 사용자의 말이 온 것처럼 만든다."""
+    def make(gw):
+        def step(_req):
+            assert gw.submit(_user_event(gw, "web", text)) == "midrun"
+            return response
+        return step
+    make.takes_gateway = True
+    return make
+
+
+def record_call(*items, relation="새 일"):
+    return ("intent_set", args(*items, relation=relation))
+
+
+def write(name: str):
+    return ("files_edit", {"path": name, "start_line": 1, "end_line": 0, "old_text": "", "new_text": name})
+
+
+def links(rig):
+    by_id = {r["id"]: r["goal"] for r in rows(rig, "intent_items")}
+    return [(r["seq"], by_id.get(r["item_id"])) for r in rows(rig, "intent_messages")]
+
+
+def live_goals(rig):
+    return [i.goal for i in intent_hooks.items(rig.kernel).active()]
+
+
+@pytest.mark.intent_reminder
+@pytest.mark.parametrize("relation", ["이어가기", "새 일"])  # 새 일로 잘못 적어도 남은 항목은 지우지 않는다
+def test_an_added_request_becomes_an_item_linked_to_its_number(tmp_path, relation):
+    _gw, _web, rig = midrun_rig(tmp_path, [
+        says("b도 만들어 줘", tool_response(record_call(item("a 만들기")), write("a.txt"))),
+        tool_response(record_call(item("b 만들기"), relation=relation), write("a.txt"), write("b.txt")),
+        text_response("끝")])
+    _run_turn_via_gw(_gw, rig, "a 만들어 줘")
+    assert live_goals(rig) == ["a 만들기", "b 만들기"]
+    assert links(rig) == [(1, "b 만들기")]
+    assert not rig.observer.rows("events", kind="intent_midrun_reminder")
+
+
+@pytest.mark.intent_reminder
+def test_a_correction_changes_the_item_and_is_linked(tmp_path):
+    gw, _web, rig = midrun_rig(tmp_path, [
+        says("a 말고 b", tool_response(record_call(item("a 만들기")), write("a.txt"))),
+        tool_response(record_call(item("b 만들기", fix_item=1), relation="정정"), write("b.txt")),
+        text_response("끝")])
+    _run_turn_via_gw(gw, rig, "a 만들어 줘")
+    assert live_goals(rig) == ["b 만들기"] and links(rig) == [(1, "b 만들기")]
+    assert [r["changed"] for r in rows(rig, "intent_items")] == ["바뀜", ""]
+
+
+@pytest.mark.intent_reminder
+def test_without_a_new_record_the_next_write_is_returned_once(tmp_path):
+    seen = {}
+
+    def resend(req):
+        seen["tools"] = [str(m["content"]) for m in req.messages if m["role"] == "tool"]
+        return tool_response(write("b.txt"))
+
+    gw, _web, rig = midrun_rig(tmp_path, [
+        says("b로 해 줘", tool_response(record_call(item("만들기")), write("a.txt"))),
+        tool_response(write("b.txt")), resend, text_response("끝")])
+    _run_turn_via_gw(gw, rig, "만들어 줘")
+    assert seen["tools"][-1] == intent_hooks.MIDRUN_REMINDER_TEXT
+    assert (rig.session.workspace.primary / "b.txt").exists()
+    assert len(rig.observer.rows("events", kind="intent_midrun_reminder")) == 1
+    assert not rig.observer.rows("events", kind="intent_reminder")
+    assert links(rig) == [(1, None)]  # 기록이 따라오지 않아도 번호는 남는다
+    assert any(intent_hooks.MIDRUN_HINT in str(m["content"]) for m in rig.session.conversation if m["role"] == "user")
+
+
+@pytest.mark.intent_reminder
+def test_without_any_record_a_midrun_message_returns_the_write_only_once(tmp_path):
+    gw, _web, rig = midrun_rig(tmp_path, [
+        says("b로", tool_response(write("a.txt"))),
+        tool_response(write("b.txt")), tool_response(write("b.txt")), text_response("끝")])
+    _run_turn_via_gw(gw, rig, "만들어 줘")
+    assert (rig.session.workspace.primary / "b.txt").exists()
+    assert len(rig.observer.rows("events", kind="intent_midrun_reminder")) == 1
+    assert not rig.observer.rows("events", kind="intent_reminder")
+
+
+def test_a_line_in_the_final_answer_links_the_message(tmp_path):
+    gw, web, rig = midrun_rig(tmp_path, [
+        says("b도 알려 줘", tool_response(record_call(item("a 찾기", "조사·비교")))),
+        text_response("둘 다 답합니다.\n" + line(item("b 찾기", "조사·비교"), relation="이어가기"))])
+    _run_turn_via_gw(gw, rig, "a 알려 줘")
+    assert live_goals(rig) == ["a 찾기", "b 찾기"] and links(rig) == [(1, "b 찾기")]
+    assert "@@intent" not in "".join(web.texts())
+
+
+def test_the_line_of_an_unsent_answer_is_kept_and_not_linked_to_the_new_message(tmp_path):
+    gw, _web, rig = midrun_rig(tmp_path, [
+        says("b도", text_response("a입니다.\n" + line(item("a 답", "바로 답")))),
+        text_response("b입니다.")])
+    _run_turn_via_gw(gw, rig, "a?")
+    assert live_goals(rig) == ["a 답"] and links(rig) == [(1, None)]
+
+
+def test_off_adds_no_hint_and_links_nothing(tmp_path):
+    gw, _web, rig = midrun_rig(tmp_path, [
+        says("b로", tool_response(write("a.txt"))), text_response("끝")])
+    rig.kernel._active_context().intent_on = False  # 끈 채로 시작한 대화
+    _run_turn_via_gw(gw, rig, "만들어 줘")
+    assert not any(intent_hooks.MIDRUN_HINT in str(m["content"]) for m in rig.session.conversation)
+    assert not rows(rig, "intent_messages")
+
+
+@pytest.mark.intent_reminder
+def test_after_a_new_record_later_writes_are_not_returned(tmp_path):
+    gw, _web, rig = midrun_rig(tmp_path, [
+        says("b도", tool_response(record_call(item("a 만들기")), write("a.txt"))),
+        tool_response(record_call(item("b 만들기"), relation="이어가기")),
+        tool_response(write("b.txt")), text_response("끝")])
+    _run_turn_via_gw(gw, rig, "a 만들어 줘")
+    assert (rig.session.workspace.primary / "b.txt").exists()
+    assert not rig.observer.rows("events", kind="intent_midrun_reminder")

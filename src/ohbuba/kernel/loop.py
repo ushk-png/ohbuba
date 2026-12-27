@@ -2487,6 +2487,9 @@ class Kernel:
 
     def _cancel_remaining_tools(self, session: Any, calls: list[Any]) -> None:
         for skipped in calls:
+            if skipped.name == intent_hooks.TOOL_NAME and intent_hooks.enabled(self):  # 원래 요청의 기록은 남긴다
+                session.conversation.append(self._run_intent(skipped.id, skipped.arguments))
+                continue
             session.conversation.append({
                 "role": "tool",
                 "tool_call_id": skipped.id,
@@ -2538,6 +2541,9 @@ class Kernel:
                 "이 말이 온 시점까지 이미 실행한 변경:",
                 *changed_lines,
             ])
+            hint = intent_hooks.midrun_delivered(self, run, note.seq)
+            if hint:
+                block += "\n" + hint
             msg: dict[str, Any] = {"role": "user", "content": block}
             if images:
                 msg["x_images"] = list(images)
@@ -2697,7 +2703,7 @@ class Kernel:
                         return self._time_limit(run)
                     if call.id in held:
                         session.conversation.append(
-                            {"role": "tool", "tool_call_id": call.id, "content": intent_hooks.REMINDER_TEXT})
+                            {"role": "tool", "tool_call_id": call.id, "content": run.intent.reminder})
                         continue
                     if call.name == intent_hooks.TOOL_NAME and intent_hooks.enabled(self):
                         session.conversation.append(self._run_intent(call.id, call.arguments))
