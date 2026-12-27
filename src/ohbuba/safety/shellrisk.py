@@ -195,6 +195,9 @@ def _is_option(word: str) -> bool:
     return len(word) > 1 and word[0] == "-" and not word[1].isdigit()
 
 
+GIT_PUSH = "push"
+
+
 def _git_sub(words: list[str]) -> tuple[str | None, list[str]]:
     """git의 하위 명령과 나머지 인자(`-C dir`, `-c k=v` 같은 전역 옵션은 건너뜀)."""
     i = 1
@@ -545,7 +548,7 @@ class _Assessor:
                 self.add("exfil", raw)
         elif cmd == "git":
             sub, _ = _git_sub([cmd, *args])
-            if sub == "push":
+            if sub == GIT_PUSH:
                 self.add("exfil", raw)
         elif cmd == "aws" and len(low) >= 2 and low[0] == "s3" and low[1] in ("cp", "sync", "mv", "rm"):
             self.add("exfil", raw)

@@ -66,6 +66,7 @@ from ohbuba.kernel import (
     intent_hooks,
     limitreview,
     meta_notice,
+    prohibit_hooks,
     restore,
     stall_notice,
     stopreason,
@@ -395,6 +396,7 @@ class _RunState:
     plan_done: int = 0
     receipt: Receipt = field(default_factory=Receipt)  # 실제로 실행된 쓰기·명령 도구의 결과(2F-4 D1)
     nudge_allowed: bool = True  # 약속만 한 턴 재촉(D2): 슬래시 명령이 연 실행과 재개에는 쓰지 않는다
+    own_words: bool = True  # False면 이 요청 글은 어부바가 만든 것이라 금지 사항을 찾지 않는다
     nudged: bool = False  # 이 요청에서 이미 한 번 재촉했다
     nudge_next: bool = False  # 다음 모델 호출이 재촉 뒤의 호출이다(호출 기록의 용도 "nudge")
     stream_guard_fired: bool = False
@@ -409,6 +411,7 @@ class _RunState:
     mixed_telegram: bool = False  # 이번 턴에 텔레그램 말이 섞였는가
     mixed_remote_web: bool = False  # 이번 턴에 텔레그램 외 원격 채널 말이 섞였는가
     intent: intent_hooks.State = field(default_factory=intent_hooks.State)  # 이해 기록(작업 설계서 2단계)
+    prohibit: prohibit_hooks.State = field(default_factory=prohibit_hooks.State)  # 금지 사항(작업 설계서 3단계)
     intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
 
     def warn(self, text: str) -> None:
@@ -779,6 +782,9 @@ class Kernel:
             remote=lambda: self._turn_remote(), off=self._knowhow_off)
         self._env.knowhow = self._knowhow
         self._intent_store: Any = None  # kernel.intent.Store: 처음 저장할 때 만든다
+        self._prohibit_store: Any = None  # kernel.prohibit.Store: 처음 저장할 때 만든다
+        self.prohibit_undos: dict[str, list[tuple[str, str | None]]] = {}  # [되돌리기]에 쓸 저장본
+        self.prohibit_emit: Any = None  # 웹 화면이 연결되면 [되돌리기] 카드를 보낸다
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._memory_block = ""
         self._experience_block = ""
@@ -1457,6 +1463,8 @@ class Kernel:
             self._active_context().context_cap = None  # 올린 맥락 상한은 새 대화·/정리·이어가기에서 설정 값으로 돌아간다(권한에 가까워 이어받지 않는다)
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
             intent_hooks.new_conversation(self)  # 항목 목록과 켜짐 여부는 대화의 것
+            prohibit_hooks.new_conversation(self)
+            self._session.prohibitions = ()
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
             self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
@@ -1805,7 +1813,7 @@ class Kernel:
             run.warn("세션 검색 색인을 건너뜀: 색인 중 오류(본 작업은 계속함)")
 
     def handle(self, user_message: str, images: tuple[str, ...] = (), *, resume: _Paused | None = None,
-               nudge: bool = True) -> None:
+               nudge: bool = True, own_words: bool = True) -> None:
         """메시지 하나를 처리한다. 응답은 출구(finish)로만 나간다. images는 함께 보낼 첨부 이미지 파일 경로."""
         self._paused = None
         if self._pending_model is not None:
@@ -1817,6 +1825,7 @@ class Kernel:
             started=self._clock.monotonic() - (resume.elapsed if resume else 0.0),
             wait_base=self._approval_wait(),
             nudge_allowed=nudge and resume is None,
+            own_words=own_words,
             effort=self._call_effort(),
         )
         run.effort = stuck.start_effort(self, run.effort)
@@ -2162,6 +2171,8 @@ class Kernel:
             session.user_texts.append(user_message)
             session.turn_message = user_message  # 요청 출처 판정 전용 필드(첨부 안내 블록과 코드 블록은 판정이 뺀다)
             content = user_message
+        if run.own_words:  # 검토 뒤 고치기처럼 어부바가 쓴 글에서는 금지를 만들지 않는다
+            prohibit_hooks.user_said(self, run, session.turn_message)
         snippets = prefetch.collect(
             user_message, session.workspace, max_chars=self._env.limits.output_max_chars
         )
@@ -2533,6 +2544,7 @@ class Kernel:
                 session.user_texts.append(raw_text)
                 session.midrun_texts.append(raw_text)
                 self._log_message(run, "user", raw_text)
+            prohibit_hooks.user_said(self, run, session.midrun_texts[-1])
             already = run.executed_changes[:max(0, note.changed_count)]
             changed_lines = [f"- {item}" for item in already] if already else ["- 없음"]
             block = "\n".join([
@@ -2560,6 +2572,8 @@ class Kernel:
             self._plan_check.poll(run)
             for notice in intent_hooks.take_notices(self):  # 사용자가 화면에서 뺀·합친 항목
                 supervisor_hooks.inject_notice(self, "intent_edit", notice)
+            for notice in prohibit_hooks.take_notices(run):
+                supervisor_hooks.inject_notice(self, "prohibit", f"{NOTICE_HEAD} {notice}")
             signals = meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
             checkpoint_hooks.check(self, run, signals)  # F: 결정 지점 점검(기본 꺼짐)
             assembled = assemble(
@@ -2685,8 +2699,13 @@ class Kernel:
                     continue
                 wait0 = self._approval_wait()
                 stall_batch_approvals = stall_notice.approvals_mark(self)
+                for call in response.tool_calls:  # 같은 응답에 적은 금지 대상은 쓰기 전에 먼저 반영한다
+                    if call.name == intent_hooks.TOOL_NAME:
+                        prohibit_hooks.declare(self, call.arguments)
                 held = intent_hooks.hold_writes(self, run, response.tool_calls)  # 기록 없는 첫 쓰기는 한 번만 되돌린다
-                batched = self._batch_verdicts(run, [c for c in response.tool_calls if c.id not in held])
+                batched = self._batch_verdicts(run, [
+                    c for c in response.tool_calls
+                    if c.id not in held and not prohibit_hooks.concerns(self, c.name, c.arguments)])
                 self._batch_wait = max(0.0, self._approval_wait() - wait0)
                 interrupted = False
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
@@ -3135,6 +3154,9 @@ class Kernel:
     def _gated_run(self, run: _RunState, prepared: Prepared, verdict: Verdict | None = None) -> ToolResult:
         """게이트 검토 → 승인 해시 대조 → 의도 기록 → 실행 → 결과 기록 → 완료 표시 → 자동 커밋."""
         name, args, tool = prepared.name, prepared.args, prepared.tool
+        forbidden = prohibit_hooks.check(self, run, prepared)  # 승인 카드보다 먼저: 허용한 뒤에 막지 않는다
+        if forbidden is not None:
+            return forbidden
         if verdict is None:
             verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
                                         user_texts=self._session.user_texts, model_note=self._model_note)
@@ -3194,10 +3216,13 @@ class Kernel:
         if name in locks.WRITE_TOOLS:  # 같은 작업 폴더에 쓰는 도구는 한 번에 하나: 다른 대화가 쓰는 중이면 안내하고 기다린다
             write_lock = locks.folder_lock(str(self._env.workspace.original_root))
             locks.acquire(write_lock, locks.FOLDER_WAIT)
+        snapshot = prohibit_hooks.before_shell(self, name, args)  # 금지한 파일만 명령 직전에 저장한다
+        prohibit_note = ""
         exec_start = self._clock.monotonic()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
+            prohibit_note = prohibit_hooks.after_shell(self, run, snapshot)
             if write_lock is not None:
                 write_lock.release()
             self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
@@ -3236,6 +3261,8 @@ class Kernel:
         if name == "shell_run" and result.ok and not verdict.carded \
                 and getattr(self._approver, "approval_mode", None) in (AUTO, HIGH_ONLY):
             run.auto_installs.extend(shellrisk.package_installs(str(args.get("command", "")), shell=self._gate._shell))
+        if prohibit_note:
+            result = replace(result, text=result.text + prohibit_note, keep_full=True)
         self._count_receipt(run, name, tool, result)  # 여기까지 온 호출만 실제로 실행됐다(거절·인자 오류는 세지 않는다)
         if name == "shell_run":
             self._note_model_test(args, result)
@@ -3598,7 +3625,8 @@ class Kernel:
         self._observer.end_run(run_id, "review_revise" if revise else "review_pass")
         if revise:
             self.handle(
-                "검토가 REVISE입니다. 아래에 지적된 부분만 고치세요. 다른 내용은 바꾸지 마세요.\n" + text, nudge=False
+                "검토가 REVISE입니다. 아래에 지적된 부분만 고치세요. 다른 내용은 바꾸지 마세요.\n" + text,
+                nudge=False, own_words=False
             )
             if changed_paths(session):
                 self._observer.add_review_fix(run_id)

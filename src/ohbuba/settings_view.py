@@ -60,6 +60,7 @@ _PLAIN = frozenset({
 })
 
 _SECURITY = frozenset({
+    "prohibit.enabled",
     "channels.telegram.outbound", "channels.telegram.read_all", "channels.telegram.send_files",
     "channels.telegram.schedule_cards",
     "approvals.approve_high_risk_remote", "approvals.auto.confirm_by_speech", "approvals.auto.keep_across_restart",

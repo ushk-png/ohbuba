@@ -40,6 +40,12 @@ pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지
 clock = followup.clock
 
 
+# 공용 문구의 "파일은 고치지 마"는 금지 확인이 승인 단계보다 먼저 막는다. 여기서는 승인·백업 동작을 본다.
+@pytest.fixture(autouse=True)
+def no_ban_in_prompt(monkeypatch):
+    monkeypatch.setattr(followup, "PROMPT", "상태를 읽고 정리해줘.")
+
+
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     """임시 HOME과 git만 있는 가짜 PATH."""

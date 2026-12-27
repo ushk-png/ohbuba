@@ -40,7 +40,7 @@ from ohbuba.tools.registry import default_registry
 SEOUL = ZoneInfo("Asia/Seoul")
 LOCAL = SecurityDecl("high", "low", True)
 REMOTE = SecurityDecl("low", "high", False)
-PROMPT = "상태를 읽고 정리해줘. 파일은 고치지 마."
+PROMPT = "상태를 읽고 정리해줘."  # 금지 표현을 넣으면 승인 단계에 닿기 전에 막힌다(test_prohibit)
 
 
 @pytest.fixture(autouse=True)
