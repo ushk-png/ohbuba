@@ -27,7 +27,7 @@ NOTICE_KINDS = ("nudge", "seed", "open_notice",  # 기존 재촉, 시드 알림,
                 "checkpoint", "verify",  # 하네스 묶음 1-2차(kernel/checkpoint_hooks.py)
                 "escalation",  # 막혔을 때의 조언(kernel/stuck.py)
                 "intent_edit",
-                "prohibit")  # 사용자가 화면에서 뺀·합친 항목(kernel/intent_hooks.py)
+                "prohibit", "gear")  # 사용자가 화면에서 뺀·합친 항목(kernel/intent_hooks.py)
 LIMIT_KINDS = ("time", "cost", "steps")
 STOP_STATUS = "supervisor_stop"  # 실행 상태 이름(runs.status). 사용자에게 보이는 문구가 아니다
 STOP_NEXT = "이어서 하려면 `/재개` 또는 `이어서 해줘`라고 입력하세요."  # 정지 보고의 기존 이어 가기 문구와 같다

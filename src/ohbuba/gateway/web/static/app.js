@@ -288,9 +288,39 @@
       sendRating("bad", picked, noteIn.value.trim());
       badBox.hidden = true;
     };
-    acts.appendChild(bGood); acts.appendChild(bBad); acts.appendChild(savedNote);
-    box.appendChild(acts); box.appendChild(badBox);
+    acts.appendChild(bGood); acts.appendChild(bBad);
+    var pick = footer.deeper ? deeperButton(footer.items, acts) : null;
+    acts.appendChild(savedNote);
+    box.appendChild(acts); if (pick) box.appendChild(pick); box.appendChild(badBox);
     return box;
+  }
+
+  // [더 깊게]: 답당 하나. 항목이 여럿이면 어느 항목인지 고른다. 보내는 글에는 항목 번호만 넣는다(모델이 적은 글은 넣지 않는다)
+  function deeperButton(rows, acts) {
+    var go = el("button", "verify-btn", "더 깊게"); go.type = "button"; acts.appendChild(go);
+    var pick = rows.length > 1 ? el("div", "verify-bad-reasons") : null;
+    function ask(no, button) {
+      var body = { text: "더 깊게 봐 줘" + (no ? " (항목 " + no + ")" : ""), attachments: [] };
+      if (runActive && midrunApply) body.when = "after";  // 하던 일이 있으면 끝난 뒤에
+      go.disabled = true; if (button) button.disabled = true;
+      api("/message", body).then(function (r) {
+        if (r.error || ["run", "queued", "midrun"].indexOf(r.result) < 0) {
+          go.disabled = false; if (button) button.disabled = false;
+          setProgress(r.error || "메시지를 받지 못했습니다. 다시 보내세요."); return;
+        }
+        if (pick) pick.hidden = true;
+      }, function () { go.disabled = false; if (button) button.disabled = false; setProgress("서버와 연결이 끊겨 보내지 못했습니다."); });
+    }
+    if (pick) {
+      pick.hidden = true;
+      rows.forEach(function (it) {
+        var b = el("button", "small", "#" + it.item_no + " " + (it.goal || it.type_name || "")); b.type = "button";
+        b.onclick = function () { ask(it.item_no, b); };
+        pick.appendChild(b);
+      });
+      go.onclick = function () { pick.hidden = !pick.hidden; };
+    } else go.onclick = function () { ask(0); };
+    return pick;
   }
 
   function loadTypeStats() {
@@ -1789,7 +1819,7 @@
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
-    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "prohibit.", "verify.", "multi_item."]],
+    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "prohibit.", "verify.", "multi_item.", "methods.", "gear."]],
     ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning."]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
     ["화면", ["ui."]],
@@ -1987,6 +2017,8 @@
     "memory.enabled": ["기억 사용", "기억 기능을 켜거나 끕니다."],
     "prohibit.enabled": ["금지 사항 확인", "\"건드리지 마\"처럼 말한 대상은 바꾸기 직전에 확인해 막아요."],
     "intent.enabled": ["이해 기록", "요청을 어떻게 이해했는지 적어 항목과 유형을 보여 줘요. 바꾸면 새 대화부터 적용돼요."],
+    "methods.enabled": ["방법표", "유형별로 일하는 순서를 모델에게 알려 줘요. 바꾸면 새 대화부터 적용돼요."],
+    "gear.enabled": ["[더 깊게]", "답 아래 단추나 \"깊게\"라는 말로 한 번 더 깊게 봐요. 바꾸면 새 대화부터 적용돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
     "multi_item.enabled": ["여러 항목·파일 이동·예약 보조", "항목별 수행·미루기, 파일 이동 도구, 카드 한 장씩, 핵심 파일 알림, 예약 이어하기를 켜요. 끄면 기존과 같아요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],

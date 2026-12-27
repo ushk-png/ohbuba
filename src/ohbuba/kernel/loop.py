@@ -69,6 +69,7 @@ from ohbuba.kernel import (
     intent_hooks,
     limitreview,
     meta_notice,
+    methods_hooks,
     prohibit_hooks,
     restore,
     stall_notice,
@@ -418,6 +419,7 @@ class _RunState:
     intent: intent_hooks.State = field(default_factory=intent_hooks.State)  # 이해 기록(작업 설계서 2단계)
     prohibit: prohibit_hooks.State = field(default_factory=prohibit_hooks.State)  # 금지 사항(작업 설계서 3단계)
     step5c: step5c_hooks.State = field(default_factory=step5c_hooks.State)  # 여러 항목·파일 이동·예약 보조(5단계 다)
+    method: methods_hooks.State = field(default_factory=methods_hooks.State)  # 방법표·기어(작업 설계서 5단계)
     intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
     verify: verify_status.RunTrace = field(default_factory=verify_status.RunTrace)  # 확인 상태 도구 기록(4단계)
 
@@ -1476,6 +1478,7 @@ class Kernel:
             intent_hooks.new_conversation(self)  # 항목 목록과 켜짐 여부는 대화의 것
             prohibit_hooks.new_conversation(self)
             step5c_hooks.new_conversation(self)
+            methods_hooks.new_conversation(self)
             self._session.prohibitions = ()
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
@@ -1560,6 +1563,7 @@ class Kernel:
         parts = [self._base_prompt]
         if intent_hooks.enabled(self):  # 기억·스킬·앱 블록보다 앞(대화마다 바뀌지 않는 글)
             parts.append(intent_hooks.PROMPT)
+        parts += methods_hooks.prompt_parts(self)  # 방법표: 켰을 때만, 대화 동안 그대로
         if self._memory_block:
             parts.append(self._memory_block)
         if self._experience_block:
@@ -1843,6 +1847,7 @@ class Kernel:
         run.effort = stuck.start_effort(self, run.effort)
         run.intent_fresh = resume is None
         intent_hooks.items(self).risk = 0
+        methods_hooks.begin_run(self, run, resume=resume is not None)
         stall_notice.begin_run(self, run)  # 감독 4단계: 실행 시작 때의 감사 줄 위치를 기억한다
         if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
             run.granted, run.history = resume.granted, list(resume.history)
@@ -1860,6 +1865,7 @@ class Kernel:
             self._gate.clear_plan_grant()
             self._run = None
             self._requested_stop = None  # 쓰지 않은 멈춤 요청은 다음 실행으로 넘기지 않는다
+            methods_hooks.finish_run(self, run, paused=self._paused is not None)
         finish(self._sink, **report)
         pending, self._deferred = self._deferred, []
         for line in pending:  # 대화를 비우거나 새 실행을 시작하는 말 명령은 이 턴이 끝난 뒤에 돈다
@@ -1975,7 +1981,7 @@ class Kernel:
                           *self.drain_skill_notices()),
             receipt=receipt,
             stop_report=stop_report,
-            footer=verify_footer,
+            footer=methods_hooks.footer(self, run, verify_footer),
         )
 
     def _failed_report(self, run: _RunState, exc: Exception) -> dict[str, Any]:
@@ -2192,6 +2198,7 @@ class Kernel:
             content = user_message
         if run.own_words:  # 검토 뒤 고치기처럼 어부바가 쓴 글에서는 금지를 만들지 않는다
             prohibit_hooks.user_said(self, run, session.turn_message)
+            methods_hooks.user_said(self, run, session.turn_message)  # "깊게"라고 하면 기어 1
         snippets = prefetch.collect(
             user_message, session.workspace, max_chars=self._env.limits.output_max_chars
         )
@@ -2564,6 +2571,7 @@ class Kernel:
                 session.midrun_texts.append(raw_text)
                 self._log_message(run, "user", raw_text)
             prohibit_hooks.user_said(self, run, session.midrun_texts[-1])
+            methods_hooks.user_said(self, run, session.midrun_texts[-1])
             already = run.executed_changes[:max(0, note.changed_count)]
             changed_lines = [f"- {item}" for item in already] if already else ["- 없음"]
             block = "\n".join([
@@ -2593,6 +2601,8 @@ class Kernel:
                 supervisor_hooks.inject_notice(self, "intent_edit", notice)
             for notice in prohibit_hooks.take_notices(run):
                 supervisor_hooks.inject_notice(self, "prohibit", f"{NOTICE_HEAD} {notice}")
+            for notice in methods_hooks.take_notices(self, run):  # 기어 1의 순서는 대화 끝에
+                supervisor_hooks.inject_notice(self, "gear", notice)
             signals = meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
             checkpoint_hooks.check(self, run, signals)  # F: 결정 지점 점검(기본 꺼짐)
             assembled = assemble(
@@ -2938,6 +2948,7 @@ class Kernel:
                 self._audit.write("tool_error", run_id=run.run_id, tool=name, args=raw_args, ok=False,
                                   detail="인자 검사에서 도구 오류: " + exc.what)
             else:
+                methods_hooks.before_tool(self, run)
                 result = self._gated_run(run, prepared, verdict)
         if not result.ok:
             run.receipt.failed_calls += 1  # 영수증 꼬리표를 읽기만 한 턴에서도 유지할지 정한다(실패·거절·인자 오류)
@@ -3011,6 +3022,7 @@ class Kernel:
             run, name, prepared, result, executed=executed,
             workspace_root=self._session.workspace.primary,
         )
+        methods_hooks.after_tool(self, run, name, prepared, executed=executed)
         contract_hooks.record_evidence(self, name, prepared, result, blocked=blocked, test_run=test_run,
                                        error_key=None if result.ok else limitreview.error_key(result.text))
         meta_notice.add_step(

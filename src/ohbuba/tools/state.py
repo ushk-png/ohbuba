@@ -50,6 +50,10 @@ class ArtifactLog:
     def record(self, path: str, action: str) -> None:
         self._entries.append((path, action))
 
+    def since(self, mark: int) -> list[tuple[str, str]]:
+        """mark번째 뒤에 적힌 것."""
+        return self._entries[mark:]
+
     def recent(self, n: int = 5) -> list[tuple[str, str]]:
         seen: dict[str, str] = {}
         for path, action in self._entries:

@@ -33,6 +33,9 @@ from ohbuba.kernel.verify_status import (
 )
 from ohbuba.observe import Observer
 
+# Windows의 PowerShell은 따옴표로 감싼 경로를 &로 불러야 실행한다(안 그러면 문법 오류로 명령이 돌지 않는다)
+PY = f'"{sys.executable}"' if sys.platform != "win32" else f"& '{sys.executable}'"
+
 
 # ------------------------------------------------------------------ 1. 명령·파일·diff 판정 (맞는 예시 / 틀린 예시)
 def test_command_and_file_classifiers():
@@ -523,10 +526,10 @@ def test_shell_edit_after_passing_test_not_verified_and_clears_check_count(tmp_p
 
     cfg = Config()
     cfg.raw["intent"] = {"enabled": False}
-    pytest_cmd = f'"{sys.executable}" -m pytest -q'
+    pytest_cmd = f'{PY} -m pytest -q'
     # sed와 동일하게 같은 길이의 코드 수정(+ -> -)을 셸로 수행(Windows/macOS/Linux 공용)
     py_code = "from pathlib import Path; p = Path('calc.py'); p.write_text(p.read_text(encoding='utf-8').replace('a + b', 'a - b'), encoding='utf-8')"
-    shell_mutate = f'"{sys.executable}" -c "{py_code}"'
+    shell_mutate = f'{PY} -c "{py_code}"'
 
     steps = [
         tool_response(("files_edit", {
@@ -598,7 +601,7 @@ def test_non_git_folder_test_file_edit_holds_verified(tmp_path: Path, monkeypatc
     from ohbuba.models.fake import text_response, tool_response
 
     monkeypatch.setenv("OHBUBA_HOME", str(tmp_path / "ohhome"))
-    pytest_cmd = f'"{sys.executable}" -m pytest -q'
+    pytest_cmd = f'{PY} -m pytest -q'
     cfg = Config()
     cfg.raw["intent"] = {"enabled": False}
 
@@ -644,7 +647,7 @@ def test_non_git_folder_test_file_edit_holds_verified(tmp_path: Path, monkeypatc
         encoding="utf-8",
     )
     py_test_edit = "from pathlib import Path; p = Path('tests/test_calc.py'); p.write_text(p.read_text(encoding='utf-8').replace('== 3', '>= 0'), encoding='utf-8')"
-    shell_edit_test = f'"{sys.executable}" -c "{py_test_edit}"'
+    shell_edit_test = f'{PY} -c "{py_test_edit}"'
     rig2 = make_rig(
         tmp_path,
         [
