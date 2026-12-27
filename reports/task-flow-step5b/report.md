@@ -45,7 +45,7 @@
 
 ## 충돌과 한계
 
-- #309와 `kernel/loop.py`, `kernel/context.py`, `kernel/supervisor_hooks.py`, `config_schema.py`, `settings_view.py`, `app.js`, `settings-table.md`, `test_settings_basic_screen.py`가 겹칩니다. **#309를 먼저 병합**하면 이 PR에서 충돌을 풀고 설정 개수를 216으로 맞춥니다.
+- #309와 `kernel/loop.py`, `kernel/context.py`, `kernel/supervisor_hooks.py`, `config_schema.py`, `settings_view.py`, `app.js`, `settings-table.md`, `test_settings_basic_screen.py`가 겹칩니다. **#309를 먼저 병합**하면 이 PR에서 충돌을 풀고 설정 개수를 216으로 맞춥니다. (#309 병합 뒤 반영함: 설정 216개, 로컬 전체 7362 passed)
 - "버린 가설"은 모델이 자유롭게 쓰는 글이라 코드가 가려낼 수 없어, 실패한 명령만 다시 붙입니다.
 - 작업 중에 온 말은 이번 작업의 것만 다시 붙입니다.
 - 전환 횟수는 메모리에만 있어 어부바를 다시 켜면 0부터입니다.
