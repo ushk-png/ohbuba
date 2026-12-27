@@ -796,6 +796,7 @@ class Kernel:
         self._prohibit_store: Any = None  # kernel.prohibit.Store: 처음 저장할 때 만든다
         self.prohibit_undos: dict[str, list[tuple[str, str | None]]] = {}  # [되돌리기]에 쓸 저장본
         self.prohibit_emit: Any = None  # 웹 화면이 연결되면 [되돌리기] 카드를 보낸다
+        self.move_emit: Any = None  # 웹 화면이 연결되면 파일 이동 목록과 [중지]·[전체 되돌리기]를 보낸다
         self._verify_store: Any = None  # kernel.verify_status.VerifyStore: 처음 저장할 때 만든다
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._memory_block = ""
@@ -3313,7 +3314,7 @@ class Kernel:
                 and getattr(self._approver, "approval_mode", None) in (AUTO, HIGH_ONLY):
             run.auto_installs.extend(shellrisk.package_installs(str(args.get("command", "")), shell=self._gate._shell))
         intent_checks.after_tool(self, run, name, args, tool, ok=result.ok)
-        step5c_hooks.after_tool(self, run, name, args, ok=result.ok)
+        step5c_hooks.after_tool(self, run, name, args, ok=result.ok, data=result.meta.get("batch"))
         if step5c_hint:
             result = replace(result, text=result.text + "\n\n" + step5c_hint, keep_full=True)
         if prohibit_note:

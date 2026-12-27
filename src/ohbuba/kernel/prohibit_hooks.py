@@ -208,6 +208,15 @@ def touches(kernel: Any, name: str, args: dict[str, Any], tool: Any) -> list[Tou
         if name == "files_delete":
             return [Touch(prohibit.DELETE, path, True)]
         return [Touch(prohibit.MODIFY if os.path.exists(path) else prohibit.CREATE, path)]
+    if name == "files_move":  # 옮기기는 원래 자리에서는 지우기, 새 자리에서는 만들기·고치기다
+        out: list[Touch] = []
+        for entry in args.get("moves") or []:
+            if not isinstance(entry, dict):
+                continue
+            src, dst = (prohibit.norm(str(entry.get(key, "")), ws.primary, home) for key in ("src", "dst"))
+            out.append(Touch(prohibit.DELETE, src, True))
+            out.append(Touch(prohibit.MODIFY if os.path.exists(dst) else prohibit.CREATE, dst))
+        return out
     if name == "shell_run":
         return _shell_touches(kernel, str(args.get("command", "")))
     if name == "git_push":

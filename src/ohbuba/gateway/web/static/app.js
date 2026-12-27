@@ -483,15 +483,20 @@
     });
     if (entries.length > 20) ul.appendChild(el("li", "move-item", "… 외 " + (entries.length - 20) + "건"));
     node.appendChild(ul);
-    var acts = el("div", "move-actions");
+    var acts = el("div", "move-actions"), note = el("div", "hint");
+    function press(button, path) {  // 이 두 요청도 CSRF 확인 값이 필요하다
+      button.disabled = true;
+      function failed(text) { note.textContent = text || "처리하지 못했어요."; button.disabled = false; }
+      connectPost(path, { batch_id: m.batch_id }).then(function (r) { if (!r.ok) failed(r.error); }, function () { failed(); });
+    }
     var stopBtn = el("button", "small", "중지"); stopBtn.type = "button";
     stopBtn.disabled = m.status !== "running";
-    stopBtn.onclick = function () { stopBtn.disabled = true; api("/api/moves/stop", { batch_id: m.batch_id }); };
+    stopBtn.onclick = function () { press(stopBtn, "/api/moves/stop"); };
     var undoBtn = el("button", "small", "전체 되돌리기"); undoBtn.type = "button";
     undoBtn.disabled = moved === 0 || m.status === "undone";
-    undoBtn.onclick = function () { undoBtn.disabled = true; api("/api/moves/undo", { batch_id: m.batch_id }); };
+    undoBtn.onclick = function () { press(undoBtn, "/api/moves/undo"); };
     acts.appendChild(stopBtn); acts.appendChild(undoBtn);
-    node.appendChild(acts);
+    node.appendChild(acts); node.appendChild(note);
   }
   function renderAutoCard(text) {  // 서버가 보낸 알림 글("…진행합니다: 제목\n  명령\n  위험: …\n  요청 출처: …")을 카드 모양으로 바꾼다(글자만 쓴다)
     var lines = String(text).split("\n").map(function (l) { return l.trim(); }), head = lines[0] || "";
