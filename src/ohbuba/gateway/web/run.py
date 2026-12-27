@@ -666,6 +666,9 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.intent_fn = lambda data: intent_hooks.edit(kernel, data)
     adapter.prohibit_undo_fn = lambda undo_id: prohibit_hooks.undo(kernel, undo_id)
     kernel.prohibit_emit = lambda item: adapter._emit("item", item)
+    from ohbuba.kernel import verify_status
+    adapter.rating_fn = lambda data: verify_status.rate_item_api(kernel, data)
+    adapter.type_stats_fn = lambda: verify_status.type_stats_api(kernel)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)
     adapter.notice_fn = lambda op, data: notice_api(kernel, adapter, op, data)

@@ -180,4 +180,10 @@ def attach_telegram(config: Any, gateway: Any, err: TextIO, *, config_path: Path
     adapter.schedule_cards_fn = lambda: telegram_limits.load(config_path).schedule_cards
     connect_telegram(gateway, adapter)
     adapter.on_stop_work = lambda: gateway.stop_channel(adapter.name)
+    def _tg_rate(run_id: int, rating: str) -> None:
+        k = getattr(gateway, "kernel", None)
+        if k is not None:
+            from ohbuba.kernel import verify_status
+            verify_status.rate_run_all(k, run_id, rating, source="telegram")
+    adapter.on_rating = _tg_rate
     return adapter

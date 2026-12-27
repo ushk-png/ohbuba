@@ -27,6 +27,7 @@
       <nav id="sb-nav" class="sb-nav" aria-label="기능">
         <button type="button" id="sb-tools" class="sb-nav-item" aria-controls="panel-tools"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a3.5 3.5 0 0 0 4.6 4.6L13 17.2a2 2 0 0 1-2.8-2.8z"/><path d="M14.5 6.5 16.8 4.2M19.1 11.1l1.7-1.7"/><path d="M4 20l4.5-4.5"/></svg><span>연결된 도구</span></button>
         <button type="button" id="sb-schedule" class="sb-nav-item" aria-controls="panel-schedule"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>예약작업</span><span id="sb-sch-badge" class="badge" hidden></span></button>
+        <button type="button" id="sb-type-stats" class="sb-nav-item" aria-controls="panel-type-stats"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg><span>유형별 현황</span></button>
         <button type="button" id="sb-memory" class="sb-nav-item" aria-controls="panel-memory"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h11a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z"/><path d="M5 16.5a3 3 0 0 1 3-3h11"/></svg><span>기억</span></button>
       </nav>
       <div id="sb-filters" hidden>
@@ -121,6 +122,11 @@
       <div class="panel-head"><h2>연결된 도구</h2><button type="button" class="close" data-close="panel-tools">닫기</button></div>
       <p class="hint">어부바의 내장 도구, 사용자 도구, 스킬, 외부 앱입니다. 보기만 하는 화면이고, 켜기·끄기·삭제는 설정의 '스킬과 도구'에서 합니다.</p>
       <div id="tools-view"></div>
+    </aside>
+    <aside id="panel-type-stats" class="panel main-panel" aria-label="유형별 현황" hidden>
+      <div class="panel-head"><h2>유형별 현황</h2><button type="button" class="close" data-close="panel-type-stats">닫기</button></div>
+      <p class="hint">유형별 건수, 확인 상태, 평가입니다. 완료율은 코드로 확인할 조건이 있는 항목만 셉니다.</p>
+      <div id="type-stats-view" class="ts-view"></div>
     </aside>
     <aside id="panel-memory" class="panel main-panel" aria-label="기억" hidden>
       <div class="panel-head"><h2>기억</h2><button type="button" class="close" data-close="panel-memory">닫기</button></div>

@@ -34,9 +34,11 @@ from ohbuba.checks.runtime import (
     citation_optional_for,
     hide_upload_paths,
     local_tk_version,
+    model_tests_fresh,
     run_result_files,
     snapshot_changes,
     unverified_notes,
+    workspace_fingerprint,
 )
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
@@ -72,6 +74,7 @@ from ohbuba.kernel import (
     stopreason,
     stuck,
     supervisor_hooks,
+    verify_status,
 )
 from ohbuba.kernel.compact import (
     CAPTURE_HEAD,
@@ -413,6 +416,7 @@ class _RunState:
     intent: intent_hooks.State = field(default_factory=intent_hooks.State)  # 이해 기록(작업 설계서 2단계)
     prohibit: prohibit_hooks.State = field(default_factory=prohibit_hooks.State)  # 금지 사항(작업 설계서 3단계)
     intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
+    verify: verify_status.RunTrace = field(default_factory=verify_status.RunTrace)  # 확인 상태 도구 기록(4단계)
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -785,6 +789,7 @@ class Kernel:
         self._prohibit_store: Any = None  # kernel.prohibit.Store: 처음 저장할 때 만든다
         self.prohibit_undos: dict[str, list[tuple[str, str | None]]] = {}  # [되돌리기]에 쓸 저장본
         self.prohibit_emit: Any = None  # 웹 화면이 연결되면 [되돌리기] 카드를 보낸다
+        self._verify_store: Any = None  # kernel.verify_status.VerifyStore: 처음 저장할 때 만든다
         self._base_prompt = session.system_prompt  # 기억을 붙이기 전의 시스템 지시
         self._memory_block = ""
         self._experience_block = ""
@@ -1859,6 +1864,7 @@ class Kernel:
         self.last_stop = None
         if resume is None:
             self._session.model_tests_passed = None
+            self._session.model_tests_fingerprint = None
             self._session.program_ran = False
         if resume is None:  # 완료 검사는 이번 실행에서 바꾼 파일만 본다(/재개로 이어 가면 같은 실행이다)
             self._session.run_baseline = snapshot_changes(self._session)
@@ -1931,6 +1937,7 @@ class Kernel:
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
         self.last_run_status = ending.run_status
         intent_hooks.finish_run(self, run)
+        verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
@@ -1957,6 +1964,7 @@ class Kernel:
                           *self.drain_skill_notices()),
             receipt=receipt,
             stop_report=stop_report,
+            footer=verify_footer,
         )
 
     def _failed_report(self, run: _RunState, exc: Exception) -> dict[str, Any]:
@@ -2988,6 +2996,10 @@ class Kernel:
         blocked = (verdict is not None and not verdict.proceed) or self._audit.denied_after(audit_from, run.run_id)
         executed = prepared is not None and not blocked
         test_run = executed and name == "shell_run" and bool(_TEST_COMMAND.search(str(prepared.args.get("command", ""))))
+        verify_status.note_tool(
+            run, name, prepared, result, executed=executed,
+            workspace_root=self._session.workspace.primary,
+        )
         contract_hooks.record_evidence(self, name, prepared, result, blocked=blocked, test_run=test_run,
                                        error_key=None if result.ok else limitreview.error_key(result.text))
         meta_notice.add_step(
@@ -3464,8 +3476,11 @@ class Kernel:
             return
         counts = [int(n) for n in _PASSED_COUNT.findall(result.text)]
         passed = max(counts) if counts else 0
-        previous = self._session.model_tests_passed
+        fp = workspace_fingerprint(self._session.workspace.primary)
+        prev_fp = self._session.model_tests_fingerprint
+        previous = self._session.model_tests_passed if (prev_fp is not None and prev_fp == fp) else None
         self._session.model_tests_passed = max(previous or 0, passed)
+        self._session.model_tests_fingerprint = fp
 
     def _assemble_answer(self, model_text: str) -> str:
         """코드 작업의 답은 검사 결과 아래에 모델의 설명을 붙인다. 이번 턴에 파일을 바꾸지 않았으면 모델의 답을 그대로 쓴다."""
@@ -3502,6 +3517,9 @@ class Kernel:
     def _tests_confirmed(self) -> str:
         """이번 실행에서 테스트가 실제로 돌아 통과했으면 그 한 줄, 아니면 빈 문자열."""
         session = self._session
+        if session.model_tests_passed is not None and not model_tests_fresh(session):
+            session.model_tests_passed = None
+            session.model_tests_fingerprint = None
         if session.model_tests_passed is None and session.tests_passed is None:
             return ""
         count = max(session.model_tests_passed or 0, session.tests_passed or 0)

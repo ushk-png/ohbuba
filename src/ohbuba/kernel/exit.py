@@ -7,7 +7,7 @@ sink.deliver()를 부르는 곳은 이 파일 하나뿐이다(tests/test_exit_st
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from ohbuba.errors import OhbubaError
 from ohbuba.kernel.supervisor_hooks import compose_stop_message
@@ -60,6 +60,7 @@ class Response:
     text: str
     status: str
     files: tuple[dict[str, str], ...] = ()  # 이번 실행의 결과 파일: {"path": 작업 공간 기준 경로, "kind": text|binary|byproduct}
+    footer: dict[str, Any] | None = None  # 답 아래 한 줄(유형·확인 상태·노하우 수·평가). 대화 문맥에는 넣지 않는다
 
 
 class Sink(Protocol):
@@ -231,6 +232,7 @@ def finish(
     unverified_notes: tuple[str, ...] = (),
     files_location: str = "작업 복사본",
     stop_report: str | None = None,
+    footer: dict[str, Any] | None = None,
 ) -> Response | None:
     """응답을 조립해 내보내고 상태 줄을 갱신한다. 이 함수만 sink.deliver를 부른다.
 
@@ -273,6 +275,6 @@ def finish(
         body += _patch_section(patch)
     elif patch_error:
         body += f"\n\n패치를 만들지 못했습니다: {patch_error}"
-    response = Response(outcome=outcome, text=redact(body), status=redact(format_status(status)), files=tuple(files))
+    response = Response(outcome=outcome, text=redact(body), status=redact(format_status(status)), files=tuple(files), footer=footer)
     sink.deliver(response)
     return response

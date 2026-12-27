@@ -52,6 +52,8 @@ class WebAdapter(ChannelAdapter):
         self.apps_write_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 설정의 외부 앱 단추
         self.intent_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None  # 이해 기록 유형·합치기·빼기
         self.prohibit_undo_fn: Callable[[str], dict[str, Any]] | None = None  # 금지 파일 [되돌리기]
+        self.rating_fn: Callable[[dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 항목별 평가(4단계)
+        self.type_stats_fn: Callable[[], dict[str, Any]] | None = None  # 유형별 화면(4단계)
         self.stopcard_fn: Callable[[str, str], dict[str, Any]] | None = None  # 멈춤 제안 카드 단추(2F-50 PR-2): (카드 번호, 동작)
         self._stop_seq: dict[str, int] = {}
         self.notice_fn: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None  # 알림 표시·집계(run.py)
@@ -203,7 +205,8 @@ class WebAdapter(ChannelAdapter):
             self._emit("item", {"type": "assistant", "text": body, "html": to_html(body), "auto_summary": summary,
                                 "status": str(payload.get("status", "")), "outcome": payload.get("outcome"),
                                 "memory_notes": notes, "steps": self.take_steps(),
-                                "part": int(payload.get("part") or 1)})
+                                "part": int(payload.get("part") or 1),
+                                **({"footer": payload["footer"]} if isinstance(payload.get("footer"), dict) else {})})
         elif event.kind == ERROR:
             self._emit("item", {"type": "notice", "level": "error", "text": str(payload.get("text", ""))})
         elif event.kind == PROGRESS:

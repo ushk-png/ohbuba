@@ -65,6 +65,7 @@ class Session:
     tests_passed: Any = None
     program_ran: bool = False  # 이번 실행에서 만든 프로그램을 직접 실행해 성공했음(테스트는 아님)
     model_tests_passed: Any = None  # 이번 실행에서 모델이 직접 돌려 통과시킨 테스트 수(0이면 수는 모름, None이면 없음)
+    model_tests_fingerprint: Any = None  # 모델이 마지막으로 테스트를 통과시킨 시점의 작업 공간 파일 지문
     auto_tests_approved: Any = None
     turn_uploads: list = field(default_factory=list)  # 이번 실행에서 읽은 첨부 파일 경로
     citation_optional: bool = False  # 이번 요청이 첨부 요약·번역·코드 작성이라 인용을 요구하지 않음  # 이 세션에서 확인 카드로 승인한 자동 감지 명령들  # 이번 실행의 완료 검사 테스트가 통과시킨 테스트 수  # 이번 답에 테스트가 없어 검증하지 못했음(답 끝에 한 줄 알림)

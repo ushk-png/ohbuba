@@ -601,7 +601,7 @@ CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
                              "/api/approvals/level", "/api/stopcard", "/api/phone-auto-off", "/api/config/confirm",
                              "/api/config/cancel", "/api/config/undo", "/api/notice-mark",
-                             "/api/improvements", "/api/folders", "/api/intent", "/api/prohibit-undo"})
+                             "/api/improvements", "/api/folders", "/api/intent", "/api/prohibit-undo", "/api/rating"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -927,6 +927,15 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     status, body = adapter.notice_fn("stats", {})
                     self._json(status, body)
+            elif path == "/api/type_stats":  # 유형별 화면(4단계): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                elif not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                elif adapter.type_stats_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "유형별 집계를 쓸 수 없습니다"})
+                else:
+                    self._json(HTTPStatus.OK, adapter.type_stats_fn())
             elif path == "/api/improvements":  # 감독관 개선 후보와 장부(읽기만): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
                 if not self._local():
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
@@ -1467,6 +1476,15 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 else:
                     status, body = fn(str(data.get("op", "")), data)
+                    self._json(status, body)
+            elif path == "/api/rating":  # 항목별 평가(4단계): 쿠키·Origin(문지기) + 이 컴퓨터 + CSRF
+                fn = adapter.rating_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서만 평가할 수 있습니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    status, body = fn(data)
                     self._json(status, body)
             elif path == "/api/intent":  # 이해 기록의 유형 바꾸기·합치기·빼기: 쿠키·Origin(문지기) + 이 컴퓨터 + CSRF
                 fn = adapter.intent_fn

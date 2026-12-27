@@ -170,6 +170,7 @@ SETTINGS: tuple[Setting, ...] = (
        min=0.0, max=0.9),
     _s("prohibit.enabled", bool, True, "금지 사항 확인: 말로 금지한 대상은 바꾸기 직전에 대조해 막는다"),
     _s("intent.enabled", bool, True, "이해 기록(요청을 어떻게 이해했는지 적기). 바꾸면 새 대화부터 적용"),
+    _s("verify.enabled", bool, True, "확인과 평가(답 아래 확인 상태·평가 한 줄과 유형별 화면)"),
     _s("memory.enabled", bool, True, "기억(프로필·프로젝트 메모리) 사용"),
     _s("memory.save_mode", str, "auto", "기억 저장 방식: auto(저장 뒤 알림) | confirm(저장 전 확인 카드) | off(저장 안 함)",
        choices=("auto", "confirm", "off")),
