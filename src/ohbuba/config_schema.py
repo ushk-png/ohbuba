@@ -168,6 +168,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("context.auto_compact_stage1_min_share", (int, float), 0.10,
        "자동 압축 1단계(큰 도구 결과 줄이기)가 줄인 양이 줄이기 전 크기의 이 비율보다 작으면 캐시를 잃는 값이 더 커서 바로 요약 압축으로 넘어간다",
        min=0.0, max=0.9),
+    _s("prohibit.enabled", bool, True, "금지 사항 확인: 말로 금지한 대상은 바꾸기 직전에 대조해 막는다"),
     _s("intent.enabled", bool, True, "이해 기록(요청을 어떻게 이해했는지 적기). 바꾸면 새 대화부터 적용"),
     _s("memory.enabled", bool, True, "기억(프로필·프로젝트 메모리) 사용"),
     _s("memory.save_mode", str, "auto", "기억 저장 방식: auto(저장 뒤 알림) | confirm(저장 전 확인 카드) | off(저장 안 함)",

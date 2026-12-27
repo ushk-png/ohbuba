@@ -22,7 +22,7 @@ from ohbuba.gateway.telegram.api import TelegramError
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
-from ohbuba.kernel import improve_flow, intent_hooks
+from ohbuba.kernel import improve_flow, intent_hooks, prohibit_hooks
 from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
@@ -664,6 +664,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.approvals_fn = lambda op, data, local: approvals_api(kernel, op, data, local)
     adapter.model_fn = lambda op, data, local: model_api(kernel, op, data, local)
     adapter.intent_fn = lambda data: intent_hooks.edit(kernel, data)
+    adapter.prohibit_undo_fn = lambda undo_id: prohibit_hooks.undo(kernel, undo_id)
+    kernel.prohibit_emit = lambda item: adapter._emit("item", item)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)
     adapter.notice_fn = lambda op, data: notice_api(kernel, adapter, op, data)

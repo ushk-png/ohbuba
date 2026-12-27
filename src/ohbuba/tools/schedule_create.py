@@ -131,6 +131,12 @@ class ScheduleCreate:
         notes = []
         if self._store().path(sched.id).exists():
             notes.append("같은 내용의 예약이 이미 있습니다. 허용하면 그 예약을 이 내용으로 다시 저장합니다")
+        if (self.cfg().get("prohibit") or {}).get("enabled", True):  # 작업 설계서 3단계: 만들 때 금지 대상을 확인받는다
+            from ohbuba.kernel.prohibit_hooks import card_lines
+
+            lines = card_lines(sched.prompt, lambda token: (env.workspace.original_root / token).exists())
+            if lines:
+                notes.append("금지 대상을 확인하세요(틀리면 거절하고 지시문을 고치세요):\n" + "\n".join(lines))
         text = render_card(sched, self.cfg(), self._now(), created_by=self.origin, notes=notes)
         return ActionPreview(
             command_text="예약 만들기 확인\n" + text,

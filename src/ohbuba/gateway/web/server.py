@@ -601,7 +601,7 @@ CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
                              "/api/approvals/level", "/api/stopcard", "/api/phone-auto-off", "/api/config/confirm",
                              "/api/config/cancel", "/api/config/undo", "/api/notice-mark",
-                             "/api/improvements", "/api/folders", "/api/intent"})
+                             "/api/improvements", "/api/folders", "/api/intent", "/api/prohibit-undo"})
 
 
 def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
@@ -1476,6 +1476,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
                 else:
                     self._json(HTTPStatus.OK, fn(data))
+            elif path == "/api/prohibit-undo":  # 금지 파일 [되돌리기]: 이 컴퓨터 + CSRF. 값은 받지 않고 항목 번호만 받는다
+                fn = adapter.prohibit_undo_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서만 바꿀 수 있습니다")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                else:
+                    self._json(HTTPStatus.OK, fn(data.get("id")))
             elif path == "/api/stopcard":  # 멈춤 제안 카드 단추(2F-50 PR-2): 쿠키·Origin(문지기) + 이 컴퓨터 + CSRF. 값은 받지 않고 카드 번호와 동작만 받는다
                 fn = adapter.stopcard_fn
                 if fn is None or not local:
