@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.clock import Clock
+from ohbuba.schedule import resume
 from ohbuba.schedule.limits import Budget, consecutive_failures
 from ohbuba.schedule.store import Schedule, ScheduleStore
 
@@ -90,6 +91,9 @@ class Scheduler:
         self.max_queue = int(s.get("max_queue", 5))
         self.fail_cap = max(1, int(s.get("auto_disable_after_failures", 3)))
         self.budget = Budget(store, cfg)  # 예약별·전체 비용 상한(2B-3)
+        multi = cfg.get("multi_item") if isinstance(cfg.get("multi_item"), dict) else {}
+        self.resume_enabled = bool(multi.get("enabled", True))  # 이어하기는 multi_item.enabled 아래(새 설정 없음)
+        self._resume_lock = threading.Lock()
         self.events: list[dict[str, Any]] = []  # run_next가 만든 알림 거리(ScheduleLoop가 가져간다)
         self.queue: deque[Due] = deque()
         self.running: Due | None = None
@@ -151,6 +155,49 @@ class Scheduler:
             return False, "방금 같은 시각에 이미 실행을 넣었습니다. 잠시 뒤에 다시 하세요"
         self.queue.append(Due(sid, rid, now, late=False, manual=True))
         return True, "지금 실행할 대기열에 넣었습니다. 사용자 작업이 없을 때 바로 시작합니다"
+
+    # --- 멈춘 예약 이어하기(`/예약 이어하기 <ID>`, 웹 단추) ----------------------------------------
+    def resume_stopped(self, sid: str, *, data_mode: str = "saved", extra_usd: float = 0.0) -> tuple[bool, str]:
+        """사용자가 멈춘 실행을 이어 간다. (넣었는가, 안내 문구)."""
+        if not self.resume_enabled:
+            return False, "여러 항목·파일 이동·예약 보조(multi_item.enabled)가 꺼져 있어 이어하기를 쓰지 않습니다"
+        with self._resume_lock:  # 두 화면에서 동시에 눌러도 한 번만
+            sched = self.store.load(sid)
+            if not self.store.path(sid).exists():
+                return False, f"예약 {sid}을(를) 찾지 못했습니다"
+            if sched.error is not None or sched.spec is None:
+                return False, sched.error or "예약 파일을 읽지 못했습니다"
+            if self.paused():
+                return False, "모든 예약이 일시 정지되어 있습니다. /재개로 다시 켠 뒤 이어 가세요"
+            bad = self.store.verify(sid)
+            if bad is not None:
+                return False, f"{bad}. /예약 수정 {sid}로 지금 내용을 확인한 뒤 이어 가세요"
+            busy = (self.running is not None and self.running.schedule_id == sid) or any(
+                d.schedule_id == sid for d in self.queue)
+            parent = None if busy else resume.stopped_run(self.store.runs(sid))
+            if busy:
+                return False, "같은 예약이 이미 실행 중이거나 대기 중입니다"
+            if parent is None:
+                return False, "이어 갈 멈춘 실행이 없습니다"
+            if len(self.queue) >= self.max_queue:
+                return False, f"대기열이 가득 찼습니다(최대 {self.max_queue}개)"
+            now = self.now()
+            left = resume.remaining_usd(parent)
+            if left + extra_usd <= 0:
+                return False, ("멈춘 실행에 남은 금액이 없습니다. 이 컴퓨터에서 더할 금액을 정해 이어 가세요"
+                               "(예: /예약 이어하기 " + sid + " 추가=0.5)")
+            room = self.budget.ceiling(sched, now)
+            if room <= 0:
+                return False, "예약별 또는 전체 비용 상한에 닿아 이어 갈 수 없습니다"
+            rid = run_id(now) + "R"
+            record = self._record(sched, now, "queued", trigger="resume", started_by="user_command",
+                                  resume_of=parent["run_id"], resume_data_mode=data_mode, resume_extra_usd=extra_usd)
+            record["run_id"] = rid
+            if not self.store.claim_run(sid, rid, record):
+                return False, "방금 같은 시각에 이미 실행을 넣었습니다. 잠시 뒤에 다시 하세요"
+            self.queue.append(Due(sid, rid, now, late=False, manual=True))
+        return True, (f"이어하기를 대기열에 넣었습니다(쓸 수 있는 비용 최대 ${min(left + extra_usd, room):g}). "
+                      "사용자 작업이 없을 때 바로 시작합니다")
 
     # --- 시작 때 정리 --------------------------------------------------------------------
     def recover(self) -> list[dict[str, Any]]:

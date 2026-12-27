@@ -17,7 +17,16 @@ from typing import Any
 
 from ohbuba.attachments.names import is_upload_path
 from ohbuba.errors import ToolError
-from ohbuba.safety import canary, card_cuts, cardfacts, modes, shellrisk, signals, source_tag
+from ohbuba.safety import (
+    canary,
+    card_cuts,
+    card_query,
+    cardfacts,
+    modes,
+    shellrisk,
+    signals,
+    source_tag,
+)
 from ohbuba.safety import origin as origin_mod
 from ohbuba.safety import plan_grant as plan_grant_mod
 from ohbuba.safety import rules as rules_mod
@@ -420,6 +429,10 @@ class SafetyGate:
     @property
     def audit(self) -> AuditLog:
         return self._audit
+
+    def would_card(self, tool: Any, args: dict[str, Any], env: ToolEnv) -> bool:
+        """지금 방식에서 카드가 뜰 일인가를 조회만 한다(safety/card_query.py). 판정·기록·학습은 바뀌지 않는다."""
+        return card_query.would_card(self, tool, args, env)
 
     @_observe_signals
     @_log_cardless

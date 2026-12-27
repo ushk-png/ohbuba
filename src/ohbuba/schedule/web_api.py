@@ -20,6 +20,7 @@ import yaml
 
 from ohbuba.safety.approval import action_hash
 from ohbuba.safety.secrets import redact
+from ohbuba.schedule import resume
 from ohbuba.schedule.nongit import NONGIT_WARNING, edits_unrecoverable, settle
 from ohbuba.schedule.present import (
     NEVER_NOTE,
@@ -46,7 +47,7 @@ SCOPE_RISK = ("git이 아닌 폴더에서는 예약이 고친 파일을 git으�
 HISTORY_ROWS = 20
 RESULT_SHOW_CHARS = 4000
 LOCAL_ONLY = "이 컴퓨터에서 변경하세요. 예약 설정은 보호 항목이라 원격에서 바꾸지 않습니다."
-REMOTE_OPS = ("run", "pause")
+REMOTE_OPS = ("run", "pause", "continue")  # continue: 더할 금액은 op 안에서 이 컴퓨터만 받는다
 LOCAL_OPS = ("resume", "delete", "preview", "save", "confirm_preview", "confirm_save")
 
 
@@ -111,6 +112,8 @@ class ScheduleWeb:
                 return 400, {"error": "알 수 없는 요청입니다"}
             if remote and op not in REMOTE_OPS:
                 return 403, {"error": LOCAL_ONLY}
+            if op == "continue":
+                return 200, self.op_continue(data, remote)
             return 200, getattr(self, "op_" + op)(data)
         except (ScheduleError, WebScheduleError) as exc:
             return 400, {"error": str(exc)}
@@ -190,7 +193,7 @@ class ScheduleWeb:
             stamp = None
         status = str(rec.get("status"))
         view = {"run_id": rec.get("run_id"), "at": stamp, "status": status, "label": STATUS_LABELS.get(status, status),
-                "icon": STATUS_ICON.get(status, "•"), "manual": rec.get("trigger") == "manual",
+                "icon": STATUS_ICON.get(status, "•"), "manual": rec.get("trigger") == "manual", "resumed": rec.get("trigger") == "resume",
                 "line": one_line(name, rec, STATUS_LABELS).split("] ", 1)[-1], "unread": bool(rec.get("unread"))}
         if rec.get("cost_usd") is not None:
             view["cost_usd"] = rec.get("cost_usd")
@@ -211,6 +214,11 @@ class ScheduleWeb:
         rows = [self._run_view(name, r, tz, remote=remote) for r in reversed(runs[-HISTORY_ROWS:])]
         read = 0 if remote else mark_read(store, sid)  # 원격은 한 줄만 봤으므로 읽음으로 바꾸지 않는다
         out: dict[str, Any] = {"id": sid, "name": name, "runs": rows, "marked_read": read}
+        multi = self.cfg().get("multi_item")
+        stopped = resume.stopped_run(runs) if not isinstance(multi, dict) or multi.get("enabled", True) else None
+        if stopped is not None:  # [이어하기] 단추를 보일 때만
+            out["resumable"] = {"run_id": stopped.get("run_id"), "remaining_usd": resume.remaining_usd(stopped),
+                                "can_add": not remote}
         if remote:
             out["note"] = "결과 본문은 이 컴퓨터의 웹 화면에서 봅니다."
         return out
@@ -220,6 +228,14 @@ class ScheduleWeb:
         from ohbuba.schedule.commands import run_now_result
 
         ok, text = run_now_result(self._sid(data))
+        return {"ok": ok, "message": text}
+
+    def op_continue(self, data: dict[str, Any], remote: bool) -> dict[str, Any]:
+        from ohbuba.schedule.commands import resume_stopped_result
+
+        ok, text = resume_stopped_result(
+            self._sid(data), data_mode="refresh" if data.get("data_mode") == "refresh" else "saved",
+            extra=data.get("extra_usd"), remote=remote)
         return {"ok": ok, "message": text}
 
     def op_pause(self, data: dict[str, Any]) -> dict[str, Any]:

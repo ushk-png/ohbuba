@@ -280,9 +280,11 @@ def test_first_screen_lists_exactly_the_eight_basic_items():
 
 
 def test_advanced_section_lists_every_other_setting_once_in_groups():
-    """첫 화면 8개와 화면에서 빼기로 이미 정한 3개(HIDDEN_KEYS)를 뺀 모든 설정이 고급에 한 번씩 나온다."""
+    """첫 화면 8개, 화면에서 빼기로 이미 정한 3개(HIDDEN_KEYS), 일반의 "작업 방식" 묶음 4개를 뺀 모든 설정이
+    고급에 한 번씩 나온다."""
     code = f"""
       function el(tag, cls, text) {{ var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }}
+      {block("  var WORKSTYLE_KEYS = [", "];")}
       {block("  var GROUPS = [", "];")}
       {block("  var ESSENTIAL_KEYS = {", "};")}
       {block("  var HIDDEN_KEYS = {", "};")}
@@ -299,11 +301,15 @@ def test_advanced_section_lists_every_other_setting_once_in_groups():
       var box = el("div"); appendAdvanced(box, values, function (k) {{ return values[k]; }});
       var uniq = {{}}; seen.forEach(function (k) {{ uniq[k] = (uniq[k] || 0) + 1; }});
       done({{ seen: seen.length, distinct: Object.keys(uniq).length, dup: seen.length - Object.keys(uniq).length,
-              hidden: Object.keys(HIDDEN_KEYS), basic: Object.keys(ESSENTIAL_KEYS) }});
+              hidden: Object.keys(HIDDEN_KEYS), basic: Object.keys(ESSENTIAL_KEYS), workstyle: WORKSTYLE_KEYS,
+              leaked: WORKSTYLE_KEYS.filter(function (k) {{ return seen.indexOf(k) >= 0; }}),
+              grouped: WORKSTYLE_KEYS.map(groupOf) }});
     """
     out, _ = run_ui(code)
     assert out["dup"] == 0 and len(out["hidden"]) == 3 and len(out["basic"]) == 8
-    assert out["seen"] == 216 - 8 - 3 == 205  # 기본 8 + 화면에서 뺀 3 + 고급 205 = 216
+    assert out["workstyle"] == ["methods.enabled", "gear.enabled", "signals.enabled", "multi_item.enabled"]
+    assert out["leaked"] == [] and out["grouped"] == ["작업 방식"] * 4
+    assert out["seen"] == 216 - 8 - 3 - 4 == 201  # 기본 8 + 화면에서 뺀 3 + 작업 방식 4 + 고급 201 = 216
 
 
 def test_search_covers_name_description_and_key_and_has_a_clear_button():

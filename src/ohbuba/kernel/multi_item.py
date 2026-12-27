@@ -16,7 +16,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -184,6 +184,7 @@ class DeniedAction:
     targets: tuple[str, ...]
     raw_command: str = ""
     reason: str = ""
+    strict: bool = False  # 이어하기로 넘어온 거절: 똑같은 호출도 다시 카드를 띄우지 않고 막는다
 
 
 _SHELL_DELETE_RE = re.compile(
@@ -301,6 +302,8 @@ class DeniedActions:
                 )
             )
             if same_exact:
+                if d.strict:
+                    return d
                 continue
             if d.kind == "git_push" and kind == "git_push":
                 return d
@@ -324,12 +327,27 @@ class DeniedActions:
 
         return None
 
+    def carry(self, entries: Iterable[DeniedAction]) -> None:
+        """멈추기 전 실행에서 거절한 행동을 이어 가는 실행에 넣는다."""
+        self._denied.extend(replace(d, strict=True) for d in entries)
+
     def clear(self) -> None:
         self._denied.clear()
 
     @property
     def entries(self) -> tuple[DeniedAction, ...]:
         return tuple(self._denied)
+
+
+# ------------------------------------------------------------------ 사용자가 순서를 말했는가
+_ORDER_RE = re.compile(
+    r"먼저|순서대로|차례대로|차례로|그\s?다음|그\s?뒤|다음에|[은는]\s?뒤에|한\s?후에|후에|나서|마지막에|우선"
+    r"|\bfirst\b|\bthen\b|\bafter(?:wards)?\b|\bbefore\b|\bin order\b", re.IGNORECASE)
+
+
+def states_order(text: str) -> bool:
+    """사용자가 일의 순서를 말했는가. 애매하면 True 쪽이다(True면 순서를 바꾸지 않고 전처럼 둔다)."""
+    return bool(_ORDER_RE.search(str(text or "")))
 
 
 # ------------------------------------------------------------------ 요청에 없던 핵심 파일 알림

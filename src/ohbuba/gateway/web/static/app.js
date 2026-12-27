@@ -377,6 +377,7 @@
       foldWork(body);
       if (item.auto_summary && item.auto_summary.length) node.appendChild(renderAutoSummary(item.auto_summary));
       if (item.outcome === "paused") node.appendChild(resumeButton());
+      else if (item.outcome === "time_limit") api("/api/state").then(function (s) { if (s.resume) node.appendChild(resumeButton()); });
       if (item.footer) { var vf = renderVerifyFooter(item.footer); if (vf) node.appendChild(vf); }
       var foot = messageActions(node, body, takeSteps());
       node.appendChild(foot);
@@ -1811,8 +1812,10 @@
   $("ctx-size").oninput = markModelDirty;
   $("model-apply").onclick = applyModel;
 
+  var WORKSTYLE_KEYS = ["methods.enabled", "gear.enabled", "signals.enabled", "multi_item.enabled"];  // 일하는 방식 스위치는 한곳에
   var GROUPS = [
     ["자주 쓰는 설정", []],
+    ["작업 방식", WORKSTYLE_KEYS],
     ["연결", ["channels.telegram", "channels.web", "channels.cli", "pairing."]],
     ["승인과 안전", ["approvals.", "tools.", "safety.", "commands.", "supervisor.", "tuning."]],
     ["대화 기록", ["history."]],
@@ -2020,11 +2023,11 @@
     "ask_rules.enabled": ["질문 규칙", "결과가 크게 달라지고 되돌리기 어려울 때만 묻게 해요. 바꾸면 새 대화부터 적용돼요."],
     "type_check.enabled": ["유형 어긋남 기록", "유형과 실제 한 일이 다르면 숫자로만 남겨요. 알림은 없어요."],
     "read_write_check.enabled": ["읽기 일의 수정 확인", "원인 찾기 같은 일에서 파일을 바꾸려 하면 한 번 더 확인하게 해요."],
-    "signals.enabled": ["신호와 전환", "일이 막히거나 길어지면 한 번에 하나씩 방향을 알려 줘요."],
-    "methods.enabled": ["방법표", "유형별로 일하는 순서를 모델에게 알려 줘요. 바꾸면 새 대화부터 적용돼요."],
-    "gear.enabled": ["[더 깊게]", "답 아래 단추나 \"깊게\"라는 말로 한 번 더 깊게 봐요. 바꾸면 새 대화부터 적용돼요."],
+    "signals.enabled": ["신호와 전환", "일이 막히거나 길어지면 한 번에 하나씩 방향을 알려 줘요. 적용: 저장한 뒤 어부바를 다시 켜면 돼요."],
+    "methods.enabled": ["방법표", "유형별로 일하는 순서를 모델에게 알려 줘요. 적용: 저장한 뒤 어부바를 다시 켜면 돼요."],
+    "gear.enabled": ["[더 깊게]", "답 아래 단추나 \"깊게\"라는 말로 한 번 더 깊게 봐요. 적용: 저장한 뒤 어부바를 다시 켜면 돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
-    "multi_item.enabled": ["여러 항목·파일 이동·예약 보조", "항목별 수행·미루기, 파일 이동 도구, 카드 한 장씩, 핵심 파일 알림, 예약 이어하기를 켜요. 끄면 기존과 같아요."],
+    "multi_item.enabled": ["여러 항목·파일 이동·예약 보조", "여러 일을 시키면 승인이 필요한 것은 뒤로 미루고, 멈추면 이어서 해요. 파일 이동 도구와 핵심 파일 알림도 켜요. 끄면 기존과 같아요. 적용: 저장한 뒤 어부바를 다시 켜면 돼요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
     "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],
     "channels.web.lan": ["같은 와이파이에서 접속", "다른 기기에서 웹 화면을 열 수 있게 합니다."],
@@ -2037,7 +2040,7 @@
   var LOCAL_PREFS = { "ui.theme": "theme", "ui.font_size": "font", "ui.enter_to_send": "enter" };
   var settingsData = null, currentGroup = "자주 쓰는 설정", advancedOpen = false;
   var CATEGORIES = [  // 화면의 분류 5개. 안의 묶음 이름(GROUPS)은 그대로다
-    ["일반", "자주 쓰는 설정 · 화면", ["자주 쓰는 설정", "화면", "고급"]],
+    ["일반", "자주 쓰는 설정 · 작업 방식 · 화면", ["자주 쓰는 설정", "작업 방식", "화면", "고급"]],
     ["연결과 모델", "Telegram · 웹 · 첨부 · 모델", ["연결", "첨부 파일", "실패와 긴 작업 대응", "모델 재시도"]],
     ["승인과 예산", "승인 방식 · 비용 한도", ["승인과 안전", "예산과 한도"]],
     ["기억과 기록", "기억 · 대화 기록", ["기억", "대화 기록"]],
@@ -2159,7 +2162,7 @@
   function appendAdvanced(box, values, valueOf) {  // 첫 화면 8개 밖의 모든 설정(묶음별 접힘). 최근 변경과 [원래대로]도 여기에 있다
     var groups = {}, total = 0;
     Object.keys(values).forEach(function (k) {
-      if (ESSENTIAL_KEYS[k] || HIDDEN_KEYS[k]) return;  // 화면에서 뺀다고 이미 정한 3개(HIDDEN_KEYS)는 제외
+      if (ESSENTIAL_KEYS[k] || HIDDEN_KEYS[k] || WORKSTYLE_KEYS.indexOf(k) >= 0) return;  // 화면에서 뺀다고 이미 정한 3개(HIDDEN_KEYS)는 제외
       var g = ((settingsData.meta || {})[k] || {}).kind === "fixed" ? "고정" : groupOf(k); (groups[g] = groups[g] || []).push(k); total++;
     });
     var sec = el("div", "set-adv");
@@ -2504,6 +2507,7 @@
     if (meta[1]) row.appendChild(el("div", "hint", meta[1]));
     else if (sm.desc) row.appendChild(el("div", "hint", sm.desc));  // 화면 이름이 없는 설정은 코드의 한 줄 설명을 보인다
     if (sm.meaning) row.appendChild(el("div", "set-meaning", sm.meaning));
+    if (WORKSTYLE_KEYS.indexOf(key) >= 0 && sm.default !== undefined) row.appendChild(el("div", "hint", "기본값: " + plainText(sm.default)));
     var tags = el("div", "set-tags");
     if (kind === "fixed") tags.appendChild(window.OhbubaUI.tag("고정(바꿀 수 없음)", "off"));
     if (kind === "security") tags.appendChild(window.OhbubaUI.tag("보안 설정: 바꿀 때 한 번 더 확인해요", "warn"));
@@ -2610,6 +2614,7 @@
       var box = settingSection(body, group);
       var shown = group === "자주 쓰는 설정" ? FREQ.filter(function (k) { return k in values && k !== "channels.telegram.enabled"; }) : [];
       if (group === "자주 쓰는 설정") { appendHomeCards(box); appendFolders(box); }
+      if (group === "작업 방식") shown = WORKSTYLE_KEYS.filter(function (k) { return k in values; });
       shown.forEach(function (k) {
         if (seen[k] || HIDDEN_KEYS[k] || k === "channels.telegram.enabled") return;
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
@@ -2967,14 +2972,38 @@
       if (!r.runs.length) ul.appendChild(el("li", "hint", "실행 기록이 아직 없습니다."));
       r.runs.forEach(function (run) {
         var li = el("li", "sch-run");
-        li.appendChild(el("div", "", run.icon + " " + (run.at || "?") + (run.manual ? " (직접 실행)" : "") + " · " + run.label + (run.cost_usd !== undefined ? " · $" + run.cost_usd : "")));
+        li.appendChild(el("div", "", run.icon + " " + (run.at || "?") + (run.manual ? " (직접 실행)" : run.resumed ? " (이어하기)" : "") + " · " + run.label + (run.cost_usd !== undefined ? " · $" + run.cost_usd : "")));
         li.appendChild(el("div", "meta", run.line));
         if (run.result) { var det = el("details"); det.appendChild(el("summary", "", "결과 전문")); det.appendChild(el("pre", "mono", run.result)); li.appendChild(det); }
         ul.appendChild(li);
       });
+      var box = $("sh-resume"); box.textContent = ""; box.hidden = !r.resumable;
+      if (r.resumable) appendResume(box, sid, r.resumable);
       $("sch-history").scrollIntoView({ block: "nearest" });
       if (r.marked_read) loadSchedules();
     });
+  }
+  function appendResume(box, sid, info) {  // 멈춘 실행 이어하기. 더할 금액 칸은 이 컴퓨터에서만 보인다
+    box.appendChild(el("div", "", "멈춘 실행을 이어 갈 수 있습니다. 남은 비용 $" + info.remaining_usd + ". 권한은 예약 범위 그대로입니다."));
+    var extra = null;
+    if (info.can_add) {
+      var lab = el("label", "row", "더할 비용($) "); extra = el("input"); extra.type = "number"; extra.min = "0"; extra.step = "0.1";
+      extra.placeholder = "0"; lab.appendChild(extra); box.appendChild(lab);
+    }
+    var row = el("div", "row");
+    [["저장한 결과로 이어하기", "saved", "primary small"], ["새로 조회해 이어하기", "refresh", "small"]].forEach(function (c) {
+      var b = el("button", c[2], c[0]); b.type = "button";
+      b.onclick = function () {
+        var body = { op: "continue", id: sid, data_mode: c[1] };
+        if (extra && extra.value) body.extra_usd = extra.value;
+        schCall(body).then(function (x) {
+          if (x.ok) { openHistory(sid); loadSchedules(); }
+          $("sch-note").textContent = x.message || x.error || "";
+        });
+      };
+      row.appendChild(b);
+    });
+    box.appendChild(row);
   }
   $("sch-new").onclick = function () { openForm(null); };
   $("sch-refresh").onclick = function () { loadSchedules(); };

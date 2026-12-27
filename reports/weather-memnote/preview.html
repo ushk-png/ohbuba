@@ -333,6 +333,10 @@ input.switch:disabled{opacity:.45;cursor:not-allowed}
 /* 예약 작업 */
 .sch-list,.sch-runs{list-style:none;padding:0;margin-top:.6rem;margin-bottom:.6rem}
 .sch-run{border:1px solid var(--line);border-radius:1rem;padding:.8rem .9rem;margin:.5rem 0}
+.sch-resume{display:flex;flex-direction:column;gap:.5rem;margin:.6rem 0}
+.sch-resume[hidden]{display:none}
+.sch-resume .row{flex-wrap:wrap;gap:.5rem}
+.sch-resume input{max-width:8rem}
 .sch-form input,.sch-form textarea,.sch-form select{width:100%;margin-top:.2rem}
 .sch-form input[type=radio],.sch-form input[type=checkbox]{width:auto}
 .sch-form fieldset{border:1px solid var(--line);border-radius:.8rem;margin-top:.7rem;margin-bottom:.7rem}

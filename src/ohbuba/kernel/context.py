@@ -43,6 +43,10 @@ class ConversationContext:
     passed_checks: list[str] = field(default_factory=list)
     intent_on: bool | None = None  # 이해 기록을 켠 대화인가(처음 볼 때 설정에서 정하고 대화 동안 고정)
     multi_item_on: bool | None = None  # 5단계(다) 여러 항목·파일 이동·예약 보조를 켠 대화인가(대화 동안 고정)
+    step5c_shown: set[Any] = field(default_factory=set)  # 이 대화에서 이미 보인 제안
+    step5c_carry: tuple[Any, ...] = ()  # 예약 이어하기: 다음 실행에 넘길 거절 목록
+    step5c_last_denied: tuple[Any, ...] = ()  # 마지막 실행의 거절 목록(예약 실행 기록에 남긴다)
+    step5c_denied: tuple[Any, ...] = ()  # 한도·일시 정지로 멈춘 실행에서 거절한 행동(이어 갈 때 넘긴다)
     ask_rules_on: bool | None = None  # 질문과 되읽기 규칙을 켠 대화인가(대화 동안 고정)
     signals: Any = None  # kernel.signal_hooks.Conversation: 방법 전환 횟수
     intent_items: Any = None  # kernel.intent.Items: 이 대화의 지금 항목
