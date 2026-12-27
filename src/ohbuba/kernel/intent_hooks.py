@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ohbuba import workbench
-from ohbuba.kernel import intent, prohibit_hooks
+from ohbuba.kernel import intent, methods, prohibit_hooks
 from ohbuba.kernel.work_contract import NOTICE_HEAD, Requirement
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.readonly_shell import classify_shell_command
@@ -113,14 +113,15 @@ def record(kernel: Any, raw: Any, *, path: str = "tool") -> str:
     current = items(kernel)
     if run is not None and run.intent.delivered and run.intent.recorded and parsed["relation"] == "새 일":
         parsed = {**parsed, "relation": "이어가기"}  # 작업 중에 더해진 일이 남은 항목을 지우지 않게 한다
-    touched = current.apply(parsed)
-    sync_requirements(kernel._session, current)
-    if run is not None:
-        state = run.intent
-        state.recorded, state.path, state.relation = True, path, parsed["relation"]
-        state.guesses = tuple(parsed["guesses"])
-        state.nudge = False
-        _safe(kernel, "저장", lambda: _save(kernel, run.run_id, touched))
+    with current.lock:  # 화면이 번호(row_id) 0인 항목을 읽지 않게, 저장해 번호를 받을 때까지 잡는다
+        touched = current.apply(parsed)
+        sync_requirements(kernel._session, current)
+        if run is not None:
+            state = run.intent
+            state.recorded, state.path, state.relation = True, path, parsed["relation"]
+            state.guesses = tuple(parsed["guesses"])
+            state.nudge = False
+            _safe(kernel, "저장", lambda: _save(kernel, run.run_id, touched))
     listed = "; ".join(f"{i.no}) {i.goal}" for i in current.active())
     return "기록했습니다." + (f" 지금 항목: {listed}" if listed else "")
 
@@ -227,10 +228,13 @@ def _scale(run: Any) -> str:
 
 
 def _config_parts(kernel: Any) -> dict[str, Any]:
+    table, gear = kernel._active_context().methods_on or (False, False)
+    block = methods.prompt(gear) if table else ""
     instructions = (kernel._base_prompt + intent.PROMPT).encode("utf-8")
     return {
         "instructions": hashlib.sha256(instructions).hexdigest()[:16],
-        "method_table": "",  # 3단계에서 채운다
+        # 방법표를 켠 대화에서는 앞부분에 붙인 방법표 글의 지문, 끄면 빈 값. 표를 고치면 설정 번호가 달라진다
+        "method_table": hashlib.sha256(block.encode("utf-8")).hexdigest()[:16] if block else "",
         "model": kernel._model_name,
         "supervisor": kernel._config.raw.get("supervisor") or {},
         "signals": {n: v for n, v in vars(meta_rules).items() if n.isupper() and isinstance(v, (int, float))},
@@ -253,6 +257,8 @@ def _finish(kernel: Any, run: Any) -> None:
     live = current.active()
     for item in live:
         item.risk = max(item.risk, state.risk)  # 어느 항목의 도구인지는 가를 수 없어 실행 전체의 값을 적는다
+        if run.method.item in (0, item.no):
+            item.gear = max(item.gear, run.method.gear)
     now = kernel._clock.time()
     skilled = bool(session.task_skills or kernel._skills.required
                    or workbench.current_brief(session.conversation_id))
@@ -272,14 +278,15 @@ def view(kernel: Any) -> dict[str, Any] | None:
     if not enabled(kernel):
         return None
     current = items(kernel)
-    live = current.active()
-    if not live:
-        return None
-    return {
-        "types": list(intent.TYPES),
-        "show_list": len(live) >= intent.LIST_ITEMS or current.risk >= 2,
-        "items": [{"id": i.row_id, "no": i.no, "goal": i.goal, "type": i.shown_type} for i in live],
-    }
+    with current.lock:  # record가 항목을 반영하고 저장하는 사이를 읽지 않는다
+        live = current.active()
+        if not live:
+            return None
+        return {
+            "types": list(intent.TYPES),
+            "show_list": len(live) >= intent.LIST_ITEMS or current.risk >= 2,
+            "items": [{"id": i.row_id, "no": i.no, "goal": i.goal, "type": i.shown_type} for i in live],
+        }
 
 
 def edit(kernel: Any, data: dict[str, Any]) -> dict[str, Any]:

@@ -169,6 +169,8 @@ SETTINGS: tuple[Setting, ...] = (
        "자동 압축 1단계(큰 도구 결과 줄이기)가 줄인 양이 줄이기 전 크기의 이 비율보다 작으면 캐시를 잃는 값이 더 커서 바로 요약 압축으로 넘어간다",
        min=0.0, max=0.9),
     _s("prohibit.enabled", bool, True, "금지 사항 확인: 말로 금지한 대상은 바꾸기 직전에 대조해 막는다"),
+    _s("methods.enabled", bool, False, "방법표: 유형별로 일하는 순서를 지시문에 넣는다(새 대화부터)"),
+    _s("gear.enabled", bool, True, "[더 깊게]: 답 아래 단추나 \"깊게\"라는 말로 한 번 더 깊게 본다(새 대화부터)"),
     _s("intent.enabled", bool, True, "이해 기록(요청을 어떻게 이해했는지 적기). 바꾸면 새 대화부터 적용"),
     _s("verify.enabled", bool, True, "확인과 평가(답 아래 확인 상태·평가 한 줄과 유형별 화면)"),
     _s("multi_item.enabled", bool, True, "여러 항목·파일 이동·예약 보조(항목별 수행·미루기, 파일 이동 도구, 카드 한 장씩, 핵심 파일 알림, 예약 이어하기). 끄면 기존과 동일"),

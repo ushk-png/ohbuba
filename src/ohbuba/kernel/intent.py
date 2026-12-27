@@ -87,6 +87,7 @@ class Item:
     user_type: int | None = None  # 사용자가 고른 유형: 모델이 덮어쓰지 못한다
     type_changes: list[list[int]] = field(default_factory=list)  # [바꾸기 전, 바꾼 뒤]
     row_id: int = 0
+    gear: int = 0  # 이 항목을 푼 가장 높은 기어(0, 1)
 
     @property
     def shown_type(self) -> int:
@@ -202,7 +203,8 @@ CREATE TABLE IF NOT EXISTS intent_items (
     risk INTEGER NOT NULL DEFAULT 0,
     changed TEXT NOT NULL DEFAULT '',
     user_type INTEGER,
-    type_changes TEXT NOT NULL DEFAULT '[]'
+    type_changes TEXT NOT NULL DEFAULT '[]',
+    gear INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS intent_configs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -219,7 +221,7 @@ CREATE TABLE IF NOT EXISTS intent_messages (
 );
 """
 
-_ITEM_COLUMNS = ("goal", "type", "research_first", "done_when", "done_source", "risk", "changed", "user_type")
+_ITEM_COLUMNS = ("goal", "type", "research_first", "done_when", "done_source", "risk", "changed", "user_type", "gear")
 
 
 class Store:
@@ -228,6 +230,9 @@ class Store:
     def __init__(self, db: Any) -> None:
         self._db = db
         db.executescript(SCHEMA)
+        if "gear" not in {row[1] for row in db.execute("PRAGMA table_info(intent_items)")}:  # 2~4단계의 DB
+            with db:
+                db.execute("ALTER TABLE intent_items ADD COLUMN gear INTEGER NOT NULL DEFAULT 0")
 
     def record(self, run_id: int, conversation_id: str, ts: float, **values: Any) -> None:
         """실행 하나에 한 줄. 있으면 준 칸만 고친다."""

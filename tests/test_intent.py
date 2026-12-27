@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 
 import pytest
 
@@ -406,6 +407,25 @@ def test_the_web_shows_the_items_and_needs_the_csrf_value_to_change_them(tmp_pat
     finally:
         s.stop.set()
         s.thread.join(10)
+
+
+def test_the_screen_never_sees_an_item_before_it_has_its_number(tmp_path, monkeypatch):
+    """항목은 저장해 번호를 받은 뒤에 화면에 보인다(번호 0을 읽으면 빼기·합치기가 실패한다)."""
+    rig = make_rig(tmp_path, [text_response("네\n" + line(item("가"), item("나")))])
+    seen, readers, save = [], [], intent.Store.save_items
+
+    def save_while_the_screen_reads(self, *a):
+        reader = threading.Thread(target=lambda: seen.append(intent_hooks.view(rig.kernel)))
+        reader.start()
+        reader.join(0.3)  # 저장 전에 읽으려 하면 저장이 끝날 때까지 기다려야 한다
+        readers.append(reader)
+        save(self, *a)
+
+    monkeypatch.setattr(intent.Store, "save_items", save_while_the_screen_reads)
+    rig.kernel.handle("가, 나 해줘")
+    for reader in readers:
+        reader.join(10)
+    assert seen and all(i["id"] for view in seen for i in view["items"])
 
 
 # ------------------------------------------------------------------ 예약과 조건

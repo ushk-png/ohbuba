@@ -128,6 +128,9 @@ class Budgeted:
         return self._inner.complete(request)
 
 
+METHODS_CONFIG = ""  # run.py --methods on이 채운다. 비어 있으면 제품 기본값(방법표 꺼짐)
+
+
 @dataclass
 class TurnResult:
     text: str
@@ -159,7 +162,7 @@ class Env:
         self.home = self.base / "home"
         self.home.mkdir(parents=True, exist_ok=True)
         os.environ["OHBUBA_HOME"] = str(self.home)
-        (self.home / "config.yaml").write_text(f"config_version: 1\nrun_time_limit_min: {self.time_min}\n{self.config_extra}", encoding="utf-8")
+        (self.home / "config.yaml").write_text(f"config_version: 1\nrun_time_limit_min: {self.time_min}\n{self.config_extra}{METHODS_CONFIG}", encoding="utf-8")
         self.config = load_config()
         self.session = new_session(Workspace([self.workspace]), self.profile)
         self.session.bind_model(self.config.provider, self.config.model_name)
