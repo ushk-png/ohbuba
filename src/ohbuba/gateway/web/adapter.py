@@ -324,14 +324,15 @@ class WebAdapter(ChannelAdapter):
             except OSError:
                 pass
 
-    def post_message(self, text: str, *, local: bool, session_id: str, attachments: list[Attachment] | None = None) -> str:
+    def post_message(self, text: str, *, local: bool, session_id: str, attachments: list[Attachment] | None = None,
+                     when: str = "now") -> str:
         who = "web-local" if local else "web-remote"
-        payload: dict[str, Any] = {"text": text}
+        payload: dict[str, Any] = {"text": text, "when": "after" if when == "after" else "now"}
         if attachments:
             payload["attachments"] = tuple(attachments)
         event = Event(USER_MESSAGE, session_id, "web", who, payload, trust="high" if local else "medium")
         result = self.inbox.submit(event) if self.inbox else "ignored"
-        if result in ("run", "queued"):
+        if result in ("run", "queued", "midrun"):
             if result == "run":
                 self.result_files = []  # 새 실행이 시작되면 앞 실행의 파일 목록은 내려놓는다
             shown = text + ("\n" if text and attachments else "") + " ".join(f"📎 {a.name}" for a in attachments or [])

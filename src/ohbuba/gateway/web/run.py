@@ -804,6 +804,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
 
     intake = Intake(config.raw, lambda: kernel._session.session_id, gateway.notify)  # 웹과 Telegram의 첨부가 같은 길로 들어온다
     adapter.attach_limits = intake.limits
+    gateway.midrun_wired = True
+    gateway.midrun_prepare = intake.prepare
     cleanup(intake.limits.keep_days)
 
     cut: dict[str, Any] = {}

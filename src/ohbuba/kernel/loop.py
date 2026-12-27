@@ -248,8 +248,11 @@ def ack_line(text: str) -> str:
 NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 작업을 도구로 실제로 실행해 주세요."
 PROMISE_MAX_CHARS = 200
 CHECK_RETRY_HEAD = "[완료 검사 실패]"
-# 사용자 역할로 들어가지만 코드가 붙인 글(꼬리 상태, 재촉, 완료 검사 재시도). 문맥을 줄일 때 턴의 시작으로 보지 않는다.
-CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD, NOTICE_HEAD, SUPERVISOR_NOTE_HEAD, REATTACH_HEAD)
+MIDRUN_HEAD = "[작업 중 새 말]"
+MIDRUN_CANCEL_TEXT = "실행하지 않음: 새 말이 왔습니다."
+MIDRUN_STALE_READ_NOTE = "\n[새 말 이전에 읽은 것: 위 결과는 작업 중 새 말이 오기 전에 시작한 읽기입니다.]"
+# 사용자 역할로 들어가지만 코드가 붙인 글(꼬리 상태, 재촉, 완료 검사 재시도, 작업 중 새 말). 문맥을 줄일 때 턴의 시작으로 보지 않는다.
+CODE_NOTE_HEADS = (TAIL_HEADER, NUDGE_TEXT, CHECK_RETRY_HEAD, SUMMARY_HEAD, NOTICE_HEAD, SUPERVISOR_NOTE_HEAD, REATTACH_HEAD, MIDRUN_HEAD)
 # 끝맺음: "-겠습니다"(만들겠습니다, 진행하겠습니다, 드리겠습니다), "-ㄹ게요"(할게요, 만들게요, 드릴게요), "진행합니다", "시작합니다".
 # "-겠습니다" 가운데 일을 약속하지 않는 말(알겠습니다 등)은 뺀다.
 PROMISE_ENDINGS = ("겠습니다", "진행합니다", "시작합니다")
@@ -400,6 +403,10 @@ class _RunState:
     effort: str = ""  # 이 실행의 모델 호출에 보낼 추론 강도(시작할 때 정한다. 빈 값이면 보내지 않음)
     meta: meta_notice.State = field(default_factory=meta_notice.State)  # 하네스 묶음: 알림·반응·압축 비교
     review: checkpoint_hooks.State = field(default_factory=checkpoint_hooks.State)  # 결정 지점 점검·첫 답 검증
+    executed_changes: list[str] = field(default_factory=list)  # 작업 중 새 말에 적는 "이미 실행한 변경" 목록
+    mixed_remote: bool = False  # 이번 턴에 원격 채널 말이 섞였는가
+    mixed_telegram: bool = False  # 이번 턴에 텔레그램 말이 섞였는가
+    mixed_remote_web: bool = False  # 이번 턴에 텔레그램 외 원격 채널 말이 섞였는가
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:
@@ -699,7 +706,8 @@ class Kernel:
             default_mode=resolve_mode(config.raw)[0],
             message_fn=lambda: self._session.turn_message,
             remote_fn=lambda: self._turn_remote(),
-            channel_fn=lambda: str(self.turn_origin[0] or 'cli'),
+            channel_fn=lambda: self._turn_channel(),
+            remote_web_fn=lambda: self._turn_remote_web(),
             rules=self._rules,
             batch=_batch_from(config.raw),
             telegram_limits_fn=lambda: telegram_limits.load(self.config_path),
@@ -839,9 +847,25 @@ class Kernel:
         return self._clock
 
     def _turn_remote(self) -> bool:
-        """이번 요청이 원격 채널(Telegram, 원격 웹)에서 왔는가."""
+        """이번 요청(또는 작업 중 섞인 말)이 원격 채널(Telegram, 원격 웹)에서 왔는가."""
         channel, user = self.turn_origin
-        return channel not in (None, "cli", "web") or user == "web-remote"
+        run = self._run
+        return (channel not in (None, "cli", "web") or user == "web-remote"
+                or (run is not None and run.mixed_remote))
+
+    def _turn_telegram(self) -> bool:
+        channel, _ = self.turn_origin
+        run = self._run
+        return channel == "telegram" or (run is not None and run.mixed_telegram)
+
+    def _turn_channel(self) -> str:
+        return "telegram" if self._turn_telegram() else str(self.turn_origin[0] or "cli")
+
+    def _turn_remote_web(self) -> bool:
+        channel, user = self.turn_origin
+        run = self._run
+        is_rw = (channel not in (None, "cli", "web", "telegram") or user == "web-remote")
+        return is_rw or (run is not None and run.mixed_remote_web)
 
     def tool(self, name: str) -> Any:
         """등록된 도구(없으면 None). /예약 만들기가 schedule_create의 만든 경로를 정할 때 쓴다."""
@@ -1401,6 +1425,7 @@ class Kernel:
             session = self._session
             session.conversation.clear()
             session.user_texts.clear()
+            session.midrun_texts.clear()
             session.read_texts.clear()
             session.web_pages.clear()
             session.written_paths.clear()
@@ -1816,6 +1841,12 @@ class Kernel:
         self._session.read_texts.clear()  # 인용 검사는 이번 턴에 읽은 산출물만 본다
         if resume is None:
             self._session.turn_uploads = []
+            self._session.midrun_texts.clear()
+        init_ch, init_uid = self.turn_origin
+        if init_ch == "telegram":
+            run.mixed_telegram = run.mixed_remote = True
+        elif init_ch not in (None, "cli", "web") or init_uid == "web-remote":
+            run.mixed_remote = run.mixed_remote_web = True
         self._session.web_pages.clear()
         self._session.written_paths.clear()
         ending = _Ending("error", "internal_error")
@@ -2426,9 +2457,80 @@ class Kernel:
         기록 실패 횟수는 이 프로세스 안에서만 센다(재시작하면 0)."""
         return self._observer.unknown_usage_since(self._today_start()) + self._observer.record_failures
 
+    def _midrun_available(self) -> bool:
+        fn = getattr(self._approver, "has_midrun", None)
+        return bool(callable(fn) and fn())
+
+    def _midrun_count(self) -> int:
+        fn = getattr(self._approver, "midrun_count", None)
+        return int(fn()) if callable(fn) else 0
+
+    def _cancel_remaining_tools(self, session: Any, calls: list[Any]) -> None:
+        for skipped in calls:
+            session.conversation.append({
+                "role": "tool",
+                "tool_call_id": skipped.id,
+                "content": MIDRUN_CANCEL_TEXT,
+            })
+
+    def _apply_midrun(self, run: _RunState) -> int:
+        fn = getattr(self._approver, "drain_midrun", None)
+        if not callable(fn):
+            return 0
+        notes = fn()
+        if not notes:
+            return 0
+        session = self._session
+        prepare = getattr(self._approver, "midrun_prepare", None)
+        applied = 0
+        for note in notes:
+            task = note.task
+            if task.attachments and callable(prepare):
+                raw_text, images = prepare(task)
+            else:
+                raw_text, images = str(task.text), ()
+            raw_text = redact(raw_text)
+            if not raw_text.strip() and not images:
+                continue
+            if task.channel == "telegram":
+                run.mixed_telegram = run.mixed_remote = True
+            elif task.channel not in (None, "cli", "web") or task.user_id == "web-remote":
+                run.mixed_remote = run.mixed_remote_web = True
+            pasted = workbench.extract_pasted_summary(raw_text)
+            if pasted is not None:
+                safe_prefix, paste_body = pasted
+                safe_user = safe_prefix or workbench.PASTE_USER_PROMPT
+                session.user_texts.append(safe_user)
+                session.midrun_texts.append(safe_user)
+                self._provenance.note("작업대 붙여넣기 요약", paste_body)
+                self._gate.turn_external_seen = True
+                self._env.workbench_external = True
+                self._log_message(run, "user", safe_user)
+            else:
+                session.user_texts.append(raw_text)
+                session.midrun_texts.append(raw_text)
+                self._log_message(run, "user", raw_text)
+            already = run.executed_changes[:max(0, note.changed_count)]
+            changed_lines = [f"- {item}" for item in already] if already else ["- 없음"]
+            block = "\n".join([
+                f"{MIDRUN_HEAD} (번호와 원문은 코드가 적음. 뒤에 온 말이 앞의 말과 부딪히면 뒤의 말이 앞섭니다. 이미 실행한 변경은 되돌릴 수 없으므로 답에서 알려 주세요.)",
+                f"#{note.seq} (채널: {task.channel}): {raw_text}",
+                "이 말이 온 시점까지 이미 실행한 변경:",
+                *changed_lines,
+            ])
+            msg: dict[str, Any] = {"role": "user", "content": block}
+            if images:
+                msg["x_images"] = list(images)
+            session.conversation.append(msg)
+            self._observer.note_event(run.run_id, "midrun_applied", f"seq={note.seq};channel={task.channel}")
+            applied += 1
+        return applied
+
     def _loop(self, run: _RunState) -> _Ending:
         session = self._session
         while True:
+            if self._midrun_available():
+                self._apply_midrun(run)
             self._plan_check.poll(run)
             signals = meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
             checkpoint_hooks.check(self, run, signals)  # F: 결정 지점 점검(기본 꺼짐)
@@ -2547,10 +2649,15 @@ class Kernel:
             self._model_note = response.text or None  # 승인 카드에는 참고로만 붙는다
 
             if response.tool_calls:
+                if self._midrun_available():  # 모델 호출 중에 온 말: 도구를 하나도 실행하기 전에 모두 취소하고 붙인다
+                    self._cancel_remaining_tools(session, response.tool_calls)
+                    self._apply_midrun(run)
+                    continue
                 wait0 = self._approval_wait()
                 stall_batch_approvals = stall_notice.approvals_mark(self)
                 batched = self._batch_verdicts(run, response.tool_calls)
                 self._batch_wait = max(0.0, self._approval_wait() - wait0)
+                interrupted = False
                 # 1단계~: 순차 실행. 병렬로 와도 하나씩, 온 순서대로 실행하고 같은 순서로 덧붙인다.
                 for index, call in enumerate(response.tool_calls):
                     if self._over_limit(run, in_turn=True):
@@ -2567,7 +2674,14 @@ class Kernel:
                         self._run_tool(run, call.id, call.name, call.arguments, batched.get(call.id)))
                     if call.id in batched:  # 묶음 카드의 거부 줄은 도구 처리 전에 생기지만, 지난번 확인 뒤의 줄이라 함께 본다
                         stall_notice.after_tool(self, run, call.name, stall_batch_approvals)
+                    if self._midrun_available():
+                        self._cancel_remaining_tools(session, response.tool_calls[index + 1:])
+                        interrupted = True
+                        break
                 self._attach_capture_images(session)  # 도구 결과를 모두 붙인 뒤에 이미지 메시지를 붙인다(호출·결과 짝 유지)
+                if interrupted:
+                    self._apply_midrun(run)
+                    continue
                 if run.stuck_calls:  # 차단이 생겼다: 강도를 올리고, 켜져 있으면 조언을 받는다
                     stuck.raise_effort(self, run)
                     advice = stuck.advise(self, run, "\n".join(run.stuck_calls))
@@ -2590,6 +2704,9 @@ class Kernel:
                         "같은 요청을 한 번 다시 보내거나 사용자에게 알리세요.",
                     ),
                 )
+            if self._midrun_available():  # 도구 없는 답 직전에 새 말이 왔으면 답을 보내지 않고 이어 간다
+                self._apply_midrun(run)
+                continue
             session.pending_answer = response.text
             if self._should_nudge(run, response.text):
                 # 재촉은 대화에만 들어간다. turn_message·user_texts(요청 출처 판정과 지시 인용의 기준)와 세션 기록에는 넣지 않는다
@@ -2617,6 +2734,9 @@ class Kernel:
             if guards.nudge_open_steps(self, run, response.text):
                 continue
             if checkpoint_hooks.verify(self, run, response.text):  # G: 첫 답 검증(기본 꺼짐, 실행당 한 번)
+                continue
+            if self._midrun_available():  # 검사·검증 중 새 말이 왔으면 답을 보내지 않고 이어 간다
+                self._apply_midrun(run)
                 continue
             return self._answer_ending(run, response.text)
 
@@ -2708,6 +2828,7 @@ class Kernel:
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str,
                   verdict: Verdict | None = None) -> dict[str, Any]:
         started = self._clock.monotonic()
+        midrun_before = self._midrun_count()
         wait0 = self._approval_wait()
         stall_approvals = stall_notice.approvals_mark(self)
         self._exec_sec = 0.0
@@ -2825,6 +2946,11 @@ class Kernel:
                     name == "shell_run" and classify_shell_command(
                         str(prepared.args.get("command", "")), shell=self._gate._shell,
                         workspace=str(self._env.workspace.primary), home=os.path.expanduser("~")).is_read_only)
+            if executed and result.ok and changed and prepared is not None:
+                label = f"{name}: {redact(self._source_label(prepared.args))[:80]}"
+                if label not in run.executed_changes:
+                    run.executed_changes.append(label)
+                _call(self._approver, "note_midrun_change", len(run.executed_changes))
             guards.note_result(run.failed, key, ok=result.ok, changed=changed, text=result.text)
             if not result.ok:
                 run.failed_text[key] = redact(result.text)[:600]
@@ -2855,6 +2981,13 @@ class Kernel:
             command = str(prepared.args.get("command", "")) if name == "shell_run" else ""
             text += knowhow_inject.on_failure(self._knowhow.store, self._env.failures, run.knowhow_shown, name,
                                               command, result.text)
+        if prepared is not None and self._midrun_count() > midrun_before:
+            is_read = prepared.tool.action_class is ActionClass.READ or (
+                name == "shell_run" and classify_shell_command(
+                    str(prepared.args.get("command", "")), shell=self._gate._shell,
+                    workspace=str(self._env.workspace.primary), home=os.path.expanduser("~")).is_read_only)
+            if is_read:
+                text += MIDRUN_STALE_READ_NOTE
         return {"role": "tool", "tool_call_id": call_id, "content": text}
 
     def _attach_capture_images(self, session: Any) -> None:

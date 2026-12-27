@@ -207,6 +207,10 @@ class Config:
         return int(self.raw["queue"]["max_waiting"])
 
     @property
+    def queue_midrun_apply(self) -> bool:
+        return bool(self.raw["queue"]["midrun_apply"])
+
+    @property
     def workspace_patterns(self) -> list[str]:
         return [str(p) for p in self.raw["policy"]["workspace"]]
 

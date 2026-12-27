@@ -39,6 +39,16 @@ class QueuedTask:
     user_id: str | None
     text: str
     attachments: tuple = ()
+    when: str = "now"
+
+
+@dataclass(frozen=True)
+class MidrunNote:
+    """작업 중에 온 사용자 말 하나. 번호와 변경 개수는 코드가 도착 순서대로 붙인다(실행 중 메모리에만 둔다)."""
+
+    seq: int
+    task: QueuedTask
+    changed_count: int = 0
 
 
 class TaskQueue:
@@ -99,6 +109,14 @@ class TaskQueue:
     def drop_channel(self, channel: str) -> None:
         with self._lock:
             self._waiting = deque(t for t in self._waiting if t.channel != channel)
+
+    def prepend_waiting(self, tasks: list[QueuedTask]) -> None:
+        """전달하지 못한 중간 말을 상한(max_waiting)과 상관없이 다음 작업 맨 앞에 둔다."""
+        if not tasks:
+            return
+        with self._lock:
+            for task in reversed(tasks):
+                self._waiting.appendleft(task)
 
     def waiting(self) -> int:
         return len(self._waiting)

@@ -39,7 +39,7 @@ from ohbuba.gateway.events import (
 )
 from ohbuba.gateway.labels import conversation_label as make_label
 from ohbuba.gateway.output import render_for_channel
-from ohbuba.gateway.queue import QueuedTask, RunSlots, TaskQueue
+from ohbuba.gateway.queue import MidrunNote, QueuedTask, RunSlots, TaskQueue
 from ohbuba.gateway.registry import Capabilities, Entry, Registry, SecurityDecl
 from ohbuba.kernel.exit import START_LINE, Response
 from ohbuba.safety import modes as modes_mod
@@ -227,6 +227,7 @@ class Gateway:
         max_concurrent: int = 1,
         session_id: str | None = None,
         max_total_wait_min: float | None = None,
+        midrun_apply: bool = True,
     ) -> None:
         self._clock = clock or SystemClock()
         self.policy = policy or ApprovalPolicy()
@@ -235,6 +236,9 @@ class Gateway:
         self.attachment_handlers = Registry("attachment")  # C5가 형식별 처리기를 등록한다(자리만)
         self.commands = Registry("command")  # C4가 채널 명령을 등록한다(자리만)
         self._max_waiting = max_waiting
+        self.midrun_apply = bool(midrun_apply)
+        self.midrun_wired = False  # 커널이 중간 말을 꺼내 쓸 수 있는 환경에서만 True(독립 Gateway 시험은 기존 큐 그대로)
+        self.midrun_prepare: Callable[[QueuedTask], tuple[str, tuple[str, ...]]] | None = None
         self.conversation_fn: Callable[[], str] = lambda: ""  # 지금 활성 대화 번호(cli가 커널에서 연결한다)
         self.conversations_fn: Callable[[], list[str]] = lambda: [""]  # 지금 있는 대화 번호들
         self.local_conversations_fn: Callable[[], int] = lambda: 1  # 컴퓨터 쪽 대화 수(폰 전용 대화 제외)
@@ -335,8 +339,35 @@ class Gateway:
             self.ignored += 1
             return "ignored"
         attachments = tuple(event.payload.get("attachments") or ())
-        result = self.queue.submit(QueuedTask(event.channel, event.user_id, str(event.payload.get("text", "")),
-                                              attachments))
+        text = str(event.payload.get("text", ""))
+        when = "after" if str(event.payload.get("when", "now")) == "after" else "now"
+        st = self._active_task_state()
+        can_midrun = (
+            self.midrun_apply
+            and st.midrun_active
+            and not self.schedule_running
+            and not text.startswith("/")
+            and when != "after"
+        )
+        if can_midrun and attachments and self.midrun_prepare is None:
+            can_midrun = False
+            self._send(event.channel, PROGRESS, {"text": "첨부가 있어 지금 작업이 끝난 뒤에 처리합니다.", "persist": True})
+        if can_midrun:
+            note: MidrunNote | None = None
+            with self._cond:
+                if st.midrun_active:
+                    st.midrun_seq += 1
+                    note = MidrunNote(
+                        seq=st.midrun_seq,
+                        task=QueuedTask(event.channel, event.user_id, text, attachments, when="now"),
+                        changed_count=st.midrun_changes,
+                    )
+                    st.midrun.append(note)
+                    self._cond.notify_all()
+            if note is not None:
+                self._send(event.channel, PROGRESS, {"text": f"진행 중인 작업에 반영합니다(#{note.seq}).", "persist": True})
+                return "midrun"
+        result = self.queue.submit(QueuedTask(event.channel, event.user_id, text, attachments, when=when))
         if result == TaskQueue.BUSY:
             self._send(event.channel, ERROR, {"code": "busy", "text": BUSY_TEXT})
         elif result == TaskQueue.QUEUED and self.queue.waiting_for_other:
@@ -362,14 +393,56 @@ class Gateway:
         finally:
             local.st = before
 
+    def _record_channel(self, st: TaskState, channel: str | None, user_id: str | None) -> None:
+        if channel:
+            st.mixed_channels.add(channel)
+        is_remote = bool(channel and self._remote.get(channel, False)) or user_id == "web-remote"
+        is_own = bool(channel and self._own_only(channel))
+        if is_own and is_remote:
+            st.mixed_telegram = True
+            st.mixed_remote = True
+        elif is_remote:
+            st.mixed_remote = True
+            st.mixed_remote_web = True
+
+    def has_midrun(self) -> bool:
+        st = self._active_task_state()
+        with self._cond:
+            return bool(st.midrun)
+
+    def midrun_count(self) -> int:
+        st = self._active_task_state()
+        with self._cond:
+            return st.midrun_seq
+
+    def drain_midrun(self) -> list[MidrunNote]:
+        st = self._active_task_state()
+        with self._cond:
+            notes = list(st.midrun)
+            st.midrun.clear()
+            for note in notes:
+                self._record_channel(st, note.task.channel, note.task.user_id)
+            return notes
+
+    def note_midrun_change(self, count: int) -> None:
+        st = self._active_task_state()
+        with self._cond:
+            st.midrun_changes = max(st.midrun_changes, int(count))
+
     def run_pending(self, handler: Callable[[QueuedTask], None]) -> None:
         """실행 중으로 올라온 작업을 하나씩 처리한다. 응답은 요청이 온 채널로 간다."""
         try:
             while self.queue.running is not None:
                 task = self.queue.running
-                self.__dict__.setdefault("_bound", threading.local()).st = self._active_task_state()  # 이 스레드는 이 대화의 일을 한다
+                st = self._active_task_state()
+                self.__dict__.setdefault("_bound", threading.local()).st = st  # 이 스레드는 이 대화의 일을 한다
                 self._origin = task.channel
                 self.begin_task(task)
+                with self._cond:
+                    st.midrun_active = bool(
+                        self.midrun_wired and self.midrun_apply
+                        and not self.schedule_running and not task.text.startswith("/")
+                    )
                 failed = False
                 try:
                     handler(task)
@@ -379,7 +452,21 @@ class Gateway:
                     text = DISK_FULL_TEXT if is_disk_full(exc) else INTERNAL_ERROR_TEXT  # 점검 B S12
                     self._send(task.channel, ERROR, {"code": "internal", "text": text})
                 finally:
+                    with self._cond:
+                        st.midrun_active = False
+                        leftover = list(st.midrun)
+                        st.midrun.clear()
                     stopped = self.stop_requested or failed
+                    if leftover:
+                        if self.stop_requested:
+                            text = f"대기 중이던 {len(leftover)}개를 취소했습니다."
+                            for ch in dict.fromkeys(n.task.channel for n in leftover):
+                                self.notify(text, ch)
+                        else:
+                            st.queue.prepend_waiting([n.task for n in leftover])
+                            for ch in dict.fromkeys(n.task.channel for n in leftover):
+                                cnt = sum(1 for n in leftover if n.task.channel == ch)
+                                self.notify(f"앞 작업이 끝나 전달하지 못한 말 {cnt}개를 다음 작업으로 옮겼습니다.", ch)
                     self.queue.finish()
                     n = len(self.progress_steps)
                     paused = bool(self.progress_steps) and self.progress_steps[-1].get("kind") == "paused"
@@ -414,7 +501,17 @@ class Gateway:
         self.progress_event("start", START_LINE)
         self.limit_reached = None
         self.limit_info = None
+        st = self._active_task_state()
         with self._cond:
+            st.midrun.clear()
+            st.midrun_seq = 0
+            st.midrun_changes = 0
+            st.mixed_channels.clear()
+            st.mixed_remote = False
+            st.mixed_remote_web = False
+            st.mixed_telegram = False
+            if task is not None and hasattr(task, "channel"):
+                self._record_channel(st, task.channel, getattr(task, "user_id", None))
             # 지난 작업(또는 쉬는 동안)의 중지는 지운다. 앞 작업이 끝나 이 작업이 실행 중으로 올라온 뒤에 들어온 중지는
             # 이 작업을 겨냥한 것이므로 남긴다(그 사이에 온 중지가 사라져 작업이 그대로 도는 일을 막는다).
             if task is None or self._stop_task is not task:
@@ -431,20 +528,25 @@ class Gateway:
         with self._cond:  # 그 대화의 상태와 대기열만 건드린다(다른 대화는 그대로 일한다, 2F-54 PR 4)
             st.stop_requested = True
             st.stop_task = st.queue.running
+            st.midrun_active = False
             dropped = st.queue.clear_waiting()
+            dropped_midrun = [n.task for n in st.midrun]
+            st.midrun.clear()
             self._cond.notify_all()
-        if dropped:
-            text = f"대기 중이던 {len(dropped)}개를 취소했습니다."
-            for channel in dict.fromkeys(t.channel for t in dropped):
+        dropped_all = [*dropped, *dropped_midrun]
+        if dropped_all:
+            text = f"대기 중이던 {len(dropped_all)}개를 취소했습니다."
+            for channel in dict.fromkeys(t.channel for t in dropped_all):
                 if channel != shown_to:
                     self.notify(text, channel)
-        return len(dropped)
+        return len(dropped_all)
 
     def stop_channel(self, channel: str) -> None:
         """그 채널에서 시작한 작업만 멈추고 대기 중인 것도 버린다(채널 잠금). 다른 채널의 작업은 그대로다."""
         for st in self.task_states:
             with self._cond:
                 st.queue.drop_channel(channel)
+                st.midrun = [n for n in st.midrun if n.task.channel != channel]
                 running = st.queue.running
                 if running is not None and running.channel == channel:
                     st.stop_requested = True
@@ -768,8 +870,9 @@ class Gateway:
                 return None
             return "읽기 작업" if tier == "read" else "되돌릴 수 있는 작업"
         mode = self.approval_mode
-        if mode == modes_mod.HIGH_ONLY and self._remote.get(self.origin) and not self._own_only(self.origin):
-            mode = modes_mod.MEDIUM_UP  # 원격에서 시킨 작업은 게이트와 같이 카드를 띄운다
+        st = self._active_task_state()
+        if mode == modes_mod.HIGH_ONLY and (st.mixed_remote_web or (self._remote.get(self.origin) and not self._own_only(self.origin))):
+            mode = modes_mod.MEDIUM_UP  # 원격에서 시킨 작업(또는 섞인 경우)은 게이트와 같이 카드를 띄운다
         level = modes_mod.legacy_level(mode)  # 게이트를 거치지 않는 확인 카드(기억 확인, 한도 확인 등)
         if level == "always" or getattr(card, "protected", False):
             return None
@@ -787,6 +890,8 @@ class Gateway:
         return None
 
     def _remote_high(self, card: Card) -> bool:
+        if self._active_task_state().mixed_remote_web:
+            return True  # 원격 웹 등 다른 원격 채널이 섞였으면 더 엄격한 규칙(항상 카드)
         origin = self.origin
         remote = self._remote.get(origin, False)
         if not remote:
@@ -902,8 +1007,9 @@ class Gateway:
             if getattr(card, "protected", False) or getattr(card, "scope", "") == Scope.CONFIG.value:
                 risk = Risk.LOCAL
             names = tuple(n for n in self._adapters if not self._own_only(n) or self._takes_schedule_cards(n))
-        else:  # 폰에는 폰에서 시킨 작업의 카드만(예약이 도는 중에 다른 대화의 폰 작업이 띄운 카드도 폰에 간다)
-            names = tuple(n for n in self._adapters if not self._own_only(n) or self.origin == n)
+        else:  # 폰에는 폰에서 시킨 작업(또는 중간 말이 섞인 작업)의 카드만
+            st_cards = self._active_task_state()
+            names = tuple(n for n in self._adapters if not self._own_only(n) or self.origin == n or n in st_cards.mixed_channels)
         user_tool = bool(getattr(card, "user_tool", False))
         origin = None if schedule else self.origin  # 예약 카드는 시킨 채널이 없다(재알림도 보내지 않는다)
         record = self.broker.create(card.tool, card.action_hash, risk, names, origin=origin, user_tool=user_tool)

@@ -60,6 +60,11 @@
       <div class="composer">
         <div id="chips"></div>
         <textarea id="input" rows="1" placeholder="무엇을 도와드릴까요?" aria-label="메시지"></textarea>
+        <div id="midrun-bar" class="midrun-bar" role="radiogroup" aria-label="보낼 시점" hidden>
+          <button type="button" id="midrun-now" class="midrun-opt on" role="radio" aria-checked="true">지금 반영</button>
+          <button type="button" id="midrun-after" class="midrun-opt" role="radio" aria-checked="false">끝나고</button>
+          <span class="midrun-hint">지금 작업 전체가 끝난 뒤</span>
+        </div>
         <div class="composer-row">
           <button type="button" id="btn-attach" class="icon-btn" aria-label="첨부" title="첨부"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.9 1.9 0 0 1-2.6-2.6l8.3-8.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <input type="file" id="file-input" multiple hidden>

@@ -1216,6 +1216,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             gw = adapter.gateway
             if gw is not None:
                 state["queue"] = {"running": gw.queue.running is not None, "waiting": gw.queue.waiting()}
+                state["midrun_apply"] = bool(gw.midrun_apply)
                 state["channels"] = dict(gw.status)
                 state["stop_available"] = gw.queue.running is not None
             state["pending_cards"] = adapter.pending_cards()
@@ -1324,8 +1325,9 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 if (not text and not ids) or len(text) > MAX_TEXT:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "메시지가 비었거나 너무 깁니다"})
                     return
+                when = "after" if str(data.get("when", "now")) == "after" else "now"
                 result = adapter.post_message(text, local=local, session_id=server.session_id,
-                                              attachments=adapter.take(ids))
+                                              attachments=adapter.take(ids), when=when)
                 self._json(HTTPStatus.OK, {"result": result})
             elif path == "/approve":
                 card_id = str(data.get("card_id", ""))

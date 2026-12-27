@@ -56,13 +56,14 @@ TELEGRAM_CAPABILITIES = Capabilities(
 )
 
 ENGLISH_COMMANDS = ("new", "stop", "model", "models")  # 2F-51: 한글 명령과 같은 일을 하는 영어 명령(직접 친 글만)
-COMMANDS = ("정리", "검토", "프로필", "상태", "중지", "예약", "스킬", "도구", "잠금", *ENGLISH_COMMANDS)
+COMMANDS = ("정리", "검토", "프로필", "상태", "중지", "끝나고", "예약", "스킬", "도구", "잠금", *ENGLISH_COMMANDS)
 HELP_TEXT = "\n".join([  # 명령마다 한 줄 설명(점검 B D7)
     "/정리: 대화를 비우고 새로 시작",
     "/검토: 방금 한 일을 완료 기준으로 한 번 더 검토",
     "/프로필: 일하는 방식 보기·바꾸기(coder, general)",
     "/상태: 지금 작업 상태와 오늘 사용량",
     "/중지: 지금 하는 작업 멈추기",
+    "/끝나고: 지금 작업 전체가 끝난 뒤에 처리할 말 보내기",
     "/예약: 예약 보기와 관리",
     "/스킬: 스킬 보기와 관리",
     "/도구: 사용자 도구 보기와 관리",
@@ -332,9 +333,19 @@ class TelegramAdapter(ChannelAdapter):
             return self._password_input(uid, chat_id, msg, text, typed=typed)
         if text and not text.startswith("/") and self._pending_confirm(uid):
             return self._confirm_input(uid, chat_id, text)
+        when = "now"
         if text.startswith("/") and not forwarded:
-            with self._scope():
-                return self._command(uid, chat_id, text, typed=typed)
+            head, _, rest = text.partition(" ")
+            cmd = head[1:].split("@", 1)[0]
+            if cmd == "끝나고":
+                when = "after"
+                text = rest.strip()
+                if not text and not any(k in msg for k in ("photo", "document", "audio", "voice", "video")):
+                    self._say(chat_id, "사용법: /끝나고 <지금 작업 전체가 끝난 뒤 할 말>")
+                    return "command"
+            else:
+                with self._scope():
+                    return self._command(uid, chat_id, text, typed=typed)
         if forwarded and text:  # 강한 꼬리표 외부 글로 감싼다(커널이 요청 판정에서 빼고 실행에 꼬리표를 붙인다)
             from ohbuba.workbench import EXTERNAL_MARK, EXTERNAL_PASTE_END, EXTERNAL_PASTE_START
 
@@ -352,9 +363,9 @@ class TelegramAdapter(ChannelAdapter):
         date = msg.get("date")
         with self._scope():
             result = self._submit(Event(USER_MESSAGE, self._session, self.name, user_id=uid,
-                                        payload={"text": text, "attachments": tuple(attachments)},
+                                        payload={"text": text, "attachments": tuple(attachments), "when": when},
                                         ts=float(date) if isinstance(date, (int, float)) else None))
-        if result in ("run", "queued"):
+        if result in ("run", "queued", "midrun"):
             self._start_typing(chat_id)
         return result
 

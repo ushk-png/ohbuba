@@ -263,6 +263,7 @@ class SafetyGate:
         message_fn: Callable[[], str] | None = None,
         remote_fn: Callable[[], bool] | None = None,
         channel_fn: Callable[[], str] | None = None,
+        remote_web_fn: Callable[[], bool] | None = None,
         rules: rules_mod.RuleStore | None = None,
         batch: tuple[bool, int] = (True, 20),
         decision_engine: DecisionEngine | None = None,
@@ -284,6 +285,7 @@ class SafetyGate:
         self._message_fn = message_fn  # 이번 작업의 사용자 메시지(요청 출처 판정 전용 필드). 없으면 판정하지 못한다(에이전트가 만든 작업)
         self._remote_fn = remote_fn  # 이번 요청이 원격(Telegram 등)에서 왔는가
         self._channel_fn = channel_fn  # A1 3절: 채널 표시(computer / telegram)
+        self._remote_web_fn = remote_web_fn  # 텔레그램 외 원격 채널이 섞였는가(작업 중 정정)
         self._push_granted: set[tuple[int | None, str]] = set()  # A2 5.2: (실행, 저장소) 강한 꼬리표 푸시 카드 승인
         canary.ensure(_ohbuba_home())  # 미끼 파일과 기록(보호 항목)이 없으면 만든다
         self._decision = decision_engine or DecisionEngine(allow_ledger=AllowLedger(), process_file_ledger=ProcessFileLedger())
@@ -1371,6 +1373,8 @@ class SafetyGate:
         return modes.MEDIUM_UP if mode == modes.HIGH_ONLY and self._is_remote_web() else mode
 
     def _is_remote_web(self) -> bool:
+        if self._remote_web_fn is not None and self._remote_web_fn():
+            return True
         return self._is_remote() and self._channel_kind() is not Channel.TELEGRAM
 
     def _is_remote(self) -> bool:

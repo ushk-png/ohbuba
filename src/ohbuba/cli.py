@@ -186,7 +186,7 @@ def main(
     session.bind_model(config.provider, config.model_name)
     gateway = Gateway(clock=clock, policy=config.approval_policy(), max_waiting=config.queue_max_waiting,
                       max_concurrent=config.max_concurrent_conversations,
-                      session_id=session.session_id)
+                      session_id=session.session_id, midrun_apply=config.queue_midrun_apply)
     gateway.log = err  # 작업 처리 중 내부 오류를 가려서 남기는 곳(2F-1 A2)
     from ohbuba.safety.modes import resolve_mode
     start_mode, moved = resolve_mode(config.raw)  # 옛 승인 수준은 읽기만 하고 지우지 않는다
