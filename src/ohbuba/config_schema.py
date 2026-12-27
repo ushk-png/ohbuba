@@ -239,6 +239,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("safety.backup_retention_days", int, 7, "세션 백업 보존 일수", min=1, max=365),
     _s("safety.remote_restore", bool, False, "원격(Telegram·다른 기기)에서 /백업 복원 허용. 켜도 확인 카드는 필수(Rev 2.5)"),
     _s("queue.max_waiting", int, 5, "작업 대기열 길이", min=0, max=50),
+    _s("queue.midrun_apply", bool, True, "작업 중 새 말 바로 반영"),
     _s("pairing.code_digits", int, 6, "페어링 코드 자리수", min=4, max=12),
     _s("pairing.code_ttl_min", (int, float), 5, "페어링 코드 유효 시간(분)", min=1, max=60),
     _s("pairing.max_attempts", int, 3, "페어링 코드 시도 횟수", min=1, max=10),

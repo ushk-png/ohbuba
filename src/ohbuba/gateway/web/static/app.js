@@ -717,6 +717,7 @@
       x.onclick = function () { staged = staged.filter(function (s) { return s !== f; }); api("/unstage", { id: f.id }); renderChips(); };
       chip.appendChild(x); box.appendChild(chip);
     });
+    if (runActive) showStop(true);
   }
   function upload(file) {
     var info = attachInfo || {};
@@ -749,19 +750,24 @@
     if (sending) return;
     var sent = staged.slice(), ids = sent.map(function (s) { return s.id; });
     sending = true; hideSlash(); askNotify();
-    api(text.charAt(0) === "/" ? "/command" : "/message", { text: text, attachments: ids }).then(function (r) {
+    var body = { text: text, attachments: ids };
+    if (text.charAt(0) !== "/" && runActive && midrunApply) body.when = midrunMode;
+    api(text.charAt(0) === "/" ? "/command" : "/message", body).then(function (r) {
       sending = false;
       if (r.error) { setProgress(r.error); return; }
-      if (r.result === "run" || r.result === "queued") {
+      if (r.result === "run" || r.result === "queued" || r.result === "midrun") {
         if (input.value.trim() === text) { input.value = ""; autosize(); }
         if (r.result === "run" && $("files-bar")) $("files-bar").hidden = true;  // 새 실행이 시작되면 앞 실행의 파일 목록은 내려놓는다
         staged = staged.filter(function (s) { return sent.indexOf(s) < 0; }); renderChips();
+        setMidrunMode("now"); showStop(runActive);
       } else if (r.result !== "busy") setProgress("메시지를 받지 못했습니다. 다시 보내세요.");  // busy는 서버가 이유를 알린다
     }, function () { sending = false; setProgress("서버와 연결이 끊겨 보내지 못했습니다. 글은 입력창에 남겨 두었습니다."); });
   }
   function loadAttachInfo() {
     api("/api/state").then(function (s) {
       attachInfo = s.attachments || null; alertOn = !!s.approval_alert;
+      if (typeof s.midrun_apply === "boolean") midrunApply = s.midrun_apply;
+      if (s.queue && typeof s.queue.running === "boolean") showStop(s.queue.running);
       if (attachInfo) $("attach-info").textContent = attachInfo.enabled
         ? "첨부: 실행 파일을 뺀 모든 형식 · 파일당 " + attachInfo.max_file_mb + "MB(Telegram은 20MB까지), 한 메시지 " + attachInfo.max_files + "개 · " + attachInfo.keep_days + "일 보관. 첨부 내용은 모델 제공자(xAI)로 전달됩니다. 바꾸는 것은 이 컴퓨터의 config.yaml에서만."
         : "첨부: 꺼져 있습니다.";
@@ -1003,7 +1009,9 @@
       connectLocal = !!h.local;
       if (!connectLocal) { $("conn-remote").hidden = false; setConnectEnabled(false); }
     });
-    input.addEventListener("input", function () { autosize(); showSlash(); });
+    input.addEventListener("input", function () { autosize(); showSlash(); if (runActive) showStop(true); });
+    if ($("midrun-now")) $("midrun-now").onclick = function () { setMidrunMode("now"); };
+    if ($("midrun-after")) $("midrun-after").onclick = function () { setMidrunMode("after"); };
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey && prefs.enter && !e.isComposing && matchMedia("(min-width:701px)").matches) { e.preventDefault(); send(); }
     });
@@ -1350,10 +1358,22 @@
     if (kind === "done" || kind === "stopped") setTimeout(function () { if (progressData === d) box.hidden = true; }, 8000);
     scrollDown();
   }
+  var runActive = false, midrunApply = true, midrunMode = "now";
+  function setMidrunMode(mode) {
+    midrunMode = mode === "after" ? "after" : "now";
+    var n = $("midrun-now"), a = $("midrun-after");
+    if (n) { n.classList.toggle("on", midrunMode === "now"); n.setAttribute("aria-checked", String(midrunMode === "now")); }
+    if (a) { a.classList.toggle("on", midrunMode === "after"); a.setAttribute("aria-checked", String(midrunMode === "after")); }
+  }
   function showStop(running) {
-    $("btn-stop-now").hidden = !running;
-    document.dispatchEvent(new CustomEvent("ohbuba-run", { detail: running }));
-    $("btn-send").hidden = running;  // 2F-45: 작업 중에는 보내기 자리에 정지 버튼(Enter로 보내는 동작은 그대로)
+    runActive = !!running;
+    var hasDraft = (typeof input !== "undefined" && !!(input && input.value && input.value.trim()))
+      || (typeof staged !== "undefined" && !!(staged && staged.length));
+    $("btn-stop-now").hidden = !runActive;
+    document.dispatchEvent(new CustomEvent("ohbuba-run", { detail: runActive }));
+    $("btn-send").hidden = runActive && !hasDraft;  // 작업 중 글이 있으면 정지 옆에 보내기 표시(비면 기존처럼 숨김)
+    var bar = $("midrun-bar");
+    if (bar) bar.hidden = !(runActive && hasDraft && midrunApply);
   }
   function tickProgress() {
     if (!progressData) return;
@@ -1606,6 +1626,7 @@
     "skills.import_dir": ["스킬 가져오기 폴더", "스킬 이름만 적고 가져올 때 이 폴더에서 찾아요. 비우면 작업 폴더의 skill-pack이에요."],
     "config_version": ["설정 파일 버전", "모르는 버전이면 경고만 해요."],
     "queue.max_waiting": ["작업 대기열 길이", "기다릴 수 있는 작업 수가 바뀌어요."],
+    "queue.midrun_apply": ["작업 중 새 말 바로 반영", "끄면 작업 중에 보낸 말이 지금 작업이 끝난 뒤에 실행돼요."],
     "budget.daily_usd": ["하루 비용 한도(USD)", "하루에 쓸 수 있는 환산 비용의 최대치입니다. 닿으면 그날은 새 작업을 멈춥니다."],
     "skills.tools_schedule_any": ["예약 실행에서 도구 쓰기", "켜면 예약 작업이 사용자 도구를 쓸 수 있습니다."],
     "skills.tools_remote_any": ["원격 요청에서 도구 쓰기", "켜면 Telegram 같은 원격 요청도 사용자 도구를 쓸 수 있습니다."],

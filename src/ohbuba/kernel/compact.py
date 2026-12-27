@@ -124,9 +124,11 @@ def reattach_skills(kernel: Any, run: Any, names: list[str]) -> int:
     return len(texts)
 
 
-def required_items(*, request_text: str, last_user: str, files: list[str]) -> list[tuple[str, str]]:
+def required_items(*, request_text: str, last_user: str, files: list[str],
+                   midrun_texts: list[str] | tuple[str, ...] = ()) -> list[tuple[str, str]]:
     """요약에 반드시 있어야 하는 (제목, 원문) 목록. 비어 있는 항목은 뺀다."""
     items = [("사용자 요청 원문", request_text), ("마지막 사용자 메시지", last_user)]
+    items += [("작업 중 온 말", t) for t in midrun_texts]
     items += [("바꾼 파일", f) for f in files]
     return [(k, v) for k, v in items if v.strip()]
 
@@ -260,7 +262,8 @@ class Compactor:
         users = [str(m.get("content") or "") for m in conv if m.get("role") == "user"
                  and not str(m.get("content") or "").startswith(heads)]
         items = required_items(request_text=redact(session.turn_message), last_user=redact(users[-1] if users else ""),
-                               files=list(session.written_paths))
+                               files=list(session.written_paths),
+                               midrun_texts=[redact(t) for t in getattr(session, "midrun_texts", ())])
         items += [("요구사항", redact(r.text)) for r in session.requirements if r.intent]  # 이해 기록 항목도 남긴다
         text, added = fill_missing(text, items)
         session.conversation[:] = [{"role": "user", "content": f"{SUMMARY_HEAD}\n{text}"}, *keep]

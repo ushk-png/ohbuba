@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ohbuba.gateway.cards import TaskWait
-from ohbuba.gateway.queue import TaskQueue
+from ohbuba.gateway.queue import MidrunNote, TaskQueue
 
 
 @dataclass
@@ -36,3 +36,11 @@ class TaskState:
     last_work: str = ""
     progress_started: float | None = None
     queue: TaskQueue = field(default_factory=TaskQueue)  # 이 대화의 작업 대기열(2F-54 PR 3)
+    midrun: list[MidrunNote] = field(default_factory=list)  # 지금 작업 중에 온 말(개수 제한 없음)
+    midrun_seq: int = 0  # 이번 작업에서 붙인 중간 말 번호
+    midrun_active: bool = False  # 이 대화의 커널 작업이 중간 말을 받을 수 있는 상태인가
+    midrun_changes: int = 0  # 이번 작업에서 이미 실행해 성공한 변경 수(도착 시점 스냅샷용)
+    mixed_channels: set[str] = field(default_factory=set)  # 이번 작업에 말이 섞인 채널들
+    mixed_remote: bool = False  # 원격 채널 말이 섞였는가(더 엄격한 규칙 적용)
+    mixed_remote_web: bool = False  # 텔레그램 외 원격 채널 말이 섞였는가
+    mixed_telegram: bool = False  # 텔레그램 말이 섞였는가
