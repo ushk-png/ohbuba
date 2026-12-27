@@ -198,6 +198,7 @@ class UnattendedApprover:
 
     def ask(self, card: Card) -> bool:
         self.denial_message = None
+        self.last_skip = ""  # "expired": 사용자의 거절과 가려 승인 기록에 남긴다
         entry = self._entry(card)
         scope = entry["scope"]
         if self._touches_schedules(card):
@@ -250,6 +251,7 @@ class UnattendedApprover:
             entry.update(result="approved", result_label=RESULT_LABELS["approved"], at_resolved=_now_iso())
             return True
         if state == "expired":
+            self.last_skip = "expired"
             return self._refuse(entry, "expired", "승인을 기다리다 시간이 지나 멈춤", stop=True, by="user")
         return self._refuse(entry, "denied", "사용자가 승인 카드에서 거절해 멈춤", stop=True, by="user")
 
