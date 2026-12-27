@@ -73,6 +73,7 @@ from ohbuba.kernel import (
     methods_hooks,
     prohibit_hooks,
     restore,
+    signal_hooks,
     stall_notice,
     step5c_hooks,
     stopreason,
@@ -421,6 +422,7 @@ class _RunState:
     prohibit: prohibit_hooks.State = field(default_factory=prohibit_hooks.State)  # 금지 사항(작업 설계서 3단계)
     step5c: step5c_hooks.State = field(default_factory=step5c_hooks.State)  # 여러 항목·파일 이동·예약 보조(5단계 다)
     checks: intent_checks.State = field(default_factory=intent_checks.State)  # 4단계 보완
+    signal: signal_hooks.State = field(default_factory=signal_hooks.State)  # 신호와 전환(5단계 나)
     method: methods_hooks.State = field(default_factory=methods_hooks.State)  # 방법표·기어(작업 설계서 5단계)
     intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
     verify: verify_status.RunTrace = field(default_factory=verify_status.RunTrace)  # 확인 상태 도구 기록(4단계)
@@ -1482,6 +1484,7 @@ class Kernel:
             step5c_hooks.new_conversation(self)
             methods_hooks.new_conversation(self)
             intent_checks.new_conversation(self)
+            signal_hooks.new_conversation(self)
             self._session.prohibitions = ()
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
@@ -2612,7 +2615,8 @@ class Kernel:
                 supervisor_hooks.inject_notice(self, "intent_check", notice)
             for notice in methods_hooks.take_notices(self, run):  # 기어 1의 순서는 대화 끝에
                 supervisor_hooks.inject_notice(self, "gear", notice)
-            signals = meta_notice.check(self, run)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
+            choose = (lambda ready: signal_hooks.take(self, run, ready)) if signal_hooks.enabled(self) else None
+            signals = meta_notice.check(self, run, choose)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
             checkpoint_hooks.check(self, run, signals)  # F: 결정 지점 점검(기본 꺼짐)
             assembled = assemble(
                 system_prompt=session.system_prompt,
@@ -2628,6 +2632,7 @@ class Kernel:
                 return stop
             if self._compactor.maybe_compact(self, run):  # 한도 검사를 지난 뒤에만 압축(요약도 모델 호출이다). 다시 조립·검사한다
                 meta_notice.on_compaction(run)
+                signal_hooks.after_compaction(self, run)  # 완료 조건·금지·온 말은 코드가 다시 붙인다
                 continue
 
             request = ModelRequest(
@@ -3033,6 +3038,9 @@ class Kernel:
             workspace_root=self._session.workspace.primary,
         )
         methods_hooks.after_tool(self, run, name, prepared, executed=executed)
+        if executed:
+            signal_hooks.after_tool(self, run, name, prepared.args, text, ok=result.ok,
+                                    wrote=bool(getattr(prepared.tool, "writes_files", False)))
         contract_hooks.record_evidence(self, name, prepared, result, blocked=blocked, test_run=test_run,
                                        error_key=None if result.ok else limitreview.error_key(result.text))
         meta_notice.add_step(
@@ -3205,6 +3213,9 @@ class Kernel:
         check_first = intent_checks.before_tool(self, run, name, args, tool)  # 읽기 유형의 첫 쓰기
         if check_first is not None:
             return ToolResult(False, check_first, keep_full=True)
+        stopped = signal_hooks.before_tool(self, run, name, args, tool)  # 스킬 단계가 두 번 고쳐도 실패
+        if stopped is not None:
+            return ToolResult(False, stopped, keep_full=True)
         blocked_retry, step5c_hint = step5c_hooks.before_tool(self, run, name, args)
         if blocked_retry is not None:
             return ToolResult(False, blocked_retry, keep_full=True)

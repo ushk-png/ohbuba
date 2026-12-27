@@ -1819,7 +1819,7 @@
     ["기억", ["memory."]],
     ["스킬과 도구", ["skills.", "apps."]],
     ["예산과 한도", ["limits."]],
-    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "prohibit.", "verify.", "multi_item.", "methods.", "gear.", "ask_rules.", "type_check.", "read_write_check."]],
+    ["실패와 긴 작업 대응", ["guards.", "plan.", "reasoning.raise_on_failure", "escalation.", "intent.", "prohibit.", "verify.", "multi_item.", "methods.", "gear.", "ask_rules.", "type_check.", "read_write_check.", "signals."]],
     ["모델 재시도", ["provider.", "budget", "model", "run_", "task_", "slow_", "context", "reasoning."]],  // "예산과 한도"와 헷갈리지 않는 이름
     ["첨부 파일", ["attachments."]],
     ["화면", ["ui."]],
@@ -2020,6 +2020,7 @@
     "ask_rules.enabled": ["질문 규칙", "결과가 크게 달라지고 되돌리기 어려울 때만 묻게 해요. 바꾸면 새 대화부터 적용돼요."],
     "type_check.enabled": ["유형 어긋남 기록", "유형과 실제 한 일이 다르면 숫자로만 남겨요. 알림은 없어요."],
     "read_write_check.enabled": ["읽기 일의 수정 확인", "원인 찾기 같은 일에서 파일을 바꾸려 하면 한 번 더 확인하게 해요."],
+    "signals.enabled": ["신호와 전환", "일이 막히거나 길어지면 한 번에 하나씩 방향을 알려 줘요."],
     "methods.enabled": ["방법표", "유형별로 일하는 순서를 모델에게 알려 줘요. 바꾸면 새 대화부터 적용돼요."],
     "gear.enabled": ["[더 깊게]", "답 아래 단추나 \"깊게\"라는 말로 한 번 더 깊게 봐요. 바꾸면 새 대화부터 적용돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],

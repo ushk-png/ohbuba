@@ -172,6 +172,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("ask_rules.enabled", bool, False, "질문 규칙: 묻는 때와 되읽는 때를 지시문에 넣는다(새 대화부터)"),
     _s("type_check.enabled", bool, True, "유형 어긋남 기록: 끝난 뒤 유형과 실제 한 일이 다르면 숫자로만 남긴다"),
     _s("read_write_check.enabled", bool, True, "읽기 유형의 쓰기 확인: 원인 찾기 같은 일에서 파일을 바꾸려 하면 한 번 되돌려 확인한다"),
+    _s("signals.enabled", bool, False, "신호와 전환: 오류 반복·한도·정체·유형 전환·계획 안내를 순서대로 하나씩 하고, 압축 뒤 상태를 다시 붙인다"),
     _s("methods.enabled", bool, False, "방법표: 유형별로 일하는 순서를 지시문에 넣는다(새 대화부터)"),
     _s("gear.enabled", bool, True, "[더 깊게]: 답 아래 단추나 \"깊게\"라는 말로 한 번 더 깊게 본다(새 대화부터)"),
     _s("intent.enabled", bool, True, "이해 기록(요청을 어떻게 이해했는지 적기). 바꾸면 새 대화부터 적용"),

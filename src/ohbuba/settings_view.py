@@ -40,7 +40,7 @@ _LIMIT = frozenset({
 })
 
 _PLAIN = frozenset({
-    "intent.enabled", "verify.enabled", "multi_item.enabled", "methods.enabled", "gear.enabled",
+    "intent.enabled", "verify.enabled", "multi_item.enabled", "methods.enabled", "gear.enabled", "signals.enabled",
     "ask_rules.enabled", "type_check.enabled", "read_write_check.enabled",
     "guards.block_repeats", "plan.enforce_steps", "reasoning.raise_on_failure", "escalation.enabled",
     "tuning.same_call_repeats", "tuning.short_run_calls", "tuning.no_progress_time_ratio",
