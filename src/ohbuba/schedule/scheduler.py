@@ -91,8 +91,7 @@ class Scheduler:
         self.max_queue = int(s.get("max_queue", 5))
         self.fail_cap = max(1, int(s.get("auto_disable_after_failures", 3)))
         self.budget = Budget(store, cfg)  # 예약별·전체 비용 상한(2B-3)
-        multi = cfg.get("multi_item") if isinstance(cfg.get("multi_item"), dict) else {}
-        self.resume_enabled = bool(multi.get("enabled", True))  # 이어하기는 multi_item.enabled 아래(새 설정 없음)
+        self._cfg = cfg
         self._resume_lock = threading.Lock()
         self.events: list[dict[str, Any]] = []  # run_next가 만든 알림 거리(ScheduleLoop가 가져간다)
         self.queue: deque[Due] = deque()
@@ -157,6 +156,12 @@ class Scheduler:
         return True, "지금 실행할 대기열에 넣었습니다. 사용자 작업이 없을 때 바로 시작합니다"
 
     # --- 멈춘 예약 이어하기(`/예약 이어하기 <ID>`, 웹 단추) ----------------------------------------
+    @property
+    def resume_enabled(self) -> bool:
+        """이어하기는 multi_item.enabled 아래(새 설정 없음). 설정 화면에서 바꾸면 바로 따르도록 부를 때마다 읽는다."""
+        multi = self._cfg.get("multi_item")
+        return bool(multi.get("enabled", True)) if isinstance(multi, dict) else True
+
     def resume_stopped(self, sid: str, *, data_mode: str = "saved", extra_usd: float = 0.0) -> tuple[bool, str]:
         """사용자가 멈춘 실행을 이어 간다. (넣었는가, 안내 문구)."""
         if not self.resume_enabled:
