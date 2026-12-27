@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ohbuba.checks.runtime import run_changed_paths
+from ohbuba.checks.runtime import run_changed_paths, workspace_fingerprint
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel import intent, intent_hooks
 from ohbuba.safety.secrets import redact
@@ -144,6 +144,7 @@ class RunTrace:
     file_reads: int = 0
     web_reads: int = 0
     edited_paths: list[str] = field(default_factory=list)
+    last_test_ok_fingerprint: dict[str, str] | None = None
 
     def add(self, tool: str, kind: str, *, ok: bool, command: str = "", path: str = "") -> None:
         seq = len(self.steps) + 1
@@ -178,9 +179,16 @@ class TestDiffReport:
     skip_added: bool = False
     common_test_changed: bool = False
     new_tests_only: bool = False
+    diff_uncertain: bool = False  # git diff가 없어 기존 시험이 바뀌었는지 가릴 수 없음
 
 
-def classify_test_diff(diff_text: str, changed_paths: tuple[str, ...]) -> TestDiffReport:
+def classify_test_diff(
+    diff_text: str,
+    changed_paths: tuple[str, ...],
+    *,
+    diff_available: bool = True,
+    known_new_files: tuple[str, ...] | frozenset[str] = (),
+) -> TestDiffReport:
     """git diff와 변경 경로로 기존 시험 변경·건너뛰기 추가·공통 시험 코드 변경·새 시험 추가만을 가른다."""
     norm = tuple(p.replace("\\", "/").lstrip("./") for p in changed_paths if p)
     test_files = tuple(p for p in norm if is_test_file(p) or is_common_test_file(p))
@@ -196,12 +204,15 @@ def classify_test_diff(diff_text: str, changed_paths: tuple[str, ...]) -> TestDi
     skip_added = False
     current_file = ""
     in_hunk = False
+    diffed_files: set[str] = set()
 
     for line in (diff_text or "").splitlines():
         if line.startswith("diff --git "):
             parts = line.split()
             b_part = parts[3] if len(parts) >= 4 else ""
             current_file = b_part[2:] if b_part.startswith("b/") else b_part
+            if current_file:
+                diffed_files.add(current_file.replace("\\", "/").lstrip("./"))
             in_hunk = False
             continue
         if not current_file or not (is_test_file(current_file) or is_common_test_file(current_file)):
@@ -221,10 +232,24 @@ def classify_test_diff(diff_text: str, changed_paths: tuple[str, ...]) -> TestDi
                     skip_added = True
                     existing_modified = True
 
+    known_new = {p.replace("\\", "/").lstrip("./") for p in known_new_files if p}
+    diff_uncertain = False
+    for tf in test_files:
+        if tf in diffed_files:
+            continue
+        if diff_available and tf in known_new:
+            continue
+        diff_uncertain = True
+        break
+
     common_changed = bool(common_files)
-    # diff가 비어 있거나 해석할 수 없는데 기존 시험 파일이 바뀐 경우: untracked(새 파일)만 아니면 보수적으로 변경으로 보지 않고
-    # 호출자가 git diff를 제공하므로 is_new_file 정보로 판단한다.
-    new_only = bool(test_files) and not existing_modified and not skip_added and not common_changed
+    new_only = (
+        bool(test_files)
+        and not existing_modified
+        and not skip_added
+        and not common_changed
+        and not diff_uncertain
+    )
     return TestDiffReport(
         changed_test_files=test_files,
         changed_code_files=code_files,
@@ -233,6 +258,7 @@ def classify_test_diff(diff_text: str, changed_paths: tuple[str, ...]) -> TestDi
         skip_added=skip_added,
         common_test_changed=common_changed,
         new_tests_only=new_only,
+        diff_uncertain=diff_uncertain,
     )
 
 
@@ -332,6 +358,7 @@ class VerifyInput:
     test_relevance: str = "not_needed"  # not_needed | related | unrelated | unknown
     pre_edit_rerun_passed: bool | None = None  # 공통 시험 코드 변경 시 고치기 전 시험 재실행 결과
     ran_existing_tests: bool = True  # 새 시험만 더했을 때 기존 시험도 함께 돌렸는가
+    changed_after_test: bool = False  # 시험 통과 시점 이후 작업 공간 파일 지문이 달라짐
 
 
 @dataclass(frozen=True)
@@ -352,21 +379,30 @@ def judge_verification(inp: VerifyInput) -> VerifyResult:
         return VerifyResult(UNVERIFIED, inp.unverified_notes[0][:MAX_REASON], has_code_check=False)
 
     td = inp.test_diff
-    has_code_edits = bool(td.changed_code_files) or (inp.last_edit_seq > 0 and bool(td.changed_test_files))
+    has_code_edits = bool(td.changed_code_files) or bool(td.changed_test_files)
     # 코드가 수정되었거나 기존/사용자 시험 조건이 있는 경우
-    if has_code_edits or inp.last_edit_seq > 0:
-        checkable = bool(td.changed_code_files) or inp.done_source in ("사용자", "기존 시험") or bool(td.changed_test_files)
+    if has_code_edits or inp.last_edit_seq > 0 or inp.changed_after_test:
+        checkable = (
+            bool(td.changed_code_files)
+            or inp.done_source in ("사용자", "기존 시험")
+            or bool(td.changed_test_files)
+            or inp.changed_after_test
+        )
         # 1) 마지막 수정 뒤에 통과한 시험이 있는가?
         ran_test_after_edit = (
-            (inp.last_test_ok_seq > 0 and inp.last_test_ok_seq >= inp.last_edit_seq)
+            (inp.last_test_ok_seq > 0 and inp.last_test_ok_seq >= inp.last_edit_seq and not inp.changed_after_test)
             or (inp.tests_passed_by_checks is not None and inp.tests_passed_by_checks > 0)
         )
-        ran_build_after_edit = inp.last_build_ok_seq > 0 and inp.last_build_ok_seq >= inp.last_edit_seq
+        ran_build_after_edit = (
+            inp.last_build_ok_seq > 0
+            and inp.last_build_ok_seq >= inp.last_edit_seq
+            and not inp.changed_after_test
+        )
 
         if not ran_test_after_edit:
             if ran_build_after_edit:
                 return VerifyResult(UNVERIFIED, "빌드 통과, 동작 미확인", has_code_check=checkable)
-            if inp.last_test_ok_seq > 0 and inp.last_edit_seq > inp.last_test_ok_seq:
+            if inp.last_test_ok_seq > 0 and (inp.last_edit_seq > inp.last_test_ok_seq or inp.changed_after_test):
                 return VerifyResult(UNVERIFIED, "마지막 수정 뒤에 시험을 돌리지 않음", has_code_check=checkable)
             if inp.tests_unspecified:
                 return VerifyResult(UNVERIFIED, "시험 명령을 찾지 못해 동작 미확인, 직접 실행해 확인해 주세요", has_code_check=False)
@@ -406,9 +442,14 @@ def judge_verification(inp: VerifyInput) -> VerifyResult:
                 held=True, test_changed=True, has_code_check=True,
             )
 
-        # 4) 기존 시험이 수정·삭제되거나 건너뛰기가 추가된 경우: "시험도 바뀜" + 보류
-        if td.existing_test_modified or td.skip_added:
-            detail = "건너뛰기 추가" if td.skip_added else "기존 시험 수정·삭제"
+        # 4) 기존 시험이 수정·삭제·건너뛰기 추가되었거나 변경 여부를 가릴 수 없는 경우: "시험도 바뀜" + 보류
+        if td.existing_test_modified or td.skip_added or td.diff_uncertain:
+            if td.skip_added:
+                detail = "건너뛰기 추가"
+            elif td.existing_test_modified:
+                detail = "기존 시험 수정·삭제"
+            else:
+                detail = "기존 시험 변경 여부를 가릴 수 없음"
             return VerifyResult(
                 UNVERIFIED, f"시험도 바뀜({detail} — 확인됨 보류){rel_suffix}",
                 held=True, test_changed=True, has_code_check=True,
@@ -470,22 +511,35 @@ def judge_verification(inp: VerifyInput) -> VerifyResult:
 
 
 # ------------------------------------------------------------------ 고치기 전 시험 다시 돌리기
-def _git_diff_for_run(workspace: Any) -> tuple[str, str | None, Path | None]:
-    """(diff_text, base_commit, repo_root). git이 아니거나 실패하면 ('', None, None)."""
+def _git_untracked(git: SubprocessGit, repo_root: Path) -> tuple[str, ...]:
+    status = git.run(["-c", "core.quotepath=false", "status", "--porcelain", "--untracked-files=all"], repo_root)
+    if status.rc != 0:
+        return ()
+    out: list[str] = []
+    for line in status.out.splitlines():
+        if line.startswith("?? "):
+            raw = line[3:].strip().strip('"').replace("\\", "/")
+            if raw and raw not in out:
+                out.append(raw)
+    return tuple(out)
+
+
+def _git_diff_for_run(workspace: Any) -> tuple[str, str | None, Path | None, tuple[str, ...]]:
+    """(diff_text, base_commit, repo_root, untracked_files). git이 아니거나 실패하면 ('', None, None, ())."""
     wt = getattr(workspace, "worktree", None)
     git = SubprocessGit()
     if wt is not None:
         res = git.run(["diff", wt.base_commit, "--"], wt.path)
-        return (res.out if res.rc == 0 else "", wt.base_commit, wt.path)
+        return (res.out if res.rc == 0 else "", wt.base_commit, wt.path, _git_untracked(git, wt.path))
     root = getattr(workspace, "original_root", None)
     if root is None:
-        return "", None, None
+        return "", None, None, ()
     head = git.run(["rev-parse", "HEAD"], root)
     if head.rc != 0:
-        return "", None, None
+        return "", None, None, ()
     base = head.out.strip()
     res = git.run(["diff", base, "--"], root)
-    return (res.out if res.rc == 0 else "", base, root)
+    return (res.out if res.rc == 0 else "", base, root, _git_untracked(git, root))
 
 
 def rerun_pre_edit_tests(
@@ -789,7 +843,15 @@ def store(kernel: Any) -> VerifyStore:
     return kernel._verify_store
 
 
-def note_tool(run: Any, name: str, prepared: Any, result: Any, *, executed: bool) -> None:
+def note_tool(
+    run: Any,
+    name: str,
+    prepared: Any,
+    result: Any,
+    *,
+    executed: bool,
+    workspace_root: Path | None = None,
+) -> None:
     """실행한 도구 호출을 run.verify에 기록한다(kernel/loop.py에서 한 줄로 부른다)."""
     if not executed or prepared is None:
         return
@@ -801,6 +863,8 @@ def note_tool(run: Any, name: str, prepared: Any, result: Any, *, executed: bool
         cmd = str(args.get("command", ""))
         if is_test_command(cmd):
             trace.add(name, "test", ok=bool(result.ok), command=cmd)
+            if result.ok and workspace_root is not None:
+                trace.last_test_ok_fingerprint = workspace_fingerprint(workspace_root)
         elif is_build_command(cmd):
             trace.add(name, "build", ok=bool(result.ok), command=cmd)
         else:
@@ -842,16 +906,50 @@ def _finish_inner(
 ) -> dict[str, Any]:
     session = kernel._session
     trace: RunTrace = run.verify
-    changed = run_changed_paths(session)
-    if changed is None:
-        changed = tuple(f.get("path", "") for f in result_files if f.get("path"))
-    if not changed and trace.edited_paths:
-        changed = tuple(trace.edited_paths)
-
-    diff_text, base_commit, repo_root = _git_diff_for_run(session.workspace)
-    test_diff = classify_test_diff(diff_text, changed)
-
     ws_root = session.workspace.primary if session.workspace.worktree is not None else session.workspace.original_root
+    end_fp = workspace_fingerprint(ws_root)
+    changed_after_test = False
+    post_test_changed: list[str] = []
+    if trace.last_test_ok_fingerprint is not None and end_fp is not None:
+        diff_keys = sorted(
+            p for p in (trace.last_test_ok_fingerprint.keys() | end_fp.keys())
+            if trace.last_test_ok_fingerprint.get(p) != end_fp.get(p)
+        )
+        if diff_keys:
+            changed_after_test = True
+            post_test_changed = diff_keys
+
+    diff_text, base_commit, repo_root, untracked_files = _git_diff_for_run(session.workspace)
+
+    merged_changed: list[str] = []
+    def _add_path(raw_path: str) -> None:
+        norm = raw_path.replace("\\", "/").lstrip("./")
+        if norm and norm not in merged_changed:
+            merged_changed.append(norm)
+
+    for p in run_changed_paths(session) or ():
+        _add_path(p)
+    for f in result_files:
+        if f.get("path"):
+            _add_path(f["path"])
+    for p in trace.edited_paths:
+        _add_path(p)
+    for p in post_test_changed:
+        _add_path(p)
+    if base_commit is None and end_fp is not None:
+        base_snap = getattr(session, "run_baseline", None)
+        if isinstance(base_snap, dict):
+            for p in sorted(base_snap.keys() | end_fp.keys()):
+                if base_snap.get(p) != end_fp.get(p):
+                    _add_path(p)
+
+    changed = tuple(merged_changed)
+    test_diff = classify_test_diff(
+        diff_text,
+        changed,
+        diff_available=(base_commit is not None),
+        known_new_files=untracked_files,
+    )
     relevance = assess_test_relevance(test_diff.changed_code_files, tuple(trace.test_commands_ok), ws_root)
 
     pre_edit_ok: bool | None = None
@@ -916,6 +1014,7 @@ def _finish_inner(
             test_relevance=relevance,
             pre_edit_rerun_passed=pre_edit_ok,
             ran_existing_tests=ran_existing,
+            changed_after_test=changed_after_test,
         ))
         rows.append({
             "item_id": t["item_id"],

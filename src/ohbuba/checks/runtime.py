@@ -115,24 +115,77 @@ def _original_changes(session: Session) -> tuple[str, ...] | None:
 
 
 _PLAIN_MAX_FILES = 5000
-_PLAIN_SKIP_DIRS = frozenset({".git", ".ohbuba", ".venv", "venv", "node_modules", "__pycache__"})
+_PLAIN_SKIP_DIRS = frozenset({
+    ".git", ".ohbuba", ".venv", "venv", "node_modules", "__pycache__",
+    ".pytest_cache", ".ruff_cache", ".mypy_cache", ".tox", ".eggs",
+})
+_FINGERPRINT_SKIP_SUFFIXES = frozenset({".pyc", ".pyo"})
+_FINGERPRINT_MAX_BYTES = 10 * 1024 * 1024
+
+
+def _file_sig(path: Path) -> str | None:
+    try:
+        st = path.stat()
+        if st.st_size <= _FINGERPRINT_MAX_BYTES:
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        return f"stat:{st.st_size}:{st.st_mtime_ns}"
+    except OSError:
+        return None
 
 
 def _plain_listing(root: Path) -> dict[str, str] | None:
-    """git이 아닌 폴더의 파일과 크기·수정 시각. 파일이 너무 많으면 None(목록을 만들지 않는다)."""
+    """폴더의 파일과 내용 지문(SHA-256). 파일이 너무 많으면 None(목록을 만들지 않는다)."""
+    if not root.is_dir():
+        return None
     out: dict[str, str] = {}
     for top, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in _PLAIN_SKIP_DIRS]
         for name in files:
-            path = Path(top) / name
-            try:
-                st = path.stat()
-            except OSError:
+            if name == ".coverage" or Path(name).suffix.lower() in _FINGERPRINT_SKIP_SUFFIXES:
                 continue
-            out[path.relative_to(root).as_posix()] = f"stat:{st.st_size}:{st.st_mtime_ns}"
+            path = Path(top) / name
+            sig = _file_sig(path)
+            if sig is None:
+                continue
+            out[path.relative_to(root).as_posix()] = sig
             if len(out) > _PLAIN_MAX_FILES:
                 return None
     return out
+
+
+def workspace_fingerprint(root: Path) -> dict[str, str] | None:
+    """작업 공간 파일 내용의 지문 스냅샷(git·비git 공용). 파일이 너무 많으면 git 상태로 폴백한다."""
+    snap = _plain_listing(root)
+    if snap is not None:
+        return snap
+    if not root.is_dir():
+        return None
+    git = SubprocessGit()
+    head = git.run(["rev-parse", "HEAD"], root)
+    status = git.run(["-c", "core.quotepath=false", "status", "--porcelain", "--untracked-files=all", "--", "."], root)
+    if head.rc != 0 or status.rc != 0:
+        return None
+    out: dict[str, str] = {"__git_head__": head.out.strip()}
+    for line in status.out.splitlines():
+        if len(line) < 4:
+            continue
+        raw = line[3:].strip().strip('"')
+        if " -> " in raw:
+            raw = raw.split(" -> ", 1)[1].strip()
+        rel = raw.replace("\\", "/")
+        if not rel or rel.startswith(_SKIP):
+            continue
+        out[rel] = _fingerprint(root, rel)
+    return out
+
+
+def model_tests_fresh(session: Session) -> bool:
+    """모델이 테스트를 통과시킨 시점 이후로 작업 공간 파일이 바뀌지 않았는가."""
+    snap = getattr(session, "model_tests_fingerprint", None)
+    if snap is None:
+        return True
+    now = workspace_fingerprint(session.workspace.primary)
+    return now is not None and now == snap
 
 
 def snapshot_changes(session: Session) -> dict[str, str]:
@@ -214,6 +267,9 @@ class BoundChecks:
     def tests(self, session: Session) -> str | None:
         if session.profile != "coder":
             return None
+        if getattr(session, "model_tests_passed", None) is not None and not model_tests_fresh(session):
+            session.model_tests_passed = None
+            session.model_tests_fingerprint = None
         changed = run_changed_paths(session)
         if changed is None:
             return "변경된 파일 목록을 읽지 못해 테스트를 돌리지 못했습니다."

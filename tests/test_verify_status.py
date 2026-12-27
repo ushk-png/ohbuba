@@ -474,3 +474,192 @@ def test_kernel_e2e_no_extra_calls_and_context_clean(tmp_path: Path, monkeypatch
     assert all("좋았어요" not in str(m.get("content", "")) for m in conv_on)
     # 모델 도구 목록에 평가/확인 상태 쓰기 도구가 없다
     assert all("rating" not in d["function"]["name"] and "verify" not in d["function"]["name"] for d in k_on._tool_defs)
+
+
+# ------------------------------------------------------------------ 8. 리뷰 수정 회귀 시험 (TDD)
+def test_classify_test_diff_uncertain_without_git_and_preserves_git_new_file():
+    # git diff가 없으면(비git 폴더) 시험 파일 변경 시 보류 대상(diff_uncertain=True)
+    rep = classify_test_diff("", ("calc.py", "tests/test_calc.py"), diff_available=False)
+    assert rep.diff_uncertain is True
+    assert rep.new_tests_only is False
+    res = judge_verification(VerifyInput(
+        type_id=7, tools_used=True, checks_cleared=True,
+        last_edit_seq=1, last_test_ok_seq=2, test_diff=rep, test_relevance="related",
+    ))
+    assert res.status == UNVERIFIED
+    assert res.held is True
+    assert res.test_changed is True
+    assert "시험도 바뀜" in res.reason and "보류" in res.reason
+
+    # git 저장소에서 untracked 새 시험 파일만 추가한 경우는 기존처럼 new_tests_only 유지
+    rep_new = classify_test_diff("", ("calc.py", "tests/test_new.py"), diff_available=True, known_new_files=("tests/test_new.py",))
+    assert rep_new.diff_uncertain is False
+    assert rep_new.new_tests_only is True
+
+    # 셸 수정으로 files_edit 기록(last_edit_seq=0)이 없어도 changed_after_test=True면 미확인
+    res_shell = judge_verification(VerifyInput(
+        type_id=7, tools_used=True, checks_cleared=True,
+        last_edit_seq=0, last_test_ok_seq=1, changed_after_test=True,
+    ))
+    assert res_shell.status == UNVERIFIED
+    assert res_shell.reason == "마지막 수정 뒤에 시험을 돌리지 않음"
+
+
+def test_shell_edit_after_passing_test_not_verified_and_clears_check_count(tmp_path: Path, monkeypatch):
+    """시험 통과 뒤 셸로 코드를 바꾸면 확인됨이 나오지 않고, 완료 검사의 시험 통과 수도 비워야 한다."""
+    from fakes import ScriptedApprover, make_rig
+    from ohbuba.checks.runtime import BoundChecks, NamedCheck
+    from ohbuba.models.fake import text_response, tool_response
+
+    monkeypatch.setenv("OHBUBA_HOME", str(tmp_path / "ohhome"))
+    ws = tmp_path / "ws_shell_edit"
+    ws.mkdir()
+    (ws / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (ws / "tests").mkdir()
+    (ws / "tests" / "test_calc.py").write_text(
+        "from calc import add\ndef test_add():\n    assert add(1, 2) == 3\n",
+        encoding="utf-8",
+    )
+
+    cfg = Config()
+    cfg.raw["intent"] = {"enabled": False}
+    pytest_cmd = f'"{sys.executable}" -m pytest -q'
+    # sed와 동일하게 같은 길이의 코드 수정(+ -> -)을 셸로 수행(Windows/macOS/Linux 공용)
+    py_code = "from pathlib import Path; p = Path('calc.py'); p.write_text(p.read_text(encoding='utf-8').replace('a + b', 'a - b'), encoding='utf-8')"
+    shell_mutate = f'"{sys.executable}" -c "{py_code}"'
+
+    steps = [
+        tool_response(("files_edit", {
+            "path": "calc.py", "start_line": 1, "end_line": 2,
+            "old_text": "def add(a, b):\n    return a + b",
+            "new_text": "def add(a, b):\n    return a + b  # ok",
+        })),
+        tool_response(("shell_run", {"command": pytest_cmd})),
+        tool_response(("shell_run", {"command": shell_mutate})),
+        text_response("수정했습니다."),
+    ]
+    rig = make_rig(tmp_path, steps, config=cfg, workspace_root=ws, approver=ScriptedApprover(True))
+    bound = BoundChecks(rig.ledger, 30, approver=None)
+    rig.kernel.completion_checks = [NamedCheck("tests", bound.tests)]
+
+    rig.kernel.handle("calc.py를 고쳐 줘")
+
+    assert "a - b" in (ws / "calc.py").read_text(encoding="utf-8")
+    resp = rig.sink.responses[-1]
+    assert resp.footer is not None
+    item = resp.footer["items"][0]
+    assert item["status"] == UNVERIFIED
+    assert item["reason"] == "마지막 수정 뒤에 시험을 돌리지 않음"
+    assert rig.session.tests_passed is None
+    assert rig.session.model_tests_passed is None
+
+
+def test_bound_checks_does_not_copy_stale_model_tests_passed_after_shell_edit(tmp_path: Path, monkeypatch):
+    """완료 검사(BoundChecks.tests)는 시험 통과 뒤 파일이 바뀌었으면 오래된 통과 수를 옮겨 적지 않는다."""
+    from ohbuba.checks.runtime import BoundChecks, workspace_fingerprint
+    from ohbuba.kernel.session import new_session
+    from ohbuba.ledger import Ledger
+    from ohbuba.tools.workspace import Workspace
+
+    monkeypatch.setenv("OHBUBA_HOME", str(tmp_path / "ohhome"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env = {
+        **subprocess.os.environ,
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e",
+    }
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    (repo / "calc.py").write_text("def add(a, b): return a + b\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True, env=env)
+
+    ws = Workspace([repo])
+    ws.ensure_worktree("teststale001")
+    session = new_session(ws, profile="coder")
+    (ws.primary / "calc.py").write_text("def add(a, b): return a + b  # v1\n", encoding="utf-8")
+    session.model_tests_passed = 5
+    session.model_tests_fingerprint = workspace_fingerprint(ws.primary)
+
+    # 시험 통과 뒤 셸(sed 등)로 같은 길이 수정(+ -> -)
+    (ws.primary / "calc.py").write_text("def add(a, b): return a - b  # v1\n", encoding="utf-8")
+
+    ledger = Ledger(tmp_path / "state.db", session.session_id)
+    bound = BoundChecks(ledger, 30, approver=None)
+    bound.tests(session)
+
+    assert session.tests_passed is None
+    assert session.model_tests_passed is None
+
+
+def test_non_git_folder_test_file_edit_holds_verified(tmp_path: Path, monkeypatch):
+    """git이 아닌 폴더에서 기존 시험 파일을 고치면(files_edit·셸 모두) 확인됨을 보류한다."""
+    from fakes import ScriptedApprover, make_rig
+    from ohbuba.models.fake import text_response, tool_response
+
+    monkeypatch.setenv("OHBUBA_HOME", str(tmp_path / "ohhome"))
+    pytest_cmd = f'"{sys.executable}" -m pytest -q'
+    cfg = Config()
+    cfg.raw["intent"] = {"enabled": False}
+
+    # (a) files_edit로 기존 시험 파일 수정
+    ws1 = tmp_path / "nongit_edit"
+    ws1.mkdir()
+    (ws1 / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (ws1 / "tests").mkdir()
+    (ws1 / "tests" / "test_calc.py").write_text(
+        "from calc import add\ndef test_add():\n    assert add(1, 2) == 3\n",
+        encoding="utf-8",
+    )
+    rig1 = make_rig(
+        tmp_path,
+        [
+            tool_response(("files_edit", {
+                "path": "tests/test_calc.py", "start_line": 1, "end_line": 3,
+                "old_text": "from calc import add\ndef test_add():\n    assert add(1, 2) == 3",
+                "new_text": "from calc import add\ndef test_add():\n    assert add(1, 2) >= 0",
+            })),
+            tool_response(("shell_run", {"command": pytest_cmd})),
+            text_response("시험 통과했습니다."),
+        ],
+        config=cfg,
+        workspace_root=ws1,
+        approver=ScriptedApprover(True),
+    )
+    rig1.kernel.handle("시험 통과시켜 줘")
+    assert ">= 0" in (ws1 / "tests" / "test_calc.py").read_text(encoding="utf-8")
+    item1 = rig1.sink.responses[-1].footer["items"][0]
+    assert item1["status"] == UNVERIFIED
+    assert item1["held"] is True
+    assert item1["test_changed"] is True
+    assert "보류" in item1["reason"]
+
+    # (b) 셸로 기존 시험 파일 수정(files_edit 없음)
+    ws2 = tmp_path / "nongit_shell"
+    ws2.mkdir()
+    (ws2 / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (ws2 / "tests").mkdir()
+    (ws2 / "tests" / "test_calc.py").write_text(
+        "from calc import add\ndef test_add():\n    assert add(1, 2) == 3\n",
+        encoding="utf-8",
+    )
+    py_test_edit = "from pathlib import Path; p = Path('tests/test_calc.py'); p.write_text(p.read_text(encoding='utf-8').replace('== 3', '>= 0'), encoding='utf-8')"
+    shell_edit_test = f'"{sys.executable}" -c "{py_test_edit}"'
+    rig2 = make_rig(
+        tmp_path,
+        [
+            tool_response(("shell_run", {"command": shell_edit_test})),
+            tool_response(("shell_run", {"command": pytest_cmd})),
+            text_response("시험 통과했습니다."),
+        ],
+        config=cfg,
+        workspace_root=ws2,
+        approver=ScriptedApprover(True),
+    )
+    rig2.kernel.handle("시험 통과시켜 줘")
+    assert ">= 0" in (ws2 / "tests" / "test_calc.py").read_text(encoding="utf-8")
+    item2 = rig2.sink.responses[-1].footer["items"][0]
+    assert item2["status"] == UNVERIFIED
+    assert item2["held"] is True
+    assert item2["test_changed"] is True
+    assert "보류" in item2["reason"]

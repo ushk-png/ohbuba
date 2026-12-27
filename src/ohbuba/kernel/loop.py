@@ -34,9 +34,11 @@ from ohbuba.checks.runtime import (
     citation_optional_for,
     hide_upload_paths,
     local_tk_version,
+    model_tests_fresh,
     run_result_files,
     snapshot_changes,
     unverified_notes,
+    workspace_fingerprint,
 )
 from ohbuba.clock import Clock, SystemClock
 from ohbuba.config import Config, ohbuba_home
@@ -1853,6 +1855,7 @@ class Kernel:
         self.last_stop = None
         if resume is None:
             self._session.model_tests_passed = None
+            self._session.model_tests_fingerprint = None
             self._session.program_ran = False
         if resume is None:  # 완료 검사는 이번 실행에서 바꾼 파일만 본다(/재개로 이어 가면 같은 실행이다)
             self._session.run_baseline = snapshot_changes(self._session)
@@ -2974,7 +2977,10 @@ class Kernel:
         blocked = (verdict is not None and not verdict.proceed) or self._audit.denied_after(audit_from, run.run_id)
         executed = prepared is not None and not blocked
         test_run = executed and name == "shell_run" and bool(_TEST_COMMAND.search(str(prepared.args.get("command", ""))))
-        verify_status.note_tool(run, name, prepared, result, executed=executed)
+        verify_status.note_tool(
+            run, name, prepared, result, executed=executed,
+            workspace_root=self._session.workspace.primary,
+        )
         contract_hooks.record_evidence(self, name, prepared, result, blocked=blocked, test_run=test_run,
                                        error_key=None if result.ok else limitreview.error_key(result.text))
         meta_notice.add_step(
@@ -3443,8 +3449,11 @@ class Kernel:
             return
         counts = [int(n) for n in _PASSED_COUNT.findall(result.text)]
         passed = max(counts) if counts else 0
-        previous = self._session.model_tests_passed
+        fp = workspace_fingerprint(self._session.workspace.primary)
+        prev_fp = self._session.model_tests_fingerprint
+        previous = self._session.model_tests_passed if (prev_fp is not None and prev_fp == fp) else None
         self._session.model_tests_passed = max(previous or 0, passed)
+        self._session.model_tests_fingerprint = fp
 
     def _assemble_answer(self, model_text: str) -> str:
         """코드 작업의 답은 검사 결과 아래에 모델의 설명을 붙인다. 이번 턴에 파일을 바꾸지 않았으면 모델의 답을 그대로 쓴다."""
@@ -3481,6 +3490,9 @@ class Kernel:
     def _tests_confirmed(self) -> str:
         """이번 실행에서 테스트가 실제로 돌아 통과했으면 그 한 줄, 아니면 빈 문자열."""
         session = self._session
+        if session.model_tests_passed is not None and not model_tests_fresh(session):
+            session.model_tests_passed = None
+            session.model_tests_fingerprint = None
         if session.model_tests_passed is None and session.tests_passed is None:
             return ""
         count = max(session.model_tests_passed or 0, session.tests_passed or 0)
