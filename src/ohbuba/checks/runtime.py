@@ -9,7 +9,7 @@ import platform
 import re
 from pathlib import Path
 
-from ohbuba.checks.constraints import Constraints, constraints_from
+from ohbuba.checks.constraints import Constraints, constraints_from, tests_forbidden
 from ohbuba.checks.judges import (
     CitationInput,
     CommandInput,
@@ -233,6 +233,10 @@ def _style_note(style: list[tuple[str, str]]) -> str:
 _COUNT = re.compile(r"(\d+) (passed|failed|errors?)\b")
 
 
+def tests_forbidden_now(session: Session) -> bool:
+    return tests_forbidden([getattr(session, "turn_message", ""), *getattr(session, "midrun_texts", ())])
+
+
 class BoundChecks:
     """kernel의 장부와 세션을 읽어 등록된 판정 함수에 넘긴다."""
 
@@ -275,6 +279,9 @@ class BoundChecks:
             return "변경된 파일 목록을 읽지 못해 테스트를 돌리지 못했습니다."
         if not changed:
             return judge_command(CommandInput(False, False, False))
+        if tests_forbidden_now(session):  # 돌리지 말라고 한 실행: 승인 카드도 띄우지 않고 어떤 시험도 돌리지 않는다
+            session.tests_passed = getattr(session, "model_tests_passed", None)
+            return None
         rules = self._rules(session)
         if rules.tests:  # 사용자가 지정한 것이 우선
             ok, summary = run_module(

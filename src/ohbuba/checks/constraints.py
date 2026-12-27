@@ -44,6 +44,19 @@ def classify_instruction(text: str) -> tuple[str, str] | None:
     return None
 
 
+_NO_TESTS = re.compile(
+    r"(?:시험|테스트|pytest)\s*(?:코드)?\s*(?:은|는|을|를|도)?\s*(?:절대|아직|따로|직접)?\s*"
+    r"(?:(?:돌리|실행하|실행시키|수행하)(?:지(?:는|도)?\s*(?:마|말|않아도)|면\s*안)|돌릴\s*필요\s*(?:는\s*)?없|하지\s*(?:는\s*)?(?:마|말))"
+    r"|(?:do\s*not|don't|dont|without)\s+run(?:ning)?\s+(?:the\s+|any\s+)?(?:tests?\b|pytest)",
+    re.IGNORECASE,
+)
+
+
+def tests_forbidden(texts: list[str]) -> bool:
+    """이번 실행의 사용자 말에 '시험 돌리지 마'가 있으면 참. 완료 검사도 시험을 돌리지 않는다."""
+    return any(_NO_TESTS.search(text or "") for text in texts)
+
+
 def constraints_from(entries: list[LedgerEntry], user_texts: list[str]) -> Constraints:
     forbidden: list[str] = []
     allowed: list[str] = []
