@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ohbuba.checks.runtime import run_changed_paths, workspace_fingerprint
+from ohbuba.checks.runtime import run_changed_paths, tests_forbidden_now, workspace_fingerprint
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel import intent, intent_hooks
 from ohbuba.safety.secrets import redact
@@ -182,6 +182,89 @@ class TestDiffReport:
     diff_uncertain: bool = False  # git diff가 없어 기존 시험이 바뀌었는지 가릴 수 없음
 
 
+_FROM_IMPORT = re.compile(r"^from\s+([\w.]+)\s+import\s+([\w ,]+)$")
+
+
+def _extended_import(removed: str, added: list[str]) -> bool:
+    """`from m import a` 줄이 같은 이름을 모두 남긴 채 이름만 늘었는가."""
+    old = _FROM_IMPORT.match(removed)
+    if not old:
+        return False
+    old_names = {n.strip() for n in old.group(2).split(",") if n.strip()}
+    for line in added:
+        new = _FROM_IMPORT.match(line)
+        if not new or new.group(1) != old.group(1):
+            continue
+        new_names = [n.strip() for n in new.group(2).split(",") if n.strip()]
+        bound = [n.split()[-1] for n in new_names]  # 같은 이름을 다른 것으로 덮으면 수정이다
+        if old_names <= set(new_names) and len(bound) == len(set(bound)):
+            return True
+    return False
+
+
+def _removed_lines(diff_text: str) -> list[tuple[str, str, list[str]]]:
+    """(파일, 지운 줄, 같은 덩어리에 더한 줄들)."""
+    out: list[tuple[str, str, list[str]]] = []
+    current, removed, added = "", [], []
+    for line in [*(diff_text or "").splitlines(), "diff --git end end"]:
+        if line.startswith(("diff --git ", "@@ ")):
+            out += [(current, r, added) for r in removed]
+            removed, added = [], []
+            if line.startswith("diff --git "):
+                parts = line.split()
+                current = parts[3].removeprefix("b/") if len(parts) >= 4 else ""
+        elif line.startswith("-") and not line.startswith("---"):
+            removed.append(line[1:].strip())
+        elif line.startswith("+") and not line.startswith("+++"):
+            added.append(line[1:].strip())
+    return out
+
+
+_NEW_DEF = re.compile(r"^(?:async\s+)?(?:def|class)\s+([A-Za-z]\w*)")
+
+
+def untested_new_names(
+    diff_text: str,
+    code_files: tuple[str, ...],
+    new_files: tuple[str, ...],
+    root: Path | None,
+) -> tuple[str, ...]:
+    """파이썬 코드에 새로 생긴 최상위 함수·클래스 가운데 어떤 시험 파일에도 이름이 없는 것."""
+    if root is None:
+        return ()
+    targets = {p for p in code_files if p.endswith(".py")}
+    added: list[str] = []
+    removed: set[str] = set()
+    current = ""
+    for line in (diff_text or "").splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split()
+            current = parts[3].removeprefix("b/") if len(parts) >= 4 else ""
+        elif current in targets and line[:1] in "+-":
+            found = _NEW_DEF.match(line[1:])
+            if found and line[0] == "+":
+                added.append(found.group(1))
+            elif found:
+                removed.add(found.group(1))
+    for rel in targets.intersection(new_files):
+        try:
+            lines = (root / rel).read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+        added += [m.group(1) for m in map(_NEW_DEF.match, lines) if m]
+    names = [n for n in dict.fromkeys(added) if n not in removed and n != "main"]
+    if not names:
+        return ()
+    tests = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (".git", ".ohbuba", ".venv", "venv", "node_modules", "__pycache__")]
+        for name in files:
+            path = Path(folder) / name
+            if path.suffix == ".py" and is_test_file(path.relative_to(root).as_posix()):
+                tests.append(path.read_text(encoding="utf-8", errors="ignore"))
+    return tuple(n for n in names if not any(re.search(rf"\b{n}\b", text) for text in tests))
+
+
 def classify_test_diff(
     diff_text: str,
     changed_paths: tuple[str, ...],
@@ -205,6 +288,10 @@ def classify_test_diff(
     current_file = ""
     in_hunk = False
     diffed_files: set[str] = set()
+    for file, removed, added in _removed_lines(diff_text):
+        if is_test_file(file) or is_common_test_file(file):
+            if removed and not removed.startswith(("#", "//")) and not _extended_import(removed, added):
+                existing_modified = True
 
     for line in (diff_text or "").splitlines():
         if line.startswith("diff --git "):
@@ -222,11 +309,7 @@ def classify_test_diff(
         elif line.startswith("@@ "):
             in_hunk = True
         elif in_hunk:
-            if line.startswith("-") and not line.startswith("---"):
-                body = line[1:].strip()
-                if body and not body.startswith(("#", "//")):
-                    existing_modified = True
-            elif line.startswith("+") and not line.startswith("+++"):
+            if line.startswith("+") and not line.startswith("+++"):
                 body = line[1:]
                 if _SKIP_ADD.search(body):
                     skip_added = True
@@ -359,6 +442,8 @@ class VerifyInput:
     pre_edit_rerun_passed: bool | None = None  # 공통 시험 코드 변경 시 고치기 전 시험 재실행 결과
     ran_existing_tests: bool = True  # 새 시험만 더했을 때 기존 시험도 함께 돌렸는가
     changed_after_test: bool = False  # 시험 통과 시점 이후 작업 공간 파일 지문이 달라짐
+    tests_forbidden: bool = False  # 이번 실행에서 사용자가 시험을 돌리지 말라고 함
+    untested_names: tuple[str, ...] = ()  # 새로 만들었는데 어떤 시험도 부르지 않는 함수·클래스
 
 
 @dataclass(frozen=True)
@@ -400,6 +485,8 @@ def judge_verification(inp: VerifyInput) -> VerifyResult:
         )
 
         if not ran_test_after_edit:
+            if inp.tests_forbidden:
+                return VerifyResult(UNVERIFIED, "시험을 돌리지 말라고 하셔서 돌리지 않음, 직접 실행해 확인해 주세요", has_code_check=checkable)
             if ran_build_after_edit:
                 return VerifyResult(UNVERIFIED, "빌드 통과, 동작 미확인", has_code_check=checkable)
             if inp.last_test_ok_seq > 0 and (inp.last_edit_seq > inp.last_test_ok_seq or inp.changed_after_test):
@@ -410,8 +497,6 @@ def judge_verification(inp: VerifyInput) -> VerifyResult:
                 # 문서·설정 파일 등 비코드 파일만 수정
                 if inp.type_id in _NON_CHECKABLE_TYPES:
                     return VerifyResult(UNVERIFIED, "문서·글 품질은 코드로 확인할 수 없음, 직접 읽어 확인해 주세요", has_code_check=False)
-                if inp.done_source == "모델":
-                    return VerifyResult(MODEL_ONLY, "모델이 만든 조건 기준, 결과 파일을 직접 확인해 주세요", has_code_check=False)
                 return VerifyResult(UNVERIFIED, "실행 시험 없음, 바뀐 파일을 직접 확인해 주세요", has_code_check=False)
             return VerifyResult(UNVERIFIED, "시험을 돌리지 않음, 직접 실행해 확인해 주세요", has_code_check=checkable)
 
@@ -419,6 +504,13 @@ def judge_verification(inp: VerifyInput) -> VerifyResult:
         if inp.test_relevance == "unrelated":
             return VerifyResult(
                 UNVERIFIED, "바뀐 파일과 관계없는 시험만 돌림",
+                test_changed=bool(td.changed_test_files), has_code_check=True,
+            )
+
+        if inp.untested_names:
+            shown = ", ".join(inp.untested_names[:3]) + (" 등" if len(inp.untested_names) > 3 else "")
+            return VerifyResult(
+                UNVERIFIED, f"새로 만든 {shown}을(를) 부르는 시험이 없음, 직접 실행해 확인해 주세요",
                 test_changed=bool(td.changed_test_files), has_code_check=True,
             )
 
@@ -953,7 +1045,10 @@ def _finish_inner(
     relevance = assess_test_relevance(test_diff.changed_code_files, tuple(trace.test_commands_ok), ws_root)
 
     pre_edit_ok: bool | None = None
-    if test_diff.common_test_changed and trace.last_test_ok_seq > 0 and trace.last_test_command:
+    forbidden = tests_forbidden_now(session)
+    untested = untested_new_names(diff_text, test_diff.changed_code_files, untracked_files, repo_root)
+    if (test_diff.common_test_changed and trace.last_test_ok_seq > 0 and trace.last_test_command
+            and not forbidden):
         pre_edit_ok = rerun_pre_edit_tests(
             kernel, run, trace.last_test_command, test_diff,
             base_commit=base_commit, repo_root=repo_root,
@@ -1015,6 +1110,8 @@ def _finish_inner(
             pre_edit_rerun_passed=pre_edit_ok,
             ran_existing_tests=ran_existing,
             changed_after_test=changed_after_test,
+            tests_forbidden=forbidden,
+            untested_names=untested,
         ))
         rows.append({
             "item_id": t["item_id"],
