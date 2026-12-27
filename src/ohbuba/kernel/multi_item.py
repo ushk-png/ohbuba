@@ -289,7 +289,6 @@ class DeniedActions:
         if not self._denied:
             return None
         kind, targets = _extract_targets(tool, args)
-        cand_blob = " ".join(targets)
         raw_cmd = " ".join(str(args.get("command", "")).split()).casefold() if tool == "shell_run" else ""
         for d in self._denied:
             # 완전히 같은 도구·같은 명령/인자 재호출은 게이트에서 카드를 다시 띄우게 두고,
@@ -322,8 +321,7 @@ class DeniedActions:
             if d.kind == "move" and tool == "shell_run" and _SHELL_MOVE_RE.search(raw_cmd):
                 if any(_target_matches(dt, raw_cmd) for dt in d.targets):
                     return d
-            if d.kind == "other" and d.tool != tool and d.targets and cand_blob and any(t in cand_blob for t in d.targets):
-                return d
+
         return None
 
     def clear(self) -> None:
