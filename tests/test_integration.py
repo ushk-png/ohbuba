@@ -202,6 +202,29 @@ def test_approval_card_appears_on_both_and_closes_on_the_other_when_answered(sta
     wait_for(lambda: any("둘째 끝" in t for t in s.tg_texts()), "답한 뒤 작업 이어짐")
 
 
+def test_phone_card_is_closed_even_when_the_web_answers_while_it_is_still_being_sent(stack_factory, monkeypatch):
+    s = stack_factory([tool_response(("shell_run", {"command": PHONE_CARD})), text_response("끝")])
+    release = threading.Event()
+    api = s.gateway._adapters["telegram"].api
+    original = api.send
+
+    def slow_send(method, params):
+        result = original(method, params)  # 폰에는 카드가 이미 닿았고, 보낸 쪽은 아직 메시지 번호를 모른다
+        if method == "sendMessage" and params.get("reply_markup", {}).get("inline_keyboard"):
+            release.wait(10)
+        return result
+
+    monkeypatch.setattr(api, "send", slow_send)
+    s.tg_say("카드 시험")
+    cards = wait_for(lambda: s.state()["pending_cards"], "웹에 카드")
+    wait_for(lambda: card_buttons(s), "Telegram에 카드(버튼)")
+    resp, payload = s.req("POST", "/approve", {"card_id": cards[0]["card_id"], "approved": False})
+    assert json.loads(payload)["result"] == "denied"
+    release.set()
+    wait_for(lambda: s.fake.of("editMessageText"), "Telegram 카드가 닫힘")
+    assert s.fake.of("editMessageText")[-1]["reply_markup"] == {"inline_keyboard": []}
+
+
 def test_each_channel_attachment_is_read_by_the_agent(stack_factory):
     s = stack_factory([read_attachment_step, text_response("웹 첨부 확인"),
                        read_attachment_step, text_response("텔레그램 첨부 확인")])

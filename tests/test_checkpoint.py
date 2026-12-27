@@ -209,6 +209,7 @@ def test_verify_counts_a_read_only_shell_command_as_reading(tmp_path, command, v
     steps = [tool_response(("shell_run", {"command": command}), input_tokens=BIG), *_research("결론 A"),
              text_response("없음")]
     rig = make_rig(tmp_path, steps, config=_config(verify=True), approver=ScriptedApprover(True))
+    rig.kernel._gate._shell = "posix"  # 읽기 전용 판정은 POSIX 셸에만 있다(powershell은 늘 읽기 아님)
     for i in range(14):
         (rig.workspace_root / f"f{i}.txt").write_text(f"내용 {i}", encoding="utf-8")
     rig.kernel.handle("자료를 조사해 줘")

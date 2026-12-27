@@ -43,7 +43,10 @@ def home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def extra(tmp_path):
+def extra(tmp_path, monkeypatch):
+    # Windows의 임시 폴더는 홈의 AppData 아래라 거부 대상이다. 홈을 따로 두어 시험이 놓인 위치에 기대지 않게 한다
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "fakehome"))
     path = tmp_path / "research"
     path.mkdir()
     (path / "note.txt").write_text("조사 내용\n", encoding="utf-8")

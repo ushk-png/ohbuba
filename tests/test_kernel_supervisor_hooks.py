@@ -390,7 +390,7 @@ def test_no_new_config_keys_and_no_production_caller():
     import subprocess
 
     root = Path(__file__).resolve().parents[1]
-    base = subprocess.run(["git", "show", "origin/main:src/ohbuba/config.py"], cwd=root, capture_output=True, text=True)
+    base = subprocess.run(["git", "show", "origin/main:src/ohbuba/config.py"], cwd=root, capture_output=True, encoding="utf-8")
     if base.returncode != 0:
         pytest.skip("origin/main의 config.py를 읽을 수 없음")
     ns: dict = {}

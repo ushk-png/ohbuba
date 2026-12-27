@@ -34,6 +34,7 @@ def rig_for(tmp_path, monkeypatch, steps, *, mode="medium_up", answers=True, loc
     approver.notes = []
     approver.notice = lambda text, **kw: approver.notes.append(text) or True
     rig = make_rig(tmp_path, [*steps, text_response("끝")], workspace_root=ws, approver=approver)
+    rig.kernel._gate._shell = "posix"  # 명령이 POSIX 문법이다. Windows의 powershell 판정은 늘 카드 쪽이라 이 시험의 대상이 아니다
     return rig, approver, ran
 
 
