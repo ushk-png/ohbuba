@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 
 import pytest
@@ -86,6 +87,24 @@ def test_a_short_task_adds_no_call_and_no_plan(tmp_path):
         rig = rig_with(tmp_path / name, [text_response("답\n" + record("바로 답"))], table=table)
         rig.kernel.handle("이 오류 무슨 뜻이야?")
         assert len(rig.model.requests) == 1 and not rig.session.plan
+
+
+def test_the_config_number_tells_the_table_apart(tmp_path, monkeypatch):
+    def run(name, table):
+        rig = rig_with(tmp_path / name, [text_response("답\n" + record("조사·비교"))], table=table)
+        rig.kernel.handle("앱 비교해 줘")
+        store = intent_hooks.store(rig.kernel)
+        number = max(store.rows("intent_records"), key=lambda r: r["ts"])["config_no"]
+        parts = {r["id"]: r["parts"] for r in store.rows("intent_configs")}
+        # 비밀 가리기가 저장 글의 숫자 값 하나를 바꿔 JSON으로는 읽지 않는다
+        return number, re.search(r'"method_table": "([0-9a-f]*)"', parts[number]).group(1)
+
+    off, on, again = run("a", False), run("b", True), run("c", True)
+    monkeypatch.setattr(methods, "TABLE", methods.TABLE + " 고친 줄")
+    edited, off_after = run("d", True), run("e", False)
+    assert off[1] == "" and on[1] and edited[1] and edited[1] != on[1]
+    assert len({off[0], on[0], edited[0]}) == 3
+    assert again == on and off_after == off  # 내용이 같으면 번호도 같고, 끈 쪽은 표를 고쳐도 그대로다
 
 
 # ------------------------------------------------------------------ 올려 달라는 말

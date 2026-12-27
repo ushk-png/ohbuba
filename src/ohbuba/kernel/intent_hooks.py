@@ -232,6 +232,7 @@ def _config_parts(kernel: Any) -> dict[str, Any]:
     instructions = (kernel._base_prompt + intent.PROMPT).encode("utf-8")
     return {
         "instructions": hashlib.sha256(instructions).hexdigest()[:16],
+        # 방법표를 켠 대화에서는 앞부분에 붙인 방법표 글의 지문, 끄면 빈 값. 표를 고치면 설정 번호가 달라진다
         "method_table": hashlib.sha256(block.encode("utf-8")).hexdigest()[:16] if block else "",
         "model": kernel._model_name,
         "supervisor": kernel._config.raw.get("supervisor") or {},
