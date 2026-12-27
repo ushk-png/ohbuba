@@ -126,7 +126,7 @@ def _ask(kernel: Any, run: Any, kind: str, body: str) -> str | None:
 
 
 def _requirements(kernel: Any) -> str:
-    return "\n".join(f"- {r.id} [{r.status}] {r.text[:200]}" for r in kernel._session.requirements)
+    return "\n".join(f"- {r.id} [{r.status}] {r.text[:200]}" for r in kernel._session.general_requirements)
 
 
 def _state_summary(kernel: Any, run: Any, trigger: str) -> str:
@@ -222,7 +222,7 @@ def verify(kernel: Any, run: Any, answer: str) -> bool:
         reply = _ask(kernel, run, VERIFY, body)
         if reply is None:
             return False
-        findings = rules.parse_findings(reply, {r.id for r in session.requirements})
+        findings = rules.parse_findings(reply, {r.id for r in session.general_requirements})
         if findings is None:
             _event(kernel, run, "verify_skipped", {"reason": "bad_answer"})
             return False

@@ -19,7 +19,7 @@ REAL_ONLY = (cases.REAL,)
 def snapshot(kernel: Any, run: Any, repeats: int | None) -> dict[str, Any]:
     """판정 입력 숫자만. 글은 넣지 않는다."""
     used, limit = kernel._limits.used(run, "time"), kernel._limits.limit(run, "time")
-    reqs = kernel._session.requirements
+    reqs = kernel._session.general_requirements
     compaction = None
     if run.meta.last_compaction is not None:
         before, after = run.meta.last_compaction
