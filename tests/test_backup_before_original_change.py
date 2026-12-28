@@ -20,6 +20,8 @@ DIRTY, LOOSE = "v2 커밋 안 함\n", "추적 안 함\n"
 
 
 class Approver(ScriptedApprover):
+    last_local = True  # 이 컴퓨터의 카드 [허용]: 같은 행동 재승인 기억이 켜지는 조건
+
     def __init__(self, mode, answer):
         super().__init__(answer)
         self.approval_mode, self.notices = mode, []
