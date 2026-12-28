@@ -411,7 +411,24 @@
           }
           box.appendChild(card);
         });
+        appendMethodSegments(box, (data && data.methods) || []);
       }, function () { box.textContent = "유형별 현황을 불러오지 못했습니다."; });
+  }
+
+  // 방법별 신호. 설정 번호가 다르면 합치지 않고 번호마다 한 줄, 바뀐 곳을 표시한다(방법 비교를 켰을 때)
+  function appendMethodSegments(box, methods) {
+    if (!methods.length) return;
+    box.appendChild(el("p", "hint", "방법별 신호(설정 번호가 다르면 견주지 않아요)"));
+    methods.forEach(function (m) {
+      var card = el("div", "ts-card");
+      card.appendChild(el("strong", "ts-name", m.name));
+      m.segments.forEach(function (s, i) {
+        if (i) card.appendChild(el("div", "ts-row ts-change", "── 여기서 설정이 바뀌었어요 ──"));
+        card.appendChild(el("div", "ts-row", "설정 " + s.config_no + " · " + s.total + "건 · 좋았어요 " + s.good + " · 확인됨 " + s.verified +
+          " · 아쉬워요 " + s.bad + " · 유형 바꿈 " + s.type_changed + " · 다시 시킴 " + s.redo + " · 거절 " + s.denied));
+      });
+      box.appendChild(card);
+    });
   }
 
   function render(item) {
@@ -2553,6 +2570,41 @@
     }
     load();
   }
+  function appendCompare(body) {  // 방법 비교(시험 문제, 방법표 한 줄, [비교 실행]). 그리기는 compareview.js
+    var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "방법 비교"));
+    var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    var timer = null;
+    var handlers = {
+      ask: function (payload, done) {
+        connectPost("/api/compare", payload).then(function (x) { if (x.error) settingsNote("실패: " + x.error); else done(x); });
+      },
+      act: function (payload) {
+        Array.prototype.forEach.call(list.querySelectorAll("button"), function (b) { b.disabled = true; });
+        settingsNote("처리 중…");
+        connectPost("/api/compare", payload).then(function (x) { settingsNote(x.error ? "실패: " + x.error : x.message || ""); load(x.error ? payload : null); });
+      }
+    };
+    function load(failed) {
+      if (failed && (failed.op === "add" || failed.op === "edit")) {  // 적던 것은 지우지 않는다
+        Array.prototype.forEach.call(list.querySelectorAll("button"), function (b) { b.disabled = false; });
+        return;
+      }
+      clearTimeout(timer);
+      (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+        .then(function () {
+          return fetch("/api/compare", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
+        })
+        .then(function (r) {
+          window.OhbubaCompare.render(list, r, handlers);
+          if (r.running) timer = setTimeout(function again() {
+            if (!list.isConnected) return;
+            if (list.contains(document.activeElement) && document.activeElement.tagName !== "BUTTON") { timer = setTimeout(again, 5000); return; }
+            load(null);
+          }, 5000);
+        }, function () { list.textContent = "방법 비교를 받지 못했습니다."; });
+    }
+    load(null);
+  }
   function appendApprovalTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));
     var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
@@ -2761,7 +2813,7 @@
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
       });
       if (group === "예산과 한도") { appendUsage(box); appendLimitLog(box); }
-      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) { appendNoticeStats(box, values); appendImprovements(box); } }
+      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) { appendNoticeStats(box, values); appendImprovements(box); appendCompare(box); } }
       if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); appendExternalApps(box); }
       if (group === "대화 기록" && window.OhbubaHistory) window.OhbubaHistory.appendSettingsTools(box);
       if (group === "연결") {
