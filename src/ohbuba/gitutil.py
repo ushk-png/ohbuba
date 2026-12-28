@@ -26,8 +26,10 @@ class SubprocessGit:
     def __init__(self, timeout_sec: float = 120) -> None:
         self.timeout_sec = timeout_sec
 
-    def run(self, args: list[str], cwd: Path) -> GitResult:
+    def run(self, args: list[str], cwd: Path, *, c_locale: bool = False) -> GitResult:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        if c_locale:  # 출력 글을 읽어야 하는 호출(clean -n)은 번역되지 않게
+            env["LC_ALL"] = "C"
         try:
             proc = subprocess.Popen(
                 # 한글 파일 이름을 8진수로 인용하지 않는다(core.quotepath=false)

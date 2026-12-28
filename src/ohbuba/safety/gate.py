@@ -644,7 +644,7 @@ class SafetyGate:
                     overwrite_backups = backups
 
             if command_param and env.backup is not None and ws.in_git():
-                saved, problems = self._backup_original(str(args.get(command_param, "")), env)
+                saved, problems, installs = self._backup_original(str(args.get(command_param, "")), env)
                 if saved:
                     self._audit.write("backup", run_id=run_id, tool=name, action_hash=digest,
                                       detail=f"지우기·덮어쓰기 전 백업: {len(saved)}개")
@@ -653,8 +653,8 @@ class SafetyGate:
                     risk_level = "high"
                     warning = warning or LOST_WARNING
                     reasons.extend(problems[:5])
-                if saved or problems:
-                    self._pending_backup = (saved, problems)
+                if saved or problems or installs:
+                    self._pending_backup = (saved, problems, installs)
 
             for param in getattr(tool, "path_params", ()):
                 raw = args.get(param)
@@ -1191,13 +1191,13 @@ class SafetyGate:
                        scope=scope.value, protected=bool(protected),
                        why=card_cuts.REUSED if reused else "승인 모드 자동 통과" if auto_passed else "card")
 
-    def _backup_original(self, command: str, env: ToolEnv) -> tuple[list[tuple[str, str]], list[str]]:
+    def _backup_original(self, command: str, env: ToolEnv) -> tuple[list[tuple[str, str]], list[str], list[str]]:
         """git 폴더에서 셸 명령이 지우거나 덮어쓰면 되살릴 수 없는 원본 파일을 실행 전에 세션 백업 폴더로 복사한다.
-        ([(백업 번호, 파일)], 백업하지 못한 이유)."""
+        ([(백업 번호, 파일)], 백업하지 못한 이유, 백업 없이 지우는 설치 폴더)."""
         ws = env.workspace
         found = unrecoverable.scan(command, cwd=ws.primary, root=ws.original_root,
                                    copy=ws.worktree.path if ws.worktree is not None else None,
-                                   shell=self._shell, home=os.path.expanduser("~"))
+                                   shell=self._shell, home=os.path.expanduser("~"), git=ws.git)
         lost, problems = unrecoverable.unrecoverable(ws.git, ws.original_root, found.files)
         saved: list[tuple[str, str]] = []
         problems = [*found.problems, *problems]
@@ -1211,9 +1211,12 @@ class SafetyGate:
                 problems.append(why)
             else:
                 saved.append((number, rel))
-        return saved, problems
+        return saved, problems, found.installs
 
-    def _report_backup(self, saved: list[tuple[str, str]], problems: list[str]) -> None:
+    def _report_backup(self, saved: list[tuple[str, str]], problems: list[str], installs: list[str]) -> None:
+        if installs:
+            self._notes.append(f"{', '.join(f'`{name}`' for name in installs[:5])}은(는) 백업하지 않고 지웁니다. "
+                               "다시 쓰려면 다시 설치해야 합니다.")
         for number in dict.fromkeys(n for n, _ in saved):
             names = [rel for n, rel in saved if n == number]
             more = f" 외 {len(names) - 10}개" if len(names) > 10 else ""
