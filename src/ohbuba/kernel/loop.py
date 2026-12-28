@@ -72,6 +72,7 @@ from ohbuba.kernel import (
     limitreview,
     meta_notice,
     methods_hooks,
+    original_watch,
     prohibit_hooks,
     restore,
     signal_hooks,
@@ -3336,11 +3337,13 @@ class Kernel:
             locks.acquire(write_lock, locks.FOLDER_WAIT)
         snapshot = prohibit_hooks.before_shell(self, name, args)  # 금지한 파일만 명령 직전에 저장한다
         prohibit_note = ""
+        original = original_watch.before(self, name, args)
         exec_start = self._clock.monotonic()
         try:
             result = self._tools.run_prepared(prepared, self._env)
         finally:
             prohibit_note = prohibit_hooks.after_shell(self, run, snapshot)
+            original_watch.after(self, original)
             if write_lock is not None:
                 write_lock.release()
             self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
@@ -3796,7 +3799,8 @@ class Kernel:
         binary = "Binary files " in patch.text or "GIT binary patch" in patch.text
         sections = [part for part in patch.text.split("diff --git ") if part.strip()]
         binary_only = binary and all("Binary files " in part or "GIT binary patch" in part for part in sections)
-        return PatchInfo(patch.text, patch.files, ws.display_original(patch.path), binary, binary_only), None
+        return PatchInfo(patch.text, patch.files, ws.display_original(patch.path), binary, binary_only,
+                         original_watch.note(self._session)), None
 
 
 def _similar(left: str, right: str) -> bool:
