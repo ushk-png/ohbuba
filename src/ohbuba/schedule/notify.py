@@ -37,6 +37,12 @@ class Notifier:
         self.gateway = gateway
         self.clock = clock
         self.web_base = web_base
+        self.reload(cfg)
+        self._web_seen = False
+        self.sent: list[tuple[str, str]] = []  # (채널, 문구) 보낸 기록(시험·로그용, 최근 것만)
+
+    def reload(self, cfg: dict[str, Any]) -> None:
+        """알림의 시간대와 요약 시각을 다시 읽는다."""
         s = cfg.get("schedule", {}) if isinstance(cfg.get("schedule"), dict) else {}
         self.tz_name = str(s.get("default_timezone", "Asia/Seoul"))
         self.warnings: list[str] = []
@@ -45,8 +51,6 @@ class Notifier:
             self.warnings.append(f"schedule.digest_time 값 {s.get('digest_time')!r}이(가) HH:MM이 아니라 {DEFAULT_DIGEST}을 씁니다")
             at = _hhmm(DEFAULT_DIGEST)
         self.digest_at: time = at  # type: ignore[assignment]
-        self._web_seen = False
-        self.sent: list[tuple[str, str]] = []  # (채널, 문구) 보낸 기록(시험·로그용, 최근 것만)
 
     def now(self) -> datetime:
         from ohbuba.schedule.present import now_utc
