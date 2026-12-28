@@ -31,7 +31,7 @@ def table_kinds() -> dict[str, str]:
 # ------------------------------------------------------------------ 분류가 조사 보고서의 표와 같다
 def test_classification_matches_the_inventory_table_and_loses_no_setting():
     table = table_kinds()
-    assert len(table) == len(ALL_KEYS) == 219 and set(table) == set(ALL_KEYS)  # 지운 설정 0개, 표와 스키마가 같은 키
+    assert len(table) == len(ALL_KEYS) == 222 and set(table) == set(ALL_KEYS)  # 지운 설정 0개, 표와 스키마가 같은 키
     names = {"기본 화면": "basic", "말로 조정(한도류)+고급": "limit", "고급(접힘)": "plain", "고급(접힘)·보안 성격": "security"}
     for key, label in table.items():
         want = "fixed" if key in settings_view.FIXED_KEYS else names[label]
@@ -308,10 +308,11 @@ def test_advanced_section_lists_every_other_setting_once_in_groups():
     out, _ = run_ui(code)
     assert out["dup"] == 0 and len(out["hidden"]) == 3 and len(out["basic"]) == 8
     assert out["workstyle"] == ["methods.enabled", "gear.enabled", "gear3.max_minutes", "gear3.max_usd", "signals.enabled",
-                                "multi_item.enabled", "knowhow_link.enabled", "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled",
+                                "multi_item.enabled", "knowhow_link.enabled",
+                                "compare.enabled", "compare.run_limit_usd", "compare.month_limit_usd", "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled",
                                 "supervisor.verify.enabled"]
-    assert out["leaked"] == [] and out["grouped"] == ["작업 방식"] * 10
-    assert out["seen"] == 219 - 8 - 3 - 10 == 198  # 기본 8 + 화면에서 뺀 3 + 작업 방식 10 + 고급 198 = 219
+    assert out["leaked"] == [] and out["grouped"] == ["작업 방식"] * 13
+    assert out["seen"] == 222 - 8 - 3 - 13 == 198  # 기본 8 + 화면에서 뺀 3 + 작업 방식 13 + 고급 198 = 222
 
 
 def test_search_covers_name_description_and_key_and_has_a_clear_button():

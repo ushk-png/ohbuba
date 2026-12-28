@@ -213,6 +213,7 @@ def test_settings_are_grouped_so_general_stays_short_and_names_do_not_collide():
                                      encoding="utf-8").stdout)
     freq = 3  # "자주 쓰는 설정"은 위 키를 한 번 더 보인다
     workstyle = {"methods.enabled", "gear.enabled", "signals.enabled", "multi_item.enabled", "knowhow_link.enabled", "gear3.max_minutes",
+                 "compare.enabled", "compare.run_limit_usd", "compare.month_limit_usd",
                  "gear3.max_usd", "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled",
                  "supervisor.verify.enabled"}  # "작업 방식" 묶음(사용자 결정, 설계서 6단계)
     rest = [k for k in got["cats"]["일반"] if k not in workstyle]

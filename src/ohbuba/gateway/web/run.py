@@ -15,6 +15,8 @@ from ohbuba.attachments.intake import Intake
 from ohbuba.attachments.store import cleanup
 from ohbuba.channel_commands import attach_telegram, register_channel_commands
 from ohbuba.commands import handle_command
+from ohbuba.compare import runner as compare_runner
+from ohbuba.compare import web as compare_web
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import ToolError
 from ohbuba.gateway.labels import distinct_titles
@@ -540,7 +542,8 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
             # 나머지(신호·유형 어긋남·읽기 일의 수정 확인)는 부를 때마다 읽어 바로 적용된다
             "methods.": limits, "gear.": limits, "gear3.": limits, "signals.": limits, "multi_item.": limits,
             "ask_rules.": limits, "type_check.": limits, "read_write_check.": limits,
-            "knowhow_link.": limits}  # 대화마다 고정해 두어 새 대화부터
+            "knowhow_link.": limits,
+            "compare.": limits}  # 대화마다 고정해 두어 새 대화부터
 
 
 def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -693,6 +696,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)
     adapter.notice_fn = lambda op, data: notice_api(kernel, adapter, op, data)
     adapter.improve_fn = lambda op, data: improve_api(kernel, op, data, config_path)
+    compare_job = compare_runner.Runner()
+    adapter.compare_fn = lambda op, data: compare_web.act(kernel, compare_job, op, data)
     adapter.skills_fn = lambda op, data, local: skills_api(kernel, op, data, local)
     adapter.tools_fn = lambda op, data, local: tools_api(kernel, op, data, local)
     adapter.apps_fn = lambda local: apps_api(kernel, local)
@@ -921,6 +926,8 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         if schedules is not None:
             schedules.stop()
         runtime.stop()
+        compare_job.stop()  # 남은 실행을 시작하지 않는다
+        compare_job.wait(10)
         server.stop()
         gateway.stop()
     return 0

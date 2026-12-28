@@ -1201,4 +1201,9 @@ def rate_run_all(
 
 def type_stats_api(kernel: Any) -> dict[str, Any]:
     """유형별 화면(GET /api/type_stats) 데이터."""
-    return store(kernel).type_stats()
+    data = store(kernel).type_stats()
+    if (kernel._config.raw.get("compare") or {}).get("enabled", False):  # 설정 번호가 다른 결과는 섞지 않는다
+        from ohbuba.compare import signals
+
+        data["methods"] = signals.by_method(kernel)
+    return data

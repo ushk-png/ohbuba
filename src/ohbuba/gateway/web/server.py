@@ -55,6 +55,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/toolsview.js": ("toolsview.js", "text/javascript; charset=utf-8"),
           "/appsview.js": ("appsview.js", "text/javascript; charset=utf-8"),
           "/improveview.js": ("improveview.js", "text/javascript; charset=utf-8"),
+          "/compareview.js": ("compareview.js", "text/javascript; charset=utf-8"),
           "/panelview.js": ("panelview.js", "text/javascript; charset=utf-8"),
           "/guide.js": ("guide.js", "text/javascript; charset=utf-8"),
           "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
@@ -601,7 +602,7 @@ CSRF_HEADER = "X-OhBuba-CSRF"  # 본문이 없는 GET 요청의 CSRF 확인 값(
 CSRF_POST_PATHS = frozenset({"/api/config", "/api/approvals/rules", "/api/approvals/preset", "/api/approvals/auto",
                              "/api/approvals/level", "/api/stopcard", "/api/phone-auto-off", "/api/config/confirm",
                              "/api/config/cancel", "/api/config/undo", "/api/notice-mark",
-                             "/api/improvements", "/api/folders", "/api/intent", "/api/prohibit-undo", "/api/rating",
+                             "/api/improvements", "/api/compare", "/api/folders", "/api/intent", "/api/prohibit-undo", "/api/rating",
                              "/api/moves/stop", "/api/moves/undo"})
 
 
@@ -946,6 +947,16 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "개선 후보를 볼 수 없습니다"})
                 else:
                     status, body = adapter.improve_fn("list", {})
+                    self._json(status, body)
+            elif path == "/api/compare":  # 방법 비교 화면(읽기만): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
+                if not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                elif not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                elif adapter.compare_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "방법 비교를 볼 수 없습니다"})
+                else:
+                    status, body = adapter.compare_fn("list", {})
                     self._json(status, body)
             elif path == "/api/runinfo":  # 설정의 읽기 전용 실행 정보(E4): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
                 self._run_info()
@@ -1374,6 +1385,14 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "개선 기능을 쓸 수 없습니다"})
                 else:
                     status, body = adapter.improve_fn(str(data.get("op", "")), data)
+                    self._json(status, body)
+            elif path == "/api/compare":  # 시험 문제, 방법표 줄, [비교 실행]·[중지]: 이 컴퓨터에서만, CSRF 확인
+                if not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 눌러 주세요")
+                elif adapter.compare_fn is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "방법 비교를 쓸 수 없습니다"})
+                else:
+                    status, body = adapter.compare_fn(str(data.get("op", "")), data)
                     self._json(status, body)
             elif path == "/unstage":
                 adapter.unstage(str(data.get("id", "")))

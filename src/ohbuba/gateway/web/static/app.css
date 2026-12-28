@@ -1023,3 +1023,9 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 .kh-goal{overflow-wrap:anywhere}
 .kh-card label.kh-field{display:flex;flex-direction:column;align-items:stretch;gap:.2rem;font-size:.82em;color:var(--muted);margin-top:.4rem}
 .verify-kh-pick{margin:.3rem 0;flex-direction:column}
+.cmp-input{display:block;width:100%;box-sizing:border-box;margin:.25rem 0;font:inherit}
+.cmp-check{border-left:2px solid var(--line);padding-left:.5rem;margin:.4rem 0}
+.cmp-file{display:flex;gap:.4rem;align-items:flex-start;overflow-wrap:anywhere}
+.cmp-section{margin:.5rem 0}
+.cmp-section .row{flex-wrap:wrap}
+.cmp-note{overflow-wrap:anywhere}

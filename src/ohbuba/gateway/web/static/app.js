@@ -411,7 +411,24 @@
           }
           box.appendChild(card);
         });
+        appendMethodSegments(box, (data && data.methods) || []);
       }, function () { box.textContent = "유형별 현황을 불러오지 못했습니다."; });
+  }
+
+  // 방법별 신호. 설정 번호가 다르면 합치지 않고 번호마다 한 줄, 바뀐 곳을 표시한다(방법 비교를 켰을 때)
+  function appendMethodSegments(box, methods) {
+    if (!methods.length) return;
+    box.appendChild(el("p", "hint", "방법별 신호(설정 번호가 다르면 견주지 않아요)"));
+    methods.forEach(function (m) {
+      var card = el("div", "ts-card");
+      card.appendChild(el("strong", "ts-name", m.name));
+      m.segments.forEach(function (s, i) {
+        if (i) card.appendChild(el("div", "ts-row ts-change", "── 여기서 설정이 바뀌었어요 ──"));
+        card.appendChild(el("div", "ts-row", "설정 " + s.config_no + " · " + s.total + "건 · 좋았어요 " + s.good + " · 확인됨 " + s.verified +
+          " · 아쉬워요 " + s.bad + " · 유형 바꿈 " + s.type_changed + " · 다시 시킴 " + s.redo + " · 거절 " + s.denied));
+      });
+      box.appendChild(card);
+    });
   }
 
   function render(item) {
@@ -1946,6 +1963,7 @@
   $("model-apply").onclick = applyModel;
 
   var WORKSTYLE_KEYS = ["methods.enabled", "gear.enabled", "gear3.max_minutes", "gear3.max_usd", "signals.enabled", "multi_item.enabled", "knowhow_link.enabled",
+    "compare.enabled", "compare.run_limit_usd", "compare.month_limit_usd",
     "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled", "supervisor.verify.enabled"];  // 일하는 방식은 한곳에
   var GROUPS = [
     ["자주 쓰는 설정", []],
@@ -2164,6 +2182,9 @@
     "gear3.max_usd": ["기어 3 비용 상한($)", "기어 3 한 번이 쓸 수 있는 비용이에요. 하루 예산은 그대로예요. 바꾸면 바로 적용돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
     "knowhow_link.enabled": ["노하우 연결", "요청에 맞는 노하우를 두 개까지만 붙이고, 기억 화면에 후보함을 열어요. 저장은 내가 승인해야만 돼요. 바꾸면 새 대화부터 적용돼요. 끄면 기존과 같아요."],
+    "compare.enabled": ["방법 비교", "담아 둔 시험 문제로 방법을 바꾸기 전과 뒤를 견줘요. 개선 화면의 [비교 실행]을 누를 때만 돈이 들어요. 바꾸면 바로 적용돼요(고친 방법표 줄은 새 대화부터). 끄면 기존과 같아요."],
+    "compare.run_limit_usd": ["비교 한 번 상한($)", "비교 한 번이 쓸 수 있는 비용이에요. 넘기 전에 멈춰요."],
+    "compare.month_limit_usd": ["비교 월 상한($)", "이번 달 비교에 쓸 수 있는 비용이에요. 하루 예산도 함께 지켜요."],
     "multi_item.enabled": ["여러 항목·파일 이동·예약 보조", "여러 일을 시키면 승인이 필요한 것은 뒤로 미루고, 멈추면 이어서 해요. 파일 이동 도구와 핵심 파일 알림도 켜요. 끄면 기존과 같아요. 바꾸면 새 대화부터 적용돼요. 예약 이어하기는 바로 적용돼요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
     "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],
@@ -2549,6 +2570,41 @@
     }
     load();
   }
+  function appendCompare(body) {  // 방법 비교(시험 문제, 방법표 한 줄, [비교 실행]). 그리기는 compareview.js
+    var box = el("details", "set-row"); box.appendChild(el("summary", "set-name", "방법 비교"));
+    var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
+    var timer = null;
+    var handlers = {
+      ask: function (payload, done) {
+        connectPost("/api/compare", payload).then(function (x) { if (x.error) settingsNote("실패: " + x.error); else done(x); });
+      },
+      act: function (payload) {
+        Array.prototype.forEach.call(list.querySelectorAll("button"), function (b) { b.disabled = true; });
+        settingsNote("처리 중…");
+        connectPost("/api/compare", payload).then(function (x) { settingsNote(x.error ? "실패: " + x.error : x.message || ""); load(x.error ? payload : null); });
+      }
+    };
+    function load(failed) {
+      if (failed && (failed.op === "add" || failed.op === "edit")) {  // 적던 것은 지우지 않는다
+        Array.prototype.forEach.call(list.querySelectorAll("button"), function (b) { b.disabled = false; });
+        return;
+      }
+      clearTimeout(timer);
+      (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
+        .then(function () {
+          return fetch("/api/compare", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (r) { return r.json(); });
+        })
+        .then(function (r) {
+          window.OhbubaCompare.render(list, r, handlers);
+          if (r.running) timer = setTimeout(function again() {
+            if (!list.isConnected) return;
+            if (list.contains(document.activeElement) && document.activeElement.tagName !== "BUTTON") { timer = setTimeout(again, 5000); return; }
+            load(null);
+          }, 5000);
+        }, function () { list.textContent = "방법 비교를 받지 못했습니다."; });
+    }
+    load(null);
+  }
   function appendApprovalTools(body) {
     var box = el("div", "set-row"); box.appendChild(el("div", "set-name", "허용 규칙"));
     var list = el("div", "hint", "불러오는 중…"); box.appendChild(list); body.appendChild(box);
@@ -2757,7 +2813,7 @@
         seen[k] = true; box.appendChild(settingRow(k, valueOf(k), group));
       });
       if (group === "예산과 한도") { appendUsage(box); appendLimitLog(box); }
-      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) { appendNoticeStats(box, values); appendImprovements(box); } }
+      if (group === "승인과 안전") { appendApprovalTools(box); if (settingsData.local !== false) { appendNoticeStats(box, values); appendImprovements(box); appendCompare(box); } }
       if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); appendExternalApps(box); }
       if (group === "대화 기록" && window.OhbubaHistory) window.OhbubaHistory.appendSettingsTools(box);
       if (group === "연결") {

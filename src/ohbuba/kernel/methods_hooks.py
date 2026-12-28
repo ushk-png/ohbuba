@@ -47,7 +47,25 @@ def settings(kernel: Any) -> tuple[bool, bool]:
         raw = kernel._config.raw
         ctx.methods_on = (bool((raw.get("methods") or {}).get("enabled", False)),
                           bool((raw.get("gear") or {}).get("enabled", True)))
+        ctx.method_lines = _applied_lines(kernel)
     return ctx.methods_on
+
+
+def _applied_lines(kernel: Any) -> dict[str, list[str]]:
+    """사용자가 적용한 고친 줄. 방법 비교가 꺼져 있으면 처음 표 그대로다."""
+    if not (kernel._config.raw.get("compare") or {}).get("enabled", False):
+        return {}
+    from ohbuba.compare import method_lines
+
+    try:
+        return {intent.TYPES[n]: c for n, c in method_lines.active(ohbuba_home()).items()}
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+        kernel._observer._log(f"방법표 고친 줄을 읽지 못함: {type(exc).__name__}")
+        return {}
+
+
+def table_text(kernel: Any, gear: bool) -> str:
+    return methods.prompt(gear, getattr(kernel._active_context(), "method_lines", None))
 
 
 def new_conversation(kernel: Any) -> None:
@@ -57,7 +75,7 @@ def new_conversation(kernel: Any) -> None:
 
 def prompt_parts(kernel: Any) -> list[str]:
     table, gear = settings(kernel)
-    return [methods.prompt(gear)] if table else []
+    return [table_text(kernel, gear)] if table else []
 
 
 def _scheduled(kernel: Any) -> bool:
