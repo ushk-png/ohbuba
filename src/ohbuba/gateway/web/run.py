@@ -480,7 +480,7 @@ def run_info(kernel: Any, gateway: Any, workdir: str, schedule_on: bool) -> dict
     return {"workdir": short_path(workdir), "features": [{"label": k, "on": v} for k, v in features]}
 
 
-def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
+def live_appliers(gateway: Any, kernel: Any, schedules: Any = None) -> dict[str, Any]:
     """설정 화면에서 저장한 값 중 실행 중인 서버에 바로 넣을 수 있는 항목. 넣은 뒤 다시 읽어 맞을 때만 True.
 
     여기 없는 항목은 시작할 때 한 번 읽으므로 "저장됨, 재시작 후 적용"으로 표시된다(config_apply)."""
@@ -534,6 +534,10 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
     def context(key: str, value: Any) -> bool:
         return key == "context.working_set_max_tokens" and _context_value(value)[0] is not None and apply_context(kernel, value)
 
+    def schedule(key: str, value: Any) -> bool:
+        """예약 설정: 값을 넣고 예약 루프를 켜거나 끄거나 다시 읽게 한다. 루프를 다룰 수 없으면 재시작 뒤 적용."""
+        return limits(key, value) and schedules is not None and schedules.apply()
+
     return {"context.": context, "approvals.mode": default_mode, "memory.save_mode": save_mode, "ui.": browser,
             "limits.": limits, "commands.": commands, "history.": history,
             "supervisor.": limits,  # 계획 검토는 호출할 때 설정을 읽는다
@@ -543,7 +547,9 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
             "methods.": limits, "gear.": limits, "gear3.": limits, "signals.": limits, "multi_item.": limits,
             "ask_rules.": limits, "type_check.": limits, "read_write_check.": limits,
             "knowhow_link.": limits,
-            "compare.": limits}  # 대화마다 고정해 두어 새 대화부터
+            "compare.": limits,
+            # 확인 상태와 금지 확인은 부를 때마다 읽는다. 이해 기록은 도구 목록·지시문이 바뀌어 새 대화부터다
+            "verify.": limits, "intent.": limits, "prohibit.": limits, "schedule.": schedule}  # 대화마다 고정해 두어 새 대화부터
 
 
 def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -736,9 +742,12 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
         f["name"] == rel for f in exports.result_listing(session, adapter.result_files)) else None
     adapter.files_zip_fn = lambda: exports.make_zip(
         session, [f["name"] for f in exports.result_listing(session, adapter.result_files) if not f["byproduct"]])
-    running: dict[str, Any] = {"schedules": None}
-    adapter.runinfo_fn = lambda: run_info(kernel, gateway, str(session.workspace.original_root),
-                                          running["schedules"] is not None)
+    from ohbuba.schedule.runner import ScheduleSwitch, build_schedule_loop
+
+    # 예약(2B-2). 설정 화면에서 켜고 끄면 재시작 없이 따른다. server는 아래에서 만든다(부를 때는 이미 있다)
+    schedules = ScheduleSwitch(config, lambda: build_schedule_loop(
+        config, model, observer, gateway, out, clock=clock, web_base=lambda: f"http://127.0.0.1:{server.port}"))
+    adapter.runinfo_fn = lambda: run_info(kernel, gateway, str(session.workspace.original_root), schedules.active)
     gateway.connect("web", adapter, security=WEB_SECURITY, capabilities=WEB_CAPABILITIES, remote=False)
     persist = bool(os.environ.get("OHBUBA_PERSIST_SESSIONS"))  # 개발 실행·서비스: 재시작해도 로그인한 브라우저가 이어진다
     login_path = Path(os.environ["OHBUBA_LOGIN_FILE"]) if os.environ.get("OHBUBA_LOGIN_FILE") else None
@@ -769,7 +778,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     server.telegram_runtime = runtime
     server.config_path = config_path
     kernel.config_path = config_path  # 설정 감시가 같은 파일을 본다(Rev 2.2)
-    server.live_appliers = live_appliers(gateway, kernel)
+    server.live_appliers = live_appliers(gateway, kernel, schedules)
     server.settings_audit = lambda kind, **kw: kernel._audit.write(kind, **kw)  # 설정 화면의 값 바꾸기를 감사 기록에 남긴다(2F-50 PR-3)
     from ohbuba.safety.modes import resolve_mode
     start_mode, moved = resolve_mode(config.raw)  # 옛 승인 수준은 읽기만 하고 지우지 않는다. 옮겼으면 처음에 한 줄로 알린다
@@ -868,18 +877,10 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     old_term = None
     if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
         old_term = signal.signal(signal.SIGTERM, on_term)  # 재시작·서비스 중지(SIGTERM)도 같은 방식으로 정리한다
-    schedules = None
-    try:  # 예약(2B-2): 켜져 있으면 작업 스레드가 쉴 때 예약을 실행한다. 실패해도 웹 서버는 계속(fail-open)
-        from ohbuba.schedule.runner import build_schedule_loop
-
-        schedules = build_schedule_loop(config, model, observer, gateway, out, clock=clock,
-                                        web_base=lambda: f"http://127.0.0.1:{server.port}")
-        if schedules is not None:
-            schedules.start()
-            running["schedules"] = schedules
+    try:  # 켜져 있으면 작업 스레드가 쉴 때 예약을 실행한다. 실패해도 웹 서버는 계속(fail-open)
+        schedules.apply()
     except Exception as exc:
         err.write(f"예약 실행을 켜지 못했습니다({type(exc).__name__}). 웹 화면은 계속 동작합니다.\n")
-        schedules = None
 
     gateway.log = err  # 작업 처리 중 내부 오류는 가려서 이 출력에 남긴다
     # 동시 대화(상한 2, 2F-54 PR 8b): 대화마다 작업 스레드를 둔다. 상한 1은 아래의 한 스레드 방식 그대로다
@@ -895,7 +896,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             if workers is not None:
                 try:
                     busy = workers.step()
-                    if not busy and schedules is not None:  # 사용자 작업이 없을 때만 예약을 시작한다
+                    if not busy:  # 사용자 작업이 없을 때만 예약을 시작한다
                         schedules.step(user_busy=False)
                 except Exception as exc:  # noqa: BLE001
                     err.write(redact(f"작업 배정 중 내부 오류: {type(exc).__name__}: {exc}") + "\n")
@@ -904,8 +905,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             current = gateway.queue.running
             try:
                 if not run_one(gateway, kernel, handler):
-                    if schedules is not None:  # 사용자 작업이 없을 때만 시작한다(사용자 작업 우선)
-                        schedules.step(user_busy=gateway.queue.running is not None)
+                    schedules.step(user_busy=gateway.queue.running is not None)  # 사용자 작업 우선
                     time.sleep(0.1)
             except Exception as exc:  # 웹 서버 전체를 끝내지 않는다. KeyboardInterrupt·SystemExit는 그대로 종료
                 err.write(redact(f"작업 처리 중 내부 오류: {type(exc).__name__}: {exc}") + "\n")
@@ -923,8 +923,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
             interrupt.record(cut["channel"], cut["running"], cut["waiting"], cut["cards"])
         if old_term is not None:
             signal.signal(signal.SIGTERM, old_term)
-        if schedules is not None:
-            schedules.stop()
+        schedules.stop()
         runtime.stop()
         compare_job.stop()  # 남은 실행을 시작하지 않는다
         compare_job.wait(10)

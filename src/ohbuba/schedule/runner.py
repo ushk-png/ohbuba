@@ -12,6 +12,7 @@ ScheduleLoop는 웹 서버(ohbuba web, ohbuba service, ohbuba dev)의 작업 스
 from __future__ import annotations
 
 import copy
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -302,6 +303,11 @@ class ScheduleLoop:
             self.errors += 1
             self._log(f"시작 점검 실패({type(exc).__name__})")
 
+    def reload(self, cfg: dict[str, Any]) -> None:
+        self.scheduler.reload(cfg)
+        if self.notifier is not None:
+            self.notifier.reload(cfg)
+
     def step(self, *, user_busy: bool = False) -> dict[str, Any] | None:
         rec = None
         busy = False
@@ -310,7 +316,8 @@ class ScheduleLoop:
             if self._last is None or now - self._last >= self.scheduler.tick_sec:
                 self._last = now
                 busy = True
-                self._alive()
+                if self.scheduler.enabled:
+                    self._alive()
                 for e in self.scheduler.tick():
                     self._log(f"{e['schedule_id']}: {e['text']}")
             rec = self.scheduler.run_next(self.runner, user_busy=user_busy)
@@ -358,6 +365,61 @@ class ScheduleLoop:
         except Exception as exc:
             self.errors += 1
             self._log(f"예약 알림 실패({type(exc).__name__})")
+
+
+class ScheduleSwitch:
+    """설정 화면에서 바꾼 schedule.*를 재시작 없이 넣는다. 루프는 처음 켤 때 한 번 만들고 그 뒤로는 값만 바꾼다.
+
+    다시 켤 때 start()(시작 점검)를 부르지 않는다: 끄기 전에 시작한 실행이 아직 돌고 있으면 중단됨으로 적게 된다.
+    """
+
+    def __init__(self, config: Config, build: Callable[[], ScheduleLoop | None]) -> None:
+        self.config = config
+        self._build = build
+        self._lock = threading.Lock()
+        self.loop: ScheduleLoop | None = None
+
+    def _wanted(self) -> bool:
+        s = self.config.raw.get("schedule")
+        return isinstance(s, dict) and bool(s.get("enabled", False))
+
+    @property
+    def active(self) -> bool:
+        return self.loop is not None and self.loop.scheduler.enabled
+
+    def apply(self) -> bool:
+        """지금 설정대로 맞춘다. 맞춰졌으면 True. 켜야 하는데 만들 수 없으면(모델 없음) False."""
+        from ohbuba.schedule.commands import clear_service, set_service
+
+        with self._lock:
+            loop = self.loop
+            if loop is None:
+                if not self._wanted():
+                    return True
+                built = self._build()
+                if built is None:
+                    return False
+                built.start()
+                self.loop = built
+                return True
+            was = loop.scheduler.enabled
+            loop.reload(self.config.raw)
+            if was and not loop.scheduler.enabled:
+                loop.scheduler.drop_queued("예약 기능을 꺼서 실행하지 않음")
+                clear_service()
+                loop.stop()
+            elif loop.scheduler.enabled and not was:
+                set_service(loop)
+                loop._last = None  # 다음 차례에 바로 지난 실행 시각을 찾는다
+            return True
+
+    def step(self, *, user_busy: bool = False) -> dict[str, Any] | None:
+        loop = self.loop
+        return None if loop is None else loop.step(user_busy=user_busy)
+
+    def stop(self) -> None:
+        if self.active:
+            self.loop.stop()
 
 
 def build_schedule_loop(config: Config, model: Any, observer: Any, gateway: Any, out: TextIO | None = None,

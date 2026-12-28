@@ -84,19 +84,30 @@ class Scheduler:
     def __init__(self, store: ScheduleStore, clock: Clock, cfg: dict[str, Any]) -> None:
         self.store = store
         self.clock = clock
+        self.reload(cfg)
+        self._resume_lock = threading.Lock()
+        self.events: list[dict[str, Any]] = []  # run_next가 만든 알림 거리(ScheduleLoop가 가져간다)
+        self.queue: deque[Due] = deque()
+        self.running: Due | None = None
+        self._lock = threading.Lock()
+
+    def reload(self, cfg: dict[str, Any]) -> None:
+        """schedule.* 설정을 다시 읽는다(시작할 때와 설정 화면에서 바꿨을 때). 대기열과 실행 상태는 그대로다."""
         s = cfg.get("schedule", {}) if isinstance(cfg.get("schedule"), dict) else {}
         self.enabled = bool(s.get("enabled", False))
         self.tick_sec = float(s.get("tick_sec", 30))
         self.grace = timedelta(minutes=float(s.get("catchup_grace_min", 30)))
         self.max_queue = int(s.get("max_queue", 5))
         self.fail_cap = max(1, int(s.get("auto_disable_after_failures", 3)))
-        self.budget = Budget(store, cfg)  # 예약별·전체 비용 상한(2B-3)
+        self.budget = Budget(self.store, cfg)  # 예약별·전체 비용 상한(2B-3)
         self._cfg = cfg
-        self._resume_lock = threading.Lock()
-        self.events: list[dict[str, Any]] = []  # run_next가 만든 알림 거리(ScheduleLoop가 가져간다)
-        self.queue: deque[Due] = deque()
-        self.running: Due | None = None
-        self._lock = threading.Lock()
+
+    def drop_queued(self, note: str) -> None:
+        """기다리던 실행을 하지 않고 놓침으로 남긴다(예약 기능을 껐을 때). 돌고 있는 실행은 건드리지 않는다."""
+        while self.queue:
+            due = self.queue.popleft()
+            self.store.update_run(due.schedule_id, due.run_id, status="missed", missed_count=1,
+                                  ended_at=_iso(self.now()), note=note)
 
     def now(self) -> datetime:
         return datetime.fromtimestamp(self.clock.time(), UTC)
