@@ -1572,15 +1572,17 @@ class Kernel:
     def _load_memory_prefix(self) -> str:
         """프로필과 현재 프로젝트의 기억을 고정 앞부분(시스템 지시 뒤)에 붙인다. 세션 시작 때와 /기억 새로고침 때만 부른다."""
         budget = max(100, int(self._config.raw["memory"]["load_budget_tokens"]))
+        knowhow_link.load(self)  # 켠 대화: 일반 노하우·경험 메모는 앞부분에 붙이지 않는다
         if not self._memory.settings.enabled:
             block, notes = "", []
         else:
             block, notes = build_block(self._memory.store, budget)
-            tips, tip_notes = knowhow_inject.build_block(self._knowhow.store)  # 기억 뒤의 고정 앞부분(캐시 보존)
+            tips, tip_notes = (("", []) if knowhow_link.on(self)
+                               else knowhow_inject.build_block(self._knowhow.store))  # 기억 뒤의 고정 앞부분(캐시 보존)
             block, notes = "\n\n".join(x for x in (block, tips) if x), [*notes, *tip_notes]
         self._memory_block = block
-        self._experience_block = improve_memo.block(improve_memo.path_in(ohbuba_home()))  # 승인한 경험 메모(11-2)
-        knowhow_link.load(self)  # 켠 대화: 일반 노하우·경험 메모는 앞부분에 붙이지 않는다
+        self._experience_block = ("" if knowhow_link.on(self)
+                                  else improve_memo.block(improve_memo.path_in(ohbuba_home())))  # 승인한 경험 메모(11-2)
         self._compose_prompt()
         self._prefix_notes = [*notes, *getattr(self, "_skill_notes", [])]
         self._skill_notes = []

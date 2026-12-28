@@ -13,7 +13,6 @@ from typing import Any
 from ohbuba.config import ohbuba_home
 from ohbuba.kernel import intent_hooks, knowhow_effect
 from ohbuba.kernel.methods_hooks import _scheduled
-from ohbuba.knowhow import inject as knowhow_inject
 from ohbuba.knowhow import links, match
 from ohbuba.safety import origin
 from ohbuba.safety.secrets import redact
@@ -44,14 +43,10 @@ def on(kernel: Any) -> bool:
 
 
 def load(kernel: Any) -> None:
-    """앞부분을 만들 때 부른다. 켜져 있으면 일반 노하우와 경험 메모를 앞부분에서 빼고 이 대화에 고정한다."""
+    """앞부분을 만들 때 부른다. 켜짐 여부를 이 대화에 고정한다."""
     kernel._session.knowhow_link = setting(kernel)
     if not on(kernel):
         return
-    general = knowhow_inject.build_block(kernel._knowhow.store)[0]
-    if general:
-        kernel._memory_block = kernel._memory_block.replace(general, "").strip("\n")
-    kernel._experience_block = ""
     home = ohbuba_home()
     if "_since" not in links.load_meta(home):  # "90일 안 씀"은 켠 날부터 센다
         links.edit_meta(home, "_since", lambda row: row.update(date=today(kernel)))
