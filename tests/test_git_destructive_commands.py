@@ -217,3 +217,38 @@ def test_scheduled_runs_still_ask_even_when_the_scope_is_allowed(run, command):
 def test_an_approval_is_not_remembered(run, command):
     _, _, approver, _ = run(command, answer=True, times=2)
     assert len(approver.cards) == 2
+
+
+EXPANSIONS = [
+    "git push origin {{+side,}}", "git push --for{{ce,ce}} origin side", "git push {{--force,origin}} side",
+    "git push origin {{:side,}}", "git push origin side -{{f,f}}", "git push origin sid?", "git push origin *",
+    "git push origin [s]ide", "git {{push,-f}} origin side", "git pus{{h,h}} -f origin side", "git pus? -f origin side",
+    "git $CMD -f origin side", "{{git,push,-f,origin,side}}", "git -C {repo} push origin {{+side,}}",
+    "cd sub && git push origin {{:side,}}", "bash -c 'git push origin {{+side,}}'",
+    "git branch -{{D,D}} side", "git branch {{-D,side}}", "git branch --delete --for{{ce,ce}} side",
+    "git tag {{-d,v1}}", "git stash {{drop,}}", "git reflog {{expire,}} --expire=now --all", "git gc --prune={{now,}}",
+]
+
+
+@pytest.mark.parametrize("mode", CARD_MODES)
+@pytest.mark.parametrize("command", EXPANSIONS)
+def test_an_unquoted_expansion_is_carded(run, command, mode):
+    repo, _, approver, before = run(command, mode=mode)
+    assert len(approver.cards) == 1 and refs(repo) == before
+
+
+@pytest.mark.parametrize("command", EXPANSIONS)
+def test_auto_mode_refuses_an_unquoted_expansion(run, command):
+    repo, rig, approver, before = run(command, mode=modes.AUTO)
+    assert approver.cards == [] and refs(repo) == before
+    assert "자동 모드라 하지 않았습니다(shell_run)" in rig.sink.responses[-1].text
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin 'other:{{a,b}}'", "git push origin \\{{other,}}", 'git push -o "a=*" origin other',
+    "git add *.txt", "git log --oneline -- *.txt", "git branch --list 'sid*'",
+    "git stash push -q -- *.txt", "git stash show stash@{{0}}", "git commit -qm '{{a,b}} * ?' --allow-empty",
+])
+def test_quoted_or_unrelated_expansions_are_not_carded_in_the_default_mode(run, command):
+    _, _, approver, _ = run(command)
+    assert approver.cards == []

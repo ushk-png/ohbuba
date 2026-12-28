@@ -25,6 +25,9 @@ _READ_SUBS = frozenset({"status", "log", "diff", "show", "rev-parse", "ls-files"
 _READ_CMDS = frozenset({"ls", "cat", "echo", "pwd", "true", "head", "tail", "wc"})
 _PUSH_LONG = ("--force", "--force-with-lease", "--delete", "--mirror", "--prune")
 _UNREAD = "git 명령의 대상을 해석하지 못했습니다."
+_UNKNOWN = "git 명령에 변수나 펼침이 있어 강제·삭제인지 알 수 없습니다."
+_QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)""", re.S)
+_EXPANDS = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}|[*?]|\[[^\]]+\]")  # 따옴표 밖의 중괄호 펼침·글롭
 
 
 @dataclass
@@ -46,16 +49,23 @@ def inspect(command: str, *, cwd: Path, shell: str, home: str, git: GitRunner, _
     refs_moved = False  # 앞 조각이 브랜치·태그·stash를 바꿀 수 있다(지금 읽은 번호가 지울 때의 번호가 아닐 수 있다)
     stashes = 0
     grouped = "(" in command or "{ " in command
-    for seg in shellrisk._split(command, shell):
+    segs = shellrisk._split(command, shell)
+    bare = shellrisk._split(_mask(command), shell)  # 같은 조각·단어에서 따옴표 안만 가린 것
+    for at_seg, seg in enumerate(segs):
         words = list(shellrisk._resolved(seg, home).words)
+        total = len(words)
         while words and (words[0] in _KEYWORDS or words[0].startswith("(")):
             words = words[1:] if words[0] in _KEYWORDS else [words[0].lstrip("("), *words[1:]]
+        masked = bare[at_seg].words[total - len(words):] if len(bare) == len(segs) else words
         if words:
             words[-1] = words[-1].rstrip(")") or words[-1]
         start = shellrisk._first_cmd(words)
         if start >= len(words):
             continue
         cmd, args = shellrisk._base(words[start]), words[start + 1:]
+        if "git" in words[start] and _EXPANDS.search(masked[start]):
+            found.ask.append(_UNKNOWN)
+            continue
         wrapped = False
         if cmd in _RUNS_OTHER:
             at = next((i for i, a in enumerate(args) if shellrisk._base(a) == "git"), None)
@@ -79,6 +89,9 @@ def inspect(command: str, *, cwd: Path, shell: str, home: str, git: GitRunner, _
             refs_moved |= cmd not in _READ_CMDS
             continue
         sub, rest = shellrisk._git_sub(["git", *args])
+        if _unknown(sub, rest, args, masked[start + 1:]):
+            found.ask.append(_UNKNOWN)
+            continue
         if sub is None:
             continue
         options = args[:len(args) - len(rest) - 1]
@@ -117,6 +130,29 @@ def inspect(command: str, *, cwd: Path, shell: str, home: str, git: GitRunner, _
     return found
 
 
+def _mask(command: str) -> str:
+    """따옴표 안과 `\\`로 푼 글자를 `q`로 바꾼다. 조각과 단어의 수는 그대로다."""
+    def hide(m: re.Match[str]) -> str:
+        if m.group(3) is not None:
+            return "\\q"
+        quote = m.group(0)[0]
+        return quote + "q" * (len(m.group(0)) - 2) + quote
+    return _QUOTED.sub(hide, command)
+
+
+def _unknown(sub: str | None, rest: list[str], args: list[str], masked: list[str]) -> bool:
+    """펼친 뒤에야 하위 명령이나 옵션이 정해진다(`git push origin {+main,}`, `git branch -{D,D} x`)."""
+    at = len(args) - len(rest) - 1 if sub is not None else len(args)  # 하위 명령의 위치
+    head, tail = masked[:at + 1], masked[at + 1:]
+    if any(_EXPANDS.search(w) for w in head) or (sub is not None and any(c in sub for c in "$`")):
+        return True
+    if sub == shellrisk.GIT_PUSH:
+        return any(c in a for a in rest for c in "$`") or any(_EXPANDS.search(w) for w in tail)
+    if sub == "stash":
+        tail = tail[:1]  # `stash push -- *.py`의 파일 글롭은 지우기가 아니다
+    return sub in ("branch", "tag", "stash", "reflog", "gc", "update-ref") and any(_EXPANDS.search(w) for w in tail)
+
+
 def _long(flags: list[str], *full: str) -> bool:
     """git은 긴 옵션을 앞부분만 적어도 받는다(`--del`)."""
     return any(f.startswith("--") and len(f) > 3 and any(o.startswith(f.split("=", 1)[0]) for o in full)
@@ -125,8 +161,6 @@ def _long(flags: list[str], *full: str) -> bool:
 
 def _destroys_history(sub: str, rest: list[str], flags: list[str], short: str, names: list[str]) -> str:
     if sub == shellrisk.GIT_PUSH:
-        if any(c in a for a in rest for c in "$`"):
-            return "push의 대상이 변수라 강제·삭제인지 알 수 없습니다."
         if "f" in short or "d" in short or _long(flags, *_PUSH_LONG) \
                 or any(n.startswith("+") or (n.startswith(":") and len(n) > 1) for n in names):
             return "원격의 커밋이나 브랜치를 지우거나 덮어쓰는 push입니다."
