@@ -796,7 +796,7 @@ class Kernel:
         self._knowhow = KnowhowContext(
             KnowhowStore(ohbuba_home(), project_id(session.workspace.original_root)),
             review=None if unattended is not None else self._review_knowhow,
-            remote=lambda: self._turn_remote(), off=self._knowhow_off)
+            remote=lambda: self._turn_remote(), off=self._knowhow_off, **knowhow_link.tool_hooks(self))
         self._env.knowhow = self._knowhow
         self._intent_store: Any = None  # kernel.intent.Store: 처음 저장할 때 만든다
         self._prohibit_store: Any = None  # kernel.prohibit.Store: 처음 저장할 때 만든다

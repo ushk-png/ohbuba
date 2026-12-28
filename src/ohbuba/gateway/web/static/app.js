@@ -609,6 +609,7 @@
     if ((c.reasons || []).length > 1) node.appendChild(el("div", "warn", "⚠ " + c.reasons[1]));
     node.appendChild(el("h3", "", "노하우 저장 · " + k.where));
     node.appendChild(el("div", "meta", k.when));
+    if (k.source) node.appendChild(el("div", "meta", "출처: " + k.source));
     var ta = el("textarea", "knowhow-text"); ta.value = k.text; ta.rows = 2; ta.maxLength = 200;
     ta.setAttribute("aria-label", "저장할 노하우(고칠 수 있습니다)"); node.appendChild(ta);
     node.appendChild(el("div", "slot")); fillKnowhowCard(node, c); return node;

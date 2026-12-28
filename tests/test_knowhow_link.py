@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from fakes import make_rig
+from fakes import ScriptedApprover, make_rig
 from ohbuba.config import Config, ohbuba_home
 from ohbuba.kernel import knowhow_effect, knowhow_link, supervisor_hooks
 from ohbuba.kernel.intent import TYPES
@@ -173,3 +173,28 @@ def test_footer_lists_what_was_attached(tmp_path):
 ])
 def test_unused(uses, created, since, expected):
     assert knowhow_effect.unused({"uses": uses}, created, since, "2026-05-20") is expected
+
+
+def test_source_is_on_the_card_and_saved_without_local_paths(tmp_path):
+    approver = ScriptedApprover([False])
+    rig = make_rig(tmp_path, [call("knowhow_draft_write", {"text": "표는 세 열까지"}), text("끝")] * 2,
+                   config=cfg(True), approver=approver)
+    message = ("https://example.com/paper?key=1 를 노하우로 저장해\n\n[첨부]\n"
+               "- 파일 trace.pdf (PDF, 3쪽) — 글자는 files_read로 읽으세요: /Users/x/uploads/trace.pdf")
+    rig.kernel.handle(message)
+    card = approver.cards[0]
+    assert card.knowhow["source"] == "https://example.com/paper, trace.pdf"
+    assert "출처: https://example.com/paper" in card.impact
+    assert rig.kernel._knowhow.store.items() == []  # 거절하면 저장하지 않는다
+    approver.answers = [True]
+    rig.kernel.handle(message)
+    (item,) = rig.kernel._knowhow.store.items()
+    row = links.load_meta(ohbuba_home())[item.id]
+    assert row["source"] == "https://example.com/paper, trace.pdf" and "/Users/" not in json.dumps(row)
+
+
+def test_source_is_not_shown_when_off(tmp_path):
+    approver = ScriptedApprover([False])
+    rig = make_rig(tmp_path, [call("knowhow_draft_write", {"text": "표는 세 열까지"}), text("끝")], approver=approver)
+    rig.kernel.handle("https://example.com/paper 를 노하우로 저장해")
+    assert "source" not in approver.cards[0].knowhow and "출처" not in approver.cards[0].impact

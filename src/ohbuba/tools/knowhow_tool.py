@@ -24,9 +24,11 @@ class KnowhowContext:
     review: Callable[[Card], tuple[bool, str | None]] | None  # (승인, 사용자가 카드에서 고친 글). 예약 실행은 None
     remote: Callable[[], bool]
     off: Callable[[], str]  # 저장을 막는 이유(기억 끔, "저장하지 마"). 없으면 빈 글
+    source: Callable[[], str] = lambda: ""  # 사용자가 건넨 자료의 출처(웹 주소, 문서 이름). 코드가 채운다
+    saved: Callable[[str, str], None] = lambda item_id, source: None
 
 
-def build_card(text: str, args: dict[str, str], when: str) -> Card:
+def build_card(text: str, args: dict[str, str], when: str, source: str = "") -> Card:
     risky = bool(rules.RISKY_WORDS.search(text))
     warning = "sudo·curl·rm -rf 같은 낱말이 있습니다. 내용을 확인한 뒤 승인하세요." if risky else None
     where = "이 프로젝트" if args["scope"] == "project" else "모든 프로젝트"
@@ -34,7 +36,7 @@ def build_card(text: str, args: dict[str, str], when: str) -> Card:
         title="노하우 저장",
         tool="knowhow_save",
         command_text=text,
-        impact=f"{where}에서 참고로 붙습니다. {when}",
+        impact=f"{where}에서 참고로 붙습니다. {when}" + (f" 출처: {source}" if source else ""),
         reversible="예. 기억 화면의 노하우 목록에서 삭제합니다.",
         reasons=[when, *([warning] if warning else [])],
         warning=warning,
@@ -47,7 +49,7 @@ def build_card(text: str, args: dict[str, str], when: str) -> Card:
         alt="거절",
         risk_text="설정 변경(노하우 저장)",
         tier="protected",
-        knowhow={"text": text, "when": when, "where": where},
+        knowhow={"text": text, "when": when, "where": where, **({"source": source} if source else {})},
     )
 
 
@@ -102,12 +104,16 @@ class KnowhowDraftWrite:
                 label = " · ".join(x for x in (tool, hit["program"], f"종료 코드 {hit['code']}" if hit["code"] != "-" else "")
                                    if x)
                 when = redact(f"{label} 실패가 같은 모양일 때만 결과 뒤에 붙습니다(오류: {hit['line']}).")
-        approved, edited = ctx.review(build_card(text, {"text": text, "scope": scope, **bound}, when))
+        source = ctx.source()
+        card = build_card(text, {"text": text, "scope": scope, **bound, **({"source": source} if source else {})},
+                          when, source)
+        approved, edited = ctx.review(card)
         if not approved:
             return ToolResult(True, "사용자가 승인하지 않아 저장하지 않았습니다. 다시 만들지 마세요.")
         final = (edited or "").strip() or text
         reason = reject_reason(final)
         if reason:
             raise ToolError("고친 글을 저장하지 않음", reason, "저장하지 않았다고 사용자에게 알리세요.")
-        ctx.store.add(final, scope=scope, **bound)
+        item = ctx.store.add(final, scope=scope, **bound)
+        ctx.saved(item.id, source)
         return ToolResult(True, f"노하우를 저장했습니다: {final}\n{when} (기억 화면의 노하우에서 삭제)")
