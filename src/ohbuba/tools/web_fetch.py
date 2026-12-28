@@ -240,10 +240,10 @@ class WebFetch:
         try:
             with httpx.Client(transport=self._transport, timeout=httpx.Timeout(TIMEOUT_SEC),
                               follow_redirects=False) as client:
-                for _ in range(MAX_REDIRECTS + 1):
+                for hop_idx in range(MAX_REDIRECTS + 1):
                     check_url(current)
                     client.cookies.clear()  # 쿠키를 보내지 않는다
-                    result = self._get_once(client, current, env, deadline)
+                    result = self._get_once(client, current, env, deadline, is_redirect=hop_idx > 0)
                     if isinstance(result, str):  # 리다이렉트 대상 주소
                         nxt = urljoin(current, result)
                         check_url(nxt)
@@ -270,7 +270,15 @@ class WebFetch:
             "재시도하지 말고 다른 출처를 찾거나 사용자에게 알리세요.",
         )
 
-    def _get_once(self, client: httpx.Client, url: str, env: ToolEnv, deadline: float):
+    def _get_once(
+        self,
+        client: httpx.Client,
+        url: str,
+        env: ToolEnv,
+        deadline: float,
+        *,
+        is_redirect: bool = False,
+    ):
         parsed = urlrisk.split_host(url)
         assert parsed is not None
         host, _port = parsed
@@ -289,10 +297,15 @@ class WebFetch:
         if not addresses:
             raise ToolError("웹 주소의 이름을 찾지 못함", f"`{host}`의 IP를 알 수 없습니다.", "주소를 확인하세요.")
         private = [a for a in addresses if urlrisk.is_private_ip(a)]
-        if private and urlrisk.PRIVATE not in env.approved_risks:
+        if private and (is_redirect or urlrisk.PRIVATE not in env.approved_risks):
+            why = (
+                f"리다이렉트 대상 `{host}`은(는) 사설·로컬 주소({', '.join(private)})로 연결됩니다."
+                if is_redirect
+                else f"`{host}`은(는) {', '.join(private)}(으)로 연결됩니다. 승인 카드에서 확인된 주소가 아닙니다."
+            )
             raise ToolError(
                 "사설·로컬 주소로는 연결하지 않음",
-                f"`{host}`은(는) {', '.join(private)}(으)로 연결됩니다. 승인 카드에서 확인된 주소가 아닙니다.",
+                why,
                 "재시도하지 말고 사용자에게 알리세요. 사용자가 그 주소를 직접 요청해 승인하면 읽을 수 있습니다.",
             )
         ip = next((a for a in addresses if not urlrisk.is_private_ip(a)), addresses[0])  # 연결할 IP를 고정한다

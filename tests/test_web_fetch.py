@@ -377,3 +377,27 @@ def test_url_normalization_ignores_case_fragment_and_trailing_slash(a, b):
 def test_normalization_keeps_different_pages_and_queries_apart():
     assert normalize_url("https://a.example.com/x?p=1") != normalize_url("https://a.example.com/x?p=2")
     assert normalize_url("https://a.example.com/x") != normalize_url("https://a.example.com/y")
+
+
+@pytest.mark.parametrize("target", [
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.5/secret",
+    "http://127.0.0.1:9000/other",
+    "https://internal.example.com/admin",
+])
+def test_approved_private_url_still_blocks_redirect_to_private_address(env, target):
+    """최초 로컬·사설 주소를 사용자가 승인했더라도, 30x 리다이렉트 대상이 사설 주소면 따라가지 않는다."""
+    env.approved_risks = frozenset({urlrisk.PRIVATE})
+    server = Server(lambda r: httpx.Response(302, headers={"location": target}))
+    err = fails({"url": "http://127.0.0.1:8080/start"}, env, server)
+    assert "사설·로컬 주소로는 연결하지 않음" in err.what
+    assert "리다이렉트" in err.why
+    assert len(server.requests) == 1  # 리다이렉트 대상 사설 주소로는 요청을 보내지 않았다
+
+
+def test_approved_private_url_direct_request_without_redirect_still_succeeds(env):
+    env.approved_risks = frozenset({urlrisk.PRIVATE})
+    server = Server(lambda r: httpx.Response(200, headers={"content-type": "text/plain"}, text="로컬 응답"))
+    result, server = fetch({"url": "http://127.0.0.1:8080/ok"}, env, server)
+    assert "로컬 응답" in result.text
+    assert len(server.requests) == 1

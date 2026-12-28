@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import re
 import shutil
@@ -18,10 +19,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ohbuba import proctree
 from ohbuba.checks.runtime import run_changed_paths, tests_forbidden_now, workspace_fingerprint
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel import intent, intent_hooks
 from ohbuba.safety.secrets import redact
+from ohbuba.tools.shell_run import child_env, shell_argv
+
+_log = logging.getLogger(__name__)
 
 # 확인 상태는 세 가지뿐이다. 늘리지 않는다.
 VERIFIED = "확인됨"
@@ -853,25 +858,34 @@ def rerun_pre_edit_tests(
     git = SubprocessGit()
     try:
         copy_root = tmp_dir / "work"
-        shutil.copytree(repo_root, copy_root, ignore=_COPY_IGNORE, symlinks=False)
+        child_tmp = tmp_dir / "tmp"
+        child_tmp.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(repo_root, copy_root, ignore=_COPY_IGNORE, symlinks=True)
         for rel in test_diff.changed_test_files:
             dest = copy_root / rel
             shown = git.run(["show", f"{base_commit}:{rel}"], repo_root)
             if shown.rc == 0:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(shown.out, encoding="utf-8")
-            elif dest.exists():
+            elif dest.exists() or dest.is_symlink():
                 dest.unlink()  # 고치기 전에는 없던 새 시험 파일은 제거
         timeout = max(5, int(getattr(kernel._config, "check_timeout_sec", 60)))
-        shell_exe = getattr(kernel._gate, "_shell", None)
-        if os.name == "nt":
-            proc = subprocess.run(test_command, shell=True, cwd=str(copy_root),
-                                  capture_output=True, text=True, timeout=timeout)
-        else:
-            argv = [shell_exe or "/bin/sh", "-c", test_command]
-            proc = subprocess.run(argv, cwd=str(copy_root), capture_output=True, text=True, timeout=timeout)
+        argv = shell_argv(test_command)
+        env = child_env(os.environ, child_tmp)
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(copy_root),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **proctree.group_kwargs(),
+        )
+        if proctree.communicate_bounded(proc, timeout) is None:
+            return None
         return proc.returncode == 0
-    except Exception:  # noqa: BLE001 - 재실행 실패 시 보류로 둔다
+    except Exception as exc:  # noqa: BLE001 - 재실행 실패 시 보류로 둔다
+        _log.debug("rerun_pre_edit_tests failed: %s", exc)
         return None
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
