@@ -212,7 +212,9 @@ def test_settings_are_grouped_so_general_stays_short_and_names_do_not_collide():
     got = _json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True,
                                      encoding="utf-8").stdout)
     freq = 3  # "자주 쓰는 설정"은 위 키를 한 번 더 보인다
-    workstyle = {"methods.enabled", "gear.enabled", "signals.enabled", "multi_item.enabled"}  # "작업 방식" 묶음(사용자 결정)
+    workstyle = {"methods.enabled", "gear.enabled", "signals.enabled", "multi_item.enabled", "gear3.max_minutes",
+                 "gear3.max_usd", "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled",
+                 "supervisor.verify.enabled"}  # "작업 방식" 묶음(사용자 결정, 설계서 6단계)
     rest = [k for k in got["cats"]["일반"] if k not in workstyle]
     assert set(got["cats"]["일반"]) - set(rest) == workstyle
     assert len(rest) + freq <= 10, rest

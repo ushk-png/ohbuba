@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from ohbuba.safety import origin
 from ohbuba.safety.portshare import pid_dead
 
 _WRITE_TOOLS = frozenset({"files_edit", "files_delete", "files_move"})
+GEAR3_MINUTES, GEAR3_USD = 30.0, 1.0
+NEAR_RATIO = 0.8
 
 
 @dataclass
@@ -24,7 +27,12 @@ class State:
     """실행(run) 하나의 값."""
 
     gear: int = 0
-    told: bool = False  # 기어 1의 순서를 대화 끝에 붙였다
+    told: bool = False  # 기어의 순서를 대화 끝에 붙였다
+    caps: tuple[float, float] | None = None  # 기어 3: 시작할 때의 상한(초, $). 설정을 바꿔도 이 값을 따른다
+    start_elapsed: float = 0.0  # 기어 3을 시작한 때의 실행 시간과 비용
+    start_cost: float = 0.0
+    wrap: str = ""  # 기어 3: 80%에 닿은 상한(time, cost)
+    resumed: bool = False
     item: int = 0  # [더 깊게]로 고른 항목 번호(0은 없음)
     ran: bool = False  # 셸이나 시험을 한 번이라도 돌렸다
     wrote: bool = False  # 프로젝트 파일을 바꿨다
@@ -72,9 +80,32 @@ def _gone(owner: str) -> bool:
 
 
 # ------------------------------------------------------------------ 실행의 시작과 끝
-def begin_run(kernel: Any, run: Any, *, resume: bool) -> None:
-    if resume:  # /재개·/계속: 올린 그 일을 이어 가는 것이라 기어를 잇는다(순서는 이미 대화에 있다)
-        run.method.gear, run.method.told = kernel._active_context().gear, True
+def gear3_caps(config: Any) -> tuple[float, float]:
+    """지금 설정의 기어 3 상한(초, $). 0 이하나 숫자가 아닌 값은 기본값을 쓴다."""
+    raw = config.raw.get("gear3")
+    block = raw if isinstance(raw, dict) else {}
+
+    def number(key: str, default: float) -> float:
+        value = block.get(key, default)
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+        return float(value) if ok else default
+
+    return number("max_minutes", GEAR3_MINUTES) * 60, number("max_usd", GEAR3_USD)
+
+
+def limits_text(caps: tuple[float, float]) -> str:
+    return f"{caps[0] / 60:g}분, ${caps[1]:g}"
+
+
+def begin_run(kernel: Any, run: Any, *, resume: Any) -> None:
+    if resume is not None:  # /재개·/계속: 올린 그 일을 이어 가는 것이라 기어를 잇는다(순서는 이미 대화에 있다)
+        state = run.method
+        state.gear, state.told = kernel._active_context().gear, True
+        if getattr(resume, "gear3", None) is not None:  # /재개는 남은 만큼, /계속은 쓴 것을 0으로 받아 한 번 더
+            sec, usd, used_sec, used_usd = resume.gear3
+            state.gear, state.caps = 3, (sec, usd)
+            state.start_elapsed, state.start_cost = resume.elapsed - used_sec, -used_usd
+            state.resumed = True
     if not getattr(kernel, "repro_swept", False):  # 지난번에 남은 재현 파일은 처음 일할 때 지운다
         kernel.repro_swept = True
         _safe(kernel, "정리", lambda: methods.clean(_manifests(), _gone))
@@ -85,22 +116,52 @@ def user_said(kernel: Any, run: Any, text: str) -> None:
     if not settings(kernel)[1] or _scheduled(kernel):
         return
     said = origin.user_text(text or "")
-    if methods.wants_deeper(said):
-        run.method.gear, run.method.told = 1, False
-        run.method.item = methods.chosen_item(said)
+    gear = methods.wants_gear(said)
+    state = run.method
+    if gear > state.gear:  # 작업 중의 말로는 내려가지 않는다
+        state.gear, state.told = gear, False
+        state.item = methods.chosen_item(said)
+        if gear == 3:
+            state.caps = gear3_caps(kernel._config)
+            state.start_elapsed = kernel._elapsed(run)
+            state.start_cost = kernel._observer.spend_usd_for_run(run.run_id)
 
 
 def take_notices(kernel: Any, run: Any) -> list[str]:
     state = run.method
-    if not state.gear or state.told:
-        return []
-    state.told = True
-    run.command_notes.append(methods.GEAR_STARTED)  # 무엇으로 했는지 답 끝에 한 줄
-    skilled = bool(kernel._session.task_skills or kernel._skills.required)
-    note = methods.GEAR_NOTE + (methods.GEAR_SKILL_LINE if skilled else "")
-    if state.item:
-        note += f"\n사용자가 고른 것은 항목 {state.item}입니다."
-    return [note]
+    notes: list[str] = []
+    if state.resumed:
+        state.resumed = False
+        notes.append(methods.GEAR3_RESUME.format(limits=limits_text(state.caps)))
+        run.command_notes.append(methods.gear_started(3, limits_text(state.caps)))
+    if state.gear and not state.told:
+        state.told = True
+        limits = limits_text(state.caps) if state.caps else ""
+        run.command_notes.append(methods.gear_started(state.gear, limits))  # 무엇으로 했는지 답 끝에 한 줄
+        skilled = bool(kernel._session.task_skills or kernel._skills.required)
+        note = {1: methods.GEAR_NOTE, 2: methods.GEAR2_NOTE,
+                3: methods.GEAR3_NOTE.format(limits=limits)}[state.gear]
+        note += methods.GEAR_SKILL_LINE if skilled else ""
+        if state.item:
+            note += f"\n사용자가 고른 것은 항목 {state.item}입니다."
+        notes.append(note)
+    if state.caps and not state.wrap:
+        for kind in ("time", "cost"):
+            cap = kernel._limits.limit(run, kind)
+            if cap is not None and cap > 0 and kernel._limits.used(run, kind) >= cap * NEAR_RATIO:
+                state.wrap = kind
+                notes.append(methods.GEAR3_WRAP)
+                break
+    return notes
+
+
+def paused_gear3(kernel: Any, run: Any) -> tuple[float, float, float, float] | None:
+    """멈춤에 남길 기어 3의 상한과 쓴 양."""
+    state = run.method
+    if state.caps is None:
+        return None
+    return (*state.caps, kernel._elapsed(run) - state.start_elapsed,
+            kernel._observer.spend_usd_for_run(run.run_id) - state.start_cost)
 
 
 def before_tool(kernel: Any, run: Any) -> None:
@@ -155,9 +216,10 @@ def _record(kernel: Any, run: Any) -> None:
 
 
 def footer(kernel: Any, run: Any, value: dict[str, Any] | None) -> dict[str, Any] | None:
-    """답 아래 [더 깊게]. 평가 단추가 있는 답에만, 이미 올려서 한 답과 예약에는 붙이지 않는다."""
-    if value and settings(kernel)[1] and not run.method.gear and not _scheduled(kernel):
-        value = {**value, "deeper": True}
+    """답 아래 [더 깊게]. 평가 단추가 있는 답에만, 지금보다 높은 기어를 고르게 한다. 예약에는 붙이지 않는다."""
+    if value and settings(kernel)[1] and run.method.gear < 3 and not _scheduled(kernel):
+        value = {**value, "deeper": True, "gears": [g for g in (1, 2, 3) if g > run.method.gear],
+                 "gear3": limits_text(gear3_caps(kernel._config))}
     return value
 
 

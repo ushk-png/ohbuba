@@ -89,9 +89,9 @@ SETTINGS: tuple[Setting, ...] = (
     _s("tuning.short_run_calls", int, 15, "모델 호출이 이보다 적은 짧은 작업에는 알리지 않음(감독관 개선 제안이 바꿀 수 있는 값)", min=1, max=100),
     _s("tuning.no_progress_time_ratio", (int, float), 0.5, "시간 한도의 이 비율이 지나도록 완료 항목이 없으면 진척 부진(감독관 개선 제안이 바꿀 수 있는 값)", min=0.1, max=1),
     _s("supervisor.checkpoint.enabled", bool, False,
-       "중간 점검: 긴 작업(호출 15회 이상, $0.30 이상)이 막히거나 한도의 80%에 가까우면 다른 맥락의 모델이 확인해 알립니다. 작업은 멈추지 않고, 켜면 모델 호출 비용이 늘어납니다(검증과 합쳐 실행당 $0.15까지)"),
+       "중간 점검: 긴 작업(호출 15회 이상, $0.30 이상)이 막히거나 한도의 80%에 가까우면 다른 맥락의 모델이 뒤에서 확인해 알립니다. 작업은 멈추지 않고, 켜면 모델 호출 비용이 늘어납니다(감독 호출을 합쳐 실행당 $0.15까지)"),
     _s("supervisor.verify.enabled", bool, False,
-       "답 검증: 긴 조사·분석 작업(호출 15회 이상, $0.30 이상)의 첫 답을 다른 맥락의 모델이 한 번 확인하고 보완 기회를 줍니다. 켜면 시간과 모델 호출 비용이 늘어납니다"),
+       "답 검증과 완료 검토: 긴 작업(호출 15회 이상, $0.30 이상)의 답을 보낸 뒤 다른 맥락의 모델이 한 번 확인해 알립니다. 코드가 확인한 부족(시험 실패, 안 끝낸 항목)만 스스로 보강합니다. 켜면 모델 호출 비용이 늘어납니다"),
     _s("supervisor.plan_check.enabled", bool, False,
        "계획 검토(경고용): 계획을 세운 직후 원문 요청에서 빠진 금지·범위·산출물을 다른 맥락의 모델이 한 번 확인해 알립니다. 작업은 멈추지 않고, 켜면 모델 호출 비용이 늘어납니다"),
     _s("supervisor.plan_check.min_requirements", int, 4, "계획 검토를 부르는 요구사항 수 문턱(이 수 이상이거나 요청이 길면 부름)", min=1, max=100),
@@ -174,7 +174,11 @@ SETTINGS: tuple[Setting, ...] = (
     _s("read_write_check.enabled", bool, True, "읽기 유형의 쓰기 확인: 원인 찾기 같은 일에서 파일을 바꾸려 하면 한 번 되돌려 확인한다"),
     _s("signals.enabled", bool, False, "신호와 전환: 오류 반복·한도·정체·유형 전환·계획 안내를 순서대로 하나씩 하고, 압축 뒤 상태를 다시 붙인다"),
     _s("methods.enabled", bool, False, "방법표: 유형별로 일하는 순서를 지시문에 넣는다(새 대화부터)"),
-    _s("gear.enabled", bool, True, "[더 깊게]: 답 아래 단추나 \"깊게\"라는 말로 한 번 더 깊게 본다(새 대화부터)"),
+    _s("gear.enabled", bool, True, "[더 깊게]: 답 아래 단추나 \"깊게\", \"기어 2\", \"기어 3\"이라는 말로 더 깊게 본다(새 대화부터)"),
+    _s("gear3.max_minutes", (int, float), 30, "기어 3 한 번의 시간 상한(분). 실행 시간 최대 한도를 넘지 못한다. 저장하면 다음에 시작하는 기어 3부터 적용",
+       min=1, max=1440),
+    _s("gear3.max_usd", (int, float), 1.0, "기어 3 한 번의 비용 상한($). 하루 예산과 1회 비용 상한을 넘지 못한다. 저장하면 다음에 시작하는 기어 3부터 적용",
+       min=0.01, max=1000),
     _s("intent.enabled", bool, True, "이해 기록(요청을 어떻게 이해했는지 적기). 바꾸면 새 대화부터 적용"),
     _s("verify.enabled", bool, True, "확인과 평가(답 아래 확인 상태·평가 한 줄과 유형별 화면)"),
     _s("multi_item.enabled", bool, True, "여러 항목·파일 이동·예약 보조(항목별 수행·미루기, 파일 이동 도구, 카드 한 장씩, 핵심 파일 알림, 예약 이어하기). 끄면 기존과 동일"),
@@ -363,7 +367,7 @@ def validate(raw: dict[str, Any], known_roots: set[str] | frozenset[str] = froze
                               f"{'/'.join(t.__name__ for t in types)} 형식이어야 합니다.",
                               f"config.yaml의 `{s.path}`를 고치세요.")
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            if (s.min is not None and value < s.min) or (s.max is not None and value > s.max):
+            if value != value or (s.min is not None and value < s.min) or (s.max is not None and value > s.max):
                 raise ConfigError(f"설정 `{s.path}` 값이 범위를 벗어남: {value!r}",
                                   f"{s.min} 이상 {s.max} 이하여야 합니다.", f"config.yaml의 `{s.path}`를 고치세요.")
         if s.choices is not None and value not in s.choices:

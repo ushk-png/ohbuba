@@ -46,6 +46,32 @@ GEAR_NOTE = """[기어 1: 사용자가 더 깊게 봐 달라고 했습니다. �
 금지, 승인, 예산은 그대로입니다."""
 GEAR_SKILL_LINE = "\n스킬을 쓰는 중이면 절차는 바꾸지 않고 판단이 필요한 곳만 깊게 봅니다."
 GEAR_STARTED = "기어 1(깊게)로 했습니다."
+GEAR2_NOTE = """[기어 2: 사용자가 기어 2를 골랐습니다. 이번 일에만 씁니다]
+처음부터 다시 하지 말고 앞 대화와 이미 모은 근거를 그대로 쓰되 부족한 곳을 더 깊게 봅니다.
+1. 가설이나 대안을 2~3개 적습니다.
+2. 서로 다른 출처와 증거로 확인합니다. 의존하지 않는 읽기는 한꺼번에 합니다.
+3. 가장 나은 안의 반대 근거와 깨질 조건을 스스로 찾습니다.
+4. 하나를 고르고, 버린 안과 이유를 2~3줄로 적습니다.
+5. 말하지 않은 전제와 위험을 한 번 더 봅니다.
+6. 확인한 근거에서 나온 개선안이나 아이디어를 2~3개 내고, 근거가 없는 것은 내지 않습니다.
+금지, 승인, 예산은 그대로입니다."""
+GEAR3_NOTE = """[기어 3: 사용자가 기어 3을 골랐습니다. 이번 일에만 씁니다. 상한은 {limits}입니다]
+처음부터 다시 하지 말고 앞 대화와 이미 모은 근거를 그대로 씁니다.
+1. 서로 다른 접근을 2~3개 세우고 각각 반례와 대안을 찾아 견줍니다.
+2. 서로 다른 출처와 증거로 확인합니다. 의존하지 않는 읽기는 한꺼번에 합니다.
+3. 상한 안에서 중요한 길부터 봅니다.
+4. 마지막 답에 최종안, 포기한 길, 근거를 적습니다. 다 보지 못한 길은 남은 길로 적습니다.
+금지, 승인, 예산은 그대로입니다."""
+GEAR3_WRAP = ("[기어 3: 상한의 80%에 닿았습니다] 새로 넓히지 말고 지금까지의 결과, 남은 길, 근거를 정리해 답하세요. "
+              "남은 길은 사용자가 `/계속`으로 이어 하게 합니다.")
+GEAR3_RESUME = "[기어 3 이어 하기: 상한은 {limits}입니다] 앞 답에 적은 남은 길을 이어 봅니다. 끝에 최종안, 포기한 길, 근거를 적습니다."
+
+
+def gear_started(gear: int, limits: str = "") -> str:
+    """무엇으로 했는지 답 끝에 붙이는 한 줄."""
+    if gear == 1:
+        return GEAR_STARTED
+    return f"기어 3(상한 {limits})으로 했습니다." if gear == 3 else "기어 2로 했습니다."
 
 
 def prompt(gear: bool) -> str:
@@ -73,6 +99,35 @@ def wants_deeper(text: str) -> bool:
     """사용자가 직접 쓴 글이 기어를 올려 달라는 말인가. 따옴표 안의 글과 말리는 말은 보지 않는다."""
     plain = _QUOTED.sub(" ", text or "")
     return bool(_ASK.search(plain)) and not _NOT.search(plain)
+
+
+# 기어 2·3은 "기어 N"을 분명히 말한 때만. 묻는 말, 말리는 말, 따옴표 안의 글은 보지 않는다
+_GEAR = re.compile(r"기어\s*([123])(?!\d)")
+_GEAR_END = r"(?=\s*(?:[.!~]|$|\(항목))"
+_GEAR_TAIL = (r"(?:(?:해|가|올려|돌려|풀어|살펴|따져|봐|(?:진행|작업|시작|분석|검토|생각|조사|점검)해)\s*(?:줘|줄래|주(?:세요|십|시|라|겠))"
+              rf"|(?:해|해요|가자|보자|부탁(?:해|해요|해줘|드려|드려요|합니다)?){_GEAR_END})")
+_GEAR_ASK = re.compile(
+    rf"^\s*(?:단\s*)?(?:(?:으로|로)\s*[^.!?\n]{{0,30}}?{_GEAR_TAIL}|\s*{_GEAR_TAIL})")
+_GEAR_ALONE = re.compile(r"^\s*(?:으로|로)?\s*(?:요)?\s*[.!~]*\s*(?:\(항목\s*\d{1,2}\))?\s*$")
+_GEAR_NOT = re.compile(r"지\s*(?:마|말|않)|필요\s*(?:는\s*)?없|말고|안\s*해도|안\s*돼|뭐|뭔|무엇|차이|될까|어때")
+
+
+def wants_gear(text: str) -> int:
+    """사용자가 직접 쓴 글이 올려 달라는 기어(0~3). 애매하면 낮은 쪽이고, "깊게"는 1이다."""
+    plain = _QUOTED.sub(" ", text or "")
+    found: list[int] = []
+    for line in plain.splitlines():
+        marks = list(_GEAR.finditer(line))
+        for i, mark in enumerate(marks):
+            rest = line[mark.end():marks[i + 1].start() if i + 1 < len(marks) else len(line)]
+            if _GEAR_NOT.search(rest) or "?" in rest:
+                continue
+            alone = not line[:mark.start()].strip() and _GEAR_ALONE.match(rest)
+            if alone or _GEAR_ASK.match(rest):
+                found.append(int(mark.group(1)))
+    if found:
+        return min(found)
+    return 1 if wants_deeper(text) else 0
 
 
 _ITEM = re.compile(r"\(항목\s*(\d{1,2})\)")
