@@ -1206,6 +1206,84 @@
         },
         edit: memEditor
       }));
+      renderKnowhowBox(r.box);
+    });
+  }
+
+  // 노하우 후보함(기억 화면 안). 알림은 없고, 사용자가 열어 볼 때만 보인다. 저장은 [저장]을 눌러야만 된다
+  function boxCall(body) {
+    return connectPost("/api/memory", body).then(function (r) {
+      $("mem-note").textContent = r.message || r.error || "";
+      if (!r.draft) loadMemory(true);
+      return r;
+    });
+  }
+  function boxButton(row, text, cls, fn) {
+    var b = el("button", cls, text); b.type = "button"; b.onclick = function () { fn(b); }; row.appendChild(b); return b;
+  }
+  function boxField(card, label, value) {
+    var wrap = el("label", "kh-field", label), input = document.createElement("input");
+    input.type = "text"; input.value = value || ""; wrap.appendChild(input); card.appendChild(wrap); return input;
+  }
+  function candidateCard(c, types) {
+    var card = el("div", "kh-card");
+    card.appendChild(el("div", "kh-why", c.why + " · " + c.date));
+    (c.goals.length ? c.goals : ["(요청 기록 없음)"]).forEach(function (g) { card.appendChild(el("div", "kh-goal", g)); });
+    var line = el("textarea", "knowhow-text"); line.rows = 2; line.maxLength = 200;
+    line.placeholder = "다음에 참고할 요령 한 줄"; line.setAttribute("aria-label", "저장할 노하우"); card.appendChild(line);
+    var more = el("details"); more.appendChild(el("summary", "", "쓸 때·범위"));
+    var typeBox = el("div", "verify-bad-reasons"), picks = [];
+    types.forEach(function (t) {
+      var lbl = el("label", "verify-bad-opt"), cb = document.createElement("input");
+      cb.type = "checkbox"; cb.value = t.no; cb.checked = c.types.indexOf(t.no) >= 0; picks.push(cb);
+      lbl.appendChild(cb); lbl.appendChild(el("span", "", t.name)); typeBox.appendChild(lbl);
+    });
+    more.appendChild(typeBox);
+    var exts = boxField(more, "파일 확장자", c.exts), words = boxField(more, "핵심어 1~3개(쉼표)", "");
+    var avoid = boxField(more, "쓰지 말아야 할 말(쉼표)", "");
+    var wide = el("label", "verify-bad-opt"), all = document.createElement("input"); all.type = "checkbox";
+    wide.appendChild(all); wide.appendChild(el("span", "", "모든 프로젝트에서 쓰기")); more.appendChild(wide);
+    card.appendChild(more);
+    var row = el("div", "row");
+    boxButton(row, "저장", "small ok", function () {
+      boxCall({ op: "box_save", id: c.id, text: line.value, exts: exts.value, words: words.value, avoid: avoid.value,
+        types: picks.filter(function (p) { return p.checked; }).map(function (p) { return Number(p.value); }),
+        scope: all.checked ? "user" : "project" });
+    });
+    boxButton(row, "초안 만들기", "small", function (b) {
+      b.disabled = true;
+      boxCall({ op: "box_draft", id: c.id }).then(function (r) { b.disabled = false; if (r.draft) line.value = r.draft; });
+    });
+    boxButton(row, "빼기", "small", function () { boxCall({ op: "box_dismiss", id: c.id }); });
+    card.appendChild(row);
+    return card;
+  }
+  function renderKnowhowBox(box) {
+    var node = $("mem-box"); node.textContent = ""; node.hidden = !box;
+    if (!box) return;
+    node.appendChild(el("h3", "", "노하우 후보함"));
+    if (!box.candidates.length && !box.widen.length && !box.tidy.length) {
+      node.appendChild(el("p", "hint", "후보가 없습니다. 답에 \"좋았어요\"를 누르면 여기에 올라옵니다."));
+      return;
+    }
+    box.widen.forEach(function (w) {
+      var card = el("div", "kh-card");
+      card.appendChild(el("div", "kh-why", "두 프로젝트에 비슷한 노하우가 있어요. 전체로 넓힐까요?"));
+      card.appendChild(el("div", "kh-goal", w.text));
+      if (w.other !== w.text) card.appendChild(el("div", "hint", "다른 쪽: " + w.other));
+      var row = el("div", "row");
+      boxButton(row, "넓히기", "small ok", function () { boxCall({ op: "box_widen", key: w.key }); });
+      boxButton(row, "그대로 두기", "small", function () { boxCall({ op: "box_widen_no", key: w.key }); });
+      card.appendChild(row); node.appendChild(card);
+    });
+    box.candidates.forEach(function (c) { node.appendChild(candidateCard(c, box.types)); });
+    box.tidy.forEach(function (t) {
+      var card = el("div", "kh-card");
+      card.appendChild(el("div", "kh-why", t.note));
+      card.appendChild(el("div", "kh-goal", t.text));
+      card.appendChild(el("div", "hint", t.memo ? "경험 메모입니다. 지우려면 설정의 개선 화면에서 지우세요."
+        : "지우려면 위 노하우 목록에서 삭제하세요. 자동으로 끄지 않습니다."));
+      node.appendChild(card);
     });
   }
 

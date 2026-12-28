@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ohbuba.config import ohbuba_home
-from ohbuba.kernel import intent_hooks
+from ohbuba.kernel import intent_hooks, knowhow_effect
 from ohbuba.kernel.methods_hooks import _scheduled
 from ohbuba.knowhow import inject as knowhow_inject
 from ohbuba.knowhow import links, match
@@ -50,6 +50,15 @@ def load(kernel: Any) -> None:
     if general:
         kernel._memory_block = kernel._memory_block.replace(general, "").strip("\n")
     kernel._experience_block = ""
+    home = ohbuba_home()
+    if "_since" not in links.load_meta(home):  # "90일 안 씀"은 켠 날부터 센다
+        links.edit_meta(home, "_since", lambda row: row.update(date=today(kernel)))
+
+
+def new_conversation(kernel: Any) -> None:
+    """설정을 바꾼 뒤의 첫 새 대화에서만 앞부분을 다시 만든다."""
+    if setting(kernel) != on(kernel):
+        kernel._load_memory_prefix()
 
 
 def pool(kernel: Any) -> list[dict[str, Any]]:
@@ -132,8 +141,16 @@ def finish_run(kernel: Any, run: Any, ending: Any, value: dict[str, Any] | None)
     return value
 
 
+def badges(kernel: Any) -> dict[str, str]:
+    """기억 화면에 덧붙일 한 마디(ref → 글)."""
+    home, now = ohbuba_home(), today(kernel)
+    since = (links.load_meta(home).get("_since") or {}).get("date") or now
+    out = {p["ref"]: knowhow_effect.badge(kernel, p["meta"], p["ts"], since, now) for p in pool(kernel)}
+    return {ref: text for ref, text in out.items() if text}
+
+
 def _record(kernel: Any, run: Any, ending: Any, value: dict[str, Any] | None) -> None:
-    home, date = ohbuba_home(), _today(kernel)
+    home, date = ohbuba_home(), today(kernel)
     for ref in run.link.added:
         links.add_use(home, ref, run.run_id, date)
     if getattr(ending, "outcome", None) != "answer" or _scheduled(kernel):
@@ -152,7 +169,7 @@ def _record(kernel: Any, run: Any, ending: Any, value: dict[str, Any] | None) ->
     links.edit_box(home, lambda items: links.add_candidate(items, row))
 
 
-def _today(kernel: Any) -> str:
+def today(kernel: Any) -> str:
     from datetime import datetime
 
     return datetime.fromtimestamp(kernel._clock.time()).strftime("%Y-%m-%d")

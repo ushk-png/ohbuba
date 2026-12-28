@@ -22,7 +22,14 @@ from ohbuba.gateway.telegram.api import TelegramError
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
-from ohbuba.kernel import improve_flow, intent_hooks, knowhow_effect, prohibit_hooks
+from ohbuba.kernel import (
+    improve_flow,
+    intent_hooks,
+    knowhow_box,
+    knowhow_effect,
+    knowhow_link,
+    prohibit_hooks,
+)
 from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
@@ -37,6 +44,8 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     manager = kernel._memory
     op = data.get("op")
     knowhow = kernel._knowhow.store
+    if op in knowhow_box.OPS:
+        return knowhow_box.act(kernel, str(op), data, remote)
     if op == "knowhow_delete":
         found = knowhow.remove(str(data.get("id", "")))
         return {"message": "노하우를 삭제했습니다(다음 새 대화부터 반영)." if found else "없는 노하우입니다."}
@@ -58,7 +67,12 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     tips = [{"id": i.id, "ts": i.ts, "scope": i.scope, "tool": i.tool, "program": i.program, "code": i.code,
              "text": i.text[:REMOTE_CHARS] + "…" if remote and len(i.text) > REMOTE_CHARS else i.text}
             for i in reversed(knowhow.items()) if not q or q.lower() in i.text.lower()]
-    return {"knowhow": tips[:5] if remote and q else tips,
+    box = {}
+    if knowhow_link.setting(kernel) and not remote and not q:
+        badges = knowhow_link.badges(kernel)
+        tips = [{**t, "note": badges.get(t["id"], "")} for t in tips]
+        box = {"box": knowhow_box.view(kernel)}
+    return {**box, "knowhow": tips[:5] if remote and q else tips,
             "items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}
 
 

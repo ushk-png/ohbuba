@@ -1509,6 +1509,7 @@ class Kernel:
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
             self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
+            knowhow_link.new_conversation(self)  # 켜고 끈 것은 새 대화의 앞부분부터
             self._compose_prompt()
             self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
             if restore_model is not None:
