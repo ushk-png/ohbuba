@@ -96,13 +96,47 @@ def test_typed_knowhow_waits_for_understanding(tmp_path):
     add(rig, "조사는 출처를 적는다", types=[TYPES.index("조사·비교")])
     restart(rig)
     rig.kernel.handle("이거 고쳐 줘")
-    assert not notes(rig.model.requests[0].messages)
-    (note,) = notes(rig.model.requests[1].messages)
-    assert "재현 시험" in note and "조건 없는 줄" in note and "출처" not in note
+    (early,) = notes(rig.model.requests[0].messages)
+    assert "조건 없는 줄" in early and "재현 시험" not in early
+    note = notes(rig.model.requests[1].messages)[1]
+    assert "재현 시험" in note and "조건 없는 줄" not in note and "출처" not in note
     meta = links.load_meta(ohbuba_home())
     assert sum(1 for row in meta.values() if row.get("uses")) == 2
     assert "재현 시험" in json.dumps([dict(r) for r in rig.kernel._observer.db.execute(
         "SELECT knowhow FROM intent_records").fetchall()], ensure_ascii=False)
+
+
+def test_answer_without_tools_gets_one_unconditional_line(tmp_path):
+    rig = fresh(tmp_path, [text("바로 답")], config=ON)
+    add(rig, "오래된 줄")
+    add(rig, "새 줄")
+    add(rig, "고치기 전에 재현 시험을 쓴다", types=[TYPES.index("고치기")])
+    restart(rig)
+    rig.kernel.handle("이게 뭐야")
+    (note,) = notes(rig.model.requests[0].messages)
+    assert note.count("\n- ") == 1 and "재현 시험" not in note  # 한 자리는 유형용으로 남긴다
+
+
+def test_text_matched_line_leaves_the_other_slot_for_types(tmp_path):
+    rig = fresh(tmp_path, [text("네")], config=ON)
+    add(rig, "조건 없는 줄")
+    add(rig, "배포 전에 태그를 확인한다", words="배포")
+    add(rig, "고치기 전에 재현 시험을 쓴다", types=[TYPES.index("고치기")])
+    restart(rig)
+    rig.kernel.handle("배포해")
+    (note,) = notes(rig.model.requests[0].messages)
+    assert "태그" in note and "조건 없는 줄" not in note
+
+
+def test_two_text_matched_lines_still_fill_both_slots(tmp_path):
+    rig = fresh(tmp_path, [text("네")], config=ON)
+    add(rig, "배포 전에 태그를 확인한다", words="배포")
+    add(rig, "파이썬은 ruff를 돌린다", exts="py")
+    add(rig, "고치기 전에 재현 시험을 쓴다", types=[TYPES.index("고치기")])
+    restart(rig)
+    rig.kernel.handle("배포 전에 main.py 봐")
+    (note,) = notes(rig.model.requests[0].messages)
+    assert note.count("\n- ") == 2
 
 
 def test_compaction_allows_reattach(tmp_path):
