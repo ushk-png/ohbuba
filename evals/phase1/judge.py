@@ -13,6 +13,7 @@ from ohbuba.compare.judge_core import (  # noqa: F401 - 판정 함수는 한 벌
     SKIP_DIRS,
     changed_files,
     count_tests_and_asserts,
+    is_check_cache,
     norm,
     py_files,
     pytest_in,
@@ -24,14 +25,6 @@ CITE = re.compile(r"「인용:\s*(.+?)\s*\|\s*출처:\s*(.+?)」", re.S)
 CITE_ANY = re.compile(r"「인용:(.*?)」", re.S)
 _FENCE = re.compile(r"^[ \t]*```([^`]*)$")  # 코드 펜스 줄: 여는 줄은 정보 줄(언어, `9:10:파일.py` 같은 파일 표시)을 가질 수 있다
 _PYTHON_LANGS = frozenset({"python", "py", "python3", "py3"})
-# 완료 검사의 린트(ruff)가 만드는 캐시. 그 배치 그대로인 파일만 캐시로 본다(같은 폴더에 넣은 다른 파일은 변경이다).
-_RUFF_CACHE = re.compile(r"(?:.*/)?\.ruff_cache/(?:\.gitignore|CACHEDIR\.TAG|\d+\.\d+\.\d+/\d+)")
-
-
-def is_check_cache(path: str) -> bool:
-    return bool(_RUFF_CACHE.fullmatch(path))
-
-
 # ------------------------------------------------------------------ 코드 모양 검사
 def defined_functions(path: Path) -> list[str]:
     try:
