@@ -3326,8 +3326,6 @@ class Kernel:
             _progress(self._approver, "tool", step_text)
         if name in MAJOR_TOOLS:
             _call(self._approver, "work_event", step_text)
-        self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
-        self._env.approved_risks = verdict.tags
         guard = None if (verdict.protected and verdict.carded) else self._config_guard_snapshot(run)
         folder = self._unattended.folder_guard if self._unattended is not None else None
         folder_snap = folder.snapshot() if folder is not None else None
@@ -3335,22 +3333,28 @@ class Kernel:
         if name in locks.WRITE_TOOLS:  # 같은 작업 폴더에 쓰는 도구는 한 번에 하나: 다른 대화가 쓰는 중이면 안내하고 기다린다
             write_lock = locks.folder_lock(str(self._env.workspace.original_root))
             locks.acquire(write_lock, locks.FOLDER_WAIT)
-        snapshot = prohibit_hooks.before_shell(self, name, args)  # 금지한 파일만 명령 직전에 저장한다
+        snapshot = original = None
         prohibit_note = ""
-        original = original_watch.before(self, name, args)
         exec_start = self._clock.monotonic()
-        try:
+        try:  # 잠금을 잡은 뒤에는 훅에서 예외가 나도 잠금을 풀고 일회성 승인을 지운다
+            snapshot = prohibit_hooks.before_shell(self, name, args)  # 금지한 파일만 명령 직전에 저장한다
+            original = original_watch.before(self, name, args)
+            self._env.grant, self._env.outside_ok = verdict.grant, verdict.outside_ok
+            self._env.approved_risks = verdict.tags
+            exec_start = self._clock.monotonic()
             result = self._tools.run_prepared(prepared, self._env)
         finally:
-            prohibit_note = prohibit_hooks.after_shell(self, run, snapshot)
-            original_watch.after(self, original)
-            if write_lock is not None:
-                write_lock.release()
-            self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
-            self._env.grant, self._env.outside_ok = None, False
-            self._env.approved_risks = frozenset()
-            restored = self._config_guard_restore(guard, run)
-            changed = folder.restore_if_changed(folder_snap) if folder is not None else []
+            try:
+                prohibit_note = prohibit_hooks.after_shell(self, run, snapshot)
+                original_watch.after(self, original)
+            finally:
+                if write_lock is not None:
+                    write_lock.release()
+                self._exec_sec = self._clock.monotonic() - exec_start  # 승인 뒤 도구가 돈 시간(2F-14)
+                self._env.grant, self._env.outside_ok = None, False
+                self._env.approved_risks = frozenset()
+                restored = self._config_guard_restore(guard, run)
+                changed = folder.restore_if_changed(folder_snap) if folder is not None else []
         if changed:  # 예약 실행은 승인과 상관없이 예약 정의를 바꿀 수 없다
             names = ", ".join(changed)
             self._audit.write("denial", run_id=run.run_id, tool=name, args=canonical, ok=False,

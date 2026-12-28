@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ohbuba import proctree
+
 SKIP_DIRS = {".git", ".ohbuba", "__pycache__", ".pytest_cache", "node_modules"}
 
 
@@ -44,12 +46,15 @@ def changed_files(before: dict[str, str], after: dict[str, str]) -> dict[str, li
 def run(cmd: list[str], cwd: Path, timeout: int = 120, env: dict[str, str] | None = None) -> tuple[int, str]:
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, encoding="utf-8", errors="replace", env=env)
+                                text=True, encoding="utf-8", errors="replace", env=env, **proctree.group_kwargs())
         out, _ = proc.communicate(timeout=timeout)
         return proc.returncode, out or ""
     except subprocess.TimeoutExpired:
-        proc.kill()
-        out, _ = proc.communicate()
+        proctree.kill_tree(proc)  # 자손까지 끝낸다(파이프를 쥔 자손이 남으면 communicate가 끝나지 않는다)
+        try:
+            out, _ = proc.communicate(timeout=proctree.KILL_WAIT_SEC)
+        except subprocess.TimeoutExpired:
+            out = ""  # 묶음 밖으로 나간 자손이 파이프를 쥐고 있다
         return 124, (out or "") + "\n(시간 초과)"
     except OSError as exc:
         return 127, str(exc)

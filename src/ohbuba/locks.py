@@ -14,7 +14,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from typing import Any
 
-WRITE_TOOLS = frozenset({"files_edit", "files_delete", "shell_run"})  # 작업 폴더 안을 바꾸는 도구
+WRITE_TOOLS = frozenset({"files_edit", "files_delete", "files_move", "shell_run"})  # 작업 폴더 안을 바꾸는 도구
 
 WORKBENCH = threading.RLock()  # 작업카드 파일(`tasks`) 하나에 대한 잠금(같은 스레드의 겹쳐 부르기는 허용)
 

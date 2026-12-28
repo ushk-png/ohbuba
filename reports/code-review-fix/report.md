@@ -1,43 +1,45 @@
-# 코드 검토 수정 PR 1(High 3건) 1단계 보완 보고서
+# 코드 점검 Medium·Low 항목 수정
 
-**한 줄 결론:** PR #326(`fix/code-review-high-3`)의 1단계 작업 트리 수정(sed/awk 허용 목록, 재실행 복사본의 벗어나는 심볼릭 링크 제거, web_fetch 같은 출처 리다이렉트 허용)에 맞춰, `fb0143f`에서 이 PR이 직접 추가한 시험 2건을 새 규칙에 맞게 갱신했다. `origin/main`의 기존 시험은 한 줄도 지우거나 약화하지 않았다. `ruff check .`, 타깃 시험 363 통과, 전체 `pytest -q` 7,839 통과.
+## 한 줄 결론
+재현된 항목(Medium 3건, Low 4건)을 고쳤고, `safety/secrets.py`의 `_known`(MED-01)은 재현되지 않아 고치지 않았습니다.
 
-## 통과 기준
+## 통과 기준 표
+| 항목 | 재현 | 결과 |
+| --- | --- | --- |
+| MED-01 `secrets._known` 동시 접근 | 안 됨 | 고치지 않음 |
+| MED-02 도구 실행의 잠금·일회성 승인 | 됨(훅 4곳에 예외를 넣으면 승인이 남음) | 고침 |
+| MED-03 첨부 압축 상한 | 됨(149KB 파일이 메모리 323MB, 같은 이름 항목으로 301MB를 품) | 고침 |
+| MED-03 DOCTYPE·ENTITY | 됨(4KB 뒤, UTF-16이 통과) | 고침 |
+| MED-04 공유 DB를 잠금 밖에서 읽기 | 됨(다른 스레드의 되돌려질 줄이 읽힘) | 고침 |
+| LOW-01 `files_move` 폴더 잠금 | 됨(목록에 없음) | 고침 |
+| LOW-02 `shell_run._collect()` fd | 됨 | 고침 |
+| LOW-03 `judge_core` 자손 프로세스 | 됨(제한 1초가 자손이 끝날 때까지 8초) | 고침 |
+| LOW-04 `compare/worker` fd | 됨 | 고침 |
 
-| # | 항목 | 결과 | 확인 방법 |
-| --- | --- | --- | --- |
-| 1 | 실패한 2개 시험이 `fb0143f`(PR #326)에서 추가된 자체 시험인지 확인 | 확인 | `git log -S` 결과 두 시험 모두 `fb0143f`에서 처음 등장, `git grep origin/main`에는 없음 |
-| 2 | `sed 'y/abc/wxe/' f.txt`는 `is_read_only=False` | 통과 | `test_readonly_shell_transliterate_y_is_outside_allowlist` |
-| 3 | 흔한 읽기 명령(`sed -n '1,10p'`, `sed 's/foo/bar/g'`, `sed -n '1,20p'`, `awk '{print $1}'` 등)은 `is_read_only=True` | 통과 | `test_readonly_shell_keeps_normal_sed_and_awk_read_only`, `test_readonly_shell_allowlist_keeps_common_sed_awk_reads` |
-| 4 | 깨진 링크·외부/원본을 가리키는 링크가 있어도 재실행이 예외 없이 끝나고, 복사본에서 위험한 링크가 지워져 원본·외부 쓰기가 막힘 | 통과 | `test_rerun_pre_edit_tests_handles_broken_and_external_symlinks` 갱신 |
-| 5 | `origin/main` 대비 시험 삭제·약화 0건 | 확인 | `git diff origin/main -- tests/` 삭제 줄 0 (`numstat`: +120, +145, +50 / -0, -0, -0) |
-| 6 | `safety/gate.py`, `card_cuts.py`, `shellrisk.py` 미수정 | 확인 | `git diff origin/main --name-only`에 없음 |
-| 7 | `ruff check .`, 타깃 시험, 전체 `pytest -q` | 통과 | 아래 시험 결과 |
+MED-01: 두 스레드가 값을 넣고 빼는 동안 다른 두 스레드가 `redact()`를 20초 돌렸지만 오류가 없었습니다. CPython에서 `sorted(set)`은 문자열 집합을 목록으로 옮기는 동안 다른 스레드로 넘어가지 않습니다. GIL이 없는 빌드는 확인하지 않았습니다.
 
 ## 시험 결과
-
-- `ruff check .`: All checks passed
-- 타깃 `pytest tests/test_card_reduction_a1.py tests/test_verify_status.py tests/test_web_fetch.py tests/test_shell_read_only_groups.py tests/test_fewer_cards.py`: 363 통과, 1 건너뜀(macOS 전용 키체인 확인, 원래부터 건너뜀), 11.46초
-- 전체 `pytest -q` (로컬 1회): 7,839 통과, 5 건너뜀, 5 xfailed, 726.46초 (12분 06초)
-- 실행 환경: `PYTHONPATH=<작업 폴더>/src`, `SHELL=/bin/bash`, 전용 venv, Linux
-- 수동 전체 CI 실행 0회, 실제 모델 호출 0회
+- 새 시험 `tests/test_code_review_medium_low.py` 23개, 가짜 모델.
+- 고치기 전 코드에서 새 시험이 실패하는 것을 확인했습니다(훅 시험 4개는 시험을 바로잡은 뒤 따로 확인).
+- 틀린 구현 4가지(DOCTYPE 처리 제거, 실제 바이트 상한 제거, 압축 방식 확인 제거, 한 번에 읽기)를 시험이 모두 적발했고, 되돌린 뒤 diff가 같았습니다.
+- `ruff check .` 통과, 로컬 전체 `pytest -q -n auto` 1번(macOS): 8100 통과, 3 건너뜀, 5 xfail.
+- 수동 전체 CI 0번, 실제 모델 호출 0번.
 
 ## 결정한 것
-
-- `test_readonly_shell_keeps_normal_sed_and_awk_read_only`의 매개변수 목록에서 `sed 'y/abc/wxe/'` 한 항목만 빼고, 같은 명령을 `is_read_only=False`로 검증하는 새 시험을 따로 두었다. `y`는 허용 목록(`p`, `d`, `=`, `q`, `w`·`e` 없는 `s`) 밖이다. 이 시험은 PR #326 자체 시험이라 `origin/main` 시험은 건드리지 않았다.
-- `test_rerun_pre_edit_tests_handles_broken_and_external_symlinks`는 예전에는 복사본에 깨진 링크와 외부 링크가 "남아 있음"을 확인했다. 새 규칙은 복사본 밖을 가리키는 링크를 지우므로, 복사본 안에서 깨진 링크·외부 링크·원본 파일을 가리키는 절대 링크가 없음을 확인하고, 그 이름으로 써도 외부 파일과 원본 파일이 그대로인지 확인하도록 바꿨다. 복사본 안의 상대 링크는 남아 읽을 수 있는지도 확인한다. 원본 저장소의 링크 자체는 그대로 남는지도 확인한다.
-- 사용자가 해야 할 일은 늘지 않았다(시험과 보고서만 바뀜).
+- 공유 DB는 `dbconn.fetchall`·`fetchone`을 새로 두고 읽는 곳 90여 곳을 옮겼습니다. `SharedDb`의 메서드가 아니라 함수로 둔 것은, 저장소 클래스에 일반 `sqlite3` 연결을 넘기는 기존 시험과 코드 모양이 그대로 돌게 하기 위해서입니다. 저장 형식은 바뀌지 않았습니다.
+- 자기 연결을 열어 읽는 `tools/files_read.py`, `checks/replay.py`는 그대로 두었습니다.
+- 첨부(docx·xlsx)에서 bzip2·lzma로 압축한 항목은 거절합니다. 이 방식은 푸는 양을 제한할 수 없고, 오피스 프로그램은 쓰지 않습니다.
+- 도구 실행에서 일회성 승인은 훅이 끝난 뒤, 실행 직전에 싣습니다.
+- 사용자가 할 일: 늘지 않습니다. 다른 대화가 같은 폴더에 쓰는 중이면 `files_move`도 기다립니다.
 
 ## 측정
-
-- 전체 시험 1회, 타깃 시험 2회(수정 전 실패 확인 1회, 수정 후 1회), `ruff` 1회.
+- 로컬 전체 시험 약 4분 20초.
 
 ## 충돌과 한계
-
-- 첨부 지시서 `OhBuba-B-code-review-instruction.md` 원문은 이 작업 환경에서 직접 열 수 없었다. 위임받은 작업 설명에 적힌 1단계 절차와 규칙대로 진행했다.
-- `readonly_shell.py`의 `_SED_WRITE_RE`는 허용 목록 전환 뒤 쓰이지 않게 되었다. 동작에는 영향이 없고 `ruff`도 문제 삼지 않아 이번 커밋에서는 지우지 않았다.
-- macOS·Windows에서는 돌리지 않았다.
+- #328의 파일(`safety/readonly_shell.py`, CI 설정)은 건드리지 않았습니다.
+- ZIP 항목 수와 적힌 크기 합의 기존 확인은 그대로입니다.
+- `judge_core`는 제한 시간을 넘긴 경우에만 자손을 끝냅니다. 정상 종료 뒤 남는 자손은 전과 같습니다.
+- Windows와 Linux의 fd·프로세스 동작은 로컬에서 못 돌렸습니다. PR의 CI(ubuntu)로 확인합니다.
 
 ## 다음 단계
-
-- 2단계는 시작하지 않았다. 사용자가 다음 단계를 지시하면 진행한다. main 병합은 하지 않았다.
+- CI 확인 뒤 사용자가 병합합니다.

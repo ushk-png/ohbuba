@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from ohbuba.dbconn import fetchall
 from ohbuba.kernel import verify_status
 from ohbuba.knowhow import match
 
@@ -17,12 +18,12 @@ def _by_run(kernel: Any, runs: list[int]) -> tuple[set[int], set[int]]:
         return set(), set()
     verify_status.store(kernel)  # 표가 없으면 만든다
     db, marks = kernel._observer.db, ",".join("?" * len(runs))
-    rated = db.execute(f"SELECT run_id, rating FROM item_ratings WHERE run_id IN ({marks})", runs).fetchall()
+    rated = fetchall(db, f"SELECT run_id, rating FROM item_ratings WHERE run_id IN ({marks})", runs)
     harmed = {r["run_id"] for r in rated if r["rating"] == verify_status.BAD}
     helped = {r["run_id"] for r in rated if r["rating"] == verify_status.GOOD}
-    helped |= {r["run_id"] for r in db.execute(
+    helped |= {r["run_id"] for r in fetchall(db,
         f"SELECT run_id FROM verify_results WHERE status = ? AND run_id IN ({marks})",
-        ["확인됨", *runs]).fetchall()}
+        ["확인됨", *runs])}
     return helped - harmed, harmed
 
 

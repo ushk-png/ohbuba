@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.clock import Clock, SystemClock
-from ohbuba.dbconn import SharedDb
+from ohbuba.dbconn import SharedDb, fetchall, fetchone
 from ohbuba.models.base import Usage
 from ohbuba.safety.secrets import redact
 from ohbuba.supervisor.cases import MARK_COLUMNS
@@ -93,8 +93,8 @@ class Observer:
 
     def _migrate(self) -> None:
         """이전 단계에서 만든 DB에 새 열을 더한다."""
-        runs = {r["name"] for r in self._db.execute("PRAGMA table_info(runs)")}
-        calls = {r["name"] for r in self._db.execute("PRAGMA table_info(calls)")}
+        runs = {r["name"] for r in fetchall(self._db, "PRAGMA table_info(runs)")}
+        calls = {r["name"] for r in fetchall(self._db, "PRAGMA table_info(calls)")}
         with self._db:
             for column, ddl in (
                 ("success", "INTEGER"),
@@ -120,7 +120,7 @@ class Observer:
                 self._db.execute("ALTER TABLE calls ADD COLUMN reasoning_tokens INTEGER")
             if "input_band" not in calls:
                 self._db.execute("ALTER TABLE calls ADD COLUMN input_band TEXT")
-            tool_cols = {r["name"] for r in self._db.execute("PRAGMA table_info(tool_calls)")}
+            tool_cols = {r["name"] for r in fetchall(self._db, "PRAGMA table_info(tool_calls)")}
             for column, ddl in (("approval_wait_sec", "REAL"), ("exec_sec", "REAL"), ("fail_reason", "TEXT")):
                 if column not in tool_cols:  # 2F-14: 이전 줄은 비워 둔다(알 수 없음)
                     self._db.execute(f"ALTER TABLE tool_calls ADD COLUMN {column} {ddl}")
@@ -143,8 +143,8 @@ class Observer:
 
     def last_run_status(self, session_id: str) -> str | None:
         """그 session_id의 마지막 실행 상태(실행이 없으면 None). 재시작 뒤 복원 안내가 쓴다(읽기만)."""
-        row = self._db.execute("SELECT status FROM runs WHERE session_id = ? ORDER BY id DESC LIMIT 1",
-                               (session_id,)).fetchone()
+        row = fetchone(self._db, "SELECT status FROM runs WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+                               (session_id,))
         return str(row[0]) if row else None
 
     def end_run(self, run_id: int, status: str) -> None:
@@ -265,63 +265,63 @@ class Observer:
 
     # ---- 집계
     def run_tokens(self, run_id: int) -> int:
-        row = self._db.execute(
+        row = fetchone(self._db,
             "SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0) AS n"
-            " FROM calls WHERE run_id = ? AND purpose != 'supervisor'", (run_id,)).fetchone()  # 감독관은 작업 토큰 한도에 넣지 않는다
+            " FROM calls WHERE run_id = ? AND purpose != 'supervisor'", (run_id,))  # 감독관은 작업 토큰 한도에 넣지 않는다
         return int(row["n"])
 
     def extra_cost_ratio(self, run_id: int) -> float | None:
         """부가 비용 비율 = (용도가 chat이 아닌 호출의 토큰) ÷ (chat 호출의 토큰). 분모가 0이면 None."""
-        row = self._db.execute(
+        row = fetchone(self._db,
             "SELECT"
             " COALESCE(SUM(CASE WHEN purpose != 'chat' THEN COALESCE(input_tokens,0)+COALESCE(output_tokens,0) END),0) AS extra,"
             " COALESCE(SUM(CASE WHEN purpose = 'chat' THEN COALESCE(input_tokens,0)+COALESCE(output_tokens,0) END),0) AS base"
-            " FROM calls WHERE run_id = ?", (run_id,)).fetchone()
+            " FROM calls WHERE run_id = ?", (run_id,))
         return None if row["base"] == 0 else row["extra"] / row["base"]
 
     def supervisor_usd_since(self, since_ts: float) -> float:
         """spend_usd_since 가운데 감독관(계획 검토) 몫."""
-        row = self._db.execute(
+        row = fetchone(self._db,
             "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE started_at >= ? AND purpose = 'supervisor'",
-            (since_ts,)).fetchone()
+            (since_ts,))
         return float(row["s"])
 
     def max_call_cost_since(self, since_ts: float) -> float:
         """since_ts 이후 기록된 호출 하나의 환산 비용 최댓값(없으면 0). 일일 예산 직렬화의 기준(2F-54 PR 5)."""
-        row = self._db.execute("SELECT COALESCE(MAX(cost_usd), 0) AS m FROM calls WHERE started_at >= ?", (since_ts,)).fetchone()
+        row = fetchone(self._db, "SELECT COALESCE(MAX(cost_usd), 0) AS m FROM calls WHERE started_at >= ?", (since_ts,))
         return float(row["m"])
 
     def spend_usd_since(self, since_ts: float) -> float:
         """since_ts 이후 호출마다 저장한 환산 비용의 합. 가격이 없는 호출은 더하지 않는다."""
-        row = self._db.execute(
+        row = fetchone(self._db,
             "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE started_at >= ?",
             (since_ts,),
-        ).fetchone()
+        )
         return float(row["s"])
 
     def unknown_usage_since(self, since_ts: float) -> int:
         """since_ts 이후 사용량을 알 수 없는 호출 수(합계에 못 들어가거나 출력분이 빠짐, 2F-3 '미집계')."""
-        row = self._db.execute(
+        row = fetchone(self._db,
             "SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND usage_known = 0 AND status = 'ok'",
-            (since_ts,)).fetchone()
+            (since_ts,))
         return int(row["n"])
 
     def failed_attempts_since(self, since_ts: float) -> int:
         """since_ts 이후 실패한 시도 수(429, 서버 오류, 시간 초과 등). 미집계와 따로 센다."""
-        row = self._db.execute(
-            "SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND status != 'ok'", (since_ts,)).fetchone()
+        row = fetchone(self._db,
+            "SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND status != 'ok'", (since_ts,))
         return int(row["n"])
 
     def spend_usd_for_run(self, run_id: int) -> float:
         """실행(run) 하나의 환산 비용 합(실패한 호출 포함). 예약 실행의 1회 비용 상한이 쓴다."""
-        row = self._db.execute(
-            "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE run_id = ?", (run_id,)).fetchone()
+        row = fetchone(self._db,
+            "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE run_id = ?", (run_id,))
         return float(row["s"] or 0) if row is not None else 0.0
 
     def spend_usd_for_session(self, session_id: str) -> float:
         """세션 하나의 환산 비용 합(실패한 호출 포함). 예약 실행 기록의 cost_usd가 쓴다."""
-        row = self._db.execute(
-            "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE session_id = ?", (session_id,)).fetchone()
+        row = fetchone(self._db,
+            "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE session_id = ?", (session_id,))
         return float(row["s"] or 0) if row is not None else 0.0
 
     def set_run_summary(self, run_id: int, summary: str) -> None:
@@ -330,22 +330,22 @@ class Observer:
 
     def run_reasoning_tokens(self, run_id: int) -> int | None:
         """실행의 추론 토큰 합. 성공한 호출 가운데 하나라도 값이 없으면 None(알 수 없음)."""
-        row = self._db.execute(
+        row = fetchone(self._db,
             "SELECT COUNT(*) AS n, COUNT(reasoning_tokens) AS known, SUM(reasoning_tokens) AS total"
-            " FROM calls WHERE run_id = ? AND status = 'ok'", (run_id,)).fetchone()
+            " FROM calls WHERE run_id = ? AND status = 'ok'", (run_id,))
         return int(row["total"]) if row["n"] and row["known"] == row["n"] else None
 
     def run_long_input_cost_share(self, run_id: int) -> float | None:
         """실행 비용 가운데 입력 20만 토큰 이상 호출의 몫. 비용 기록이 없으면 None."""
-        row = self._db.execute(
+        row = fetchone(self._db,
             "SELECT SUM(cost_usd) AS total, SUM(CASE WHEN input_tokens >= ? THEN cost_usd ELSE 0 END) AS long"
-            " FROM calls WHERE run_id = ?", (LONG_INPUT_TOKENS, run_id)).fetchone()
+            " FROM calls WHERE run_id = ?", (LONG_INPUT_TOKENS, run_id))
         return float(row["long"]) / float(row["total"]) if row["total"] else None
 
     def notice_tally(self) -> dict[str, dict[str, int]]:
         """알림 종류별 발동 수와 반응 수(기록 전체)."""
-        rows = self._db.execute(
-            "SELECT kind, detail FROM events WHERE kind IN ('meta_notice', 'meta_reaction') ORDER BY id").fetchall()
+        rows = fetchall(self._db,
+            "SELECT kind, detail FROM events WHERE kind IN ('meta_notice', 'meta_reaction') ORDER BY id")
         out: dict[str, dict[str, int]] = {}
         for row in rows:
             data = json.loads(row["detail"])
@@ -357,8 +357,8 @@ class Observer:
     # ---- 알림 카드와 표시(하네스 묶음 3)
     def notice_card(self, notice_id: int) -> dict[str, Any] | None:
         """알림 번호의 카드 기록: {run_id, ts, kind, buttons, signals}. 없으면 None."""
-        row = self._db.execute(
-            "SELECT run_id, ts, detail FROM events WHERE id = ? AND kind = 'meta_card'", (notice_id,)).fetchone()
+        row = fetchone(self._db,
+            "SELECT run_id, ts, detail FROM events WHERE id = ? AND kind = 'meta_card'", (notice_id,))
         if row is None:
             return None
         return {**json.loads(row["detail"]), "run_id": int(row["run_id"]), "ts": float(row["ts"])}
@@ -373,7 +373,7 @@ class Observer:
     def notice_stats(self) -> dict[str, dict[str, int]]:
         """집계 화면: 알림 종류별 발동·반응함·무반응·확인 불가·오탐·실제 문제 수(기록 전체)."""
         out = self.notice_tally()
-        for row in self._db.execute("SELECT kind, mark, COUNT(*) AS n FROM notice_marks GROUP BY kind, mark"):
+        for row in fetchall(self._db, "SELECT kind, mark, COUNT(*) AS n FROM notice_marks GROUP BY kind, mark"):
             out.setdefault(row["kind"], {})[MARK_COLUMNS[row["mark"]]] = int(row["n"])
         return out
 
@@ -383,5 +383,5 @@ class Observer:
             raise ValueError(table)
         clause = " AND ".join(f"{k} = ?" for k in where) or "1"
         order = "notice_id" if table == "notice_marks" else "id"
-        cur = self._db.execute(f"SELECT * FROM {table} WHERE {clause} ORDER BY {order}", tuple(where.values()))
-        return [dict(r) for r in cur.fetchall()]
+        rows = fetchall(self._db, f"SELECT * FROM {table} WHERE {clause} ORDER BY {order}", tuple(where.values()))
+        return [dict(r) for r in rows]

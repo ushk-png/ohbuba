@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,23 @@ def restrict_permissions(path: Path) -> None:
                 os.chmod(target, 0o600)
         except OSError:
             pass  # 남의 파일이거나 지원하지 않는 파일 시스템: 열기를 막지 않는다
+
+
+def fetchall(db: Any, sql: str, params: Any = ()) -> list[Any]:
+    """실행하고 결과를 끝까지 읽는다. 공유 연결(SharedDb)은 다 읽을 때까지 잠근다.
+
+    execute가 돌려준 커서를 잠금 밖에서 읽으면 다른 스레드의 끝나지 않은 트랜잭션이 섞일 수 있다."""
+    with getattr(db, "_lock", None) or nullcontext():
+        return db.execute(sql, params).fetchall()
+
+
+def fetchone(db: Any, sql: str, params: Any = ()) -> Any:
+    """fetchall과 같고 첫 줄만(없으면 None)."""
+    with getattr(db, "_lock", None) or nullcontext():
+        cursor = db.execute(sql, params)
+        row = cursor.fetchone()
+        cursor.close()  # 남은 줄이 있는 문장이 열려 있으면 WAL 체크포인트를 막는다
+        return row
 
 
 class SharedDb:

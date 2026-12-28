@@ -10,6 +10,7 @@ from typing import Any
 
 from ohbuba.compare import method_lines
 from ohbuba.config import ohbuba_home
+from ohbuba.dbconn import fetchall
 from ohbuba.kernel import intent, intent_hooks, verify_status
 from ohbuba.supervisor import improve_ledger as il
 
@@ -21,16 +22,16 @@ def runs(kernel: Any) -> list[dict[str, Any]]:
     """작업(실행) 하나에 방법 하나마다 한 줄. 오래된 것부터."""
     db = intent_hooks.store(kernel)._db
     verify_status.store(kernel)  # 표가 없는 새 상태 파일
-    rows = db.execute(
+    rows = fetchall(db,
         "SELECT i.run_id, i.type, i.user_type, i.type_changes, i.gear, r.config_no, r.relation, r.ts "
         "FROM intent_items i JOIN intent_records r ON r.run_id = i.run_id "
-        "WHERE i.changed = '' AND r.config_no IS NOT NULL ORDER BY i.run_id, i.no").fetchall()
-    good = {(r["run_id"], r["type_id"]) for r in db.execute(
-        "SELECT run_id, type_id FROM item_ratings WHERE rating = 'good'").fetchall()}
-    bad = {(r["run_id"], r["type_id"]) for r in db.execute(
-        "SELECT run_id, type_id FROM item_ratings WHERE rating = 'bad'").fetchall()}
-    verified = {(r["run_id"], r["type_id"]) for r in db.execute(
-        "SELECT run_id, type_id FROM verify_results WHERE status = ?", (verify_status.VERIFIED,)).fetchall()}
+        "WHERE i.changed = '' AND r.config_no IS NOT NULL ORDER BY i.run_id, i.no")
+    good = {(r["run_id"], r["type_id"]) for r in fetchall(db,
+        "SELECT run_id, type_id FROM item_ratings WHERE rating = 'good'")}
+    bad = {(r["run_id"], r["type_id"]) for r in fetchall(db,
+        "SELECT run_id, type_id FROM item_ratings WHERE rating = 'bad'")}
+    verified = {(r["run_id"], r["type_id"]) for r in fetchall(db,
+        "SELECT run_id, type_id FROM verify_results WHERE status = ?", (verify_status.VERIFIED,))}
     denied = {r.get("run_id") for r in il.load(il.signals_path(ohbuba_home())) if r.get("kind") == il.CARD_DENIED}
     out: dict[tuple[int, int], dict[str, Any]] = {}
     for row in rows:

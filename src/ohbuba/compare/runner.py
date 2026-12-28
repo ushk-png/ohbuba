@@ -29,6 +29,7 @@ from ohbuba.compare import lockdown, method_lines, proto, verdict
 from ohbuba.compare.store import LOCK, Store
 from ohbuba.config import ohbuba_home
 from ohbuba.context import estimate_messages_tokens
+from ohbuba.dbconn import fetchall, fetchone
 from ohbuba.fileio import write_private
 from ohbuba.kernel import intent, intent_hooks
 from ohbuba.models.base import Usage
@@ -80,9 +81,9 @@ def month_start(now: float) -> float:
 
 
 def month_spent(kernel: Any) -> float:
-    row = kernel._observer.db.execute(
+    row = fetchone(kernel._observer.db,
         "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM calls WHERE started_at >= ? AND purpose = ?",
-        (month_start(kernel._clock.time()), PURPOSE)).fetchone()
+        (month_start(kernel._clock.time()), PURPOSE))
     return float(row["s"])
 
 
@@ -330,9 +331,9 @@ def knowhow_type(kernel: Any, ref: str) -> int:
     meta = links.load_meta(ohbuba_home()).get(ref) or {}
     counts: dict[int, int] = {}
     for use in meta.get("uses") or []:
-        for row in intent_hooks.store(kernel)._db.execute(
+        for row in fetchall(intent_hooks.store(kernel)._db,
                 "SELECT COALESCE(user_type, type) AS t FROM intent_items WHERE run_id = ? AND changed = ''",
-                (use.get("run_id"),)).fetchall():
+                (use.get("run_id"),)):
             if row["t"]:
                 counts[row["t"]] = counts.get(row["t"], 0) + 1
     return max(counts, key=lambda t: (counts[t], -t), default=0)

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.context import estimate_tokens
-from ohbuba.dbconn import SharedDb
+from ohbuba.dbconn import SharedDb, fetchall, fetchone
 from ohbuba.safety.secrets import redact
 
 SCHEMA = """
@@ -161,21 +161,21 @@ class SessionLog:
 
     # --- 옛 기록 옮기기 ------------------------------------------------------
     def _add_missing_columns(self) -> None:
-        have = {r["name"] for r in self._db.execute("PRAGMA table_info(messages)")}
+        have = {r["name"] for r in fetchall(self._db, "PRAGMA table_info(messages)")}
         with self._db:
             if "conversation_id" not in have:
                 self._db.execute("ALTER TABLE messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''")
             if "channel" not in have:
                 self._db.execute("ALTER TABLE messages ADD COLUMN channel TEXT NOT NULL DEFAULT ''")
-            conv_have = {r["name"] for r in self._db.execute("PRAGMA table_info(conversations)")}
+            conv_have = {r["name"] for r in fetchall(self._db, "PRAGMA table_info(conversations)")}
             for col in ("model", "effort", "carry"):
                 if col not in conv_have:
                     self._db.execute(f"ALTER TABLE conversations ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
 
     def migrate_legacy(self) -> int:
         """대화 번호가 없는 옛 메시지를 session_id별로 모으고, 시각 기준 6시간 이상 쉰 곳에서 나눠 대화로 만든다. 만든 대화 수."""
-        rows = self._db.execute(
-            "SELECT id, ts, session_id, role, text FROM messages WHERE conversation_id = '' ORDER BY session_id, id").fetchall()
+        rows = fetchall(self._db,
+            "SELECT id, ts, session_id, role, text FROM messages WHERE conversation_id = '' ORDER BY session_id, id")
         if not rows:
             return 0
         made = 0
@@ -230,7 +230,7 @@ class SessionLog:
                 self._db.execute("UPDATE messages SET indexed = 1 WHERE indexed = 0")
             return 0
         sql = "SELECT id, text FROM messages WHERE indexed = 0 ORDER BY id" + (f" LIMIT {int(limit)}" if limit else "")
-        rows = self._db.execute(sql).fetchall()
+        rows = fetchall(self._db, sql)
         with self._db:
             for row in rows:
                 self._db.execute("INSERT INTO messages_fts(rowid, text) VALUES (?, ?)", (row["id"], row["text"]))
@@ -254,7 +254,7 @@ class SessionLog:
             if self._reindex["running"]:
                 return False
             self._reindex = {"running": True, "done": 0,
-                             "total": int(self._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0])}
+                             "total": int(fetchone(self._db, "SELECT COUNT(*) FROM messages")[0])}
         self._clear_index()
 
         def work() -> None:
@@ -301,17 +301,17 @@ class SessionLog:
             self._db.execute("UPDATE conversations SET carry = ? WHERE id = ?", (redact(carry), cid))
 
     def carry(self, cid: str) -> str:
-        row = self._db.execute("SELECT carry FROM conversations WHERE id = ?", (cid,)).fetchone()
+        row = fetchone(self._db, "SELECT carry FROM conversations WHERE id = ?", (cid,))
         return row["carry"] if row else ""
 
     def conversation(self, cid: str) -> dict[str, Any] | None:
-        row = self._db.execute("SELECT * FROM conversations WHERE id = ?", (cid,)).fetchone()
+        row = fetchone(self._db, "SELECT * FROM conversations WHERE id = ?", (cid,))
         return self._conv_dict(row) if row else None
 
     def _conv_dict(self, row: sqlite3.Row) -> dict[str, Any]:
-        channels = [r[0] for r in self._db.execute(
+        channels = [r[0] for r in fetchall(self._db,
             "SELECT DISTINCT channel FROM messages WHERE conversation_id = ? AND channel != '' ORDER BY channel", (row["id"],))]
-        count = self._db.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (row["id"],)).fetchone()[0]
+        count = fetchone(self._db, "SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (row["id"],))[0]
         return {"id": row["id"], "title": row["title"] or "(제목 없음)", "kind": row["kind"], "last_ts": row["last_ts"],
                 "created_ts": row["created_ts"], "pinned": bool(row["pinned"]), "deleted_ts": row["deleted_ts"],
                 "channels": channels, "messages": count, "custom_title": bool(row["title_custom"]),
@@ -323,26 +323,26 @@ class SessionLog:
         where = "deleted_ts IS NOT NULL" if trash else "deleted_ts IS NULL AND kind = ?"
         order = "deleted_ts DESC" if trash else "pinned DESC, last_ts DESC"
         params: list[Any] = [] if trash else [kind]
-        rows = self._db.execute(f"SELECT * FROM conversations WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
-                                [*params, limit + 1, offset]).fetchall()
+        rows = fetchall(self._db, f"SELECT * FROM conversations WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+                                [*params, limit + 1, offset])
         return [self._conv_dict(r) for r in rows[:limit]], len(rows) > limit
 
     def first_questions(self, ids: list[str]) -> dict[str, tuple[str, float]]:
         """지워지지 않은 대화의 (첫 사용자 메시지 또는 제목, 만든 시각). 없거나 휴지통인 번호는 빠진다(작업창 관련 자료)."""
         found: dict[str, tuple[str, float]] = {}
         for cid in ids:
-            row = self._db.execute(
+            row = fetchone(self._db,
                 "SELECT c.created_ts, COALESCE((SELECT m.text FROM messages m WHERE m.conversation_id = c.id"
                 " AND m.role = 'user' ORDER BY m.id LIMIT 1), c.title) FROM conversations c"
-                " WHERE c.id = ? AND c.deleted_ts IS NULL", (cid,)).fetchone()
+                " WHERE c.id = ? AND c.deleted_ts IS NULL", (cid,))
             if row is not None:
                 found[cid] = (row[1], row[0])
         return found
 
     def messages_of(self, cid: str, *, limit: int = 2000) -> list[dict[str, Any]]:
-        rows = self._db.execute(
+        rows = fetchall(self._db,
             "SELECT id, ts, role, text, channel FROM messages WHERE conversation_id = ? ORDER BY id LIMIT ?",
-            (cid, limit)).fetchall()
+            (cid, limit))
         return [dict(r) for r in rows]
 
     def rename(self, cid: str, title: str) -> bool:
@@ -371,7 +371,7 @@ class SessionLog:
 
     def delete_forever(self, cid: str) -> int:
         """대화의 메시지와 색인을 지운다(되돌릴 수 없다). 지운 메시지 수."""
-        rows = self._db.execute("SELECT id, text, indexed FROM messages WHERE conversation_id = ?", (cid,)).fetchall()
+        rows = fetchall(self._db, "SELECT id, text, indexed FROM messages WHERE conversation_id = ?", (cid,))
         with self._db:
             for row in rows:
                 if self.fts and row["indexed"]:
@@ -401,7 +401,7 @@ class SessionLog:
         now = now if now is not None else time.time()
         notes: list[str] = []
         if retention_days > 0:
-            old = [r["id"] for r in self._db.execute(
+            old = [r["id"] for r in fetchall(self._db,
                 "SELECT id FROM conversations WHERE deleted_ts IS NULL AND pinned = 0 AND last_ts < ?",
                 (now - retention_days * 86400,))]
             for cid in old:
@@ -409,7 +409,7 @@ class SessionLog:
             if old:
                 notes.append(f"보관 기간({retention_days}일)이 지난 대화 {len(old)}개를 휴지통으로 옮겼습니다. "
                              f"{trash_days}일 안에는 설정 화면의 휴지통에서 복구할 수 있습니다.")
-        gone = [r["id"] for r in self._db.execute(
+        gone = [r["id"] for r in fetchall(self._db,
             "SELECT id FROM conversations WHERE deleted_ts IS NOT NULL AND deleted_ts < ?", (now - trash_days * 86400,))]
         if gone:
             notes.append(f"휴지통에 {trash_days}일이 지난 대화 {len(gone)}개를 영구 삭제합니다.")
@@ -418,13 +418,13 @@ class SessionLog:
         return notes
 
     def stats(self) -> dict[str, Any]:
-        row = self._db.execute("SELECT COUNT(*), COALESCE(SUM(deleted_ts IS NOT NULL), 0) FROM conversations").fetchone()
+        row = fetchone(self._db, "SELECT COUNT(*), COALESCE(SUM(deleted_ts IS NOT NULL), 0) FROM conversations")
         try:
             size = self.path.stat().st_size
         except OSError:
             size = 0
         return {"conversations": row[0], "in_trash": int(row[1]), "size_bytes": size,
-                "messages": self._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], "fts": self.fts}
+                "messages": fetchone(self._db, "SELECT COUNT(*) FROM messages")[0], "fts": self.fts}
 
     # --- 화면 검색 ---------------------------------------------------------------
     def find(self, query: str, *, since: float | None = None, until: float | None = None, channel: str = "",
@@ -456,7 +456,7 @@ class SessionLog:
         sql = ("SELECT messages.id, messages.ts, messages.role, messages.text, messages.channel, messages.conversation_id,"
                " c.title, c.kind, c.deleted_ts FROM messages JOIN conversations c ON c.id = messages.conversation_id"
                f" WHERE {' AND '.join(where)} ORDER BY messages.ts DESC, messages.id DESC LIMIT ? OFFSET ?")
-        rows = self._db.execute(sql, [*params, limit + 1, offset]).fetchall()
+        rows = fetchall(self._db, sql, [*params, limit + 1, offset])
         out = []
         for r in rows[:limit]:
             text = r["text"]
@@ -475,10 +475,10 @@ class SessionLog:
     def check(self) -> str | None:
         """색인이 기록과 맞는지 본다. 이상이 없으면 None, 있으면 문장."""
         try:
-            total = self._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+            total = fetchone(self._db, "SELECT COUNT(*) FROM messages")[0]
             if not self.fts:
                 return None
-            indexed = self._db.execute("SELECT COUNT(*) FROM messages_fts_docsize").fetchone()[0]
+            indexed = fetchone(self._db, "SELECT COUNT(*) FROM messages_fts_docsize")[0]
             self._db.execute("INSERT INTO messages_fts(messages_fts) VALUES ('integrity-check')")
         except sqlite3.Error as exc:
             return f"색인이 깨졌습니다({type(exc).__name__}). 재생성이 필요합니다."
@@ -488,14 +488,14 @@ class SessionLog:
 
     def waiting(self) -> int:
         """아직 색인하지 않은 기록 수(다음 대화를 시작할 때 index_pending이 채운다, 점검 A 낮음 I3)."""
-        return int(self._db.execute("SELECT COUNT(*) FROM messages WHERE indexed = 0").fetchone()[0])
+        return int(fetchone(self._db, "SELECT COUNT(*) FROM messages WHERE indexed = 0")[0])
 
     def purge(self, days: int) -> int:
         """days일이 지난 기록과 색인을 함께 지운다(0이면 지우지 않음)."""
         if days <= 0:
             return 0
         cutoff = time.time() - days * 86400
-        rows = self._db.execute("SELECT id, text, indexed FROM messages WHERE ts < ?", (cutoff,)).fetchall()
+        rows = fetchall(self._db, "SELECT id, text, indexed FROM messages WHERE ts < ?", (cutoff,))
         with self._db:
             for row in rows:
                 if self.fts and row["indexed"]:
@@ -525,10 +525,10 @@ class SessionLog:
         like_terms = [t for t in terms if t not in fts_terms]
         if fts_terms:
             match = " OR ".join('"' + t.replace('"', '""') + '"' for t in fts_terms)
-            ids.update(r[0] for r in self._db.execute(
+            ids.update(r[0] for r in fetchall(self._db,
                 "SELECT rowid FROM messages_fts WHERE messages_fts MATCH ? LIMIT 500", (match,)))
         for term in like_terms:
-            ids.update(r[0] for r in self._db.execute(
+            ids.update(r[0] for r in fetchall(self._db,
                 "SELECT id FROM messages WHERE text LIKE ? ESCAPE '\\' LIMIT 500", (_like(term),)))
         if not ids:
             return SearchResult("no_matches")
@@ -541,7 +541,7 @@ class SessionLog:
         if days:
             sql += " AND ts >= ?"
             params.append(time.time() - days * 86400)
-        rows = self._db.execute(sql, params).fetchall()
+        rows = fetchall(self._db, sql, params)
         low_terms = [t.lower() for t in terms]
         scored = sorted(rows, key=lambda r: (-sum(t in r["text"].lower() for t in low_terms), -r["ts"]))[:limit]
         hits = tuple(self._hit(r) for r in scored)
@@ -549,9 +549,9 @@ class SessionLog:
 
     def _hit(self, row: sqlite3.Row) -> Hit:
         def neighbor(op: str, order: str) -> str:
-            r = self._db.execute(
+            r = fetchone(self._db,
                 f"SELECT text FROM messages WHERE session_id = ? AND id {op} ? ORDER BY id {order} LIMIT 1",
-                (row["session_id"], row["id"])).fetchone()
+                (row["session_id"], row["id"]))
             return r["text"][:CONTEXT_CHARS] if r else ""
         return Hit(row["id"], row["session_id"], row["ts"], row["role"], row["text"],
                    neighbor("<", "DESC"), neighbor(">", "ASC"))

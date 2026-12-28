@@ -21,6 +21,7 @@ from typing import Any
 
 from ohbuba import proctree
 from ohbuba.checks.runtime import run_changed_paths, tests_forbidden_now, workspace_fingerprint
+from ohbuba.dbconn import fetchall, fetchone
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.kernel import intent, intent_hooks
 from ohbuba.safety.secrets import redact
@@ -991,10 +992,10 @@ class VerifyStore:
         clean_reasons = [r for r in reasons if r in BAD_REASONS] if rating == BAD else []
         clean_note = redact(" ".join(str(note or "").split()))[:MAX_NOTE] if rating == BAD else ""
         if type_id is None or not conversation_id:
-            meta = self._db.execute(
+            meta = fetchone(self._db,
                 "SELECT conversation_id, item_no, type_id FROM verify_results WHERE run_id = ? AND item_id = ? LIMIT 1",
                 (run_id, item_id),
-            ).fetchone()
+            )
             if meta is not None:
                 conversation_id = conversation_id or str(meta["conversation_id"])
                 item_no = item_no or int(meta["item_no"])
@@ -1028,17 +1029,17 @@ class VerifyStore:
         ts: float = 0.0,
     ) -> list[dict[str, Any]]:
         """작업 전체를 평가할 때(/평가, 텔레그램 버튼): 이 실행의 모든 항목에 같은 값을 넣는다."""
-        items = self._db.execute(
+        items = fetchall(self._db,
             "SELECT item_id, item_no, type_id, conversation_id FROM verify_results WHERE run_id = ? ORDER BY id",
             (run_id,),
-        ).fetchall()
+        )
         if not items:
             # verify_results가 없어도 intent_items가 있으면 그 항목들에 넣는다
             try:
-                intent_rows = self._db.execute(
+                intent_rows = fetchall(self._db,
                     "SELECT id, no, type, user_type, conversation_id FROM intent_items WHERE run_id = ? AND changed != '뺌' ORDER BY no",
                     (run_id,),
-                ).fetchall()
+                )
             except Exception:  # noqa: BLE001
                 intent_rows = []
             if intent_rows:
@@ -1059,13 +1060,13 @@ class VerifyStore:
         return saved
 
     def results_for_run(self, run_id: int) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._db.execute(
+        return [dict(r) for r in fetchall(self._db,
             "SELECT * FROM verify_results WHERE run_id = ? ORDER BY id", (run_id,),
-        ).fetchall()]
+        )]
 
     def ratings_for_run(self, run_id: int) -> list[dict[str, Any]]:
         out = []
-        for r in self._db.execute("SELECT * FROM item_ratings WHERE run_id = ? ORDER BY id", (run_id,)).fetchall():
+        for r in fetchall(self._db, "SELECT * FROM item_ratings WHERE run_id = ? ORDER BY id", (run_id,)):
             d = dict(r)
             try:
                 d["reasons"] = json.loads(d.get("reasons") or "[]")
@@ -1076,12 +1077,12 @@ class VerifyStore:
 
     def type_stats(self) -> dict[str, Any]:
         """유형별 건수, 확인 상태, 완료율(코드로 확인할 조건이 있는 항목만), 평가 집계."""
-        rows = self._db.execute(
+        rows = fetchall(self._db,
             "SELECT v.run_id, v.item_id, v.type_id, v.status, v.has_code_check, "
             "COALESCE(r.rating, 'neutral') AS rating, COALESCE(r.reasons, '[]') AS reasons "
             "FROM verify_results v "
             "LEFT JOIN item_ratings r ON r.run_id = v.run_id AND r.item_id = v.item_id"
-        ).fetchall()
+        )
         buckets: dict[int, dict[str, Any]] = {}
         for row in rows:
             tid = int(row["type_id"])
@@ -1118,11 +1119,11 @@ class VerifyStore:
                 b["neutral"] += 1
 
         # verify_results 없이 /평가로만 남은 평가도 함께 보여 준다
-        orphan_ratings = self._db.execute(
+        orphan_ratings = fetchall(self._db,
             "SELECT r.type_id, r.rating, r.reasons FROM item_ratings r "
             "LEFT JOIN verify_results v ON v.run_id = r.run_id AND v.item_id = r.item_id "
             "WHERE v.id IS NULL"
-        ).fetchall()
+        )
         for row in orphan_ratings:
             tid = int(row["type_id"])
             name = intent.TYPES[tid] if 0 <= tid < len(intent.TYPES) else f"유형#{tid}"

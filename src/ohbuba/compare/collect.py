@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.compare import checks
+from ohbuba.dbconn import fetchall, fetchone
 from ohbuba.gitutil import SubprocessGit
 from ohbuba.safety.backup import looks_secret, workspace_hash
 from ohbuba.safety.secrets import redact
@@ -67,8 +68,8 @@ def candidates(kernel: Any, taken: set[int], limit: int = 20) -> list[dict[str, 
     first = set(found)
     from ohbuba.kernel import intent_hooks
 
-    for row in intent_hooks.store(kernel)._db.execute(
-            "SELECT run_id FROM intent_items WHERE type_changes NOT IN ('', '[]')").fetchall():
+    for row in fetchall(intent_hooks.store(kernel)._db,
+            "SELECT run_id FROM intent_items WHERE type_changes NOT IN ('', '[]')"):
         found.setdefault(row["run_id"], "유형을 바로잡음")
     for row in _verify_rows(kernel, "SELECT run_id FROM verify_results WHERE status = 'verified'"):
         found.setdefault(row["run_id"], "확인됨")
@@ -89,7 +90,7 @@ def candidates(kernel: Any, taken: set[int], limit: int = 20) -> list[dict[str, 
 def _verify_rows(kernel: Any, sql: str, *args: Any) -> list[Any]:
     from ohbuba.kernel import verify_status
 
-    return verify_status.store(kernel)._db.execute(sql, args).fetchall()
+    return fetchall(verify_status.store(kernel)._db, sql, args)
 
 
 def _request(kernel: Any, run: Any) -> tuple[str, str]:
@@ -98,9 +99,9 @@ def _request(kernel: Any, run: Any) -> tuple[str, str]:
     if log is None:
         return "", ""
     end = run["ended_at"] or run["started_at"] + 3600
-    row = log.db.execute(
+    row = fetchone(log.db,
         "SELECT text, project_path FROM messages WHERE session_id = ? AND role = 'user' AND ts >= ? AND ts <= ?"
-        " ORDER BY ts LIMIT 1", (run["session_id"], run["started_at"] - 5, end)).fetchone()
+        " ORDER BY ts LIMIT 1", (run["session_id"], run["started_at"] - 5, end))
     return (row["text"], row["project_path"]) if row else ("", "")
 
 
@@ -115,8 +116,8 @@ class Trace:
 
 def trace(kernel: Any, run_id: int, base: str) -> Trace:
     out = Trace()
-    for row in kernel._audit._db.execute(
-            "SELECT tool, args FROM audit WHERE run_id = ? AND kind = 'call' ORDER BY id", (run_id,)).fetchall():
+    for row in fetchall(kernel._audit._db,
+            "SELECT tool, args FROM audit WHERE run_id = ? AND kind = 'call' ORDER BY id", (run_id,)):
         tool = row["tool"]
         try:
             args = json.loads(row["args"])
@@ -177,9 +178,9 @@ def _backup_state(kernel: Any, run: Any, home: Path, base: Path, rel: str, wrote
         if target.is_file() and target.stat().st_mtime < run["started_at"]:
             return target.read_bytes(), ""
         return None, "작업 직전 내용을 알 수 없음"
-    earlier = kernel._audit._db.execute(
+    earlier = fetchall(kernel._audit._db,
         "SELECT args FROM audit WHERE session_id = ? AND kind = 'call' AND tool IN ('files_edit','files_delete',"
-        "'files_move') AND run_id < ?", (run["session_id"], run["id"])).fetchall()
+        "'files_move') AND run_id < ?", (run["session_id"], run["id"]))
     if any(rel in str(r["args"]) for r in earlier):
         return None, "앞 작업에서 이미 고친 파일이라 직전 내용을 알 수 없음"
     session = home / "backups" / run["session_id"]
@@ -286,9 +287,9 @@ def draft(kernel: Any, run_id: Any, home: Path) -> dict[str, Any]:
         prefill.append({"kind": "sources_opened"})
     from ohbuba.kernel import intent_hooks
 
-    row = intent_hooks.store(kernel)._db.execute(
+    row = fetchall(intent_hooks.store(kernel)._db,
         "SELECT COALESCE(user_type, type) AS type FROM intent_items WHERE run_id = ? AND changed = '' ORDER BY no LIMIT 1",
-        (run_id,)).fetchall()
+        (run_id,))
     searched = any(c["search_calls"] for c in kernel._observer.rows("calls", run_id=run_id))
     return {"run_id": run_id, "title": " ".join(mask(text).split())[:80], "text": mask(text)[:TEXT_MAX],
             "type_id": row[0]["type"] if row else 0, "files": files, "checks": prefill,

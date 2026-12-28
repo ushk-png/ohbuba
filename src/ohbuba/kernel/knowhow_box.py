@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ohbuba.config import ohbuba_home
+from ohbuba.dbconn import fetchall
 from ohbuba.kernel import intent_hooks, knowhow_link, verify_status
 from ohbuba.kernel.intent import TYPES
 from ohbuba.knowhow import links, match
@@ -33,9 +34,9 @@ def _promote(kernel: Any) -> None:
         return
     verify_status.store(kernel)
     marks = ",".join("?" * len(waiting))
-    good = {r["run_id"] for r in kernel._observer.db.execute(
+    good = {r["run_id"] for r in fetchall(kernel._observer.db,
         f"SELECT run_id FROM item_ratings WHERE rating = ? AND run_id IN ({marks})",
-        [verify_status.GOOD, *waiting]).fetchall()}
+        [verify_status.GOOD, *waiting])}
     if not good:
         return
 
@@ -49,8 +50,8 @@ def _promote(kernel: Any) -> None:
 
 def _facts(kernel: Any, run_id: int) -> list[Any]:
     intent_hooks.store(kernel)
-    return kernel._observer.db.execute(
-        "SELECT goal, done_when FROM intent_items WHERE run_id = ? AND changed != '뺌' ORDER BY no", (run_id,)).fetchall()
+    return fetchall(kernel._observer.db,
+        "SELECT goal, done_when FROM intent_items WHERE run_id = ? AND changed != '뺌' ORDER BY no", (run_id,))
 
 
 def _key(*ids: str) -> str:
@@ -147,9 +148,9 @@ def _draft(kernel: Any, data: dict[str, Any]) -> str:
     lines = [f"후보가 된 까닭: {row.get('why', '')}"]
     for fact in _facts(kernel, row["run_id"]):
         lines.append(f"요청: {fact['goal']}" + (f" / 완료 조건: {fact['done_when']}" if fact["done_when"] else ""))
-    for r in db.execute("SELECT status, reason FROM verify_results WHERE run_id = ?", (row["run_id"],)).fetchall():
+    for r in fetchall(db, "SELECT status, reason FROM verify_results WHERE run_id = ?", (row["run_id"],)):
         lines.append(f"확인: {r['status']} {r['reason']}")
-    for r in db.execute("SELECT note FROM item_ratings WHERE run_id = ? AND note != ''", (row["run_id"],)).fetchall():
+    for r in fetchall(db, "SELECT note FROM item_ratings WHERE run_id = ? AND note != ''", (row["run_id"],)):
         lines.append(f"사용자 말: {r['note']}")
     try:
         answer = improve_flow.ask_once(kernel, redact("\n".join(lines)), _PROMPT, PURPOSE)

@@ -36,6 +36,7 @@ class Pipe:
         self.inp = os.fdopen(os.dup(0), "r", encoding="utf-8")
         null = os.open(os.devnull, os.O_RDONLY)  # 모델이 띄운 명령이 통신 줄을 읽지 못하게 한다
         os.dup2(null, 0)
+        os.close(null)
 
     def send(self, data: dict[str, Any]) -> None:
         self.out.write(json.dumps(data, ensure_ascii=False) + "\n")
