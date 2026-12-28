@@ -1084,7 +1084,7 @@ def _finish_inner(
         if targeted_only_new and getattr(session, "tests_passed", None) is None:
             ran_existing = False
 
-    knowhow_count = sum(len(lines) for lines in run.knowhow_shown.shapes.values())
+    knowhow_count = sum(len(lines) for lines in run.knowhow_shown.shapes.values()) + len(run.link.added)
     live_items = intent_hooks.items(kernel).active() if intent_hooks.enabled(kernel) else []
     targets_list: list[dict[str, Any]] = []
     if live_items:

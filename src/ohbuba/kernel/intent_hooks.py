@@ -232,6 +232,8 @@ def _config_parts(kernel: Any) -> dict[str, Any]:
     block = methods.prompt(gear) if table else ""
     instructions = (kernel._base_prompt + intent.PROMPT).encode("utf-8")
     extra = {"ask_rules": True} if kernel._active_context().ask_rules_on else {}  # 끄면 설정 번호가 전과 같다
+    if getattr(kernel._session, "knowhow_link", False):
+        extra["knowhow_link"] = True
     return {
         **extra,
         "instructions": hashlib.sha256(instructions).hexdigest()[:16],
@@ -270,7 +272,8 @@ def _finish(kernel: Any, run: Any) -> None:
         start_kind="예약" if kernel._unattended is not None or session.kind == "scheduled" else "대화",
         procedure="스킬·작업카드" if skilled else "임시", risk=state.risk, clarity=_clarity(state, current),
         scale=_scale(run), config_no=db.config_no(_config_parts(kernel), now),
-        knowhow=[line for lines in run.knowhow_shown.shapes.values() for line in lines],
+        knowhow=[*(line for lines in run.knowhow_shown.shapes.values() for line in lines),
+                 *(f"- {text}" for text in getattr(getattr(run, "link", None), "added", {}).values())],
         skills=list(session.task_skills))
     db.save_items(run.run_id, session.conversation_id, live)
 

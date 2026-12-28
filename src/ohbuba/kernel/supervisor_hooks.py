@@ -23,6 +23,7 @@ from ohbuba.kernel.work_contract import Requirement
 NOTICE_KINDS = ("nudge", "seed", "open_notice",  # 기존 재촉, 시드 알림, 열린 항목 알림
                 "meta_same_call", "meta_same_error", "meta_plan_stall", "meta_no_progress",
                 "meta_compaction",  # 하네스 묶음 1-1a(kernel/meta_notice.py)
+                "knowhow",  # 노하우 연결(kernel/knowhow_link.py)
                 "meta_evidence", "failure_summary",  # 하네스 묶음 1-1b
                 "checkpoint", "verify",  # 하네스 묶음 1-2차(kernel/checkpoint_hooks.py)
                 "escalation",  # 막혔을 때의 조언(kernel/stuck.py)
