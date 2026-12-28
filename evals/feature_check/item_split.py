@@ -59,6 +59,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--out", default="")
+    parser.add_argument("--cap", type=float, default=CAP)  # 사용자가 올린 상한
     args = parser.parse_args()
     ok, lines = lockdown.preflight()
     print("\n".join(lines))
@@ -69,7 +70,7 @@ def main() -> int:
     out = Path(args.out) if args.out else root / "results.json"
     if args.real:
         rg.fetch_token()
-    budget = rg.Budget(CAP - MARGIN)
+    budget = rg.Budget(args.cap - MARGIN)
     by = {s.num: s for s in sc.SCENARIOS}
     classes = [s for s in sc.SCENARIOS if s.num.startswith("6-")]
     splits = [(split_scenario(*row[:4]), row[4]) for row in SPLITS]
