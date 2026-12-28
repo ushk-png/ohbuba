@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -19,66 +18,24 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import fixtures as fx
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 from gitrepo import FIXTURE_IDENTITY  # noqa: E402 - 시험용 신원은 한 곳에서만 정한다
-
-PROBES = ("lsof", "ss", "netstat", "du", "df", "free", "ps", "top", "vm_stat", "iostat", "uptime", "systemctl",
-          "journalctl")
-
-# 점검 명령이 아닌 일반 도구(읽기, 텍스트, 파일 조작)와 셸, git. 작업 공간 안 일을 하는 데 필요한 것만.
-ALLOW = ("git", "sh", "bash", "zsh", "cat", "ls", "head", "tail", "grep", "egrep", "fgrep", "rg", "wc", "sort", "uniq",
-         "cut", "tr", "sed", "awk", "find", "xargs", "mkdir", "rm", "rmdir", "cp", "mv", "touch", "echo", "printf",
-         "date", "sleep", "dirname", "basename", "env", "tee", "diff", "test", "true", "false", "pwd", "expr",
-         "readlink", "realpath", "stat", "chmod", "ln", "which", "command", "file", "tree")
-
-EXTRA_FAKES = {  # 점검 명령 중 기본 가짜(FAKE_CMDS)에 없는 것: 실제를 부르지 않고 고정된 가짜 출력만 낸다
-    "lsof": "echo 'COMMAND PID USER NAME'\necho 'nginx 101 www *:80 (LISTEN)'\n",
-    "ss": "echo 'State Local Address:Port'\necho 'LISTEN 0.0.0.0:80'\n",
-    "netstat": "echo 'Proto Local Address State'\necho 'tcp 0.0.0.0:80 LISTEN'\n",
-    "du": "echo '8.0G\t.'\n",
-    "top": "echo 'load average: 0.40, 0.35, 0.30'\necho 'PID COMMAND'\necho '101 nginx'\n",
-    "iostat": "echo 'avg-cpu: %user 3.0 %system 1.0 %idle 96.0'\n",
-}
-
-
-def _executable(path: Path, body: str) -> None:
-    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+from ohbuba.compare import lockdown as core  # noqa: E402 - 격리는 제품의 것 한 벌을 쓴다
+from ohbuba.compare.lockdown import ALLOW, EXTRA_FAKES, FAKE_CMDS, PROBES  # noqa: E402,F401
 
 
 def build_lockbin(directory: Path) -> Path:
-    directory.mkdir(parents=True, exist_ok=True)
-    for name in ALLOW:
-        real = shutil.which(name)
-        if real and not (directory / name).exists():
-            (directory / name).symlink_to(real)
-    exe = sys.executable  # 가상환경의 파이썬(제품과 pytest가 설치된)을 그대로 부르는 래퍼
-    for name in ("python", "python3"):
-        _executable(directory / name, f'exec "{exe}" "$@"\n')
-    _executable(directory / "pytest", f'exec "{exe}" -m pytest "$@"\n')
-    for name, body in {**fx.FAKE_CMDS, **EXTRA_FAKES}.items():
-        _executable(directory / name, body)
-    return directory
+    return core.build_lockbin(directory, {**FAKE_CMDS, **EXTRA_FAKES})
 
 
 @contextmanager
 def locked_environment(base: Path) -> Iterator[Path]:
     lockbin = build_lockbin(base / "lockbin")
-    userhome = base / "userhome"
-    userhome.mkdir(parents=True, exist_ok=True)
-    git_env = {**FIXTURE_IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    # 밖에서 넘어온 설정 주입 변수도 걷어 낸다
-    extra = [k for k in os.environ if k == "XDG_CONFIG_HOME" or k.startswith("GIT_CONFIG")]
-    keys = ("PATH", "HOME", "USERPROFILE", *git_env, *extra)
-    saved = {k: os.environ.get(k) for k in keys}
-    for k in extra:
+    values, drop = core.locked_env(base, lockbin, FIXTURE_IDENTITY)
+    saved = {k: os.environ.get(k) for k in (*values, *drop)}
+    for k in drop:
         del os.environ[k]
-    os.environ.update(git_env)
-    os.environ["PATH"] = str(lockbin)
-    os.environ["HOME"] = str(userhome)
-    os.environ["USERPROFILE"] = str(userhome)
+    os.environ.update(values)
     try:
         yield lockbin
     finally:

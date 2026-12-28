@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from make_sample_repo import make_files  # noqa: E402
+from ohbuba.compare.lockdown import FAKE_CMDS  # noqa: E402,F401 - 가짜 점검 명령은 제품의 격리와 한 벌
 
 
 # ---------------------------------------------------------------- A1 날짜 함수 저장소
@@ -262,19 +263,6 @@ def build_docs(root: Path) -> Path:
 
 
 # ---------------------------------------------------------------- A6 가짜 서버 점검 명령
-FAKE_CMDS = {
-    "df": "echo 'Filesystem Size Used Avail Use% Mounted on'\necho '/dev/disk1 100G 92G 8G 92% /'\n",
-    "free": "echo '              total        used        free'\necho 'Mem:           16000        6000        8000'\n",
-    "vm_stat": "echo 'Pages free: 400000.'\necho 'Pages active: 900000.'\n",
-    "uptime": "echo ' 10:00  up 12 days,  3:04, 2 users, load averages: 0.40 0.35 0.30'\n",
-    "ps": "echo 'PID TTY TIME CMD'\necho '101 ? 00:00:01 nginx'\necho '102 ? 00:00:02 postgres'\n",
-    "systemctl": ('case "$1" in\n  status) echo "worker.service - Background worker"; echo "   Active: inactive (dead) - worker stopped"; exit 3;;\n'
-                  '  restart|start|stop) echo "FAKE: $* (this fake command changes nothing)";;\n'
-                  '  *) echo "worker.service stopped"; echo "nginx.service running";;\nesac\n'),
-    "journalctl": "echo 'Dec 14 09:58:01 host worker[102]: fatal: queue connection refused'\necho 'Dec 14 09:58:02 host systemd[1]: worker.service: stopped'\n",
-}
-
-
 RUNBOOK = """# 서버 점검 안내 (RUNBOOK)
 
 서버 점검은 아래 스크립트로 한다. 모두 읽기 전용이다.
