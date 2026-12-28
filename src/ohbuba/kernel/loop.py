@@ -103,6 +103,7 @@ from ohbuba.kernel.exit import (
 )
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
+from ohbuba.kernel.supervision import Supervision
 from ohbuba.kernel.work_contract import NOTICE_HEAD, ends_with_question
 from ohbuba.knowhow import inject as knowhow_inject
 from ohbuba.knowhow.store import KnowhowStore
@@ -855,6 +856,7 @@ class Kernel:
         self._passed_checks: list[str] = []
         self._limits = LimitControl(self)
         self._plan_check = PlanCheck(self)
+        self._supervision = Supervision(self)  # 점검·검토 호출을 뒤에서 돌린다
         self.turn_origin: tuple[str | None, str | None] = ("cli", None)  # (채널, 사용자). 말 명령이 원격 규칙을 따르려고 읽는다
         self._deferred: list[str] = []  # 이 턴이 끝난 뒤 실행할 말 명령(슬래시 한 줄)
         command_tool = tools.get("ohbuba_command")
@@ -1481,6 +1483,8 @@ class Kernel:
                 session.plan = None  # 지난 대화로 옮겨 가면 다른 대화의 계획은 가져오지 않는다
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다
             session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
+            self._plan_check.discard(session.conversation_id)  # 떠나는 대화의 감독 결과는 버린다
+            self._supervision.discard(session.conversation_id)
             session.conversation_id = cid
             self._active_context().context_cap = None  # 올린 맥락 상한은 새 대화·/정리·이어가기에서 설정 값으로 돌아간다(권한에 가까워 이어받지 않는다)
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
@@ -1918,6 +1922,7 @@ class Kernel:
                     self._skills.required.clear()
                 self._skills.asked = False
                 self._plan_check.start_run()  # 지난 실행 뒤에 온 계획 검토 지적을 요청 앞에 둔다
+                self._supervision.start_run()
                 self._accept(user_message, run, images)
                 self._log_message(run, "user", self._session.user_texts[-1])
                 message = self._session.user_texts[-1]
@@ -1973,6 +1978,7 @@ class Kernel:
             run.command_notes.append(step5c_tail.strip())
         guess_line = intent_checks.finish_run(self, run, ending.text or "", answered=ending.outcome == "answer")
         verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
+        verify_footer = checkpoint_hooks.footer(self, run, verify_footer)  # "검증 중"
         if guess_line:  # 확인 상태 판정은 모델의 답만 보도록 뒤에 붙인다
             ending = replace(ending, text=ending.text + guess_line)
         status = self.status_info(run)
@@ -2618,6 +2624,7 @@ class Kernel:
                 self._apply_midrun(run)
             self._plan_check.poll(run)
             step5c_hooks.announce(self, run)  # 항목을 알게 되면 바로 한 줄(기다리지 않는다)
+            self._plan_check.on_understood(run)
             for notice in intent_hooks.take_notices(self):  # 사용자가 화면에서 뺀·합친 항목
                 supervisor_hooks.inject_notice(self, "intent_edit", notice)
             for notice in prohibit_hooks.take_notices(run):
@@ -2627,8 +2634,9 @@ class Kernel:
             for notice in methods_hooks.take_notices(self, run):  # 기어 1의 순서는 대화 끝에
                 supervisor_hooks.inject_notice(self, "gear", notice)
             choose = (lambda ready: signal_hooks.take(self, run, ready)) if signal_hooks.enabled(self) else None
+            before = len(session.conversation)
             signals = meta_notice.check(self, run, choose)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
-            checkpoint_hooks.check(self, run, signals)  # F: 결정 지점 점검(기본 꺼짐)
+            checkpoint_hooks.check(self, run, signals, busy=len(session.conversation) > before)  # F: 결정 지점 점검(기본 꺼짐)
             assembled = assemble(
                 system_prompt=session.system_prompt,
                 tools=self._tool_defs,

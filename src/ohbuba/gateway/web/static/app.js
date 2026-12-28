@@ -323,6 +323,24 @@
     return pick;
   }
 
+  // 답을 보낸 뒤의 검토: "검증 중" → 지적이 있으면 "추가 확인"과 [보강하기](설계서 6단계)
+  function fillCheck(box, item) {
+    box.textContent = "";
+    var v = item.verify;
+    if (!v) { if (item.footer && item.footer.verifying) box.appendChild(el("span", "verify-status is-model", "검증 중")); return; }
+    (v.lines || []).forEach(function (line) { box.appendChild(el("div", "answer-check-line", line)); });
+    if (!v.reinforce) return;
+    var go = el("button", "verify-btn", "보강하기"); go.type = "button"; box.appendChild(go);
+    go.onclick = function () {
+      var body = { text: "지적한 부분만 보강해 줘", attachments: [] };
+      if (runActive && midrunApply) body.when = "after";
+      go.disabled = true;
+      api("/message", body).then(function (r) {
+        if (r.error || ["run", "queued", "midrun"].indexOf(r.result) < 0) { go.disabled = false; setProgress(r.error || "메시지를 받지 못했습니다. 다시 보내세요."); }
+      }, function () { go.disabled = false; setProgress("서버와 연결이 끊겨 보내지 못했습니다."); });
+    };
+  }
+
   function loadTypeStats() {
     var box = $("type-stats-view");
     if (!box) return;
@@ -379,6 +397,7 @@
       if (item.outcome === "paused") node.appendChild(resumeButton());
       else if (item.outcome === "time_limit") api("/api/state").then(function (s) { if (s.resume) node.appendChild(resumeButton()); });
       if (item.footer) { var vf = renderVerifyFooter(item.footer); if (vf) node.appendChild(vf); }
+      var check = el("div", "answer-check"); fillCheck(check, item); node.appendChild(check);
       var foot = messageActions(node, body, takeSteps());
       node.appendChild(foot);
       (item.memory_notes || []).forEach(function (n) {
@@ -883,6 +902,7 @@
   function applyUpdate(u) {
     var entry = items[u.seq]; if (!entry) return;
     Object.assign(entry.item, u);
+    if (entry.item.type === "assistant") { var check = entry.node.querySelector(".answer-check"); if (check) fillCheck(check, entry.item); return; }
     if (entry.item.type === "card") { if (u.alerted) ring(entry.item); markTitle(); }
     if (entry.item.type === "stopcard") { fillStopCard(entry.node, entry.item); return; }
     if (entry.item.type === "noticecard") { fillNoticeCard(entry.node, entry.item); return; }

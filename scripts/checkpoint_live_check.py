@@ -52,9 +52,14 @@ class Split:
 def check(real: Model, work: Path) -> dict[str, Any]:
     """OHBUBA_HOME(임시)과 작업 폴더에서 실행 하나를 돌리고 확인 항목을 돌려준다."""
     read = lambda: tool_response(("files_read", {"path": "a.txt"}), input_tokens=FAKE_INPUT_TOKENS)  # noqa: E731
-    steps = [read() for _ in range(15)] + [text_response("a.txt에는 확인용 한 줄이 있습니다.", input_tokens=FAKE_INPUT_TOKENS),
-                                           text_response("a.txt에는 확인용 한 줄이 있습니다(다시 확인함).",
-                                                         input_tokens=FAKE_INPUT_TOKENS)]
+    holder: dict[str, Any] = {}
+
+    def waited(request: ModelRequest) -> ModelResponse:  # F의 결과가 다음 호출 전에 붙도록 뒤의 감독 호출을 기다린다
+        holder["kernel"]._supervision.wait(rules.TIMEOUT_SEC + 5)
+        return read()
+
+    steps = [read() for _ in range(15)] + [waited,
+                                           text_response("a.txt에는 확인용 한 줄이 있습니다.", input_tokens=FAKE_INPUT_TOKENS)]
     raw = json.loads(json.dumps(DEFAULTS))
     raw["budget"]["daily_usd"] = 100  # 가짜 호출의 환산 비용이 하루 예산에 걸리지 않게(임시 홈)
     raw["limits"]["loop_max_turns"] = 100
@@ -64,7 +69,9 @@ def check(real: Model, work: Path) -> dict[str, Any]:
     (rig.workspace_root / "a.txt").write_text("확인용 한 줄\n", encoding="utf-8")
     split = Split(rig.kernel._model._inner, real)
     rig.kernel._model._inner = split
+    holder["kernel"] = rig.kernel
     rig.kernel.handle(REQUEST)
+    rig.kernel._supervision.wait(rules.TIMEOUT_SEC + 5)  # G는 답을 보낸 뒤에 돈다
     calls = [c for c in rig.observer.rows("calls") if c["purpose"] == "supervisor"]
     events = rig.observer.rows("events")
     named = {k: [json.loads(e["detail"]) for e in events if e["kind"] == k]

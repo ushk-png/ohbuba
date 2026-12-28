@@ -987,6 +987,10 @@ body.theme-dark{--card-shadow:none;--btn-line:#44454F;--ask-band:#A08A4C;--ask-d
 .verify-status.is-unv{background:var(--card);border:1px solid var(--line);color:var(--muted)}
 .verify-reason{min-width:0;overflow-wrap:anywhere;color:var(--fg)}
 .verify-kh{white-space:nowrap;color:var(--muted)}
+.answer-check{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%;font-size:.82em;color:var(--muted)}
+.answer-check:empty{display:none}
+.answer-check:not(:empty){margin-top:6px}
+.answer-check-line{width:100%;overflow-wrap:anywhere}
 .verify-acts{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
 .verify-btn{padding:2px 8px;min-height:28px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--fg);font-size:.95em;cursor:pointer;white-space:nowrap}
 .verify-btn.is-picked{border-color:var(--accent);background:var(--accent);color:#fff}
