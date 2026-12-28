@@ -21,12 +21,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ohbuba.context import estimate_messages_tokens
+from ohbuba.kernel import intent_hooks
 from ohbuba.kernel.work_contract import is_short_followup
 from ohbuba.models.base import ModelRequest, Usage
 from ohbuba.models.recovery import BILLED_KINDS
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.origin import user_text
 from ohbuba.safety.secrets import redact
+from ohbuba.supervisor import checkpoint_rules
 
 PURPOSE = "supervisor"  # 호출 기록의 용도. 비용은 실행·하루 합계에 들어가고 작업 토큰 한도에서는 뺀다
 TIMEOUT_SEC = 180.0
@@ -330,6 +332,9 @@ class _Job:
     run_over: bool = False
     told_user: bool = False
     told_model: bool = False
+    dropped: bool = False
+    budget: Any = None
+    estimate: float = 0.0
     thread: threading.Thread | None = None
 
 
@@ -351,13 +356,25 @@ class PlanCheck:
         except Exception as exc:  # noqa: BLE001 - 조언 기능의 오류가 작업을 멈추면 안 된다
             self._event(run.run_id, "plan_check_failed", type(exc).__name__)
 
+    def on_understood(self, run: Any) -> None:
+        """이해 기록이 생긴 뒤(설계서 6단계). 계획이 없어도 한 번 돈다."""
+        if run.intent.recorded:
+            self.on_plan(run)
+
+    def discard(self, conversation_id: str) -> None:
+        """대화를 바꾸면 남은 호출의 결과를 버린다."""
+        self._late.pop(conversation_id, None)
+        for job in self._jobs.values():
+            if job.conversation_id == conversation_id:
+                job.dropped = True
+
     def poll(self, run: Any) -> None:
         """다음 모델 호출 전. 결과가 와 있으면 알린다(오지 않았으면 기다리지 않는다)."""
         job = self._jobs.get(run.run_id)
         if job is None:
             return
         with job.lock:
-            if job.found is None or job.told_model:
+            if job.found is None or job.told_model or job.dropped:
                 return
             job.told_model = True
             self._tell_user(job)
@@ -371,7 +388,7 @@ class PlanCheck:
             return
         with job.lock:
             job.run_over = True
-            if job.found is not None and not job.told_model:
+            if job.found is not None and not job.told_model and not job.dropped:
                 self._tell_user(job)
                 self._late[job.conversation_id] = model_note(job.found)
 
@@ -400,6 +417,8 @@ class PlanCheck:
         if kernel._unattended is not None or session.kind == "scheduled":
             return self._skip(run.run_id, "scheduled")
         requirements = [(r.id, r.text) for r in session.general_requirements]
+        if not requirements and intent_hooks.enabled(kernel):  # 조항을 못 뽑은 요청은 이해 기록의 항목으로 센다
+            requirements = [(i.no, i.goal) for i in intent_hooks.items(kernel).active()]
         if not requirements:
             return self._skip(run.run_id, "no_requirements")
         request = user_text(session.turn_message).strip()
@@ -429,7 +448,14 @@ class PlanCheck:
             messages=[{"role": "system", "content": _PROMPT.read_text(encoding="utf-8")}, {"role": "user", "content": body}],
             tools=[], conv_id=str(uuid.uuid4()), model=kernel._model_name, purpose=PURPOSE,
             timeout_sec=min(TIMEOUT_SEC, max(1.0, kernel._call_timeout(run))))
+        table = kernel._config.price_table()
+        estimate = (0.0 if table is None else
+                    call_cost_usd(estimate_messages_tokens(model.messages), 0, checkpoint_rules.ESTIMATE_OUTPUT_TOKENS,
+                                  table) or 0.0)
+        if not run.review.budget.reserve(estimate):  # 감독 비용 상한은 다른 감독 호출과 함께 센다
+            return self._skip(run.run_id, "cost_cap")
         job = self._jobs[run.run_id] = self._job(run)
+        job.budget, job.estimate = run.review.budget, estimate
         marks = ",".join(f"{kind}={prepared.counts[kind]}" for kind in MASK_KINDS)  # 가린 개수만 남긴다(원문·URL·경로는 남기지 않는다)
         self._event(run.run_id, "plan_check_started", f"reqs={len(requirements)},{marks}")
         job.thread = threading.Thread(target=self._work, args=(job, model, prepared.request, [n for n, _ in requirements]),
@@ -485,13 +511,14 @@ class PlanCheck:
             return
         with job.lock:
             job.found = shown
-            if job.run_over:  # 답이 이미 나갔다: 사용자에게 바로 알리고 모델에게는 다음 실행 때
+            if job.run_over and not job.dropped:  # 답이 이미 나갔다: 사용자에게 바로 알리고 모델에게는 다음 실행 때
                 if kernel._session.conversation_id == job.conversation_id:
                     self._tell_user(job)
                     self._late[job.conversation_id] = model_note(shown)
 
     def _record(self, job: _Job, request: ModelRequest, started: float, seconds: float, usage: Usage,
                 cost: float | None, status: str) -> None:
+        job.budget.settle(job.estimate, cost)
         self._k._observer.record_call(
             run_id=job.run_id, session_id=job.session_id, conv_id=request.conv_id, purpose=PURPOSE,
             model=request.model, started_at=started, latency_sec=seconds, usage=usage, tool_calls=0, slow=False,

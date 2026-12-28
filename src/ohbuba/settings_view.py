@@ -61,6 +61,7 @@ _PLAIN = frozenset({
 })
 
 _SECURITY = frozenset({
+    "gear3.max_minutes", "gear3.max_usd",
     "prohibit.enabled",
     "channels.telegram.outbound", "channels.telegram.read_all", "channels.telegram.send_files",
     "channels.telegram.schedule_cards",

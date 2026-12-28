@@ -9,7 +9,8 @@ from ohbuba.context import estimate_tokens
 from ohbuba.supervisor import meta_rules
 
 MIN_RUN_COST_USD = 0.30  # 실행의 누적 환산 비용이 이보다 적으면 발동하지 않는다
-MAX_MODEL_USD = 0.15  # F와 G의 모델 호출 비용 합의 실행당 상한
+MAX_MODEL_USD = 0.15  # 감독 모델 호출(질문 이해 검토, 점검, 답 검증·완료 검토) 비용 합의 실행당 상한
+COMPLETION_RESERVE_USD = 0.04  # 그중 답을 보낸 뒤의 검토(답 검증·완료 검토) 몫
 MAX_CHECKPOINTS = 3
 MAX_SCHEDULED_CHECKPOINTS = 1
 LIMIT_NEAR_RATIO = 0.8
@@ -58,8 +59,9 @@ def next_trigger(signals: Collection[str], near: bool, fired: Collection[str], c
     return LIMIT if near and LIMIT not in fired else None
 
 
-def within_cap(spent_usd: float, estimate_usd: float) -> bool:
-    return spent_usd + estimate_usd <= MAX_MODEL_USD + 1e-9
+def within_cap(spent_usd: float, estimate_usd: float, keep_usd: float = 0.0) -> bool:
+    """keep_usd는 뒤의 검토를 위해 남겨 둘 금액."""
+    return spent_usd + estimate_usd <= MAX_MODEL_USD - keep_usd + 1e-9
 
 
 def clip(text: str, max_tokens: int) -> str:

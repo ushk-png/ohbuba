@@ -190,7 +190,7 @@ def test_the_deeper_button_is_offered_only_when_it_can_be_used(tmp_path):
     rig.kernel.handle("알려 줘")
     rig.kernel.handle("더 깊게")
     assert rig.sink.responses[0].footer["deeper"] is True
-    assert "deeper" not in rig.sink.responses[1].footer  # 이미 올려서 한 답
+    assert rig.sink.responses[1].footer["gears"] == [2, 3]  # 이미 올려서 한 답에는 더 높은 것만(설계서 6단계)
     off = rig_with(tmp_path / "off", [text_response("답")], gear=False)
     off.kernel.handle("알려 줘")
     assert "deeper" not in off.sink.responses[0].footer

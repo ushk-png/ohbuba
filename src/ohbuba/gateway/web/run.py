@@ -524,7 +524,7 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
             "guards.": limits, "plan.": limits, "reasoning.raise_on_failure": limits, "escalation.": limits,
             # 작업 방식: 도구 목록·지시문을 바꾸는 것(방법표·기어·여러 항목·질문 규칙)은 대화마다 고정해 둔 값이 있어 새 대화부터,
             # 나머지(신호·유형 어긋남·읽기 일의 수정 확인)는 부를 때마다 읽어 바로 적용된다
-            "methods.": limits, "gear.": limits, "signals.": limits, "multi_item.": limits,
+            "methods.": limits, "gear.": limits, "gear3.": limits, "signals.": limits, "multi_item.": limits,
             "ask_rules.": limits, "type_check.": limits, "read_write_check.": limits}
 
 

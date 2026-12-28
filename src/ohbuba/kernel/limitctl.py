@@ -64,6 +64,12 @@ def read_log(limit: int = 50) -> list[dict[str, Any]]:
     return out
 
 
+def _caps(run: Any) -> tuple[float, float] | None:
+    """기어 3이면 시작할 때 잡은 상한."""
+    method = getattr(run, "method", None)
+    return None if method is None else method.caps
+
+
 class LimitControl:
     def __init__(self, kernel: Kernel) -> None:
         self.k = kernel
@@ -98,7 +104,21 @@ class LimitControl:
         value = getattr(self.k._unattended, "max_cost_ceiling_usd", None)
         return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else self.base("cost")
 
+    def _gear3(self, run: _RunState, kind: str) -> float | None:
+        """기어 3의 상한(설계서 6단계). 시작할 때의 값이고, 실행 시간 최대 한도와 1회 비용 상한을 넘지 못한다."""
+        method = getattr(run, "method", None)
+        if _caps(run) is None or kind not in ("time", "cost"):
+            return None
+        if kind == "time":
+            cap, top = method.start_elapsed + method.caps[0], self.grace.hard_max_sec or None
+        else:
+            cap, top = method.start_cost + method.caps[1], self.base("cost")
+        return cap if top is None else min(cap, top)
+
     def limit(self, run: _RunState, kind: str) -> float | None:
+        gear3 = self._gear3(run, kind)
+        if gear3 is not None:
+            return gear3  # 자동 연장 없음
         base = self.base(kind)
         return None if base is None else base + run.granted.amount(kind)
 
@@ -112,6 +132,8 @@ class LimitControl:
     def in_turn_cutoff_sec(self, run: _RunState) -> float:
         """도구 호출 도중에 끊는 시각. 턴 경계(도구 호출이 모두 끝난 지점)에서 멈추도록 연장 여지가 있으면 hard 쪽에 둔다."""
         soft = self.limit(run, "time") or 0.0
+        if _caps(run) is not None:
+            return soft  # 기어 3의 상한은 도구 호출 도중에도 넘기지 않는다
         return max(soft, self.grace.hard_max_sec) if self.grace.enabled else soft
 
     def hit(self, run: _RunState) -> Hit | None:
@@ -125,9 +147,22 @@ class LimitControl:
             if cap is None:
                 continue
             used = self.used(run, kind)
-            if used >= cap:
+            if used >= cap or (kind == "cost" and used + self._next_cost(run) >= cap):
                 return Hit(kind, used, cap)
         return None
+
+    def _next_cost(self, run: _RunState) -> float:
+        """기어 3만: 다음 호출이 상한을 넘기지 않게 직전 호출의 크기로 본 예상 비용."""
+        table = self.k._config.price_table()
+        if _caps(run) is None or table is None or not run.last_input_tokens:
+            return 0.0
+        return call_cost_usd(run.last_input_tokens, 0, REVIEW_OUTPUT_TOKENS, table) or 0.0
+
+    def over_in_turn(self, run: _RunState) -> Any:
+        """도구 호출 도중에 시간 한도를 넘은 끝. 기어 3은 이어 할 수 있게 저장한다."""
+        if _caps(run) is None:
+            return self.k._time_limit(run)
+        return self.on_limit(run, Hit("time", self.used(run, "time"), self.limit(run, "time") or 0.0), [])
 
     # ------------------------------------------------------------ W1: 한도 80% 알림
     def warn_near(self, run: _RunState) -> None:
@@ -182,6 +217,11 @@ class LimitControl:
     def on_limit(self, run: _RunState, hit: Hit, messages: list[dict[str, Any]]) -> Any:
         """None이면 연장했으니 이어 간다. 아니면 멈추는 끝(_Ending)을 돌려준다."""
         k, grace, kind = self.k, self.grace, hit.kind
+        if _caps(run) is not None and kind in ("time", "cost"):  # 기어 3: 연장하지 않고 저장해 둔다
+            log = {"ts": k._clock.time(), "run_id": run.run_id, "session": k._session.session_id, "kind": kind,
+                   "used": round(hit.used, 4), "limit": round(hit.cap, 4)}
+            resumable = not self._budget_gone() and not 0 < grace.hard_max_sec <= k._elapsed(run)
+            return self._stop(run, kind, log, "gear3_cap", "기어 3 상한에 닿았습니다", resumable)
         if not grace.enabled:
             return k._limit_ending(run, kind, None, resumable=False)
         if kind == "time" and grace.time_extension_mode == "rule":

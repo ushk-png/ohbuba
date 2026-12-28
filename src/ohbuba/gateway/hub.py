@@ -921,6 +921,14 @@ class Gateway:
         self._last_work = text
         self._send("web", PROGRESS, {"text": text, "persist": True, "work": True})
 
+    def verify_state(self, run_id: int, line: str, reinforce: bool, channel: str | None) -> None:
+        """답을 보낸 뒤의 검토 결과(설계서 6단계). 웹은 그 답 아래를 고치고, 다른 채널은 지적이 있을 때만 한 줄 보낸다."""
+        update = getattr(self._adapters.get(channel or ""), "update_verify", None)
+        if callable(update):
+            update(run_id, [x for x in line.split("\n") if x], reinforce)
+        elif line:
+            self.notify(line, channel)
+
     def notice_card(self, card: dict[str, Any]) -> None:
         """알림 카드([무관함]·[실제 문제였음])는 웹 화면에만 보낸다(하네스 묶음 3)."""
         self._send("web", PROGRESS, {"text": card["text"], "notice_card": card})

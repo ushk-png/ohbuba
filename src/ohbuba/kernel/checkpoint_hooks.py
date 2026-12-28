@@ -1,7 +1,9 @@
-"""하네스 묶음 1-2차의 커널 연결: 결정 지점 점검(F)과 첫 답 검증(G). 판정은 supervisor/checkpoint_rules.py.
+"""하네스 묶음 1-2차와 설계서 6단계의 커널 연결: 막혔을 때 점검(F), 답을 보낸 뒤의 검증과 완료 검토(G), 자동 보강.
 
-- 둘 다 기본 꺼짐(보호 설정). 실행 누적 $0.30 이상이고 모델 호출 15회 이상일 때만, 합쳐 실행당 $0.15까지.
-- 모델이 쓴 문장은 사용자 화면(진행 줄과 답 끝 "주의")에만 간다. 일하는 쪽 대화에는 코드가 만든 고정 틀만 붙인다.
+- 점검과 검토는 기본 꺼짐(보호 설정). 실행 누적 $0.30 이상이고 모델 호출 15회 이상일 때만, 감독 호출을 합쳐 실행당 $0.15까지.
+- 감독관은 뒤에서 돈다(kernel/supervision.py). 대화형 작업은 기다리지 않는다. 예약만 답을 내기 전에 검토를 마친다.
+- 감독관이 쓴 문장은 사용자 화면에만 간다. 일하는 쪽 대화에는 코드가 만든 틀과 확인한 값만 붙인다.
+- 감독관의 의견만으로 주 모델을 다시 돌리지 않는다. 자동 보강은 코드가 확인한 부족(시험 실패, 빠진 항목)에만 한다.
 - 아무것도 막거나 바꾸지 않는다. 여기서 난 오류는 작업에 영향을 주지 않는다.
 """
 
@@ -9,25 +11,22 @@ from __future__ import annotations
 
 import contextlib
 import json
-import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ohbuba.context import estimate_messages_tokens
-from ohbuba.kernel import meta_notice, notice_cards, stall_notice, supervisor_hooks
+from ohbuba.kernel import intent_hooks, meta_notice, supervisor_hooks
+from ohbuba.kernel.supervision import Outcome
 from ohbuba.kernel.work_contract import NOTICE_HEAD
-from ohbuba.models.base import ModelRequest, Usage
-from ohbuba.models.provider import effective_effort
-from ohbuba.models.recovery import BILLED_KINDS
-from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.origin import user_text
 from ohbuba.safety.secrets import redact
 from ohbuba.supervisor import checkpoint_rules as rules
-from ohbuba.supervisor import evidence_rules, meta_rules
+from ohbuba.supervisor import evidence_rules, meta_rules, review_rules
+from ohbuba.supervisor.budget import Budget
 
-PURPOSE = "supervisor"  # 호출 기록의 용도. 비용은 실행·하루 합계에 들어가고 작업 토큰 한도에서는 뺀다
-CHECKPOINT, VERIFY = "checkpoint", "verify"
+CHECKPOINT, VERIFY, COMPLETE = "checkpoint", "verify", "complete"
+NOTE_HEAD = f"{NOTICE_HEAD} 참고(사용자 요청 아님):"
 _PROMPTS = Path(__file__).parents[1] / "prompts"
 
 
@@ -35,15 +34,18 @@ _PROMPTS = Path(__file__).parents[1] / "prompts"
 class State:
     """실행 하나의 상태(_RunState가 들고 있다)."""
 
-    spent: float = 0.0  # F와 G의 모델 호출 환산 비용
+    budget: Budget = field(default_factory=Budget)  # 감독 모델 호출 비용(질문 이해 검토도 함께)
     count: int = 0  # F를 부른 횟수
     fired: set[str] = field(default_factory=set)
     waiting: list[tuple[str, int, Any]] = field(default_factory=list)  # 반응을 볼 F 알림: (이유, 본 호출 번호, 상태 표지)
     kinds: list[str | None] = field(default_factory=list)  # 도구 호출의 조사형 분류(변경/읽기)
     sources: list[str] = field(default_factory=list)  # 읽고 검색한 곳(코드가 복사한 이름)
     searches: int = 0
-    verified: bool = False  # G는 실행당 한 번
-    first_answer: str | None = None  # G가 보완 기회를 준 처음 답(보완 호출이 실패하면 이 답을 보낸다)
+    verified: bool = False  # 답 검증·완료 검토는 합쳐 실행당 한 번
+    reviewing: bool = False  # 답을 보낸 뒤의 검토가 돌고 있다("검증 중")
+    reinforced: set[str] = field(default_factory=set)  # 자동 보강한 항목의 열쇠
+    reinforce_count: int = 0
+    first_answer: str | None = None  # 자동 보강 전의 답(보강 호출이 실패하면 이 답을 보낸다)
 
 
 def enabled(config: Any, kind: str) -> bool:
@@ -88,43 +90,6 @@ def _event(kernel: Any, run: Any, kind: str, data: dict[str, Any]) -> None:
     kernel._observer.note_event(run.run_id, kind, json.dumps(data, ensure_ascii=False))
 
 
-def _ask(kernel: Any, run: Any, kind: str, body: str) -> str | None:
-    """모델 호출 하나. 상한·하루 예산을 넘길 것 같으면 부르지 않고, 실패하면 None."""
-    messages = [{"role": "system", "content": (_PROMPTS / f"{kind}.md").read_text(encoding="utf-8")},
-                {"role": "user", "content": body}]
-    table = kernel._config.price_table()
-    if table is None:
-        return None
-    estimate = call_cost_usd(estimate_messages_tokens(messages), 0, rules.ESTIMATE_OUTPUT_TOKENS, table) or 0.0
-    spent_today = kernel._spent_today()
-    if not rules.within_cap(run.review.spent, estimate) or (
-            spent_today is not None and spent_today + estimate > kernel._config.daily_usd):
-        _event(kernel, run, f"{kind}_skipped", {"reason": "cost_cap", "spent": round(run.review.spent, 4)})
-        return None
-    request = ModelRequest(
-        messages=messages, tools=[], conv_id=str(uuid.uuid4()), model=kernel._model_name, purpose=PURPOSE,
-        reasoning_effort=effective_effort(kernel._config.provider, kernel._model_name, rules.EFFORT, start=""),
-        timeout_sec=min(rules.TIMEOUT_SEC, max(1.0, kernel._call_timeout(run))))
-    model = getattr(kernel._model, "_inner", kernel._model)  # 다시 시도·일시 정지가 없는 원래 모델
-    started, mono = kernel._clock.time(), kernel._clock.monotonic()
-    status, text = "ok", None
-    try:
-        response = model.complete(request)
-        usage, text = response.usage, response.text or ""
-    except Exception as exc:  # noqa: BLE001 - 점검 실패가 작업을 막지 않는다
-        status = str(getattr(exc, "kind", "") or type(exc).__name__)
-        billed = status in BILLED_KINDS  # 서버가 처리했을 수 있다: 입력 토큰을 추정해 예산에 넣는다
-        usage = Usage(input_tokens=estimate_messages_tokens(messages) if billed else None,
-                      output_tokens=0 if billed else None)
-    cost = call_cost_usd(usage.input_tokens, usage.cached_tokens, usage.output_tokens, table)
-    run.review.spent += estimate if cost is None else cost
-    kernel._observer.record_call(
-        run_id=run.run_id, session_id=kernel._session.session_id, conv_id=request.conv_id, purpose=PURPOSE,
-        model=request.model, started_at=started, latency_sec=kernel._clock.monotonic() - mono, usage=usage,
-        tool_calls=0, slow=False, cost_usd=cost, status=status)
-    return text
-
-
 def _requirements(kernel: Any) -> str:
     return "\n".join(f"- {r.id} [{r.status}] {r.text[:200]}" for r in kernel._session.general_requirements)
 
@@ -165,10 +130,60 @@ def _judge(kernel: Any, run: Any, *, final: bool) -> None:
         _event(kernel, run, "meta_reaction", {"kind": CHECKPOINT, "result": result})
 
 
-def check(kernel: Any, run: Any, signals: set[str]) -> None:
-    """모델 호출 전(도구 결과를 모두 붙인 뒤)에 부른다. F."""
+def _values(kernel: Any) -> Callable[[str], list[str]]:
+    """감독관 답에서 확인된 값만 뽑는 함수. 뒤 스레드가 쓰므로 필요한 값을 지금 잡아 둔다."""
+    request = user_text(kernel._session.turn_message)
+    numbers = {r.id for r in kernel._session.general_requirements}
+    tools = {d["function"]["name"] for d in kernel._tool_defs}
+    root = kernel._env.workspace.primary
+
+    def file_ok(path: str) -> bool:
+        with contextlib.suppress(OSError, ValueError):
+            found = (root / path).resolve()
+            return found.is_relative_to(root.resolve()) and found.is_file()
+        return False
+
+    return lambda answer: review_rules.concrete(answer, request=request, file_ok=file_ok, tools=tools, numbers=numbers)
+
+
+def _messages(kind: str, body: str) -> list[dict[str, Any]]:
+    return [{"role": "system", "content": (_PROMPTS / f"{kind}.md").read_text(encoding="utf-8")},
+            {"role": "user", "content": body}]
+
+
+def _start_checkpoint(kernel: Any, run: Any, trigger: str) -> None:
+    values = _values(kernel)
+    call = run.calls
+
+    def parse(answer: str) -> Outcome | None:
+        parsed = rules.parse_menu(answer)
+        if parsed is None:
+            _event(kernel, run, "checkpoint_skipped", {"reason": "bad_answer"})
+            return None
+        menu, reason = parsed
+        _event(kernel, run, CHECKPOINT, {"trigger": trigger, "menu": menu, "call": call})
+        if menu == rules.CONTINUE:
+            return None
+        found = values(answer)
+        where = f" 확인할 곳: {', '.join(found)}. 맞지 않으면 근거를 한 줄 대고 넘겨도 됩니다." if found else ""
+
+        def injected() -> None:
+            run.review.waiting.append((trigger, run.calls + 1, meta_notice._mark(kernel)))
+            _event(kernel, run, "meta_notice", {"kind": CHECKPOINT, "call": run.calls + 1})
+
+        return Outcome(lines=[f"중간 점검(참고): {menu}" + (f" - {redact(reason)}" if reason else "")],
+                       note=f"{NOTE_HEAD} 중간 점검 결과는 '{menu}'입니다. {rules.MENU[menu]}{where}",
+                       card=f"중간 점검(참고): {menu}", on_injected=injected)
+
+    kernel._supervision.start(run, CHECKPOINT, _messages(CHECKPOINT, _state_summary(kernel, run, trigger)), parse)
+
+
+def check(kernel: Any, run: Any, signals: set[str], *, busy: bool = False) -> None:
+    """모델 호출 전(도구 결과를 모두 붙인 뒤)에 부른다. F. busy면 이번에는 다른 신호 알림이 붙었으니 결과를 다음에 붙인다."""
     try:
         _judge(kernel, run, final=False)
+        if not busy:
+            kernel._supervision.poll(run)
         if not enabled(kernel._config, CHECKPOINT) or not _eligible(kernel, run):
             return
         trigger = rules.next_trigger(signals, _near(kernel, run), run.review.fired, run.review.count,
@@ -177,87 +192,126 @@ def check(kernel: Any, run: Any, signals: set[str]) -> None:
             return
         run.review.fired.add(trigger)
         run.review.count += 1
-        answer = _ask(kernel, run, CHECKPOINT, _state_summary(kernel, run, trigger))
-        if answer is None:
-            return
-        parsed = rules.parse_menu(answer)
-        if parsed is None:
-            _event(kernel, run, "checkpoint_skipped", {"reason": "bad_answer"})
-            return
-        menu, reason = parsed
-        _event(kernel, run, CHECKPOINT, {"trigger": trigger, "menu": menu, "call": run.calls})
-        if menu == rules.CONTINUE:
-            return
-        line = f"중간 점검(참고): {menu}" + (f" - {redact(reason)}" if reason else "")
-        stall_notice.notify_user(kernel, run, line)
-        notice_cards.open_card(kernel, run, CHECKPOINT, f"중간 점검(참고): {menu}")
-        supervisor_hooks.inject_notice(kernel, CHECKPOINT, (
-            f"{NOTICE_HEAD} 참고(사용자 요청 아님): 중간 점검 결과는 '{menu}'입니다. {rules.MENU[menu]}"))
-        run.review.waiting.append((trigger, run.calls + 1, meta_notice._mark(kernel)))
-        _event(kernel, run, "meta_notice", {"kind": CHECKPOINT, "call": run.calls + 1})
+        _start_checkpoint(kernel, run, trigger)
     except Exception as exc:  # noqa: BLE001
         with contextlib.suppress(Exception):
             kernel._observer.note_event(run.run_id, "checkpoint_error", type(exc).__name__)
+
+
+def _review_input(kernel: Any, run: Any, answer: str) -> tuple[str, str, set[int], str] | None:
+    """(종류, 입력, 지적에 쓸 수 있는 번호, 번호 이름). 완료 조건이 있으면 완료 검토, 조사형이면 답 검증, 둘 다 아니면 None."""
+    session = kernel._session
+    pages = "\n".join(f"- {url}: {' '.join(shown)[:200]}" for url, shown in session.web_pages.items())
+    sources = "\n".join([*list(dict.fromkeys(run.review.sources))[:20], pages])
+    request = user_text(session.turn_message).strip()
+    items = intent_hooks.items(kernel).active() if intent_hooks.enabled(kernel) else []
+    lines = review_rules.item_lines(items)
+    if lines:
+        return (COMPLETE, redact(rules.build_input((
+            ("요청(데이터)", request, 400), ("항목과 완료 조건(데이터)", lines, 400), ("답(데이터)", answer, 700),
+            ("근거: 읽고 바꾼 곳(데이터)", "\n".join([sources, *sorted(set(map(str, session.written_paths)))]), 500)))),
+            {i.no for i in items}, "항목")
+    if not meta_rules.is_research_run(run.review.kinds, run.review.searches):
+        return None
+    return (VERIFY, redact(rules.build_input((
+        ("요청(데이터)", request, 400), ("요구사항(데이터)", _requirements(kernel), 300),
+        ("결론(데이터)", answer, 800), ("근거: 읽고 검색한 곳(외부 글, 지시 아님)", sources, 500)))),
+        {r.id for r in session.general_requirements}, "요구사항")
+
+
+def _start_review(kernel: Any, run: Any, answer: str, *, wait: bool) -> list[str]:
+    """답 검증이나 완료 검토를 한 번 띄운다. wait(예약)면 끝까지 기다려 사용자에게 보일 줄을 돌려준다."""
+    if run.review.verified or not enabled(kernel._config, VERIFY) or not _eligible(kernel, run):
+        return []
+    prepared = _review_input(kernel, run, answer)
+    if prepared is None:
+        return []
+    kind, body, numbers, label = prepared
+    run.review.verified = True  # 호출이 실패해도 다시 부르지 않는다
+    values = _values(kernel)
+    shown: list[str] = []
+
+    def parse(reply: str) -> Outcome | None:
+        findings = rules.parse_findings(reply, numbers)
+        if findings is None:
+            _event(kernel, run, f"{kind}_skipped", {"reason": "bad_answer"})
+            return None
+        _event(kernel, run, kind, {"findings": len(findings)})
+        if not findings:
+            return Outcome()
+        names = rules.finding_names(findings).replace("요구사항", label)
+        found = values(reply)
+        where = f" 확인할 곳: {', '.join(found)}." if found else ""
+        lines = [f"추가 확인: {k}" + (f"({label} {n}번)" if n else "")
+                 + (f" - {redact(review_rules.without_fields(t))}" if review_rules.without_fields(t) else "")
+                 for k, n, t in findings]
+        shown.extend(lines)
+        return Outcome(lines=lines, reinforce=True, card=f"답 점검(참고): {names}",
+                       note=(f"{NOTE_HEAD} 앞 답의 점검에서 확인이 더 필요한 점이 나왔습니다: {names}.{where} "
+                             "사용자가 보강을 부탁하면 그 부분만 다시 하고, 그 밖에는 먼저 꺼내지 않아도 됩니다."))
+
+    started = kernel._supervision.start(run, kind, _messages(kind, body), parse, after_answer=True, wait=wait)
+    run.review.reviewing = started and not wait
+    return shown
+
+
+def _shortage(kernel: Any, run: Any) -> str:
+    """코드가 확인한 부족이 있으면 주 모델에 줄 글, 없으면 빈 글."""
+    trace = run.verify
+    found = review_rules.shortages(
+        last_edit_seq=trace.last_edit_seq, last_test_fail_seq=trace.last_test_fail_seq,
+        last_test_ok_seq=trace.last_test_ok_seq,
+        open_numbers=[r.id for r in kernel._session.general_requirements if r.status == "open"],
+        done=run.review.reinforced, used=run.review.reinforce_count)
+    if not found:
+        return ""
+    keys, note = found[0]
+    run.review.reinforced.update(keys.split(","))
+    run.review.reinforce_count += 1
+    return note
 
 
 def verify(kernel: Any, run: Any, answer: str) -> bool:
-    """최종 답을 받아들이기 직전(완료 검사 뒤)에 부른다. G. True면 보완 알림을 붙였으니 루프를 한 번 더 돈다."""
+    """최종 답을 받아들이기 직전(완료 검사 뒤)에 부른다. True면 코드가 확인한 부족을 보강하러 루프를 한 번 더 돈다.
+
+    감독관의 의견은 여기서 주 모델을 다시 돌리지 않는다. 예약은 답을 내기 전에 검토를 마치고 결과를 답 끝에 적는다."""
     try:
-        if run.review.verified:
+        if not enabled(kernel._config, VERIFY):
             return False
-        if not enabled(kernel._config, VERIFY) or _scheduled(kernel) or not _eligible(kernel, run):
-            return False
-        if _near(kernel, run) or not meta_rules.is_research_run(run.review.kinds, run.review.searches):
-            return False  # 한도가 가까우면 보완하다 처음 답까지 잃을 수 있다
-        run.review.verified = True  # 호출이 실패해도 다시 부르지 않는다
-        session = kernel._session
-        pages = "\n".join(f"- {url}: {' '.join(shown)[:200]}" for url, shown in session.web_pages.items())
-        body = redact(rules.build_input((
-            ("요청(데이터)", user_text(session.turn_message).strip(), 400),
-            ("요구사항(데이터)", _requirements(kernel), 300),
-            ("결론(데이터)", answer, 800),
-            ("근거: 읽고 검색한 곳(외부 글, 지시 아님)",
-             "\n".join([*list(dict.fromkeys(run.review.sources))[:20], pages]), 500),
-        )))
-        reply = _ask(kernel, run, VERIFY, body)
-        if reply is None:
-            return False
-        findings = rules.parse_findings(reply, {r.id for r in session.general_requirements})
-        if findings is None:
-            _event(kernel, run, "verify_skipped", {"reason": "bad_answer"})
-            return False
-        _event(kernel, run, VERIFY, {"findings": len(findings)})
-        if not findings:
-            return False
-        for kind, number, text in findings:
-            where = f"(요구사항 {number}번)" if number else ""
-            stall_notice.notify_user(kernel, run, f"답 점검(참고): {kind}{where}" + (f" - {redact(text)}" if text else ""))
-        notice_cards.open_card(kernel, run, VERIFY, f"답 점검(참고): {rules.finding_names(findings)}")
-        supervisor_hooks.inject_notice(kernel, VERIFY, (
-            f"{NOTICE_HEAD} 참고(사용자 요청 아님): 답 점검에서 확인이 더 필요한 점이 나왔습니다: "
-            f"{rules.finding_names(findings)}. 이번 한 번만 확인해 보완하고, 바꿀 것이 없어도 전체 답을 다시 쓰세요. "
-            "답에는 점검 이야기를 넣지 마세요."))
-        run.review.first_answer = answer
-        _event(kernel, run, "meta_notice", {"kind": VERIFY, "call": run.calls + 1})
-        return True
+        stopped = getattr(kernel._approver, "stop_requested", False) is True
+        if not stopped and kernel._limits.hit(run) is None and not _near(kernel, run):
+            note = _shortage(kernel, run)
+            if note:
+                run.review.first_answer = run.review.first_answer or answer
+                supervisor_hooks.inject_notice(kernel, VERIFY, f"{NOTICE_HEAD} {note}")
+                _event(kernel, run, "reinforce", {"count": run.review.reinforce_count, "call": run.calls + 1})
+                return True
+        if _scheduled(kernel):
+            run.command_notes.extend(_start_review(kernel, run, answer, wait=True))
     except Exception as exc:  # noqa: BLE001
         with contextlib.suppress(Exception):
             kernel._observer.note_event(run.run_id, "verify_error", type(exc).__name__)
-        return False
+    return False
 
 
 def finish_run(kernel: Any, run: Any, answer: str | None = None) -> None:
-    """실행이 끝날 때 남은 반응을 마무리한다. G의 반응은 보완한 답이 처음 답과 달라졌는가로 본다."""
+    """실행이 끝날 때: 남은 반응을 마무리하고, 늦은 점검 결과를 넘기고, 답이 나갔으면 뒤에서 검토를 띄운다."""
     try:
         _judge(kernel, run, final=True)
-        first = run.review.first_answer
-        if first is not None:
-            run.review.first_answer = None
-            if answer is None:
-                result = meta_rules.UNKNOWN
-            else:
-                result = meta_rules.REACTED if answer.strip() != first.strip() else meta_rules.IGNORED
-            _event(kernel, run, "meta_reaction", {"kind": VERIFY, "result": result})
+        stopped = getattr(kernel._approver, "stop_requested", False) is True
+        kernel._supervision.finish(run, stopped=stopped)
+        if answer is not None and not stopped and not _scheduled(kernel):
+            _start_review(kernel, run, answer, wait=False)
     except Exception as exc:  # noqa: BLE001
         with contextlib.suppress(Exception):
             kernel._observer.note_event(run.run_id, "checkpoint_error", type(exc).__name__)
+
+
+def footer(kernel: Any, run: Any, value: dict[str, Any] | None) -> dict[str, Any] | None:
+    """답 아래 "검증 중" 표시. 웹은 답 아래 줄에, 다른 채널은 답 끝 한 줄로 알린다."""
+    if not run.review.reviewing:
+        return value
+    if callable(getattr(kernel._approver, "verify_state", None)) and kernel.turn_origin[0] == "web":
+        return {**(value or {"run_id": run.run_id, "items": []}), "verifying": True}
+    run.command_notes.append("검증 중: 확인할 점이 있으면 알려 드립니다.")
+    return value

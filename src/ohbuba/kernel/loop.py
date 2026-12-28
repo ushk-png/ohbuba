@@ -103,6 +103,7 @@ from ohbuba.kernel.exit import (
 )
 from ohbuba.kernel.limitctl import LimitControl
 from ohbuba.kernel.session import Session
+from ohbuba.kernel.supervision import Supervision
 from ohbuba.kernel.work_contract import NOTICE_HEAD, ends_with_question
 from ohbuba.knowhow import inject as knowhow_inject
 from ohbuba.knowhow.store import KnowhowStore
@@ -440,6 +441,7 @@ class _Paused:
     granted: limitreview.Granted | None = None
     history: tuple[limitreview.Step, ...] = ()
     receipt: Receipt | None = None  # 멈출 때까지의 영수증(이어 간 실행이 이어서 센다, 점검 A 낮음 5-17)
+    gear3: tuple[float, float, float, float] | None = None  # 기어 3: 상한(초, $)과 쓴 양
 
 
 @dataclass(frozen=True)
@@ -855,6 +857,7 @@ class Kernel:
         self._passed_checks: list[str] = []
         self._limits = LimitControl(self)
         self._plan_check = PlanCheck(self)
+        self._supervision = Supervision(self)  # 점검·검토 호출을 뒤에서 돌린다
         self.turn_origin: tuple[str | None, str | None] = ("cli", None)  # (채널, 사용자). 말 명령이 원격 규칙을 따르려고 읽는다
         self._deferred: list[str] = []  # 이 턴이 끝난 뒤 실행할 말 명령(슬래시 한 줄)
         command_tool = tools.get("ohbuba_command")
@@ -940,6 +943,13 @@ class Kernel:
             return ""
         if paused is None or paused.kind != "limit" or paused.limit_kind is None or paused.granted is None:
             return "이어 갈 한도 중단 작업이 없습니다."
+        if paused.gear3 is not None:  # 기어 3: 시작 때의 상한만큼 한 번 더. 하루 예산과 상위 시간 한도는 그대로
+            if self._spent_today() is not None and self._spent_today() >= self._config.daily_usd:
+                return "하루 예산에 닿아 이어 갈 수 없습니다."
+            if 0 < self._limits.grace.hard_max_sec <= paused.elapsed:
+                return "상위 시간 한도에 닿아 이어 갈 수 없습니다. 설정에서 상위 한도를 올린 뒤 다시 시도하세요."
+            self.handle("", resume=dataclasses.replace(paused, limit_kind=None, gear3=(*paused.gear3[:2], 0.0, 0.0)))
+            return ""
         ctl, kind = self._limits, paused.limit_kind
         base = ctl.base(kind) or 0.0
         if self._spent_today() is not None and self._spent_today() >= self._config.daily_usd:
@@ -1000,7 +1010,8 @@ class Kernel:
         return replace(request, messages=kept)
 
     def _pause(self, run: _RunState, exc: ProviderPause) -> _Ending:
-        self._paused = _Paused(elapsed=self._elapsed(run), kind=exc.kind, receipt=run.receipt)
+        self._paused = _Paused(elapsed=self._elapsed(run), kind=exc.kind, receipt=run.receipt,
+                               gear3=methods_hooks.paused_gear3(self, run))
         _progress(self._approver, "paused", "일시 정지됨(" + str(exc.what)[:60] + "), /재개|" + str(exc.kind))
         self._observer.record_event(run.run_id, "paused", f"{exc.kind}: {exc.what}")
         self._note_stop(run, "paused", "provider.on_quota_exhausted" if exc.kind == "quota" else None, cause=str(exc.kind))
@@ -1481,6 +1492,8 @@ class Kernel:
                 session.plan = None  # 지난 대화로 옮겨 가면 다른 대화의 계획은 가져오지 않는다
             self._paused = None  # 멈춰 둔 작업(/재개, /계속)은 이전 대화의 것: 새 대화에 이어 붙이지 않는다
             session.last_input_tokens = None  # 직전 대화의 맥락 크기로 새 대화를 판정하지 않는다(점검 B C1)
+            self._plan_check.discard(session.conversation_id)  # 떠나는 대화의 감독 결과는 버린다
+            self._supervision.discard(session.conversation_id)
             session.conversation_id = cid
             self._active_context().context_cap = None  # 올린 맥락 상한은 새 대화·/정리·이어가기에서 설정 값으로 돌아간다(권한에 가까워 이어받지 않는다)
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
@@ -1859,7 +1872,7 @@ class Kernel:
         run.effort = stuck.start_effort(self, run.effort)
         run.intent_fresh = resume is None
         intent_hooks.items(self).risk = 0
-        methods_hooks.begin_run(self, run, resume=resume is not None)
+        methods_hooks.begin_run(self, run, resume=resume)
         stall_notice.begin_run(self, run)  # 감독 4단계: 실행 시작 때의 감사 줄 위치를 기억한다
         if resume is not None and resume.granted is not None:  # 한도 중단 뒤 이어 가기: 연장 기록과 지금까지의 단계를 잇는다
             run.granted, run.history = resume.granted, list(resume.history)
@@ -1918,6 +1931,7 @@ class Kernel:
                     self._skills.required.clear()
                 self._skills.asked = False
                 self._plan_check.start_run()  # 지난 실행 뒤에 온 계획 검토 지적을 요청 앞에 둔다
+                self._supervision.start_run()
                 self._accept(user_message, run, images)
                 self._log_message(run, "user", self._session.user_texts[-1])
                 message = self._session.user_texts[-1]
@@ -1973,8 +1987,12 @@ class Kernel:
             run.command_notes.append(step5c_tail.strip())
         guess_line = intent_checks.finish_run(self, run, ending.text or "", answered=ending.outcome == "answer")
         verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
+        verify_footer = checkpoint_hooks.footer(self, run, verify_footer)  # "검증 중"
         if guess_line:  # 확인 상태 판정은 모델의 답만 보도록 뒤에 붙인다
             ending = replace(ending, text=ending.text + guess_line)
+        if run.method.wrap and ending.outcome == "answer" and self._paused is None:  # 기어 3의 80%: 남은 길을 이어 하게 저장
+            self._pause_at_limit(run, run.method.wrap)
+            run.command_notes.append("남은 길은 `/계속`으로 이어 할 수 있습니다.")
         status = self.status_info(run)
         self._last_run_warnings = status.warnings
         limit_min = (self._limits.limit(run, "time") or self._config.run_time_limit_min * 60) / 60
@@ -2288,6 +2306,12 @@ class Kernel:
     def _progress(self, kind: str, text: str) -> None:
         _progress(self._approver, kind, text)
 
+    def _pause_at_limit(self, run: _RunState, kind: str) -> None:
+        self._paused = _Paused(elapsed=self._elapsed(run), kind="limit", limit_kind=kind, granted=run.granted,
+                               history=tuple(run.history), receipt=run.receipt,
+                               gear3=methods_hooks.paused_gear3(self, run))
+        self._save_snapshot()
+
     def _limit_ending(self, run: _RunState, kind: str, reason: str | None, *, resumable: bool,
                       cause: str | None = None) -> _Ending:
         """한도에서 멈추는 끝. reason이 없으면 기존 문구, 있으면 재검토가 정한 이유를 쓴다."""
@@ -2298,9 +2322,7 @@ class Kernel:
         self._note_limit_stop(run, kind, cause)
         tail = ""
         if resumable:
-            self._paused = _Paused(elapsed=self._elapsed(run), kind="limit", limit_kind=kind,
-                                   granted=run.granted, history=tuple(run.history), receipt=run.receipt)
-            self._save_snapshot()
+            self._pause_at_limit(run, kind)
             tail = "\n작업 상태는 저장했습니다. 이어 가려면 `/계속`을 입력하세요(한도를 한 번 더 늘려 이어 갑니다)."
             return _Ending("paused", "limit_paused", text=f"한도에 닿아 멈췄습니다: {reason}.{tail}")
         if self._unattended is not None:
@@ -2325,7 +2347,12 @@ class Kernel:
         return info
 
     def _note_limit_stop(self, run: _RunState, kind: str, cause: str | None) -> None:
-        if cause == "loop":  # 같은 일 반복·진전 없음: 어느 한도에서 판정했는지는 cause 옆 key에 남긴다
+        if cause == "gear3_cap":
+            key, unit = ("gear3.max_minutes", "min") if kind == "time" else ("gear3.max_usd", "usd")
+            used, cap = self._limits.used(run, kind), self._limits.limit(run, kind)
+            scale = 60 if kind == "time" else 1
+            self._note_stop(run, f"{kind}_limit", key, used / scale, None if cap is None else cap / scale, unit, cause)
+        elif cause == "loop":  # 같은 일 반복·진전 없음: 어느 한도에서 판정했는지는 cause 옆 key에 남긴다
             self._note_stop(run, "loop_stop", None, self._limits.used(run, kind), self._limits.limit(run, kind),
                             {"time": "min", "cost": "usd", "steps": "steps"}.get(kind), kind)
         elif kind == "time":
@@ -2618,6 +2645,7 @@ class Kernel:
                 self._apply_midrun(run)
             self._plan_check.poll(run)
             step5c_hooks.announce(self, run)  # 항목을 알게 되면 바로 한 줄(기다리지 않는다)
+            self._plan_check.on_understood(run)
             for notice in intent_hooks.take_notices(self):  # 사용자가 화면에서 뺀·합친 항목
                 supervisor_hooks.inject_notice(self, "intent_edit", notice)
             for notice in prohibit_hooks.take_notices(run):
@@ -2627,8 +2655,9 @@ class Kernel:
             for notice in methods_hooks.take_notices(self, run):  # 기어 1의 순서는 대화 끝에
                 supervisor_hooks.inject_notice(self, "gear", notice)
             choose = (lambda ready: signal_hooks.take(self, run, ready)) if signal_hooks.enabled(self) else None
+            before = len(session.conversation)
             signals = meta_notice.check(self, run, choose)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다
-            checkpoint_hooks.check(self, run, signals)  # F: 결정 지점 점검(기본 꺼짐)
+            checkpoint_hooks.check(self, run, signals, busy=len(session.conversation) > before)  # F: 결정 지점 점검(기본 꺼짐)
             assembled = assemble(
                 system_prompt=session.system_prompt,
                 tools=self._tool_defs,
@@ -2775,7 +2804,7 @@ class Kernel:
                                     "content": "실행하지 않음: 실행 시간 상한에 닿았습니다.",
                                 }
                             )
-                        return self._time_limit(run)
+                        return self._limits.over_in_turn(run)
                     if call.id in held:
                         session.conversation.append(
                             {"role": "tool", "tool_call_id": call.id, "content": run.intent.reminder})

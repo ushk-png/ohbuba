@@ -289,18 +289,20 @@
       badBox.hidden = true;
     };
     acts.appendChild(bGood); acts.appendChild(bBad);
-    var pick = footer.deeper ? deeperButton(footer.items, acts) : null;
+    var pick = footer.deeper ? deeperButton(footer, acts) : null;
     acts.appendChild(savedNote);
     box.appendChild(acts); if (pick) box.appendChild(pick); box.appendChild(badBox);
     return box;
   }
 
-  // [더 깊게]: 답당 하나. 항목이 여럿이면 어느 항목인지 고른다. 보내는 글에는 항목 번호만 넣는다(모델이 적은 글은 넣지 않는다)
-  function deeperButton(rows, acts) {
+  // [더 깊게]: 답당 하나. 기어를 고르고, 항목이 여럿이면 어느 항목인지 고른다. 보내는 글에는 기어와 항목 번호만 넣는다
+  function deeperButton(footer, acts) {
+    var rows = footer.items, gears = footer.gears || [1];
     var go = el("button", "verify-btn", "더 깊게"); go.type = "button"; acts.appendChild(go);
-    var pick = rows.length > 1 ? el("div", "verify-bad-reasons") : null;
-    function ask(no, button) {
-      var body = { text: "더 깊게 봐 줘" + (no ? " (항목 " + no + ")" : ""), attachments: [] };
+    var pick = el("div", "verify-bad-reasons"); pick.hidden = true;
+    function ask(gear, no, button) {
+      var text = (gear === 1 ? "더 깊게 봐 줘" : "기어 " + gear + "으로 해 줘") + (no ? " (항목 " + no + ")" : "");
+      var body = { text: text, attachments: [] };
       if (runActive && midrunApply) body.when = "after";  // 하던 일이 있으면 끝난 뒤에
       go.disabled = true; if (button) button.disabled = true;
       api("/message", body).then(function (r) {
@@ -308,19 +310,50 @@
           go.disabled = false; if (button) button.disabled = false;
           setProgress(r.error || "메시지를 받지 못했습니다. 다시 보내세요."); return;
         }
-        if (pick) pick.hidden = true;
+        pick.hidden = true;
       }, function () { go.disabled = false; if (button) button.disabled = false; setProgress("서버와 연결이 끊겨 보내지 못했습니다."); });
     }
-    if (pick) {
-      pick.hidden = true;
-      rows.forEach(function (it) {
-        var b = el("button", "small", "#" + it.item_no + " " + (it.goal || it.type_name || "")); b.type = "button";
-        b.onclick = function () { ask(it.item_no, b); };
-        pick.appendChild(b);
+    function choose(label, onClick) {
+      var b = el("button", "small", label); b.type = "button";
+      b.onclick = function () { onClick(b); };
+      pick.appendChild(b);
+    }
+    function items(gear) {
+      if (rows.length < 2) { ask(gear, 0); return; }
+      pick.textContent = "";
+      rows.forEach(function (it) { choose("#" + it.item_no + " " + (it.goal || it.type_name || ""), function (b) { ask(gear, it.item_no, b); }); });
+      pick.hidden = false;
+    }
+    function levels() {
+      pick.textContent = "";
+      gears.forEach(function (g) {
+        var label = g === 1 ? "기어 1(깊게)" : g === 2 ? "기어 2" : "기어 3 (상한 " + (footer.gear3 || "") + ")";
+        choose(label, function () { items(g); });
       });
-      go.onclick = function () { pick.hidden = !pick.hidden; };
-    } else go.onclick = function () { ask(0); };
+    }
+    go.onclick = function () {
+      if (!pick.hidden) { pick.hidden = true; return; }
+      if (gears.length > 1) { levels(); pick.hidden = false; } else items(gears[0]);
+    };
     return pick;
+  }
+
+  // 답을 보낸 뒤의 검토: "검증 중" → 지적이 있으면 "추가 확인"과 [보강하기](설계서 6단계)
+  function fillCheck(box, item) {
+    box.textContent = "";
+    var v = item.verify;
+    if (!v) { if (item.footer && item.footer.verifying) box.appendChild(el("span", "verify-status is-model", "검증 중")); return; }
+    (v.lines || []).forEach(function (line) { box.appendChild(el("div", "answer-check-line", line)); });
+    if (!v.reinforce) return;
+    var go = el("button", "verify-btn", "보강하기"); go.type = "button"; box.appendChild(go);
+    go.onclick = function () {
+      var body = { text: "지적한 부분만 보강해 줘", attachments: [] };
+      if (runActive && midrunApply) body.when = "after";
+      go.disabled = true;
+      api("/message", body).then(function (r) {
+        if (r.error || ["run", "queued", "midrun"].indexOf(r.result) < 0) { go.disabled = false; setProgress(r.error || "메시지를 받지 못했습니다. 다시 보내세요."); }
+      }, function () { go.disabled = false; setProgress("서버와 연결이 끊겨 보내지 못했습니다."); });
+    };
   }
 
   function loadTypeStats() {
@@ -379,6 +412,7 @@
       if (item.outcome === "paused") node.appendChild(resumeButton());
       else if (item.outcome === "time_limit") api("/api/state").then(function (s) { if (s.resume) node.appendChild(resumeButton()); });
       if (item.footer) { var vf = renderVerifyFooter(item.footer); if (vf) node.appendChild(vf); }
+      var check = el("div", "answer-check"); fillCheck(check, item); node.appendChild(check);
       var foot = messageActions(node, body, takeSteps());
       node.appendChild(foot);
       (item.memory_notes || []).forEach(function (n) {
@@ -883,6 +917,7 @@
   function applyUpdate(u) {
     var entry = items[u.seq]; if (!entry) return;
     Object.assign(entry.item, u);
+    if (entry.item.type === "assistant") { var check = entry.node.querySelector(".answer-check"); if (check) fillCheck(check, entry.item); return; }
     if (entry.item.type === "card") { if (u.alerted) ring(entry.item); markTitle(); }
     if (entry.item.type === "stopcard") { fillStopCard(entry.node, entry.item); return; }
     if (entry.item.type === "noticecard") { fillNoticeCard(entry.node, entry.item); return; }
@@ -1812,7 +1847,8 @@
   $("ctx-size").oninput = markModelDirty;
   $("model-apply").onclick = applyModel;
 
-  var WORKSTYLE_KEYS = ["methods.enabled", "gear.enabled", "signals.enabled", "multi_item.enabled"];  // 일하는 방식 스위치는 한곳에
+  var WORKSTYLE_KEYS = ["methods.enabled", "gear.enabled", "gear3.max_minutes", "gear3.max_usd", "signals.enabled", "multi_item.enabled",
+    "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled", "supervisor.verify.enabled"];  // 일하는 방식은 한곳에
   var GROUPS = [
     ["자주 쓰는 설정", []],
     ["작업 방식", WORKSTYLE_KEYS],
@@ -1910,13 +1946,13 @@
     "tuning.same_call_repeats": ["같은 호출 알림 기준", "같은 호출이 같은 결과로 이 횟수만큼 반복되면 알립니다."],
     "tuning.short_run_calls": ["짧은 작업 기준", "모델 호출이 이보다 적은 작업에는 알림을 보내지 않습니다."],
     "tuning.no_progress_time_ratio": ["진척 부진 기준", "시간 한도의 이 비율이 지나도록 끝낸 항목이 없으면 알립니다(0.5 = 절반)."],
-    "supervisor.checkpoint.enabled": ["중간 점검", "긴 작업이 막히거나 한도에 가까우면 다른 맥락의 모델이 확인해 알려 줍니다. 작업은 멈추지 않고, 켜면 비용이 늘어납니다."],
+    "supervisor.checkpoint.enabled": ["중간 점검(감독관)", "긴 작업이 막히거나 한도에 가까우면 다른 맥락의 모델이 뒤에서 확인해 알려 줘요. 작업은 기다리지 않고, 켜면 비용이 늘어요. 바꾸면 바로 적용돼요."],
     "guards.block_repeats": ["같은 실패 호출 막기", "같은 도구를 같은 인자로 두 번 같은 이유로 실패했고 바뀐 것이 없으면 세 번째는 실행하지 않아요."],
     "reasoning.raise_on_failure": ["실패하면 추론 강도 올리기", "평소에는 보통 강도로 일하고, 검사 실패나 호출 차단이 생기면 그 작업에서 한 번 올려요."],
     "escalation.enabled": ["막히면 강한 추론에 넘기기", "막히면 새 맥락에서 가장 높은 강도로 조언을 한 번 받아요. 켜면 비용이 늘어요."],
     "plan.enforce_steps": ["단계 순서 강제", "계획의 완료 표시는 성공한 도구 실행 뒤에 한 단계씩만 받고, 남은 단계가 있으면 답을 한 번 되돌려요. 켜면 시간과 비용이 늘 수 있어요."],
-    "supervisor.verify.enabled": ["답 검증", "긴 조사·분석 작업의 첫 답을 다른 맥락의 모델이 한 번 확인하고 보완 기회를 줍니다. 켜면 시간과 비용이 늘어납니다."],
-    "supervisor.plan_check.enabled": ["계획 검토(경고)", "계획을 세운 직후, 원문 요청의 금지·범위·산출물이 빠졌는지 다른 맥락의 모델이 한 번 확인해 알려 줍니다. 작업은 멈추지 않고, 켜면 비용이 조금 늘어납니다."],
+    "supervisor.verify.enabled": ["답 검증과 완료 검토(감독관)", "긴 작업의 답을 보낸 뒤 다른 맥락의 모델이 한 번 확인해 \"추가 확인\"으로 알려 줘요. 코드가 확인한 부족만 스스로 보강해요. 켜면 비용이 늘어요. 바꾸면 바로 적용돼요."],
+    "supervisor.plan_check.enabled": ["질문 이해 검토(감독관)", "요구가 여럿이거나 긴 요청은, 원문의 금지·범위·산출물이 빠졌는지 다른 맥락의 모델이 뒤에서 한 번 확인해 알려 줘요. 켜면 비용이 조금 늘어요. 바꾸면 바로 적용돼요."],
     "supervisor.plan_check.min_requirements": ["계획 검토: 요구사항 수 문턱", "요구사항이 이 수 이상이면 확인합니다(요청이 긴 경우에도 확인합니다)."],
     "supervisor.plan_check.min_request_chars": ["계획 검토: 요청 길이 문턱", "요청이 이 글자 수 이상이면 확인합니다."],
     "supervisor.plan_check.max_request_chars": ["계획 검토: 보내는 요청 길이 상한", "이보다 긴 요청은 앞부분만 보냅니다."],
@@ -2025,7 +2061,9 @@
     "read_write_check.enabled": ["읽기 일의 수정 확인", "원인 찾기 같은 일에서 파일을 바꾸려 하면 한 번 더 확인하게 해요. 바꾸면 바로 적용돼요."],
     "signals.enabled": ["신호와 전환", "일이 막히거나 길어지면 한 번에 하나씩 방향을 알려 줘요. 바꾸면 바로 적용돼요."],
     "methods.enabled": ["방법표", "유형별로 일하는 순서를 모델에게 알려 줘요. 바꾸면 새 대화부터 적용돼요."],
-    "gear.enabled": ["[더 깊게]", "답 아래 단추나 \"깊게\"라는 말로 한 번 더 깊게 봐요. 바꾸면 새 대화부터 적용돼요."],
+    "gear.enabled": ["[더 깊게]", "답 아래 단추나 \"깊게\", \"기어 2\", \"기어 3\"이라는 말로 더 깊게 봐요. 바꾸면 새 대화부터 적용돼요."],
+    "gear3.max_minutes": ["기어 3 시간 상한(분)", "기어 3 한 번이 쓸 수 있는 시간이에요. 바꾸면 바로 적용돼요. 이미 돌고 있는 작업은 시작할 때의 값을 따라요."],
+    "gear3.max_usd": ["기어 3 비용 상한($)", "기어 3 한 번이 쓸 수 있는 비용이에요. 하루 예산은 그대로예요. 바꾸면 바로 적용돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
     "multi_item.enabled": ["여러 항목·파일 이동·예약 보조", "여러 일을 시키면 승인이 필요한 것은 뒤로 미루고, 멈추면 이어서 해요. 파일 이동 도구와 핵심 파일 알림도 켜요. 끄면 기존과 같아요. 바꾸면 새 대화부터 적용돼요. 예약 이어하기는 바로 적용돼요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
@@ -2371,7 +2409,7 @@
   function appendNoticeStats(body, values) {  // 알림 집계와 종류별 켜고 끄기(하네스 묶음 3). 스위치는 기존 설정 저장 길을 쓴다
     var box = el("details", "set-row notice-stats"); box.appendChild(el("summary", "set-name", "알림 집계와 끄기"));
     var list = el("div", "hint", "불러오는 중…"); box.appendChild(list);
-    NOTICE_ROWS.forEach(function (n) { if (n[2] in values) box.appendChild(settingRow(n[2], values[n[2]], "승인과 안전")); });
+    NOTICE_ROWS.forEach(function (n) { if (n[2] in values && WORKSTYLE_KEYS.indexOf(n[2]) < 0) box.appendChild(settingRow(n[2], values[n[2]], "승인과 안전")); });
     body.appendChild(box);
     (csrf ? Promise.resolve() : api("/api/connections").then(function (x) { if (x.csrf) csrf = x.csrf; }))
       .then(function () {

@@ -12,7 +12,6 @@ import pytest
 from fakes import ScriptedApprover, make_rig
 from ohbuba.config import DEFAULTS, Config, _merge
 from ohbuba.context import estimate_tokens
-from ohbuba.errors import ModelError
 from ohbuba.kernel.loop import CODE_NOTE_HEADS
 from ohbuba.kernel.work_contract import NOTICE_HEAD
 from ohbuba.models.fake import text_response, tool_response
@@ -105,7 +104,35 @@ def _rig(tmp_path, steps, **supervisor):
 
 
 def _purposes(rig):
+    rig.kernel._supervision.wait()  # 감독 호출은 뒤에서 돈다
     return [r.purpose for r in rig.model.requests]
+
+
+def _route(rig, *judged):
+    """감독 호출은 따로 준 응답을 쓴다(뒤 스레드라 차례가 정해지지 않는다)."""
+    judge, main = list(judged), rig.model.complete
+
+    def complete(request):
+        if request.purpose != "supervisor":
+            return main(request)
+        rig.model.requests.append(request)
+        step = judge.pop(0)
+        return step(request) if callable(step) else step
+
+    rig.model.complete = complete
+
+
+def _judged(rig):
+    return [r for r in rig.model.requests if r.purpose == "supervisor"]
+
+
+def _after_judge(holder, step):
+    """감독 결과가 온 뒤에 답하는 주 모델 단계(다음 호출 전에 결과가 붙게)."""
+    def call(request):
+        holder["rig"].kernel._supervision.wait()
+        return step
+
+    return call
 
 
 def _events(rig, kind):
@@ -118,11 +145,12 @@ def _notes(rig):
 
 
 def test_checkpoint_runs_on_a_stall_in_a_long_expensive_run(tmp_path):
-    steps = [_read() for _ in range(15)] + [text_response("다른 길 있을 듯\n같은 파일만 읽습니다. 설정을 지우세요."),
-                                             text_response("끝")]
-    rig = _rig(tmp_path, steps, checkpoint=True)
+    holder = {}
+    steps = [_read() for _ in range(15)] + [_after_judge(holder, _read()), text_response("끝")]
+    rig = holder["rig"] = _rig(tmp_path, steps, checkpoint=True)
+    _route(rig, text_response("다른 길 있을 듯\n같은 파일만 읽습니다. 설정을 지우세요."))
     rig.kernel.handle("파일을 확인해 줘")
-    check = rig.model.requests[15]
+    (check,) = _judged(rig)
     assert check.purpose == "supervisor" and check.tools == [] and check.reasoning_effort == "low"
     assert "같은 호출 반복" in check.messages[1]["content"]
     (note,) = _notes(rig)
@@ -131,7 +159,7 @@ def test_checkpoint_runs_on_a_stall_in_a_long_expensive_run(tmp_path):
     assert note.startswith(CODE_NOTE_HEADS) and rig.session.user_texts == ["파일을 확인해 줘"]
     assert _events(rig, "meta_reaction")[-1]["kind"] in ("checkpoint", "same_call")
     assert any(e["kind"] == "checkpoint" for e in _events(rig, "meta_reaction"))
-    assert len(_purposes(rig)) == 17
+    assert len(_purposes(rig)) == 18
 
 
 @pytest.mark.parametrize("steps,enabled", [
@@ -156,8 +184,10 @@ def test_plan_item_completion_does_not_start_a_checkpoint(tmp_path):
 
 
 def test_checkpoint_continue_adds_nothing_and_a_bad_answer_is_dropped(tmp_path):
-    steps = [_read() for _ in range(15)] + [text_response("계속\n괜찮습니다."), text_response("끝")]
-    rig = _rig(tmp_path, steps, checkpoint=True)
+    holder = {}
+    steps = [_read() for _ in range(15)] + [_after_judge(holder, _read()), text_response("끝")]
+    rig = holder["rig"] = _rig(tmp_path, steps, checkpoint=True)
+    _route(rig, text_response("계속\n괜찮습니다."))
     rig.kernel.handle("파일을 확인해 줘")
     assert _notes(rig) == [] and _events(rig, "checkpoint")[0]["menu"] == "계속"
 
@@ -166,33 +196,29 @@ def _research(final):
     return [_read(f"f{i}.txt") for i in range(14)] + [text_response(final, input_tokens=BIG)]
 
 
-def test_verify_gives_one_more_chance_and_never_twice(tmp_path):
-    steps = [*_research("결론 A"), text_response("반대 근거 | 0 | 자유 문장은 화면에만"), text_response("결론 B", input_tokens=BIG)]
-    rig = _rig(tmp_path, steps, verify=True)
+def test_verify_runs_after_the_answer_and_an_opinion_never_reruns_the_model(tmp_path):
+    rig = _rig(tmp_path, [*_research("결론 A"), text_response("네")], verify=True)
+    _route(rig, text_response("반대 근거 | 0 | 자유 문장은 화면에만"))
     rig.kernel.handle("자료를 조사해 줘")
-    check = rig.model.requests[15]
-    assert check.purpose == "supervisor" and check.tools == [] and "결론 A" in check.messages[1]["content"]
+    rig.kernel._supervision.wait()
+    (check,) = _judged(rig)
+    assert check.tools == [] and "결론 A" in check.messages[1]["content"]
     assert len(check.messages) == 2  # 새 맥락: 대화를 주지 않는다
+    assert len(rig.model.requests) == 16 and "결론 A" in rig.sink.responses[-1].text
+    assert _notes(rig) == []  # 답이 이미 나갔다: 모델에게는 다음 요청 때
+    rig.kernel.handle("고마워")
     (note,) = _notes(rig)
     assert "반대 근거" in note and "자유 문장" not in note
-    assert _purposes(rig).count("supervisor") == 1 and len(rig.model.requests) == 17
-    assert "결론 B" in rig.sink.responses[-1].text and rig.session.user_texts == ["자료를 조사해 줘"]
-    assert _events(rig, "meta_reaction") == [{"kind": "verify", "result": meta_rules.REACTED}]
+    assert rig.session.user_texts[-1] == "고마워"
 
 
-def test_verify_with_no_findings_sends_the_first_answer(tmp_path):
-    rig = _rig(tmp_path, [*_research("결론 A"), text_response("없음")], verify=True)
+def test_verify_with_no_findings_adds_nothing(tmp_path):
+    rig = _rig(tmp_path, [*_research("결론 A"), text_response("네")], verify=True)
+    _route(rig, text_response("없음"))
     rig.kernel.handle("자료를 조사해 줘")
-    assert "결론 A" in rig.sink.responses[-1].text and _notes(rig) == [] and len(rig.model.requests) == 16
-
-
-def test_verify_keeps_the_first_answer_when_the_supplement_call_fails(tmp_path):
-    def model_fail(request):
-        raise ModelError("실패", "시험", "없음")
-
-    rig = _rig(tmp_path, [*_research("결론 A"), text_response("빠진 것 | 0 | x"), model_fail], verify=True)
-    rig.kernel.handle("자료를 조사해 줘")
-    assert "결론 A" in rig.sink.responses[-1].text
+    rig.kernel._supervision.wait()
+    rig.kernel.handle("고마워")
+    assert _notes(rig) == [] and len(_judged(rig)) == 1
 
 
 def test_verify_skips_a_run_that_changed_files(tmp_path):
@@ -208,7 +234,8 @@ def test_verify_skips_a_run_that_changed_files(tmp_path):
 def test_verify_counts_a_read_only_shell_command_as_reading(tmp_path, command, verified):
     steps = [tool_response(("shell_run", {"command": command}), input_tokens=BIG), *_research("결론 A"),
              text_response("없음")]
-    rig = make_rig(tmp_path, steps, config=_config(verify=True), approver=ScriptedApprover(True))
+    rig = make_rig(tmp_path, steps[:-1], config=_config(verify=True), approver=ScriptedApprover(True))
+    _route(rig, steps[-1])
     rig.kernel._gate._shell = "posix"  # 읽기 전용 판정은 POSIX 셸에만 있다(powershell은 늘 읽기 아님)
     for i in range(14):
         (rig.workspace_root / f"f{i}.txt").write_text(f"내용 {i}", encoding="utf-8")
@@ -216,11 +243,13 @@ def test_verify_counts_a_read_only_shell_command_as_reading(tmp_path, command, v
     assert ("supervisor" in _purposes(rig)) is verified
 
 
-def test_verify_is_off_for_scheduled_runs(tmp_path):
+def test_verify_of_a_scheduled_run_finishes_before_the_answer(tmp_path):
     rig = _rig(tmp_path, [*_research("결론 A")], verify=True)
+    _route(rig, text_response("빠진 것 | 0 | 가격 비교"))
     rig.session.kind = "scheduled"
     rig.kernel.handle("자료를 조사해 줘")
-    assert "supervisor" not in _purposes(rig)
+    response = rig.sink.responses[-1]
+    assert len(_judged(rig)) == 1 and "추가 확인: 빠진 것 - 가격 비교" in response.status + response.text
 
 
 def test_cost_cap_stops_both_features(tmp_path, monkeypatch):

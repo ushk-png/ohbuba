@@ -79,6 +79,7 @@ class WebAdapter(ChannelAdapter):
         # 새로 고치지 않은 탭(번호가 이미 있는 항목은 다시 그리지 않는다)도 재시작 뒤의 새 항목을 받는다(2F-1 A5)
         self._seq = int(time.time() * 1_000_000)
         self._items: dict[int, dict[str, Any]] = {}
+        self._early_verify: dict[int, dict[str, Any]] = {}  # 답보다 먼저 온 검토 결과(run_id)
         self._log: list[tuple[int, str, dict[str, Any]]] = []
         self._subs: list[queue.Queue[tuple[int, str, dict[str, Any]]]] = []
 
@@ -213,8 +214,24 @@ class WebAdapter(ChannelAdapter):
         if seq is not None:
             self._update(seq, mark=mark)
 
+    def update_verify(self, run_id: int, lines: list[str], reinforce: bool) -> None:
+        """답 아래 "검증 중"을 결과로 바꾼다. 답보다 결과가 먼저 오면 답을 낼 때 붙인다."""
+        verify = {"lines": [redact(x) for x in lines], "reinforce": reinforce}
+        with self._lock:
+            seq = next((s for s, i in self._items.items() if (i.get("footer") or {}).get("run_id") == run_id
+                        and i.get("type") == "assistant"), None)
+            if seq is None:
+                self._early_verify[run_id] = verify
+        if seq is not None:
+            self._update(seq, verify=verify)
+
     def add_user_message(self, text: str, who: str) -> None:
         self._emit("item", {"type": "user", "text": text, "who": who})
+
+    def _take_verify(self, footer: Any) -> dict[str, Any]:
+        with self._lock:
+            found = self._early_verify.pop(footer.get("run_id"), None) if isinstance(footer, dict) else None
+        return {"verify": found} if found else {}
 
     def take_steps(self) -> list[str]:
         gw = self.gateway
@@ -233,7 +250,8 @@ class WebAdapter(ChannelAdapter):
                                 "status": str(payload.get("status", "")), "outcome": payload.get("outcome"),
                                 "memory_notes": notes, "steps": self.take_steps(),
                                 "part": int(payload.get("part") or 1),
-                                **({"footer": payload["footer"]} if isinstance(payload.get("footer"), dict) else {})})
+                                **({"footer": payload["footer"]} if isinstance(payload.get("footer"), dict) else {}),
+                                **self._take_verify(payload.get("footer"))})
         elif event.kind == ERROR:
             self._emit("item", {"type": "notice", "level": "error", "text": str(payload.get("text", ""))})
         elif event.kind == PROGRESS:
