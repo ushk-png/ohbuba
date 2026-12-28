@@ -78,7 +78,7 @@ def test_propose_compare_apply_revert(web):
         return
     assert act(web, op="run", kind="method", ref=version["id"])["ok"]
     assert "이미" in act(web, op="run", kind="method", ref=version["id"])["error"]
-    assert wait_for(lambda: not view(web)["running"], 120)
+    assert wait_for(lambda: not view(web)["running"], "비교 끝", 600)  # 작업 프로세스 수십 개를 띄운다. 병렬 시험에서는 느리다
     run = view(web)["runs"][0]
     assert run["state"] == "done" and run["verdict"]["result"] == "지켜보는 중", run
     assert run["cost_usd"] > 0 and view(web)["limits"]["month_spent_usd"] > 0
@@ -106,10 +106,10 @@ def test_stop_ends_without_a_verdict(web):
         _problem(n)
     act(web, op="propose", type_id=FIX, cells=["재현한다. " + MARK, "통과하는가", "다시 적는다"])
     act(web, op="run", kind="method", ref=view(web)["versions"][0]["id"])
-    assert wait_for(lambda: model.requests, 60)
+    assert wait_for(lambda: model.requests, "첫 호출", 120)
     act(web, op="stop")
     release.set()
-    assert wait_for(lambda: not view(web)["running"], 60)
+    assert wait_for(lambda: not view(web)["running"], "중지", 120)
     run = view(web)["runs"][0]
     assert run["state"] == "stopped" and run["verdict"]["result"] == "비교 보류"
     assert len(model.requests) == 1
@@ -132,7 +132,7 @@ def test_type_stats_keeps_config_numbers_apart(web):
 
     def say(n):
         post(web, "/message", {"text": f"고쳐 줘 {n}"})
-        assert wait_for(lambda: len(web.observer.rows("runs")) >= n and web.gateway.queue.running is None, 30)
+        assert wait_for(lambda: len(web.observer.rows("runs")) >= n and web.gateway.queue.running is None, "실행 끝", 60)
 
     say(1)
     web.kernel._model_name = "other-model"

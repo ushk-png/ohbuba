@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -31,11 +30,12 @@ class Pipe:
     """부모와의 줄 통신. 표준 출력은 통신에만 쓰고, 그 밖의 출력은 표준 오류로 돌린다."""
 
     def __init__(self) -> None:
-        self.out = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
-        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-        self.inp = os.fdopen(os.dup(sys.stdin.fileno()), "r", encoding="utf-8")
+        # 부모와의 통신 줄(파일 번호 0, 1)이다. 사용자에게 가는 출력이 아니다
+        self.out = os.fdopen(os.dup(1), "w", encoding="utf-8")
+        os.dup2(2, 1)
+        self.inp = os.fdopen(os.dup(0), "r", encoding="utf-8")
         null = os.open(os.devnull, os.O_RDONLY)  # 모델이 띄운 명령이 통신 줄을 읽지 못하게 한다
-        os.dup2(null, sys.stdin.fileno())
+        os.dup2(null, 0)
 
     def send(self, data: dict[str, Any]) -> None:
         self.out.write(json.dumps(data, ensure_ascii=False) + "\n")

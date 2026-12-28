@@ -243,13 +243,18 @@ def run_worker(trial: Trial, call: Callable[[Any], Any], *, probe: bool = False,
                stop: threading.Event | None = None) -> dict[str, Any]:
     """작업 프로세스 하나를 끝까지 돌린다. call이 _Stop을 내면 프로세스를 끝내고 그대로 올린다."""
     base = Path(tempfile.mkdtemp(prefix="ohbuba-compare-"))
-    proc = None
+    proc = reader = None
     try:
         job, env = _prepare(base, trial, probe)
         with open(base / "worker.log", "w", encoding="utf-8") as log:
-            proc = subprocess.Popen([sys.executable, "-m", "ohbuba.compare.worker"], env=env, cwd=base,
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True,
-                                    encoding="utf-8")
+            read_fd, write_fd = os.pipe()  # 작업 프로세스가 보내는 줄. 사용자에게 가는 출력이 아니다
+            reader = os.fdopen(read_fd, "r", encoding="utf-8")
+            try:
+                proc = subprocess.Popen([sys.executable, "-m", "ohbuba.compare.worker"], env=env, cwd=base,
+                                        stdin=subprocess.PIPE, stdout=write_fd, stderr=log, text=True,
+                                        encoding="utf-8")
+            finally:
+                os.close(write_fd)
             done = threading.Event()
 
             def watch() -> None:
@@ -262,23 +267,23 @@ def run_worker(trial: Trial, call: Callable[[Any], Any], *, probe: bool = False,
 
             threading.Thread(target=watch, daemon=True).start()
             try:
-                return _talk(proc, job, call)
+                return _talk(proc, reader, job, call)
             finally:
                 done.set()
     finally:
         if proc is not None:
             proc.kill()
             proc.wait()
-            for stream in (proc.stdin, proc.stdout):
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except OSError:
-                        pass
+        for stream in (proc.stdin if proc is not None else None, reader):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
         shutil.rmtree(base, ignore_errors=True)
 
 
-def _talk(proc: subprocess.Popen, job: dict[str, Any], call: Callable[[Any], Any]) -> dict[str, Any]:
+def _talk(proc: subprocess.Popen, reader: Any, job: dict[str, Any], call: Callable[[Any], Any]) -> dict[str, Any]:
     def send(data: dict[str, Any]) -> None:
         try:
             proc.stdin.write(json.dumps(data, ensure_ascii=False) + "\n")
@@ -287,7 +292,7 @@ def _talk(proc: subprocess.Popen, job: dict[str, Any], call: Callable[[Any], Any
             pass  # 끝난 프로세스는 아래 읽기에서 드러난다
 
     send(job)
-    while line := proc.stdout.readline():
+    while line := reader.readline():
         message = json.loads(line)
         if "call" in message:
             try:
@@ -386,6 +391,7 @@ class Comparison:
         self.store = Store(self.home)
         _, run_limit, month_limit = settings(kernel._config.raw)
         self.past = self.store.rows(self.store.runs_path)
+        self.numbers: dict[tuple[bool, str], int] = {}
         self.spender = Spender(kernel, run_limit, month_limit, stop)
         self.record: dict[str, Any] = {
             "id": self.store.next_id(self.store.runs_path), "kind": plan_.kind, "ref": plan_.ref,
@@ -403,10 +409,14 @@ class Comparison:
                      self.plan.after_lines if after else self.plan.before_lines, self.plan.drop if after else "")
 
     def _config_no(self, problem: dict[str, Any], side: str) -> int:
+        key = (bool(problem.get("web")), side)  # 설정 지문은 웹 검색 여부와 전후만 따라 달라진다
+        if key in self.numbers:
+            return self.numbers[key]
         result = run_worker(self._trial(problem, side), self.spender.call, probe=True, stop=self.stop)
         if "parts" not in result:
             raise _Stop("설정 번호를 만들지 못했어요.")
-        return intent_hooks.store(self.kernel).config_no(result["parts"], self.kernel._clock.time())
+        self.numbers[key] = intent_hooks.store(self.kernel).config_no(result["parts"], self.kernel._clock.time())
+        return self.numbers[key]
 
     def _key(self, problem: dict[str, Any], side: str, config_no: int) -> list[Any]:
         """바꾸기 전 결과를 다시 쓰는 조건: 문제 판, 설정 번호, 모델, 붙인 노하우."""
