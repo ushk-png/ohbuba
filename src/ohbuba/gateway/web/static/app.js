@@ -92,7 +92,8 @@
       else if (n.matches("p.meta-line") && WORK_LINE.test(text) && !/실패 [1-9]|시간 초과|실행하지 않음/.test(text)) moved.push(n);
     });
     if (!moved.length) return;
-    if (patch) body.appendChild(el("p", "meta-line", "원본은 아직 바뀌지 않았습니다. 합치는 법은 작업 내역에 있습니다."));
+    var untouched = moved.some(function (n) { return n.matches("p") && n.textContent.indexOf("원본에는 아무것도 바뀌지 않았습니다") >= 0; });
+    if (patch) body.appendChild(el("p", "meta-line", (untouched ? "원본은 아직 바뀌지 않았습니다. " : "") + "합치는 법은 작업 내역에 있습니다."));
     var box = workLog(body);
     moved.forEach(function (n) { box.appendChild(n); });
   }
