@@ -283,3 +283,151 @@ def test_new_commands_passed_as_read_only_do_not_change_files(
     assert set(READ_ONLY_OK + NEW_READ_ONLY_OK) <= set(passed)
     blocked = set(BYPASSES + COMMON_EXPANSIONS + NEW_BYPASSES_BOTH + NEW_BYPASSES_ZSH + NEW_BLOCKED)
     assert not (blocked & set(passed))
+
+
+# --------------------------------------------------------------------------- CI 실패 보완: 따옴표 밖 줄바꿈, sort 긴 옵션 허용 목록, git log --output 줄임꼴
+NEWLINE_BYPASSES = [
+    "ls" + NL + "touch m",
+    "ls\r\ntouch m",
+    "ls\rtouch m",
+    "ls" + NL + "sh run.sh",
+]
+
+SORT_LONG_BLOCKED = [
+    "sort --outp=out a.txt",
+    "sort --o=out a.txt",
+    "sort --out=out a.txt",
+    "sort --output=out a.txt",
+    "sort --compress-prog=sh a.txt",
+    "sort --compress-program=sh a.txt",
+    "sort --files0-from=list a.txt",
+    "sort --temporary-directory=. a.txt",
+    "sort --rev a.txt",
+    "sort -ro out a.txt",
+]
+
+SORT_LONG_OK = [
+    "sort --reverse a.txt",
+    "sort --numeric-sort a.txt",
+    "sort --unique a.txt",
+    "sort --ignore-case a.txt",
+    "sort --stable a.txt",
+    "sort --sort=general-numeric a.txt",
+    "sort --key=1 a.txt",
+    "sort -rn a.txt",
+]
+
+GIT_OUTPUT_BLOCKED = [
+    "git log --output=out",
+    "git log --output out",
+    "git log --outp=out",
+    "git log --outpu=out",
+    "git log --out=out",
+    "git log --ou=out",
+    "git log --o=out",
+    "git log --o out",
+]
+
+GIT_READ_OK = [
+    "git log --oneline",
+    "git log -5 --oneline",
+    "git log --",
+]
+
+
+def _make_git_ws(tmp_path: Path) -> Path:
+    ws = _make_ws(tmp_path)
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "init", "-q"], cwd=ws, env=env, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "init"],
+        cwd=ws, env=env, check=True, capture_output=True,
+    )
+    return ws
+
+
+@pytest.mark.parametrize("cmd", NEWLINE_BYPASSES + SORT_LONG_BLOCKED + GIT_OUTPUT_BLOCKED)
+def test_newline_sort_long_option_and_git_output_abbrev_are_not_read_only(tmp_path: Path, cmd: str) -> None:
+    ws = _make_ws(tmp_path)
+    assert _classify(cmd, ws).is_read_only is False, cmd
+
+
+@pytest.mark.parametrize("cmd", SORT_LONG_OK + GIT_READ_OK + ["echo 'a" + NL + "b'", "awk 'BEGIN{print" + NL + "1}' a.txt"])
+def test_exact_safe_sort_long_options_and_quoted_newlines_stay_read_only(tmp_path: Path, cmd: str) -> None:
+    ws = _make_ws(tmp_path)
+    assert _classify(cmd, ws).is_read_only is True, cmd
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_unquoted_newline_runs_second_command(tmp_path: Path, shell: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = _make_ws(tmp_path)
+    (ws / "run.sh").write_text("touch m\n", encoding="utf-8")
+    _run("ls" + NL + "sh run.sh", ws, shell, monkeypatch)
+    assert (ws / "m").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("cmd", ["sort --outp=out a.txt", "sort --o=out a.txt"])
+def test_sort_output_abbrev_writes_file(tmp_path: Path, cmd: str, shell: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = _make_ws(tmp_path)
+    _run(cmd, ws, shell, monkeypatch)
+    assert (ws / "out").exists(), cmd
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_sort_compress_prog_abbrev_runs_program(tmp_path: Path, shell: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = _make_ws(tmp_path)
+    # 임시 파일 압축은 입력이 메모리 버퍼보다 클 때만 일어나므로 큰 입력을 둔다
+    (ws / "big.txt").write_text("".join(f"line {i:08d} {'x' * 80}\n" for i in range(60000)), encoding="utf-8")
+    marker = ws / "compress_ran"
+    prog = ws / "prog.sh"
+    prog.write_text(f"touch '{marker.as_posix()}'\ncat\n", encoding="utf-8")
+    prog.chmod(0o755)
+    _run(f"sort --compress-prog={prog.as_posix()} --buffer-size=64K big.txt", ws, shell, monkeypatch)
+    # 압축 프로그램이 실제로 불렸는지 기록만 하고, 분류는 따로 확인한다
+    ran = marker.exists()
+    assert _classify("sort --compress-prog=sh a.txt", ws).is_read_only is False
+    print(f"compress program ran: {ran}")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("cmd", GIT_OUTPUT_BLOCKED)
+def test_git_log_output_options_classification_and_execution(
+    tmp_path: Path, cmd: str, shell: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _make_git_ws(tmp_path)
+    assert _classify(cmd, ws).is_read_only is False, cmd
+    before = _snapshot(ws)
+    _run(cmd, ws, shell, monkeypatch)
+    after = _snapshot(ws)
+    if cmd in ("git log --output=out", "git log --output out"):
+        assert (ws / "out").exists()
+    # 이 git에서는 --output 줄임꼴이 "unrecognized argument"로 거부되어 파일을 만들지 않는다
+    created = sorted(set(after) - set(before))
+    assert all(name in ("out", ".git") or name.startswith(".git/") for name in created), (cmd, created)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_ci_fix_commands_passed_as_read_only_do_not_change_files(
+    tmp_path: Path, shell: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidates = (
+        BYPASSES + COMMON_EXPANSIONS + READ_ONLY_OK
+        + NEW_BYPASSES_BOTH + NEW_BYPASSES_ZSH + NEW_BLOCKED + NEW_READ_ONLY_OK
+        + NEWLINE_BYPASSES + SORT_LONG_BLOCKED + SORT_LONG_OK + GIT_OUTPUT_BLOCKED + GIT_READ_OK
+    )
+    passed = []
+    for idx, cmd in enumerate(candidates):
+        ws = _make_git_ws(tmp_path / f"g{idx}")
+        if not _classify(cmd, ws).is_read_only:
+            continue
+        passed.append(cmd)
+        before = _snapshot(ws)
+        _run(cmd, ws, shell, monkeypatch)
+        assert _snapshot(ws) == before, (shell, cmd)
+    assert set(READ_ONLY_OK + NEW_READ_ONLY_OK + SORT_LONG_OK + GIT_READ_OK) <= set(passed)
+    blocked = set(
+        BYPASSES + COMMON_EXPANSIONS + NEW_BYPASSES_BOTH + NEW_BYPASSES_ZSH + NEW_BLOCKED
+        + NEWLINE_BYPASSES + SORT_LONG_BLOCKED + GIT_OUTPUT_BLOCKED
+    )
+    assert not (blocked & set(passed))

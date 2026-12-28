@@ -140,6 +140,22 @@ def _resolve_arg_path(raw: str, cwd: str, home: str) -> str:
     return os.path.realpath(os.path.join(cwd, expanded))
 
 
+_SORT_SAFE_LONG_OPTIONS = frozenset({
+    "ignore-leading-blanks", "dictionary-order", "ignore-case", "general-numeric-sort",
+    "ignore-nonprinting", "month-sort", "human-numeric-sort", "numeric-sort", "random-sort",
+    "reverse", "sort", "version-sort", "check", "merge", "unique", "stable",
+    "zero-terminated", "key", "field-separator", "debug", "help", "version",
+})
+
+
+def _git_is_output_option(arg: str) -> bool:
+    """git log --output[=FILE]과 그 접두사 약어(--o, --ou, --out ...), --output-indicator-* 도 파일 쓰기로 본다."""
+    if not arg.startswith("--") or arg == "--":
+        return False
+    name = arg[2:].split("=", 1)[0]
+    return bool(name) and ("output".startswith(name) or name.startswith("output"))
+
+
 def _check_git_piece(args: list[str], cwd: str, workspace: str, home: str) -> tuple[bool, str, list[str]]:
     """git은 -C <작업공간 안> (또는 작업공간 안 cwd)의 status/remote/log만 읽기 전용."""
     i = 0
@@ -191,7 +207,7 @@ def _check_git_piece(args: list[str], cwd: str, workspace: str, home: str) -> tu
                 return False, "git_remote_write", paths
     if sub == "log":
         for a in rest:
-            if a.startswith("--output") or a == "-o":
+            if _git_is_output_option(a) or a == "-o":
                 return False, "git_log_write", paths
     _ = has_c_flag
     return True, "ok", paths
@@ -435,6 +451,8 @@ def _shell_expansion_reason(command: str) -> str | None:
             return "shell_paren"
         if ch in "{}":
             return "shell_brace"
+        if ch in ("\n", "\r"):
+            return "shell_newline"
         if ch in _WORD_SEPARATORS:
             word_start = True
             word_safe_glob = False
@@ -555,9 +573,11 @@ def _check_piece(
     if cmd in _PIPE_FILTERS:
         if cmd == "sort":
             for a in args:
-                if a.startswith(("--output", "--compress-program")) or (
-                    a.startswith("-") and not a.startswith("--") and "o" in a[1:]
-                ):
+                if a.startswith("--"):
+                    # 긴 옵션은 안전하다고 확인한 정확한 이름만 허용(약어 --outp, --o 등은 GNU sort가 받아들여 파일을 쓴다)
+                    if a[2:].split("=", 1)[0] not in _SORT_SAFE_LONG_OPTIONS:
+                        return False, "sort_long_option_not_allowed", cwd, paths
+                elif a.startswith("-") and "o" in a[1:]:
                     return False, "sort_write_option", cwd, paths
         if cmd == "uniq":
             pos = [a for a in args if not _is_option(a)]

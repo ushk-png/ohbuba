@@ -53,6 +53,9 @@ jobs:
           uv venv --python "${{ matrix.python }}" .venv
           uv pip install --python .venv -e ".[dev]"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      # 읽기 전용 셸 분류 시험이 zsh로 실제 실행한다. zsh가 없으면 제품 shell_argv()가 bash로 대신 돈다.
+      - if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y zsh
       - run: ruff check .
       - run: pytest -q -n auto -m "not serial"
       - run: pytest -q -m serial
