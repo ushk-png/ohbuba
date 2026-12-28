@@ -10,6 +10,9 @@ import pytest
 from ohbuba.compare import method_lines, runner
 from ohbuba.compare.store import Store
 from ohbuba.config import ohbuba_home
+from ohbuba.kernel import intent_hooks
+from ohbuba.knowhow import links
+from ohbuba.knowhow.store import KnowhowStore
 from ohbuba.models.base import ModelResponse, Usage
 from ohbuba.models.fake import text_response
 from test_compare_runner import FIX, MARK, Solver, _problem
@@ -142,3 +145,33 @@ def test_type_stats_keeps_config_numbers_apart(web):
     fix = next(m for m in methods if m["type_id"] == FIX)
     assert [s["total"] for s in fix["segments"]] == [1, 1]
     assert fix["segments"][0]["config_no"] != fix["segments"][1]["config_no"]
+
+
+def test_suspect_knowhow_is_compared_with_and_without(web):
+    """의심 노하우: 바꾸기 전에는 붙고 바꾼 뒤에는 빠진다. 실제 노하우 파일은 바뀌지 않고 끄지도 않는다."""
+    line = "타임아웃은 재현 시험을 먼저 쓴다"
+    model = web.kernel._model = Solver(lambda request: "성공" if line in json.dumps(
+        request.messages, ensure_ascii=False) else "모름")
+    turn_on(web)
+    web.kernel._config.raw["knowhow_link"] = {"enabled": True}
+    item = KnowhowStore(ohbuba_home(), "p").add(line, scope="user")
+    links.edit_meta(ohbuba_home(), item.id, lambda r: r.update(
+        words=["타임아웃"], blamed=[1, 2], uses=[{"run_id": 1, "date": "2026-12-01"}]))
+    intent_hooks.store(web.kernel)._db.execute(
+        "INSERT INTO intent_items (run_id, conversation_id, no, goal, type) VALUES (1, 'c', 1, 'g', ?)", (FIX,))
+    for n in range(5):
+        _problem(n, text=f"타임아웃 {n}을 고쳐 줘")
+    assert view(web)["suspects"] == [{"ref": item.id, "text": line}]
+    before = (ohbuba_home() / "safety" / "knowhow.jsonl").read_bytes(), links.load_meta(ohbuba_home())
+    assert act(web, op="preview", kind="knowhow", ref=item.id)["preview"]["problems"] == 5
+    assert not model.requests
+    if runner.supported():
+        return
+    act(web, op="run", kind="knowhow", ref=item.id)
+    assert wait_for(lambda: not view(web)["running"], "비교 끝", 600)
+    run = view(web)["runs"][0]
+    assert run["state"] == "done", run
+    first = run["problems"][0]
+    assert (first["before"], first["after"]) == (3, 0), run  # 뺀 쪽에서 새로 실패
+    assert ((ohbuba_home() / "safety" / "knowhow.jsonl").read_bytes(), links.load_meta(ohbuba_home())) == before
+    assert view(web)["suspects"] == [{"ref": item.id, "text": line}]

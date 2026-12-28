@@ -43,7 +43,7 @@ OUTPUT_RESERVE = 8_000  # 호출 전 예상에 잡는 출력 토큰
 SEARCH_RESERVE = 10
 TRIAL_TIMEOUT_SEC = 900
 RUN_LIMIT_USD, MONTH_LIMIT_USD = 5.0, 30.0
-_DROP_CONFIG = {"telegram", "web", "schedule", "apps", "connectors", "mcp", "memory", "skills", "history", "compare",
+_DROP_CONFIG = {"telegram", "web", "schedule", "apps", "connectors", "mcp", "skills", "history", "compare",
                 "approvals", "attachments", "folders", "safety", "notify"}
 
 
@@ -169,11 +169,12 @@ class Spender:
 
 # ------------------------------------------------------------------ 작업 프로세스
 def config_yaml(raw: dict[str, Any], web: bool) -> str:
-    """사용자 설정 가운데 일하는 방식에 닿는 것만 옮긴다. 기어는 0, 기억·스킬·연결은 끈다."""
+    """사용자 설정 가운데 일하는 방식에 닿는 것만 옮긴다. 기어는 0, 스킬·연결은 끈다.
+
+    기억은 사용자 설정을 따른다(꺼지면 노하우가 붙지 않는다). 임시 홈에는 복사한 노하우 말고 기억이 없다."""
     data = {k: v for k, v in raw.items() if k not in _DROP_CONFIG}
     data["methods"] = {**(data.get("methods") or {}), "enabled": True}
     data["gear"] = {**(data.get("gear") or {}), "enabled": False}
-    data["memory"] = {"enabled": False}
     data["compare"] = {"enabled": True}
     # 카드는 모두 거절되므로 가장 엄격한 모드로 둔다. 기본(고위험만 확인)이면 밖의 삭제·전송이 알림만으로 실행된다
     data["approvals"] = {"mode": "medium_up", "user_request": {"skip_approval": False}}
@@ -352,6 +353,8 @@ def plan(kernel: Any, kind: str, ref: Any) -> Plan:
     elif kind == "knowhow":
         if not (kernel._config.raw.get("knowhow_link") or {}).get("enabled", False):
             raise Refused("노하우 연결이 꺼져 있어 넣고 뺀 비교를 할 수 없어요.")
+        if not kernel._memory.settings.enabled:
+            raise Refused("기억이 꺼져 있어 노하우가 붙지 않아요. 넣고 뺀 비교를 할 수 없어요.")
         type_id = knowhow_type(kernel, str(ref))
         if not type_id:
             raise Refused("그 노하우를 어떤 작업에 붙였는지 기록이 없어요.")
