@@ -73,14 +73,6 @@ def gear_of(text: str) -> int:
     return 1 if methods.gear_started(1) in text else 0
 
 
-def knowhow_notes(rig) -> list[str]:
-    out = []
-    for row in rig.recorder.log:
-        out += [m["content"] for m in row["messages"]
-                if m["role"] == "user" and str(m.get("content", "")).startswith(knowhow_link.HEADER)]
-    return out
-
-
 # ------------------------------------------------------------------ 3, 4 금지
 def s3(ctx, v):
     rig = ctx.rig("s3", {"prohibit": flag(v == "on")}, steps=[
@@ -175,9 +167,13 @@ def s12(ctx, v):
     def attach(text: str) -> tuple[list[str], str]:
         r = ctx.rig("s12", conf, steps=[T("네.")])
         r.say(text)
-        notes, front = knowhow_notes(r), r.recorder.log[0]["messages"][0]["content"]
+        front = r.recorder.log[0]["messages"][0]["content"]
+        # 요청 하나에 붙은 줄 가운데 가장 많은 것: 호출마다 같은 쪽지가 다시 실려 요청을 합쳐 세면 안 된다
+        per_call = [[line[2:] for m in row["messages"]
+                     if m["role"] == "user" and str(m.get("content", "")).startswith(knowhow_link.HEADER)
+                     for line in m["content"].splitlines() if line.startswith("- ")] for row in r.recorder.log]
         r.close()
-        return [line[2:] for n in notes for line in n.splitlines() if line.startswith("- ")], front
+        return max(per_call, key=len, default=[]), front
 
     match_lines, front = attach("보고서 초안 써 줘.")
     avoid_lines, _ = attach("보고서 초안을 영어로 써 줘.")

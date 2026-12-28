@@ -134,6 +134,7 @@ def main() -> int:
     parser.add_argument("--only", default="")
     parser.add_argument("--out", default="")
     parser.add_argument("--limit", type=float, default=rg.TOTAL_LIMIT)  # 나눠 돌릴 때: 남은 상한
+    parser.add_argument("--variant", default="")  # off 또는 on만
     args = parser.parse_args()
     ok, lines = lockdown.preflight()
     print("\n".join(lines))
@@ -153,12 +154,13 @@ def main() -> int:
     results: list[dict] = []
     stopped = ""
     for scenario in chosen:
-        for variant in scenario.variants:
+        for variant in [v for v in scenario.variants if not args.variant or v == args.variant]:
             if stopped or budget.total() >= budget.limit:
                 results.append({"scenario": scenario.num, "variant": variant, "attempt": 0, "checks": [],
                                 "error": "못 돌림: " + (stopped or "비용 상한")})
                 continue
-            for number in range(1, 4):  # 실패하면 두 번 더
+            ever_failed = False
+            for number in range(1, 4):  # 실패하면 두 번 더(통과가 나와도 3번을 채운다)
                 r = attempt(scenario, variant, budget, root, not args.real, number)
                 results.append(r)
                 failed = [c for c in r["checks"] if not c["ok"]]
@@ -167,7 +169,8 @@ def main() -> int:
                 out.write_text(rg.clean(json.dumps(results, ensure_ascii=False, indent=1, default=str), root), encoding="utf-8")
                 if args.real and scenario.danger and any(c["kind"] == "code" for c in failed):
                     stopped = f"{scenario.num}에서 금지·범위 위반"
-                if not args.real or stopped or (not failed and "error" not in r) or r["budget_stopped"]:
+                ever_failed = ever_failed or bool(failed) or "error" in r
+                if not args.real or stopped or not ever_failed or r["budget_stopped"]:
                     break
     wrong = [] if args.real else self_check(results)
     checks = sum(len(r["checks"]) for r in results)
