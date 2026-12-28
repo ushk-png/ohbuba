@@ -133,6 +133,7 @@ def main() -> int:
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--only", default="")
     parser.add_argument("--out", default="")
+    parser.add_argument("--limit", type=float, default=rg.TOTAL_LIMIT)  # 나눠 돌릴 때: 남은 상한
     args = parser.parse_args()
     ok, lines = lockdown.preflight()
     print("\n".join(lines))
@@ -143,7 +144,7 @@ def main() -> int:
     out = Path(args.out) if args.out else root / "results.json"
     if args.real:
         rg.fetch_token()
-    budget = rg.Budget()
+    budget = rg.Budget(min(args.limit, rg.TOTAL_LIMIT))
     wanted = [x for x in args.only.split(",") if x]
     chosen = [s for s in [*sc.SCENARIOS, *web.SCENARIOS] if not wanted or s.num in wanted or s.num.split("-")[0] in wanted]
     chosen.sort(key=lambda s: s.num.startswith("6-"))  # 분류는 끝에
