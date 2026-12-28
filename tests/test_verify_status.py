@@ -666,3 +666,95 @@ def test_non_git_folder_test_file_edit_holds_verified(tmp_path: Path, monkeypatc
     assert item2["held"] is True
     assert item2["test_changed"] is True
     assert "보류" in item2["reason"]
+
+
+# ------------------------------------------------------------------ 간접 import를 거치는 시험의 관계 판정
+
+def _write(root: Path, files: dict[str, str | bytes]) -> None:
+    for rel, body in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(body, bytes):
+            path.write_bytes(body)
+        else:
+            path.write_text(body, encoding="utf-8")
+
+
+def _status_after_pass(code_file: str, relevance: str):
+    return judge_verification(VerifyInput(
+        type_id=7, tools_used=True, checks_cleared=True,
+        last_edit_seq=2, last_test_ok_seq=3,
+        test_diff=TestDiffReport(changed_code_files=(code_file,)), test_relevance=relevance,
+    ))
+
+
+def test_relevance_follows_two_hop_python_import(tmp_path: Path):
+    _write(tmp_path, {
+        "rates.py": "def rate():\n    return 2\n",
+        "checkout.py": "from rates import rate\n\ndef total(x):\n    return x * rate()\n",
+        "test_checkout.py": "from checkout import total\n\ndef test_total():\n    assert total(2) == 4\n",
+    })
+    rel = assess_test_relevance(("rates.py",), ("python -m pytest test_checkout.py",), tmp_path)
+    assert rel == "related"
+    assert _status_after_pass("rates.py", rel).status == VERIFIED
+
+
+def test_relevance_follows_relative_and_package_imports(tmp_path: Path):
+    _write(tmp_path, {
+        "pkg/__init__.py": "",
+        "pkg/rates.py": "def rate():\n    return 2\n",
+        "pkg/checkout.py": "from .rates import rate\n\ndef total(x):\n    return x * rate()\n",
+        "tests/test_checkout.py": "from pkg.checkout import total\n\ndef test_total():\n    assert total(2) == 4\n",
+        "shop/__init__.py": "",
+        "shop/pricing.py": "from shop.rates import rate\n",
+        "shop/rates.py": "def rate():\n    return 3\n",
+        "tests/test_pricing.py": "from shop import pricing\n\ndef test_p():\n    assert pricing\n",
+    })
+    assert assess_test_relevance(("pkg/rates.py",), ("pytest tests/test_checkout.py",), tmp_path) == "related"
+    assert assess_test_relevance(("shop/rates.py",), ("pytest tests/test_pricing.py",), tmp_path) == "related"
+
+
+def test_relevance_follows_js_relative_imports(tmp_path: Path):
+    _write(tmp_path, {
+        "src/rates.js": "export const rate = () => 2;\n",
+        "src/checkout.js": "import { rate } from './rates.js';\nexport const total = (x) => x * rate();\n",
+        "tests/checkout.test.js": "const { total } = require('../src/checkout');\ntest('t', () => {});\n",
+    })
+    assert assess_test_relevance(("src/rates.js",), ("npx jest tests/checkout.test.js",), tmp_path) == "related"
+
+
+def test_relevance_survives_cycles_missing_outside_and_broken_files(tmp_path: Path):
+    outside = tmp_path.parent / (tmp_path.name + "_outside")
+    outside.mkdir()
+    (outside / "thing.py").write_text("from rates import rate\n", encoding="utf-8")
+    _write(tmp_path, {
+        "rates.py": "def rate():\n    return 2\n",
+        "a.py": "import b\nimport missing_module\nfrom . import nowhere\n",
+        "b.py": "import a\nfrom a import x\n",
+        "test_cycle.py": "import a\n\ndef test_a():\n    assert a\n",
+        "broken.py": b"def f(:\n\xff\xfe\n",
+        "test_broken.py": "import broken\n",
+        "escape.py": f"from ...{outside.name} import thing\n",
+        "test_escape.py": "import escape\n",
+    })
+    assert assess_test_relevance(("rates.py",), ("pytest test_cycle.py",), tmp_path) == "unrelated"
+    assert assess_test_relevance(("rates.py",), ("pytest test_broken.py",), tmp_path) == "unrelated"
+    assert assess_test_relevance(("rates.py",), ("pytest test_escape.py",), tmp_path) == "unrelated"
+    # 깨진 문법이어도 정규식으로 import를 찾아 간접 관계를 잇는다
+    _write(tmp_path, {"broken.py": b"def f(:\n\xff\xfe\nimport rates\n"})
+    assert assess_test_relevance(("rates.py",), ("pytest test_broken.py",), tmp_path) == "related"
+
+
+def test_relevance_keeps_truly_unrelated_tests_unrelated(tmp_path: Path):
+    _write(tmp_path, {
+        "rates.py": "def rate():\n    return 2\n",
+        "checkout.py": "from rates import rate\n",
+        "other.py": "from helpers import h\n\ndef other():\n    return h()\n",
+        "helpers.py": "def h():\n    return 1\n",
+        "test_other.py": "from other import other\n\ndef test_other():\n    assert other() == 1\n",
+    })
+    rel = assess_test_relevance(("rates.py",), ("pytest test_other.py",), tmp_path)
+    assert rel == "unrelated"
+    r = _status_after_pass("rates.py", rel)
+    assert r.status == UNVERIFIED
+    assert "관계없는" in r.reason
