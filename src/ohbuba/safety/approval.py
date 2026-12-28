@@ -66,6 +66,7 @@ class Card:
     protected: bool = False  # 승인 수준과 상관없이 항상 카드(설정·승인·인증·보안)
     user_tool: bool = False  # 사용자 도구(2-E) 호출 카드. skills.tools_remote_any면 고위험이어도 원격에서 승인할 수 있다
     nongit: bool = False  # 비git 폴더의 편집·기존 파일 덮어쓰기(Rev 1.6/2.5): 모두 허용에서도 카드와 백업
+    spends: bool = False  # 비용이 늘어나는 확인(한도 연장, 맥락 상한): 승인 방식이 대신 승인하지 않는다
     alt: str | None = None  # 세 번째 선택지의 버튼 이름. 누르면 거절로 처리되고 `choice`가 "alt"로 남는다(웹 화면)
     ok_label: str = ""  # 승인·거절 버튼의 이름(비면 기본 이름, 웹 화면)
     no_label: str = ""

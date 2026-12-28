@@ -793,7 +793,7 @@ class Gateway:
             limits = f"하루 ${config.daily_usd:g}·작업 {config.run_time_limit_min:g}분 한도는 그대로입니다."
         return ("자동 모드를 켜면 승인 카드가 하나도 뜨지 않습니다. 삭제, 외부 전송, 시스템 명령, 설치, 외부 글이 시킨 실행, "
                 "비밀 파일에서 읽은 값이 실린 명령도 묻지 않고 알림만 하고 실행합니다. "
-                f"설정·승인·보안 변경처럼 확인이 꼭 필요한 일은 하지 않고, {limits} "
+                f"설정·승인·보안 변경처럼 확인이 꼭 필요한 일은 하지 않고, 한도를 늘려야 할 때는 묻지 않고 멈춥니다. {limits} "
                 "이 세션에서만 켜지고 다시 시작하면 꺼집니다.")
 
     def enable_auto_mode(self, *, local: bool, confirmed: bool, via: str = "", record_refusal: bool = True) -> str | None:
@@ -866,6 +866,8 @@ class Gateway:
         보호 항목(설정·승인·인증·보안)은 어떤 수준에서도, "같은 종류 허용"으로도 넘기지 않는다(Rev 2.2)."""
         if getattr(card, "decided", False):
             return None  # 게이트가 승인 모드와 요청 출처를 이미 적용해 띄운 카드: 여기서 다시 걸러 내지 않는다
+        if getattr(card, "spends", False):
+            return None  # 비용이 늘어나는 확인은 사람에게 묻는다(자동 모드는 늘리지 않고 멈춘다)
         tier = getattr(card, "tier", "")
         if tier in ("read", "medium"):  # 경고 이유가 붙은 읽기·중위험 카드: 확인 없이 진행한다
             if getattr(card, "protected", False):
@@ -967,7 +969,8 @@ class Gateway:
         if self.approval_mode == modes_mod.AUTO:  # 자동 모드는 카드를 띄우지 않는다: 여기까지 온 확인은 하지 않고 남겨 둔다
             self.last_outcome = "expired"  # 거절이 아니다(검토 대기 초안은 남는다)
             self.last_skip = "auto"
-            self.notify(f"자동 모드라 확인 카드를 띄우지 않고 하지 않았습니다: {card.title}. 승인 방식을 바꾼 뒤 다시 하세요.")
+            if not card.spends:  # 비용이 늘어나는 확인은 멈춤 안내가 이유와 이어 가는 방법을 함께 말한다
+                self.notify(f"자동 모드라 확인 카드를 띄우지 않고 하지 않았습니다: {card.title}. 승인 방식을 바꾼 뒤 다시 하세요.")
             return False
         self.progress_event("approval", "승인을 기다리는 중")
         wait = self._task_wait
