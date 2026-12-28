@@ -19,6 +19,7 @@ pytestmark = pytest.mark.usefixtures("legacy_limits")
 def _gateway(mode, approve):
     gw, web, tg = _make_gw(FakeClock())
     gw.approval_default = gw.approval_mode = mode
+    gw._origin = "web"  # 알림이 갈 곳
     web.on_approval = tg.on_approval = lambda view: ApprovalReply(
         view.card_id, approve, user_id="web-local" if view.can_approve else "")
     return gw, web, tg
