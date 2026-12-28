@@ -260,7 +260,9 @@ class LimitControl:
             return self._stop(run, kind, log, "decided_stop", decision.reason, resumable)
         if decision.action == "ask":
             if self.scheduled or not self._ask_user(run, kind, review, decision):
-                why_stop = ("예약 실행은 확인할 사람이 없어 멈춥니다: " if self.scheduled else "연장 확인을 받지 못했습니다: ") + decision.reason
+                why_stop = ("예약 실행은 확인할 사람이 없어 멈춥니다: " if self.scheduled
+                            else "자동 방식이라 묻지 않고 늘리지 않았습니다: " if getattr(k._approver, "last_skip", "") == "auto"
+                            else "연장 확인을 받지 못했습니다: ") + decision.reason
                 return self._stop(run, kind, log, "ask_declined", why_stop, resumable)
         self._grant(run, kind, decision.amount, review, log, how="자동" if decision.action == "extend" else "사용자 확인")
         return None
@@ -382,7 +384,7 @@ class LimitControl:
             impact=f"{lr.KIND_NAMES[kind]} 한도를 {fmt(kind, decision.amount)} 늘려 이어 갑니다(이 실행 안에서만).",
             reversible="연장한 만큼은 되돌릴 수 없습니다. 거절하면 지금 멈추고 `/계속`으로 이어 갈 수 있습니다.",
             reasons=[decision.reason, *[f"근거: {e}" for e in review.evidence]],
-            action_hash=action_hash("limit_extend", args), args=args,
+            action_hash=action_hash("limit_extend", args), args=args, spends=True,
         )
         return bool(k._approver.ask(card))
 

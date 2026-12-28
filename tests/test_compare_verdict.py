@@ -107,3 +107,21 @@ def test_improved_gates_the_other_methods():
     assert v.improved([GAIN, SAME])
     assert not v.improved([SAME, SAME]) and not v.improved([GAIN, GAIN, BROKE])
     assert not v.improved([GAIN, _p([T, T, T], [N, N, N])])
+
+
+OTHER_BROKE = _p([T, T, F], [F] * 6)  # 다른 방법의 문제: 2/3에서 0/3, 재확인도 실패
+
+
+def test_a_new_failure_in_another_method_counts():
+    assert v.judge([GAIN, SAME], [OTHER_BROKE] + [SAME] * 6).result == v.UNKNOWN  # 하나면 유지가 아니다
+    got = v.judge([GAIN, SAME], [OTHER_BROKE] * 2 + [SAME] * 5)
+    assert (got.result, got.new_failed, got.others_drop) == (v.WORSE, (), 4)  # 저장 형식은 그대로
+    assert v.judge([GAIN, BROKE], [OTHER_BROKE] + [SAME] * 6).result == v.WORSE  # 바꾼 방법 1 + 다른 방법 1
+
+
+def test_a_recovered_or_shaky_failure_in_another_method_is_not_counted():
+    recovered = _p([T, T, F], [F, F, F] + [T, T, T])
+    assert v.judge([GAIN, SAME], [recovered] + [SAME] * 6).result == v.KEEP
+    shaky = _p(OTHER_BROKE.before, OTHER_BROKE.after, [T, F, T])
+    got = v.judge([GAIN, SAME], [shaky] * 2 + [SAME] * 5)
+    assert (got.result, got.others_drop) == (v.WATCH, 4)  # 통과 감소로만 센다

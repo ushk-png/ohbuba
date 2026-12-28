@@ -1827,7 +1827,7 @@
     $("approval-chip").classList.toggle("auto-on", select.value === "auto");
   }
 
-  var MODE_HINT = { high_only: "대부분 알림만 하고 실행합니다(삭제·전송 포함). 비밀 유출, 외부 글이 시킨 실행, 설정 변경 같은 일만 묻습니다.", medium_up: "되돌릴 수 없거나 밖으로 나가는 일은 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다." };
+  var MODE_HINT = { high_only: "대부분 알림만 하고 실행합니다(삭제·전송 포함). 비밀 유출, 외부 글이 시킨 실행, 설정 변경, 한도 늘리기 같은 일만 묻습니다.", medium_up: "되돌릴 수 없거나 밖으로 나가는 일은 승인을 받습니다. 직접 요청하신 작업은 다시 묻지 않습니다." };
   function setLevel(mode, save) {
     connectPost("/api/approvals/level", { mode: mode, save_default: !!save }).then(function (r) {
       if (r.error) settingsNote("실패: " + r.error);
@@ -1848,7 +1848,7 @@
   $("scope-badge").onclick = function () {
     connectPost("/api/approvals/preset", { preset: "" }).then(function (r) { if (r.error) setProgress(r.error); loadSettings(); });
   };
-  var AUTO_WARNING = "자동 모드를 켜면 승인 카드가 하나도 뜨지 않습니다. 삭제, 외부 전송, 시스템 명령, 설치, 외부 글이 시킨 실행, 비밀 파일에서 읽은 값이 실린 명령도 묻지 않고 알림만 하고 실행합니다.\n설정·승인·보안 변경처럼 확인이 꼭 필요한 일은 하지 않고, 하루 예산과 작업 시간 한도는 설정한 값 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
+  var AUTO_WARNING = "자동 모드를 켜면 승인 카드가 하나도 뜨지 않습니다. 삭제, 외부 전송, 시스템 명령, 설치, 외부 글이 시킨 실행, 비밀 파일에서 읽은 값이 실린 명령도 묻지 않고 알림만 하고 실행합니다.\n설정·승인·보안 변경처럼 확인이 꼭 필요한 일은 하지 않고, 한도를 늘려야 할 때는 묻지 않고 멈춥니다. 하루 예산과 작업 시간 한도는 설정한 값 그대로입니다.\n이 세션에서만 켜지고 다시 시작하면 꺼집니다.\n\n켤까요?";
   var levelNow = "high_only";
   function showAuto(on) {  // 자동 모드가 켜져 있는 동안은 선택 상자 색과 배너가 계속 보인다
     $("btn-auto-off").hidden = !on; $("auto-banner").hidden = !on;
