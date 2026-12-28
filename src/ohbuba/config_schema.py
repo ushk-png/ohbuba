@@ -182,6 +182,8 @@ SETTINGS: tuple[Setting, ...] = (
     _s("intent.enabled", bool, True, "이해 기록(요청을 어떻게 이해했는지 적기). 바꾸면 새 대화부터 적용"),
     _s("verify.enabled", bool, True, "확인과 평가(답 아래 확인 상태·평가 한 줄과 유형별 화면)"),
     _s("multi_item.enabled", bool, True, "여러 항목·파일 이동·예약 보조(항목별 수행·미루기, 파일 이동 도구, 카드 한 장씩, 핵심 파일 알림, 예약 이어하기). 끄면 기존과 동일"),
+    _s("knowhow_link.enabled", bool, False,
+       "노하우 연결: 요청에 맞는 노하우·경험 메모를 두 개까지만 대화 끝에 붙이고 후보함을 연다(새 대화부터)"),
     _s("memory.enabled", bool, True, "기억(프로필·프로젝트 메모리) 사용"),
     _s("memory.save_mode", str, "auto", "기억 저장 방식: auto(저장 뒤 알림) | confirm(저장 전 확인 카드) | off(저장 안 함)",
        choices=("auto", "confirm", "off")),
