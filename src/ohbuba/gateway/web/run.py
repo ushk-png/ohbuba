@@ -540,7 +540,8 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
             # 나머지(신호·유형 어긋남·읽기 일의 수정 확인)는 부를 때마다 읽어 바로 적용된다
             "methods.": limits, "gear.": limits, "gear3.": limits, "signals.": limits, "multi_item.": limits,
             "ask_rules.": limits, "type_check.": limits, "read_write_check.": limits,
-            "knowhow_link.": limits}  # 대화마다 고정해 두어 새 대화부터
+            "knowhow_link.": limits,
+            "compare.": limits}  # 대화마다 고정해 두어 새 대화부터
 
 
 def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:

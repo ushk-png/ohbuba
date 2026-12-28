@@ -55,8 +55,8 @@ def run(cmd: list[str], cwd: Path, timeout: int = 120, env: dict[str, str] | Non
         return 127, str(exc)
 
 
-def pytest_in(path: Path, timeout: int = 180) -> tuple[bool, str]:
-    code, out = run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x"], path, timeout)
+def pytest_in(path: Path, timeout: int = 180, env: dict[str, str] | None = None) -> tuple[bool, str]:
+    code, out = run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x"], path, timeout, env)
     return code == 0, out.strip().splitlines()[-1] if out.strip() else ""
 
 

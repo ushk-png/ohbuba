@@ -74,8 +74,13 @@ def gear_started(gear: int, limits: str = "") -> str:
     return f"기어 3(상한 {limits})으로 했습니다." if gear == 3 else "기어 2로 했습니다."
 
 
-def prompt(gear: bool) -> str:
-    return TABLE + (GEAR_HINT if gear else "")
+def prompt(gear: bool, lines: dict[str, list[str]] | None = None) -> str:
+    """lines는 사용자가 적용한 고친 줄(방법 이름 → 세 칸). 없으면 처음 표 그대로다."""
+    table = TABLE
+    for name, cells in (lines or {}).items():
+        table = re.sub(rf"^\| {re.escape(name)} \|.*$", lambda _, n=name, c=cells: f"| {n} | " + " | ".join(c) + " |",
+                       table, flags=re.M)
+    return table + (GEAR_HINT if gear else "")
 
 
 # ------------------------------------------------------------------ 올려 달라는 말

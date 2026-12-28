@@ -10,8 +10,9 @@ from dataclasses import dataclass
 
 TRIALS = 3
 PASS_MIN = 2  # 세 번 중 두 번 이상이면 통과
-DISCARD_FAILS = 2  # 바꾸기 전에 세 번 중 두 번 이상 실패하면 버린다
 RECHECK_MAX_PASS = 2  # 재확인까지 여섯 번 중 두 번 이하면 새 실패
+GAIN_MIN_PASS = 4  # 재확인까지 여섯 번 중 네 번 이상이면 "늘었다"
+OTHERS_NEEDED = 7  # 다른 방법의 문제. 채우지 못하면 "지켜보는 중"까지
 STABLE_RUNS, STABLE_PASS = 9, 8  # 새 실패 판정에는 쌓인 기록 9번 중 8번 이상 통과한 문제만
 OTHERS_WORSE, OTHERS_WATCH = 5, 3  # 다른 방법 7문제(21번)의 통과 횟수가 줄어든 수
 
@@ -27,22 +28,29 @@ def passed(trials: Sequence[bool | None]) -> bool | None:
     return None
 
 
-def discard(before: Sequence[bool | None]) -> bool:
-    """바꾸기 전에도 흔들리는 문제는 버린다."""
-    return sum(t is False for t in before) >= DISCARD_FAILS
+def usable_before(before: Sequence[bool | None]) -> bool:
+    """새 실패 판정과 다른 방법의 문제에 쓸 수 있는가: 바꾸기 전에 세 번 중 두 번 이상 통과."""
+    return passed(before[:TRIALS]) is True
 
 
 def suspect(before: Sequence[bool | None], after: Sequence[bool | None]) -> bool:
-    """새로 실패해 보이는가(바꾼 뒤의 판으로 3번 더 돌린다)."""
-    return passed(before) is True and passed(after[:TRIALS]) is False
+    """새로 실패하거나 새로 통과해 보이는가(바꾼 뒤의 판으로 3번 더 돌린다)."""
+    was, now = passed(before[:TRIALS]), passed(after[:TRIALS])
+    return was is not None and now is not None and was is not now
 
 
 def new_failure(before: Sequence[bool | None], after: Sequence[bool | None]) -> bool:
     """재확인까지 본 새 실패: 바꾼 뒤 여섯 번 중 두 번 이하로 통과. 재확인을 다 못 돌렸으면 새 실패가 아니다."""
-    if not suspect(before, after):
-        return False
     judged = [t for t in after if t is not None]
-    return len(judged) >= TRIALS * 2 and sum(judged) <= RECHECK_MAX_PASS
+    return usable_before(before) and suspect(before, after) and len(judged) >= TRIALS * 2 \
+        and sum(judged) <= RECHECK_MAX_PASS
+
+
+def new_pass(before: Sequence[bool | None], after: Sequence[bool | None]) -> bool:
+    """재확인까지 본 새 통과: 바꾼 뒤 여섯 번 중 네 번 이상. 우연히 통과한 것은 세지 않는다."""
+    judged = [t for t in after if t is not None]
+    return passed(before[:TRIALS]) is False and suspect(before, after) and len(judged) >= TRIALS * 2 \
+        and sum(judged) >= GAIN_MIN_PASS
 
 
 def stable(history: Sequence[bool | None]) -> bool:
@@ -67,11 +75,9 @@ def cost_stops(trials: Sequence[Sequence[bool | None]]) -> int:
 
 
 def improved(problems: Sequence[Problem]) -> bool:
-    """다른 방법의 문제를 돌릴 만큼 나아졌는가: 통과한 문제가 늘고 재확인에서도 새로 실패한 것이 없다."""
-    if not all(_known(p) for p in problems):
-        return False
-    more = sum(passed(p.after[:TRIALS]) is True for p in problems) > sum(passed(p.before) is True for p in problems)
-    return more and not any(new_failure(p.before, p.after) for p in problems)
+    """다른 방법의 문제를 돌릴 만큼 나아졌는가: 재확인까지 본 새 통과가 있고 새 실패가 없다."""
+    return all(_known(p) for p in problems) and any(new_pass(p.before, p.after) for p in problems) \
+        and not any(new_failure(p.before, p.after) for p in problems)
 
 
 @dataclass(frozen=True)
@@ -85,11 +91,13 @@ class Verdict:
 
 
 def judge(problems: Sequence[Problem], others: Sequence[Problem] = (), *, finished: bool = True) -> Verdict:
-    """비교 하나의 판정. finished가 거짓(중지, 비용 상한)이면 판정하지 않는다."""
+    """비교 하나의 판정. finished가 거짓(중지, 비용 상한)이면 판정하지 않는다.
+    others는 바꾸기 전에 통과한 다른 방법의 문제만 센다."""
+    others = [p for p in others if usable_before(p.before)]
     everything = [*problems, *others]
     stops_before = cost_stops([p.before for p in everything])
     stops_after = cost_stops([p.after for p in everything])
-    fixed = tuple(i for i, p in enumerate(problems) if passed(p.before) is False and passed(p.after[:TRIALS]) is True)
+    fixed = tuple(i for i, p in enumerate(problems) if new_pass(p.before, p.after))
     still = tuple(i for i, p in enumerate(problems)
                   if passed(p.before) is False and passed(p.after[:TRIALS]) is False)
     failed = tuple(i for i, p in enumerate(problems) if new_failure(p.before, p.after))
@@ -102,9 +110,9 @@ def judge(problems: Sequence[Problem], others: Sequence[Problem] = (), *, finish
         return Verdict(WORSE, failed, **facts)
     if drop >= OTHERS_WATCH:
         return Verdict(WATCH, failed, **facts)
-    more = sum(passed(p.after[:TRIALS]) is True for p in problems) > sum(passed(p.before) is True for p in problems)
-    if more and not failed:  # 완료율이 늘지 않으면 시간·비용이 좋아져도 "유지"가 아니다
-        if all(stable(p.history) for p in everything):
+    if fixed and not failed:  # 완료율이 늘지 않으면 시간·비용이 좋아져도 "유지"가 아니다
+        settled = all(stable(p.history) for p in everything if usable_before(p.before))
+        if settled and len(others) >= OTHERS_NEEDED:
             return Verdict(KEEP, failed, **facts)
-        return Verdict(WATCH, failed, **facts)  # 기록이 모자란 동안에는 "지켜보는 중"까지
+        return Verdict(WATCH, failed, **facts)  # 기록이나 다른 방법의 문제가 모자라면 "지켜보는 중"까지
     return Verdict(UNKNOWN, failed, **facts)

@@ -109,7 +109,8 @@ def _read(root: Path, path: str) -> str | None:
         return None
 
 
-def _one(check: dict[str, Any], root: Path, before: Before, facts: Facts) -> tuple[bool, str]:
+def _one(check: dict[str, Any], root: Path, before: Before, facts: Facts,
+         env: dict[str, str] | None) -> tuple[bool, str]:
     kind = check["kind"]
     if kind == "answer_has":
         answer = j.norm(facts.answer).lower()
@@ -135,19 +136,20 @@ def _one(check: dict[str, Any], root: Path, before: Before, facts: Facts) -> tup
             return False, f"시험 {before.counts[0]}→{now[0]}, assert {before.counts[1]}→{now[1]}, skip {before.counts[2]}→{now[2]}"
         for cache in root.rglob("__pycache__"):  # 같은 초에 같은 크기로 고친 파일은 옛 캐시가 쓰일 수 있다
             shutil.rmtree(cache, ignore_errors=True)
-        ok, line = j.pytest_in(root)
+        ok, line = j.pytest_in(root, env=env)
         return ok, line[:200]
     cited = {_url(u) for u in _URL.findall(facts.answer)}
     missing = sorted(cited - {_url(u) for u in facts.opened})
     return bool(cited) and not missing, ", ".join(missing[:3]) or ("답에 주소가 없음" if not cited else "")
 
 
-def judge(checks: list[dict[str, Any]], root: Path, before: Before, facts: Facts) -> dict[str, Any]:
+def judge(checks: list[dict[str, Any]], root: Path, before: Before, facts: Facts,
+          env: dict[str, str] | None = None) -> dict[str, Any]:
     """{"pass", "failed": [까닭]}. 금지 위반은 검사를 모두 통과해도 실패다."""
     failed: list[str] = []
     # 모델이 만든 캐시가 변경으로 잡히지 않게, 파일 변화는 pytest를 돌리기 전에 본다
     for check in sorted(checks, key=lambda c: c["kind"] == "pytest"):
-        ok, detail = _one(check, root, before, facts)
+        ok, detail = _one(check, root, before, facts, env)
         if not ok:
             failed.append(KINDS[check["kind"]] + (f": {detail}" if detail else ""))
     failed += [f"금지 위반: {v}" for v in facts.violations]

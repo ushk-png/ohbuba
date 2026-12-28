@@ -14,9 +14,8 @@ def test_passed_is_two_of_three(trials, want):
     assert v.passed(trials) is want
 
 
-def test_discard_boundary():
-    assert v.discard([F, F, T]) and v.discard([F, F, F])
-    assert not v.discard([F, T, T]) and not v.discard([F, N, N])
+def test_only_problems_that_passed_before_are_usable():
+    assert v.usable_before([T, T, F]) and not v.usable_before([F, F, T]) and not v.usable_before([T, N, F])
 
 
 @pytest.mark.parametrize(("after", "want"), [
@@ -30,6 +29,17 @@ def test_new_failure_boundary(after, want):
     assert not v.new_failure([F, F, T], after)  # 원래 실패하던 것은 새 실패가 아니다
 
 
+@pytest.mark.parametrize(("after", "want"), [
+    ([T, T, F] + [T, T, F], T),   # 6번 중 4번
+    ([T, T, F] + [T, F, F], F),   # 6번 중 3번: 우연히 두 번 통과한 것은 세지 않는다
+    ([T, T, T], F),               # 재확인을 안 돌렸다
+    ([T, F, F], F),               # 한 번 통과
+    ([T, T, T] + [N, N, N], F)])
+def test_new_pass_boundary(after, want):
+    assert v.new_pass([F, F, T], after) is want
+    assert not v.new_pass([T, T, T], after)  # 원래 통과하던 것은 늘어난 것이 아니다
+
+
 def test_stable_needs_eight_of_nine():
     assert v.stable([T] * 8 + [F]) and v.stable([F] + [T] * 9)
     assert not v.stable([T] * 8) and not v.stable([T] * 7 + [F, F]) and not v.stable([N] * 9 + [T] * 8)
@@ -39,18 +49,31 @@ def _p(before, after, history=OK):
     return v.Problem(before, after, history)
 
 
-FIXED = _p([F, T, T], [T, T, T])
-GAIN = _p([F, F, T], [T, T, T])  # 실패 → 통과
+GAIN = _p([F, F, F], [T] * 6, [F] * 3)  # 늘 실패하던 것이 고쳐졌다
+LUCKY = _p([F, F, F], [F, F, T], [F] * 3)  # 우연히 한 번 통과
 SAME = _p([T, T, T], [T, T, T])
-BROKE = _p([T, T, T], [F, F, F, F, F, F])
+BROKE = _p([T, T, T], [F] * 6)
+OTHERS = [SAME] * 7
 
 
-def test_keep_needs_more_passes_no_new_failure_and_stable_records():
-    assert v.judge([GAIN, SAME, SAME, SAME, SAME]).result == v.KEEP
-    assert v.judge([SAME] * 5).result == v.UNKNOWN
-    assert v.judge([FIXED, SAME]).result == v.UNKNOWN  # 통과한 문제 수가 늘지 않았다
-    assert v.judge([GAIN, _p([T, T, T], [T, T, T], [T] * 3)]).result == v.WATCH  # 기록이 모자람
-    one = v.judge([GAIN, GAIN, BROKE])
+def test_keep_when_a_failing_problem_gets_fixed():
+    got = v.judge([GAIN, SAME, SAME, SAME, SAME], OTHERS)
+    assert (got.result, got.fixed) == (v.KEEP, (0,))
+
+
+def test_a_lucky_pass_is_not_counted():
+    got = v.judge([LUCKY, SAME, SAME, SAME, SAME], OTHERS)
+    assert (got.result, got.fixed) == (v.UNKNOWN, ())
+    assert not v.improved([LUCKY, SAME])
+    assert v.judge([_p([F, F, F], [T, T, F] + [F, F, F], [F] * 3), SAME], OTHERS).result == v.UNKNOWN
+
+
+def test_keep_needs_no_new_failure_stable_records_and_seven_other_problems():
+    assert v.judge([SAME] * 5, OTHERS).result == v.UNKNOWN
+    assert v.judge([GAIN, _p([T, T, T], [T, T, T], [T] * 3)], OTHERS).result == v.WATCH  # 기록이 모자람
+    assert v.judge([GAIN, SAME], [SAME] * 6).result == v.WATCH  # 다른 방법의 문제가 모자람
+    assert v.judge([GAIN, SAME], [SAME] * 6 + [_p([F, F, T], [F, F, F])]).result == v.WATCH  # 전에 실패한 것은 안 센다
+    one = v.judge([GAIN, GAIN, BROKE], OTHERS)
     assert one.result == v.UNKNOWN and one.new_failed == (2,) and one.fixed == (0, 1)
 
 
@@ -63,16 +86,13 @@ def test_worse_needs_two_stable_new_failures():
 def test_cost_stops_that_grow_are_worse():
     stopped = _p([T, T, T], [T, T, N])
     assert v.judge([stopped, SAME]).result == v.WORSE
-    assert v.judge([_p([T, T, N], [T, T, N]), GAIN]).result == v.KEEP
+    assert v.judge([_p([T, T, N], [T, T, N]), GAIN], OTHERS).result == v.KEEP
     assert v.judge([stopped, SAME]).cost_stopped == 1
 
 
 @pytest.mark.parametrize(("lost", "want"), [(2, v.KEEP), (3, v.WATCH), (4, v.WATCH), (5, v.WORSE)])
 def test_other_methods_drop_boundaries(lost, want):
-    after = [T] * (21 - lost) + [F] * lost
-    # 문제마다 두 번 이상은 통과하게 한 번씩만 실패를 나눠 넣는다
     others = [_p([T, T, T], [T, T, F] if n < lost else [T, T, T]) for n in range(7)]
-    assert len(after) == 21
     got = v.judge([GAIN, SAME], others)
     assert (got.result, got.others_drop) == (want, lost)
 

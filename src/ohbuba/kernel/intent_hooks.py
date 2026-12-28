@@ -229,7 +229,7 @@ def _scale(run: Any) -> str:
 
 def _config_parts(kernel: Any) -> dict[str, Any]:
     table, gear = kernel._active_context().methods_on or (False, False)
-    block = methods.prompt(gear) if table else ""
+    block = methods.prompt(gear, getattr(kernel._active_context(), "method_lines", None)) if table else ""
     instructions = (kernel._base_prompt + intent.PROMPT).encode("utf-8")
     extra = {"ask_rules": True} if kernel._active_context().ask_rules_on else {}  # 끄면 설정 번호가 전과 같다
     if getattr(kernel._session, "knowhow_link", False):
