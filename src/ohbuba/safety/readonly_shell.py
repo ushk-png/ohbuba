@@ -140,6 +140,22 @@ def _resolve_arg_path(raw: str, cwd: str, home: str) -> str:
     return os.path.realpath(os.path.join(cwd, expanded))
 
 
+_SORT_SAFE_LONG_OPTIONS = frozenset({
+    "ignore-leading-blanks", "dictionary-order", "ignore-case", "general-numeric-sort",
+    "ignore-nonprinting", "month-sort", "human-numeric-sort", "numeric-sort", "random-sort",
+    "reverse", "sort", "version-sort", "check", "merge", "unique", "stable",
+    "zero-terminated", "key", "field-separator", "debug", "help", "version",
+})
+
+
+def _git_is_output_option(arg: str) -> bool:
+    """git log --output[=FILE]과 그 접두사 약어(--o, --ou, --out ...), --output-indicator-* 도 파일 쓰기로 본다."""
+    if not arg.startswith("--") or arg == "--":
+        return False
+    name = arg[2:].split("=", 1)[0]
+    return bool(name) and ("output".startswith(name) or name.startswith("output"))
+
+
 def _check_git_piece(args: list[str], cwd: str, workspace: str, home: str) -> tuple[bool, str, list[str]]:
     """git은 -C <작업공간 안> (또는 작업공간 안 cwd)의 status/remote/log만 읽기 전용."""
     i = 0
@@ -191,7 +207,7 @@ def _check_git_piece(args: list[str], cwd: str, workspace: str, home: str) -> tu
                 return False, "git_remote_write", paths
     if sub == "log":
         for a in rest:
-            if a.startswith("--output") or a == "-o":
+            if _git_is_output_option(a) or a == "-o":
                 return False, "git_log_write", paths
     _ = has_c_flag
     return True, "ok", paths
@@ -367,6 +383,103 @@ def _check_sed_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, l
     return True, "ok", paths
 
 
+_VAR_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789@*#?$!-{[")
+_WORD_SEPARATORS = frozenset(" \t\n\r|;&<>")
+_GLOBS = frozenset("*?[")
+_SAFE_WORD_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./")
+
+
+def _shell_expansion_reason(command: str) -> str | None:
+    """모든 명령 공통: 셸이 낱말을 바꾸거나 새로 만들 수 있는 모양이면 사유를 돌려준다.
+
+    이해할 수 있는 모양만 읽기 전용으로 둔다. 따옴표 상태를 따라가며 본다.
+    - 따옴표 밖의 중괄호({ })
+    - 작은따옴표 밖의 $'...', $"..."
+    - 작은따옴표 밖(따옴표 밖·큰따옴표 안)의 이스케이프되지 않은 변수 펼침($VAR, ${..}, $1, $@ 등)
+    - 따옴표 밖 낱말 첫머리의 #(주석: 주석 속 따옴표가 따옴표 추적을 어긋나게 한다)
+    - 작은따옴표 밖의 백슬래시+줄바꿈(줄 이음: 앞뒤 글자를 이어 붙여 옵션·명령을 만든다)
+    - 따옴표 밖의 ( )(하위 셸·zsh 글롭 한정자·프로세스 치환 등)
+    - 따옴표 밖 글롭(*, ?, [)은 낱말이 영문자·숫자·_ . / 로 시작할 때만 허용
+      (글롭이나 - 로 시작하는 낱말은 -delete, -o 같은 옵션 이름으로 펼쳐질 수 있다)
+    """
+    quote: str | None = None  # None, "'", '"'
+    word_start = True
+    word_safe_glob = False
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if ch == "\\":
+            # 작은따옴표 밖의 줄 이음은 위치와 상관없이 읽기 전용 아님
+            nxt = command[i + 1] if i + 1 < n else ""
+            if nxt == "\n" or (nxt == "\r" and command[i + 2 : i + 3] == "\n"):
+                return "shell_line_continuation"
+            # 그 밖의 역슬래시 이스케이프는 다음 글자를 글자 그대로 만든다.
+            if i + 1 < n:
+                word_start = False
+                word_safe_glob = False
+            i += 2
+            continue
+        if ch == "$":
+            nxt = command[i + 1] if i + 1 < n else ""
+            if quote is None and nxt in ("'", '"'):
+                return "shell_ansi_quoting"
+            if nxt in _VAR_START:
+                return "shell_variable"
+            word_start = False
+            word_safe_glob = False
+            i += 1
+            continue
+        if quote == '"':
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        # 따옴표 밖
+        if ch in ("'", '"'):
+            quote = ch
+            word_start = False
+            word_safe_glob = False
+            i += 1
+            continue
+        if ch in "()":
+            return "shell_paren"
+        if ch in "{}":
+            return "shell_brace"
+        if ch in ("\n", "\r"):
+            return "shell_newline"
+        if ch in _WORD_SEPARATORS:
+            word_start = True
+            word_safe_glob = False
+            i += 1
+            continue
+        if word_start:
+            if ch == "#":
+                return "shell_comment"
+            word_safe_glob = ch in _SAFE_WORD_START
+            word_start = False
+        if ch in _GLOBS and not word_safe_glob:
+            return "shell_glob"
+        i += 1
+    return None
+
+
+def _awk_program_has_line_continuation(pieces: list[list[str]]) -> bool:
+    r"""awk 프로그램 안의 줄 이음(\ 바로 뒤 줄바꿈)은 awk가 이어 붙여 system( 같은 호출을 만들 수 있다."""
+    for piece in pieces:
+        if not piece or os.path.basename(piece[0]) not in _AWK_CMDS:
+            continue
+        for tok in piece[1:]:
+            if "\\\n" in tok or "\\\r\n" in tok:
+                return True
+    return False
+
+
 def _check_awk_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, list[str]]:
     paths: list[str] = []
     positional: list[str] = []
@@ -460,9 +573,11 @@ def _check_piece(
     if cmd in _PIPE_FILTERS:
         if cmd == "sort":
             for a in args:
-                if a.startswith(("--output", "--compress-program")) or (
-                    a.startswith("-") and not a.startswith("--") and "o" in a[1:]
-                ):
+                if a.startswith("--"):
+                    # 긴 옵션은 안전하다고 확인한 정확한 이름만 허용(약어 --outp, --o 등은 GNU sort가 받아들여 파일을 쓴다)
+                    if a[2:].split("=", 1)[0] not in _SORT_SAFE_LONG_OPTIONS:
+                        return False, "sort_long_option_not_allowed", cwd, paths
+                elif a.startswith("-") and "o" in a[1:]:
                     return False, "sort_write_option", cwd, paths
         if cmd == "uniq":
             pos = [a for a in args if not _is_option(a)]
@@ -663,6 +778,26 @@ def classify_shell_command(
             parsed=False,
             first_word=first,
             reason="unparsed_syntax",
+            target_paths=tuple(risk_paths),
+            has_network=has_net,
+            has_delete=has_del,
+            has_priv_esc=has_priv,
+            has_install=has_inst,
+            has_write=has_write,
+            writes_inside_workspace=writes_inside,
+            is_bulk_kill=is_bulk_kill,
+            kill_pids=kill_pids,
+        )
+
+    expansion = _shell_expansion_reason(command)
+    if expansion is None and _awk_program_has_line_continuation(pieces):
+        expansion = "awk_line_continuation"
+    if expansion is not None:
+        return ShellClassification(
+            is_read_only=False,
+            parsed=False,
+            first_word=first,
+            reason=expansion,
             target_paths=tuple(risk_paths),
             has_network=has_net,
             has_delete=has_del,
