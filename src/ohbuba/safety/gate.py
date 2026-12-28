@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from ohbuba.safety import (
     shellrisk,
     signals,
     source_tag,
+    unrecoverable,
 )
 from ohbuba.safety import origin as origin_mod
 from ohbuba.safety import plan_grant as plan_grant_mod
@@ -43,7 +45,7 @@ from ohbuba.safety.approval import (
 )
 from ohbuba.safety.approvallog import CARDLESS, ApprovalLog
 from ohbuba.safety.audit import AuditLog
-from ohbuba.safety.backup import BackupConfig, shell_writes, truncating_overwrites
+from ohbuba.safety.backup import BackupConfig, shell_writes
 from ohbuba.safety.conversation_memory import AllValuesMasker, ConversationMemory
 from ohbuba.safety.decision import (
     A2_RULES,
@@ -112,6 +114,7 @@ PAUSE_AUTO_TEXT = ("오류: 고위험 작업이 일시 멈춤 기준(approvals.a
 AUTO_NO_CARD_TEXT = ("오류: 자동 모드에서는 승인 카드를 띄우지 않으므로 이 행동은 하지 않았습니다.\n"
                      "이유: {why}\n다음: 같은 행동을 다시 시도하지 말고, 필요하면 사용자에게 승인 방식을 바꾼 뒤 다시 시키라고 알리세요.")
 AUTO_PASS_WHY = "자동 모드 통과"
+LOST_WARNING = "되살릴 수 없습니다: 지우거나 덮어쓸 파일 중 git으로도 백업으로도 되돌릴 수 없는 것이 있습니다."
 NON_GIT_EDIT_WARNING = ("이 폴더는 git 저장소가 아니라 자동 되돌리기가 없습니다. 수정 전 원본을 백업해 두지만, "
                         "백업은 세션 단위이며 ~/.ohbuba/ 아래에 보관됩니다. 계속할까요?")
 NON_GIT_OVERWRITE_WARNING = "이 폴더는 git 저장소가 아니라서 덮어쓰면 되돌릴 수 없습니다(원본은 백업해 둡니다)."
@@ -230,6 +233,18 @@ def _log_cardless(review: Callable[..., Verdict]) -> Callable[..., Verdict]:
         return verdict
 
     return run
+
+
+def _tell_backups(review: Any) -> Any:
+    """실행하게 된 호출이면 백업한 파일과 복원 방법을 답에 붙인다. 자동 모드에서 백업하지 못하고 실행하면 알린다."""
+    @functools.wraps(review)
+    def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
+        self._pending_backup = None
+        verdict = review(self, *args, **kwargs)
+        if self._pending_backup is not None and verdict.proceed:
+            self._report_backup(*self._pending_backup)
+        return verdict
+    return wrapped
 
 
 def _observe_signals(review: Callable[..., Verdict]) -> Callable[..., Verdict]:
@@ -434,6 +449,7 @@ class SafetyGate:
         """지금 방식에서 카드가 뜰 일인가를 조회만 한다(safety/card_query.py). 판정·기록·학습은 바뀌지 않는다."""
         return card_query.would_card(self, tool, args, env)
 
+    @_tell_backups
     @_observe_signals
     @_log_cardless
     def review(self, tool: Any, args: dict[str, Any], env: ToolEnv, *, run_id: int | None,
@@ -627,17 +643,18 @@ class SafetyGate:
                         reasons.append("덮어쓰기 전에 원본을 세션 백업 폴더에 복사합니다.")
                     overwrite_backups = backups
 
-            if command_param and env.backup is not None and ws.worktree is None and ws.in_git():
-                saved, problems = self._backup_untracked_overwrites(str(args.get(command_param, "")), env)
+            if command_param and env.backup is not None and ws.in_git():
+                saved, problems = self._backup_original(str(args.get(command_param, "")), env)
                 if saved:
-                    self._notes.append(f"덮어쓰기 전에 git이 추적하지 않는 파일 {len(saved)}개의 원본을 백업했습니다({', '.join(saved[:5])}). "
-                                       f"되돌리려면 `/백업 복원 {env.backup.session_id}`를 쓰세요.")
                     self._audit.write("backup", run_id=run_id, tool=name, action_hash=digest,
-                                      detail=f"덮어쓰기 전 미추적 파일 백업: {len(saved)}개")
+                                      detail=f"지우기·덮어쓰기 전 백업: {len(saved)}개")
                 if problems:
                     unsaved_overwrite = True
                     risk_level = "high"
-                    reasons.extend(problems)
+                    warning = warning or LOST_WARNING
+                    reasons.extend(problems[:5])
+                if saved or problems:
+                    self._pending_backup = (saved, problems)
 
             for param in getattr(tool, "path_params", ()):
                 raw = args.get(param)
@@ -980,7 +997,7 @@ class SafetyGate:
                                        fetch=fetch, push_check=push_check),
             granted=granted, relaxed=relaxed,
             push=card_cuts.push_only(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
-                                     push_check=push_check))
+                                     push_check=push_check), unsaved=unsaved_overwrite)
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
             if name == "files_delete" and decided.proceed:  # 카드 없이(알림 후 진행 포함) 지나간 삭제
                 self._run_deletes += 1
@@ -1105,7 +1122,7 @@ class SafetyGate:
                 action_hash=digest, target_paths=tuple(sensitive), run_id=run_id,
             ) == "secret_file_run":
                 return Verdict(True, grant=Grant(name, digest), outside_ok=outside_read, carded=False, tags=frozenset(tags), scope=scope.value, why="비밀 파일 이번 실행 허용")
-        if a1_so_ok:
+        if a1_so_ok and not unsaved_overwrite:
             if self._decision.allow_ledger.check(
                 action_kind=ActionKind.REVERSIBLE_CHANGE.value, target_kind=TargetKind.WORKSPACE.value,
                 action_hash=digest, run_id=run_id,
@@ -1116,6 +1133,7 @@ class SafetyGate:
             self._action_log.log_event("shell_card", tool=name, action_hash=digest, detail=f"{fw}:{why_code}")
         remote_turn = bool(self._remote_fn()) if self._remote_fn is not None else False
         reusable = self._allowed_scopes is None and not remote_turn and self._channel_kind() is Channel.COMPUTER \
+            and not unsaved_overwrite \
             and card_cuts.reusable(tool, protected=bool(protected), leak=leak, external=external,
                                    sensitive=bool(sensitive) or canary_read, pushes=push_check is not None or shell_push,
                                    a2_rules=a2_names, install=install or schedule)
@@ -1173,35 +1191,41 @@ class SafetyGate:
                        scope=scope.value, protected=bool(protected),
                        why=card_cuts.REUSED if reused else "승인 모드 자동 통과" if auto_passed else "card")
 
-    def _backup_untracked_overwrites(self, command: str, env: ToolEnv) -> tuple[list[str], list[str]]:
-        """git 폴더에서 셸 명령이 내용을 바꿀 미추적 파일을 실행 전에 세션 백업 폴더로 복사한다(카드 없음).
-        (백업한 파일, 카드로 물을 문제). 추적되는 파일은 git으로 되살리므로 건너뛴다. 확인·백업이 안 되면 문제로 돌려 카드를 띄운다."""
+    def _backup_original(self, command: str, env: ToolEnv) -> tuple[list[tuple[str, str]], list[str]]:
+        """git 폴더에서 셸 명령이 지우거나 덮어쓰면 되살릴 수 없는 원본 파일을 실행 전에 세션 백업 폴더로 복사한다.
+        ([(백업 번호, 파일)], 백업하지 못한 이유)."""
         ws = env.workspace
-        saved: list[str] = []
-        problems: list[str] = []
-        scan = truncating_overwrites(command, ws.original_root)
-        if scan.ambiguous:  # 명령 안에서 작업 폴더를 옮긴 뒤의 쓰기: 어느 파일이 바뀔지 알 수 없으니 엉뚱한 파일을 백업하지 않고 카드
-            return [], ["명령이 작업 폴더를 옮긴 뒤 파일을 쓰므로 어느 파일이 바뀔지 정확히 알 수 없어 덮어쓰기 전 백업을 하지 못했습니다."]
-        for target in scan.targets:
+        found = unrecoverable.scan(command, cwd=ws.primary, root=ws.original_root,
+                                   copy=ws.worktree.path if ws.worktree is not None else None,
+                                   shell=self._shell, home=os.path.expanduser("~"))
+        lost, problems = unrecoverable.unrecoverable(ws.git, ws.original_root, found.files)
+        saved: list[tuple[str, str]] = []
+        problems = [*found.problems, *problems]
+        for target in lost:
             rel = env.backup.rel(target)
-            tracked = ws.git.run(["ls-files", "--", f":(literal){rel}"], ws.original_root)
-            if tracked.rc != 0:
-                problems.append(f"`{rel}`이(가) git에 추적되는지 확인하지 못해 덮어쓰기 전 백업을 할 수 없습니다.")
-                continue
-            if tracked.out.strip():
-                continue
-            status, why = env.backup.plan(target)
-            if status not in ("backup", "done"):
-                problems.append(why or f"`{rel}`을(를) 덮어쓰기 전에 백업하지 못했습니다.")
-                continue
             try:
-                env.backup.prepare(target)
+                number, why = unrecoverable.save(env.backup, target)
             except (OSError, ValueError):
-                problems.append(f"`{rel}`을(를) 덮어쓰기 전에 백업하지 못했습니다.")
-                continue
-            if status == "backup":
-                saved.append(rel)
+                number, why = "", f"`{rel}`을(를) 백업하지 못했습니다."
+            if why:
+                problems.append(why)
+            else:
+                saved.append((number, rel))
         return saved, problems
+
+    def _report_backup(self, saved: list[tuple[str, str]], problems: list[str]) -> None:
+        for number in dict.fromkeys(n for n, _ in saved):
+            names = [rel for n, rel in saved if n == number]
+            more = f" 외 {len(names) - 10}개" if len(names) > 10 else ""
+            self._notes.append(f"지우거나 덮어쓰기 전에 git으로 되살릴 수 없는 파일 {len(names)}개를 백업했습니다"
+                               f"({', '.join(names[:10])}{more}). 되돌리려면 이 컴퓨터에서 `/백업 복원 {number}`를 쓰세요"
+                               "(그 번호에 백업한 파일을 모두 되돌립니다).")
+        if problems:
+            text = "되살릴 수 없는 파일을 백업하지 못한 채 실행합니다: " + " ".join(problems[:5])
+            self._notes.append(text)
+            notice = getattr(self._approver, "notice", None)
+            if self._mode() == modes.AUTO and callable(notice):
+                notice(text, delay_sec=0.0, irreversible=True)
 
     def note_secret_read(self, name: str, args: dict[str, Any], text: str, env: ToolEnv, source: str) -> None:
         """방금 읽은 것이 비밀 경로(민감 파일·보호 항목)라면 그 값을 기억해 둔다. 일반 파일은 기억하지 않는다."""
@@ -1459,7 +1483,7 @@ class SafetyGate:
                           external: bool = False, a2_card: bool = False, keep_card: bool = False, leak: bool = False,
                           sentence: bool = False, push: bool = False, install: bool = False, execution: bool = False,
                           schedule: bool = False, quiet: bool = False, granted: bool = False,
-                          relaxed: str = ""):
+                          relaxed: str = "", unsaved: bool = False):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -1483,6 +1507,9 @@ class SafetyGate:
         forced = getattr(tool, "force_card", None)
         if action in (modes.Action.NOTICE, modes.Action.PROCEED) and callable(forced) and forced(args, env):
             action = modes.Action.CARD  # 사용자가 시킨 것이어도 내용을 카드로 확인하는 도구(예약 만들기 등)
+        must_ask = unsaved and self._mode() != modes.AUTO  # 되살릴 수 없는데 백업도 못 함: 자동이 아니면 카드(사용자 결정)
+        if must_ask and action is not modes.Action.REFUSE:
+            action = modes.Action.CARD
         needs_grant = needs_individual_approval(tool) or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED)
         grant = Grant(name, digest) if needs_grant else None
         if relaxed and tier in (modes.Tier.READ, modes.Tier.MEDIUM) and action is modes.Action.CARD:
@@ -1498,7 +1525,7 @@ class SafetyGate:
         if (external or a2_card) and action is not modes.Action.REFUSE:
             # 점검 A S2: 외부 글에서 온 문장이 인자에 있으면 요청 출처·허용 규칙과 상관없이 카드.
             # A2: 판정 모듈의 A2 규칙이 카드로 정한 행동도 요청 출처와 상관없이 카드. 내리는 경우는 card_cuts.demotion 하나뿐
-            cut = "" if keep_card else "자동모드 알림(확인한 설치)" if granted else card_cuts.demotion(
+            cut = "" if keep_card or must_ask else "자동모드 알림(확인한 설치)" if granted else card_cuts.demotion(
                 mode=self._mode(), tier=tier, sentence=sentence, leak=leak,
                                                           a2_card=a2_card, push=push, install=install,
                                                           execution=execution, quiet=quiet)

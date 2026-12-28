@@ -80,11 +80,20 @@ class BackupStore:
         self.cfg = cfg
         self.home = home
         self._scoped: dict[Path, BackupStore] = {}
+        self._numbered: dict[int, BackupStore] = {}
         self.workspace = workspace
         self.session_dir = home / "backups" / session_id
         self.root = self.session_dir / workspace_hash(workspace)
         self.session_id = session_id
         self._done: set[str] = set()  # 이미 백업했거나 새로 만든 파일(첫 원본만 보존)
+
+    def numbered(self, number: int) -> BackupStore:
+        """같은 파일의 뒤 내용을 담는 보관소(`<세션ID>-2`, …). 첫 번호는 자기 자신이다."""
+        if number == 1:
+            return self
+        if number not in self._numbered:
+            self._numbered[number] = BackupStore(self.home, f"{self.session_id}-{number}", self.workspace, self.cfg)
+        return self._numbered[number]
 
     def scoped(self, folder: Path) -> BackupStore:
         """작업 폴더 밖 접근 폴더의 파일용. 같은 세션 백업 목록에 폴더별로 적는다(`/백업 복원`이 그대로 되돌린다)."""
@@ -269,7 +278,7 @@ _COMPLEX = re.compile(r"[|<>`$(){}*?]")
 MAX_WALK = 5000
 
 
-def overwrite_targets(command: str, root: Path) -> list[Path]:
+def overwrite_targets(command: str, root: Path, within: Path | None = None) -> list[Path]:
     """`mv a b`, `cp a b`, `cp -r a b` 형태에서 이미 있어서 덮어써질 작업 폴더 안 파일 목록.
 
     리다이렉션, 파이프, 글롭, `sed -i` 같은 다른 쓰기는 잡지 않는다(보고서의 남은 위험)."""
@@ -310,7 +319,7 @@ def overwrite_targets(command: str, root: Path) -> list[Path]:
     inside = []
     for f in found:
         try:
-            f.resolve().relative_to(root.resolve())
+            f.resolve().relative_to((within or root).resolve())
         except ValueError:
             continue
         inside.append(f.resolve())
@@ -438,13 +447,13 @@ class OverwriteScan:
 _CD_CMDS = frozenset({"cd", "pushd", "popd"})
 
 
-def truncating_overwrites(command: str, root: Path) -> OverwriteScan:
+def truncating_overwrites(command: str, root: Path, within: Path | None = None) -> OverwriteScan:
     """셸 명령이 내용을 비우거나 바꿀 작업 폴더 안의 이미 있는 파일(git 폴더의 미추적 파일 백업용).
 
     아는 형태만 본다: 리다이렉트 `>`(`>|`, `&>`, `>& 파일`, `2>` 포함), `tee`(-a·--append 없음), `cp`·`mv`의 도착 파일. `>>`, `sed -i`,
     `truncate`, `dd`, 변수·글롭·명령 치환이 든 대상, 모르는 명령은 잡지 않는다(지금과 같다). 명령 안에서 `cd`·`pushd`·`popd`로 작업 폴더를
     옮긴 뒤에 상대 경로로 쓰면 어느 파일인지 알 수 없으므로 대상을 정하지 않고 ambiguous로 알린다."""
-    found = list(overwrite_targets(command, root))  # mv/cp 도착 파일
+    found = list(overwrite_targets(command, root, within))  # mv/cp 도착 파일
     tokens = _tokens(command)
     if tokens is None:
         return OverwriteScan(found, False)
@@ -491,7 +500,7 @@ def truncating_overwrites(command: str, root: Path) -> OverwriteScan:
     relative_raw = any(name and not name.startswith(("/", "~")) and "$" not in name and not _GLOB.search(name) for name in raw)
     if moved_dir and (relative_raw or copies_or_moves):
         return OverwriteScan([], True)
-    real_root = root.resolve()
+    real_root = (within or root).resolve()  # 상대 경로는 root 기준, 잡는 범위는 within
     for name in raw:
         if not name or _GLOB.search(name) or name.startswith("~") or "$" in name:
             continue
