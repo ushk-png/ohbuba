@@ -23,6 +23,7 @@ from ohbuba.safety import (
     card_cuts,
     card_query,
     cardfacts,
+    gitloss,
     modes,
     shellrisk,
     signals,
@@ -111,6 +112,9 @@ PAUSE_AUTO_DETAIL = "자동 모드: 고위험 작업이 일시 멈춤 기준을 
 PAUSE_WHAT = "자동 모드: 고위험 작업이 많아 멈춤"
 PAUSE_AUTO_TEXT = ("오류: 고위험 작업이 일시 멈춤 기준(approvals.auto.pause_after_high_risk)을 넘어 실행하지 않았습니다.\n"
                    "다음: 같은 행동을 다시 시도하지 말고 사용자에게 알리세요.")
+# 중위험까지 확인에서 카드도 알림도 없이 진행하는 셸 명령(이유 이름: 승인 기록에 남길 글)
+QUIET_RELAXED = {"빌드·시험": "git 폴더의 빌드·시험이라 묻지 않고 진행",
+                 "참조 삭제": "커밋 번호를 적은 참조 삭제라 묻지 않고 진행(답에 복구 명령)"}
 AUTO_NO_CARD_TEXT = ("오류: 자동 모드에서는 승인 카드를 띄우지 않으므로 이 행동은 하지 않았습니다.\n"
                      "이유: {why}\n다음: 같은 행동을 다시 시도하지 말고, 필요하면 사용자에게 승인 방식을 바꾼 뒤 다시 시키라고 알리세요.")
 AUTO_PASS_WHY = "자동 모드 통과"
@@ -240,9 +244,12 @@ def _tell_backups(review: Any) -> Any:
     @functools.wraps(review)
     def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
         self._pending_backup = None
+        self._pending_restores = []
         verdict = review(self, *args, **kwargs)
         if self._pending_backup is not None and verdict.proceed:
             self._report_backup(*self._pending_backup)
+        if self._pending_restores and verdict.proceed:
+            self._report_restores(self._pending_restores)
         return verdict
     return wrapped
 
@@ -491,6 +498,7 @@ class SafetyGate:
         shell_push = False  # A2: 셸에서 직접 하는 푸시·발송(명령 문자열 검사, 보안선이 아니라 편의)
         risks: list[Any] = []  # 셸 명령의 위험 분류
         named_card: list[str] = []  # A2: 카드로 물을 '말로 지목한 폴더'(승인하면 폴더 단위·이번 실행 허용)
+        loss = gitloss.GitLoss()  # 파일 백업으로 되살릴 수 없는 git 명령
 
         try:
             if skill_guard.check(tool, args, ohbuba_home=oh_home, home=home, ws_root=ws_root,
@@ -642,6 +650,17 @@ class SafetyGate:
                     if backups:
                         reasons.append("덮어쓰기 전에 원본을 세션 백업 폴더에 복사합니다.")
                     overwrite_backups = backups
+
+            if command_param and "git" in str(args.get(command_param, "")).lower():
+                loss = gitloss.inspect(str(args.get(command_param, "")), cwd=ws.primary, shell=self._shell, home=home, git=ws.git)
+                self._pending_restores = loss.restores
+                if loss.restores:
+                    self._audit.write("backup", run_id=run_id, tool=name, action_hash=digest,
+                                      detail="지우기 전에 적은 커밋 번호: " + " ; ".join(c for _, c in loss.restores))
+                if loss.ask:
+                    risk_level = "high"
+                    scope = strongest(scope, Scope.IRREVERSIBLE)
+                    reasons.extend(loss.ask)
 
             if command_param and env.backup is not None and ws.in_git():
                 saved, problems, installs = self._backup_original(str(args.get(command_param, "")), env)
@@ -956,10 +975,12 @@ class SafetyGate:
         if command_param and not auto and self._allowed_scopes is None and self._channel_kind() is Channel.COMPUTER \
                 and not (self._remote_fn is not None and self._remote_fn()) \
                 and not (leak or external or protected_write or protected_read or sensitive or canary_read
-                         or self.canary_rung or nongit_card or unsaved_overwrite):
+                         or self.canary_rung or nongit_card or unsaved_overwrite or loss.ask):
             kw = {"shell": self._shell, "workspace": ws_root, "home": home}
             outside = self.run_tag == source_tag.STRONG or self._prov.has_outside() or self._rs().outside_seen
-            if network_shell:
+            if loss.only_refs:  # 커밋 번호를 적었고 다른 일은 하지 않는다
+                relaxed = "참조 삭제"
+            elif network_shell:
                 kind = card_cuts.receive_only(command_text, **kw)
                 if kind == "url" and (outside or self._rs().secret_read or self._secrets.check(command_text, user_texts)
                                       or (self._leak is not None and self._leak.check(command_text, user_texts, any_text=True))
@@ -997,7 +1018,7 @@ class SafetyGate:
                                        fetch=fetch, push_check=push_check),
             granted=granted, relaxed=relaxed,
             push=card_cuts.push_only(a2_names, outbound=outbound, secret_read=secret_read, shell_push=shell_push,
-                                     push_check=push_check), unsaved=unsaved_overwrite)
+                                     push_check=push_check), unsaved=unsaved_overwrite, irreversible=bool(loss.ask))
         if isinstance(decided, Verdict) and not (delete_keep_card and decided.proceed):  # 알림 후 진행도 카드로 되돌린다
             if name == "files_delete" and decided.proceed:  # 카드 없이(알림 후 진행 포함) 지나간 삭제
                 self._run_deletes += 1
@@ -1055,6 +1076,8 @@ class SafetyGate:
             forced = getattr(tool, "force_card", None)
             if protected:
                 refusal = "설정·승인·보안 변경이나 토큰·인증 파일 읽기입니다."
+            elif loss.ask:
+                refusal = loss.ask[0]
             elif self._is_remote_web():
                 refusal = "원격에서 시킨 작업이라 확인 없이 하지 않습니다."
             elif callable(forced) and forced(args, env) and not (origin is not None and origin[0].user):
@@ -1103,7 +1126,7 @@ class SafetyGate:
         if origin is not None:
             card = replace(card, origin_text=origin[0].text, tier=origin[1].value, decided=origin[2])
             options = self._remember_options(tool, args, env, origin[1], early_session=not (external or warning)) \
-                if not (protected or sensitive_card or schedule) else ()
+                if not (protected or sensitive_card or schedule or loss.ask) else ()
             if options and not (secret_leak or tainted_memory):
                 card = replace(card, remember_scopes=options, can_remember=True)
         if offer is not None and offer[0]:
@@ -1133,7 +1156,7 @@ class SafetyGate:
             self._action_log.log_event("shell_card", tool=name, action_hash=digest, detail=f"{fw}:{why_code}")
         remote_turn = bool(self._remote_fn()) if self._remote_fn is not None else False
         reusable = self._allowed_scopes is None and not remote_turn and self._channel_kind() is Channel.COMPUTER \
-            and not unsaved_overwrite \
+            and not unsaved_overwrite and not loss.ask \
             and card_cuts.reusable(tool, protected=bool(protected), leak=leak, external=external,
                                    sensitive=bool(sensitive) or canary_read, pushes=push_check is not None or shell_push,
                                    a2_rules=a2_names, install=install or schedule)
@@ -1229,6 +1252,11 @@ class SafetyGate:
             notice = getattr(self._approver, "notice", None)
             if self._mode() == modes.AUTO and callable(notice):
                 notice(text, delay_sec=0.0, irreversible=True)
+
+    def _report_restores(self, restores: list[tuple[str, str]]) -> None:
+        names = ", ".join(f"`{name}`" for name, _ in restores[:10])
+        how = "\n".join(f"- `{command}`" for _, command in restores)
+        self._notes.append(f"{names}을(를) 지우기 전에 커밋 번호를 적었습니다. 되살리려면:\n{how}")
 
     def note_secret_read(self, name: str, args: dict[str, Any], text: str, env: ToolEnv, source: str) -> None:
         """방금 읽은 것이 비밀 경로(민감 파일·보호 항목)라면 그 값을 기억해 둔다. 일반 파일은 기억하지 않는다."""
@@ -1486,7 +1514,7 @@ class SafetyGate:
                           external: bool = False, a2_card: bool = False, keep_card: bool = False, leak: bool = False,
                           sentence: bool = False, push: bool = False, install: bool = False, execution: bool = False,
                           schedule: bool = False, quiet: bool = False, granted: bool = False,
-                          relaxed: str = "", unsaved: bool = False):
+                          relaxed: str = "", unsaved: bool = False, irreversible: bool = False):
         """동작표(A-4)를 적용한다. Verdict를 돌려주면 그 호출은 끝났고(진행·알림 후 진행·거부),
         (Origin, Tier, 게이트가 정했나)를 돌려주면 승인 카드를 띄운다. 예약 실행은 이 판정을 쓰지 않는다(None: 지금까지의 규칙)."""
         if self._allowed_scopes is not None:
@@ -1513,14 +1541,16 @@ class SafetyGate:
         must_ask = unsaved and self._mode() != modes.AUTO  # 되살릴 수 없는데 백업도 못 함: 자동이 아니면 카드(사용자 결정)
         if must_ask and action is not modes.Action.REFUSE:
             action = modes.Action.CARD
+        if irreversible and action is not modes.Action.REFUSE:  # 알림으로 내리거나 허용 규칙으로 덮지 않는다(자동은 거부)
+            return origin, tier, True
         needs_grant = needs_individual_approval(tool) or tier in (modes.Tier.HIGH, modes.Tier.PROTECTED)
         grant = Grant(name, digest) if needs_grant else None
         if relaxed and tier in (modes.Tier.READ, modes.Tier.MEDIUM) and action is modes.Action.CARD:
-            if relaxed == "빌드·시험":
+            if relaxed in QUIET_RELAXED:
                 self._audit.write("approval", run_id=run_id, tool=name, args=canonical, action_hash=digest, ok=True,
-                                  detail="git 폴더의 빌드·시험이라 묻지 않고 진행")
+                                  detail=QUIET_RELAXED[relaxed])
                 return Verdict(True, grant=grant, outside_ok=outside_read, carded=False, tags=tags, scope=scope.value,
-                               why="빌드·시험")
+                               why=relaxed)
             return self._proceed_with_notice(tool, args, env, tier=tier, origin=origin, scope=scope, reasons=reasons,
                                              preview=preview, overwrite_backups=overwrite_backups, run_id=run_id,
                                              digest=digest, canonical=canonical, tags=tags, outside_read=outside_read,
