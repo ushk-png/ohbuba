@@ -368,21 +368,27 @@ def _check_sed_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, l
 
 
 _VAR_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789@*#?$!-{[")
-_WORD_SEPARATORS = frozenset(" \t\n\r|;&()<>")
-_OPTION_GLOBS = frozenset("*?[")
+_WORD_SEPARATORS = frozenset(" \t\n\r|;&<>")
+_GLOBS = frozenset("*?[")
+_SAFE_WORD_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./")
 
 
 def _shell_expansion_reason(command: str) -> str | None:
-    """모든 명령 공통: 셸이 낱말을 바꾸거나 새로 만들 수 있는 펼침이 있으면 사유를 돌려준다.
+    """모든 명령 공통: 셸이 낱말을 바꾸거나 새로 만들 수 있는 모양이면 사유를 돌려준다.
 
-    따옴표 상태를 따라가며 본다.
+    이해할 수 있는 모양만 읽기 전용으로 둔다. 따옴표 상태를 따라가며 본다.
     - 따옴표 밖의 중괄호({ })
     - 작은따옴표 밖의 $'...', $"..."
     - 작은따옴표 밖(따옴표 밖·큰따옴표 안)의 이스케이프되지 않은 변수 펼침($VAR, ${..}, $1, $@ 등)
-    - 첫 글자가 따옴표·역슬래시로 보호되지 않았고 *, ?, [ 로 시작하는 낱말(옵션 이름으로 펼쳐질 수 있는 글롭)
+    - 따옴표 밖 낱말 첫머리의 #(주석: 주석 속 따옴표가 따옴표 추적을 어긋나게 한다)
+    - 작은따옴표 밖의 백슬래시+줄바꿈(줄 이음: 앞뒤 글자를 이어 붙여 옵션·명령을 만든다)
+    - 따옴표 밖의 ( )(하위 셸·zsh 글롭 한정자·프로세스 치환 등)
+    - 따옴표 밖 글롭(*, ?, [)은 낱말이 영문자·숫자·_ . / 로 시작할 때만 허용
+      (글롭이나 - 로 시작하는 낱말은 -delete, -o 같은 옵션 이름으로 펼쳐질 수 있다)
     """
     quote: str | None = None  # None, "'", '"'
     word_start = True
+    word_safe_glob = False
     i = 0
     n = len(command)
     while i < n:
@@ -393,9 +399,14 @@ def _shell_expansion_reason(command: str) -> str | None:
             i += 1
             continue
         if ch == "\\":
-            # 역슬래시 이스케이프(줄 이음 포함)는 다음 글자를 글자 그대로 만든다.
+            # 작은따옴표 밖의 줄 이음은 위치와 상관없이 읽기 전용 아님
+            nxt = command[i + 1] if i + 1 < n else ""
+            if nxt == "\n" or (nxt == "\r" and command[i + 2 : i + 3] == "\n"):
+                return "shell_line_continuation"
+            # 그 밖의 역슬래시 이스케이프는 다음 글자를 글자 그대로 만든다.
             if i + 1 < n:
                 word_start = False
+                word_safe_glob = False
             i += 2
             continue
         if ch == "$":
@@ -405,6 +416,7 @@ def _shell_expansion_reason(command: str) -> str | None:
             if nxt in _VAR_START:
                 return "shell_variable"
             word_start = False
+            word_safe_glob = False
             i += 1
             continue
         if quote == '"':
@@ -416,17 +428,25 @@ def _shell_expansion_reason(command: str) -> str | None:
         if ch in ("'", '"'):
             quote = ch
             word_start = False
+            word_safe_glob = False
             i += 1
             continue
+        if ch in "()":
+            return "shell_paren"
         if ch in "{}":
             return "shell_brace"
         if ch in _WORD_SEPARATORS:
             word_start = True
+            word_safe_glob = False
             i += 1
             continue
-        if word_start and ch in _OPTION_GLOBS:
-            return "shell_option_glob"
-        word_start = False
+        if word_start:
+            if ch == "#":
+                return "shell_comment"
+            word_safe_glob = ch in _SAFE_WORD_START
+            word_start = False
+        if ch in _GLOBS and not word_safe_glob:
+            return "shell_glob"
         i += 1
     return None
 

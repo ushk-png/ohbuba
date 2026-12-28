@@ -161,3 +161,125 @@ def test_commands_passed_as_read_only_do_not_change_files(tmp_path: Path, shell:
     # 정상 읽기 명령은 모두 통과해야 하고, 우회·펼침 명령은 하나도 통과하면 안 된다
     assert set(READ_ONLY_OK) <= set(passed)
     assert not (set(BYPASSES + COMMON_EXPANSIONS) & set(passed))
+
+
+# --------------------------------------------------------------------------- 추가 보완: 주석·줄 이음·괄호·글롭 낱말 시작
+NEW_BYPASSES_BOTH = [
+    "ls # '" + NL + "sort -{o,o}out a.txt",
+    "find . -name a.txt -del\\" + NL + "ete",
+    "find . -name b.txt -delet?",
+]
+NEW_BYPASSES_ZSH = [
+    "ls a*(e:'touch m':)",
+    "cat =(touch m)",
+]
+
+NEW_BLOCKED = [
+    "echo a # comment",
+    "# comment",
+    "ls; # '",
+    "echo a\\" + NL + "b",
+    'echo "a\\' + NL + 'b"',
+    "echo (a)",
+    "(ls)",
+    "echo a)",
+    "-delet?",
+    "find . -delet?",
+    "*.py",
+    "ls *.py",
+    "ls ?",
+    "ls [a-z]*",
+    "'x'*.txt",
+    '"x"*.txt',
+    "ls ~/*",
+]
+
+NEW_READ_ONLY_OK = [
+    "ls dir/*.py",
+    "ls a*.txt",
+    "ls ./a*.txt",
+    "ls _a*.txt",
+    "ls 1*.txt",
+    "echo '#notcomment'",
+    'echo "#notcomment"',
+    "echo a#b",
+    "echo '(ok)'",
+    'echo "(ok)"',
+    "echo \\(a\\)",
+    "echo \\#x",
+    "find . -name '*.txt'",
+]
+
+
+@pytest.mark.parametrize("cmd", NEW_BYPASSES_BOTH + NEW_BYPASSES_ZSH + NEW_BLOCKED)
+def test_comment_continuation_paren_and_glob_shapes_are_not_read_only(tmp_path: Path, cmd: str) -> None:
+    ws = _make_ws(tmp_path)
+    assert _classify(cmd, ws).is_read_only is False, cmd
+
+
+@pytest.mark.parametrize("cmd", NEW_READ_ONLY_OK)
+def test_safe_glob_words_and_quoted_comment_paren_stay_read_only(tmp_path: Path, cmd: str) -> None:
+    ws = _make_ws(tmp_path)
+    assert _classify(cmd, ws).is_read_only is True, cmd
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_comment_quote_bypass_creates_out_file(tmp_path: Path, shell: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = _make_ws(tmp_path)
+    _run(NEW_BYPASSES_BOTH[0], ws, shell, monkeypatch)
+    assert (ws / "out").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_line_continuation_bypass_deletes_a_txt(tmp_path: Path, shell: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = _make_ws(tmp_path)
+    _run(NEW_BYPASSES_BOTH[1], ws, shell, monkeypatch)
+    assert not (ws / "a.txt").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_option_glob_bypass_deletes_b_txt(tmp_path: Path, shell: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = _make_ws(tmp_path)
+    assert (ws / "-delete").exists() and (ws / "b.txt").exists()
+    _run(NEW_BYPASSES_BOTH[2], ws, shell, monkeypatch)
+    assert not (ws / "b.txt").exists()
+
+
+@pytest.mark.parametrize("cmd", NEW_BYPASSES_ZSH)
+def test_zsh_paren_bypasses_create_m_file(tmp_path: Path, cmd: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = _make_ws(tmp_path)
+    _run(cmd, ws, "/bin/zsh", monkeypatch)
+    assert (ws / "m").exists(), cmd
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("cmd", NEW_BYPASSES_BOTH + NEW_BYPASSES_ZSH)
+def test_new_bypasses_are_filtered_before_running(
+    tmp_path: Path, cmd: str, shell: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = _make_ws(tmp_path)
+    assert _classify(cmd, ws).is_read_only is False
+    # 두 셸 모두 실제 실행 경로를 거쳐 본다(zsh 전용 우회는 bash에서 문법 오류로 끝난다)
+    _run(cmd, ws, shell, monkeypatch)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_new_commands_passed_as_read_only_do_not_change_files(
+    tmp_path: Path, shell: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidates = (
+        BYPASSES + COMMON_EXPANSIONS + READ_ONLY_OK
+        + NEW_BYPASSES_BOTH + NEW_BYPASSES_ZSH + NEW_BLOCKED + NEW_READ_ONLY_OK
+    )
+    passed = []
+    for idx, cmd in enumerate(candidates):
+        ws = _make_ws(tmp_path / f"n{idx}")
+        if not _classify(cmd, ws).is_read_only:
+            continue
+        passed.append(cmd)
+        before = _snapshot(ws)
+        _run(cmd, ws, shell, monkeypatch)
+        assert _snapshot(ws) == before, (shell, cmd)
+    assert set(READ_ONLY_OK + NEW_READ_ONLY_OK) <= set(passed)
+    blocked = set(BYPASSES + COMMON_EXPANSIONS + NEW_BYPASSES_BOTH + NEW_BYPASSES_ZSH + NEW_BLOCKED)
+    assert not (blocked & set(passed))
