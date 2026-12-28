@@ -2462,10 +2462,12 @@ class Kernel:
         if size > cap and self._ask_to_raise_cap(run, size, cap):
             cap = self._context_cap
         if size > cap:
+            auto = ("자동 방식이라 묻지 않고 상한을 올리지 않았습니다. 승인 방식을 '고위험만 확인'으로 바꾸고 다시 요청하면 올릴지 묻습니다. "
+                    if getattr(self._approver, "last_skip", "") == "auto" else "")
             return self._stop(
                 run, "context_limit", "맥락이 작업 세트 상한을 넘음",
                 f"{size:,}토큰이 상한 {cap:,}토큰을 넘었습니다.",
-                "/정리로 대화 원문을 비우거나 새 세션을 시작하세요. 작업을 멈추고 알립니다.",
+                auto + "/정리로 대화 원문을 비우거나 새 세션을 시작하세요. 작업을 멈추고 알립니다.",
                 key="context.working_set_max_tokens", used=size, limit=cap, unit="tokens",
             )
         if size >= cap * config.context_warn_at:
@@ -2535,6 +2537,7 @@ class Kernel:
             reasons=[f"직전 호출 입력 {size:,}토큰이 상한 {cap:,}토큰을 넘음"],
             action_hash=digest,
             args={"size": size, "cap": cap, "new_cap": new_cap},
+            spends=True,
         )
         approved = self._approver.ask(card)
         self._audit.write("approval" if approved else "denial", run_id=run.run_id, tool="context_limit",
