@@ -1,6 +1,6 @@
 """전후 비교의 실행(부모 쪽). [비교 실행]을 누를 때만 시작한다. 모델, 외부 글, 예약, 원격, 감독관은 시작하지 못한다.
 
-순서: 바꾼 방법의 5문제를 전후 3번씩 → 새로 실패해 보이는 문제만 바꾼 쪽 3번 더 → 나아졌을 때만 다른 방법의 문제.
+순서: 바꾼 방법의 5문제를 전후 3번씩 → 새로 실패해 보이는 문제만 바꾼 쪽 3번 더 → 나아졌을 때만 다른 방법의 문제(같은 재확인).
 시도마다 새 임시 폴더와 임시 OHBUBA_HOME, 잠근 PATH와 임시 HOME에서 작업 프로세스를 띄운다. 모델 호출은 여기서
 대신 하고, 부를 때마다 실제 기록에 purpose=compare로 남긴다. 1회·월·하루 상한은 부르기 전에 확인한다.
 """
@@ -380,7 +380,7 @@ def preview(kernel: Any, kind: str, ref: Any) -> dict[str, Any]:
     p = plan(kernel, kind, ref)
     return {"kind": kind, "ref": ref, "type": intent.TYPES[p.type_id], "problems": len(p.main),
             "others": len(p.others), "trials": verdict.TRIALS,
-            "max_runs": (len(p.main) * 3 + len(p.others) * 2) * verdict.TRIALS,
+            "max_runs": (len(p.main) + len(p.others)) * 3 * verdict.TRIALS,  # 전, 후, 재확인
             "run_limit_usd": run_limit, "month_limit_usd": month_limit, "month_spent_usd": round(month_spent(kernel), 4),
             "blocked": ("방법 비교가 꺼져 있어요." if not enabled else supported())}
 
@@ -484,15 +484,19 @@ class Comparison:
             self._once(entry, problem, "after")
         return entry
 
+    def _recheck(self, entry: dict[str, Any], problem: dict[str, Any]) -> None:
+        """새로 실패하거나 통과해 보이는 문제만 바꾼 뒤의 판으로 3번 더."""
+        if verdict.suspect(entry["before"], entry["after"]):
+            for _ in range(verdict.TRIALS):
+                self._once(entry, problem, "after")
+
     def _problem(self, entry: dict[str, Any]) -> verdict.Problem:
         return verdict.Problem(entry["before"], entry["after"], self._history(entry))
 
     def _go(self) -> tuple[list[verdict.Problem], list[verdict.Problem]]:
         kept = [(problem, self._pair(problem, self.record["problems"])) for problem in self.plan.main]
-        for problem, entry in kept:  # 새로 실패하거나 통과해 보이는 문제만 바꾼 뒤의 판으로 3번 더
-            if verdict.suspect(entry["before"], entry["after"]):
-                for _ in range(verdict.TRIALS):
-                    self._once(entry, problem, "after")
+        for problem, entry in kept:
+            self._recheck(entry, problem)
         main = [self._problem(e) for _, e in kept]
         others = []
         if verdict.improved(main):
@@ -500,6 +504,7 @@ class Comparison:
                 for problem in choices:
                     entry = self._pair(problem, self.record["others"], need_pass=True)
                     if not entry["skipped"]:
+                        self._recheck(entry, problem)
                         others.append(self._problem(entry))
                         break
         return main, others
