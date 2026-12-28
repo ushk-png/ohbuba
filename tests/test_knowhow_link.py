@@ -185,6 +185,7 @@ def test_source_is_on_the_card_and_saved_without_local_paths(tmp_path):
     card = approver.cards[0]
     assert card.knowhow["source"] == "https://example.com/paper, trace.pdf"
     assert "출처: https://example.com/paper" in card.impact
+    assert card.knowhow["when"] == "요청에 맞을 때 대화 끝에 붙습니다."
     assert rig.kernel._knowhow.store.items() == []  # 거절하면 저장하지 않는다
     approver.answers = [True]
     rig.kernel.handle(message)
@@ -198,3 +199,4 @@ def test_source_is_not_shown_when_off(tmp_path):
     rig = make_rig(tmp_path, [call("knowhow_draft_write", {"text": "표는 세 열까지"}), text("끝")], approver=approver)
     rig.kernel.handle("https://example.com/paper 를 노하우로 저장해")
     assert "source" not in approver.cards[0].knowhow and "출처" not in approver.cards[0].impact
+    assert approver.cards[0].knowhow["when"] == "대화를 시작할 때 붙습니다."

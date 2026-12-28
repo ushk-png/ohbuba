@@ -171,7 +171,7 @@
     var editable = !!r.editable;
     var tips = (r.knowhow || []).map(function (it) {
       var date = String(it.ts || "").slice(0, 10), scope = it.scope === "project" ? "프로젝트" : "사용자";
-      var when = it.tool ? [it.tool, it.program, it.code && it.code !== "-" ? "종료 코드 " + it.code : ""].filter(Boolean).join(" · ") + " 실패 때" : "대화를 시작할 때";
+      var when = it.tool ? [it.tool, it.program, it.code && it.code !== "-" ? "종료 코드 " + it.code : ""].filter(Boolean).join(" · ") + " 실패 때" : it.when || "대화를 시작할 때";
       var acts = [{ text: "삭제", fn: function () { h.del(it); } }];
       return {
         id: it.id, group: "knowhow", chip: "노하우", title: it.text, desc: [it.note, when, date].filter(Boolean).join(" · "),

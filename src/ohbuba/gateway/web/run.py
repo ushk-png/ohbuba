@@ -70,7 +70,7 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     box = {}
     if knowhow_link.setting(kernel) and not remote and not q:
         badges = knowhow_link.badges(kernel)
-        tips = [{**t, "note": badges.get(t["id"], "")} for t in tips]
+        tips = [{**t, "note": badges.get(t["id"], ""), "when": "" if t["tool"] else "요청에 맞을 때"} for t in tips]
         box = {"box": knowhow_box.view(kernel)}
     return {**box, "knowhow": tips[:5] if remote and q else tips,
             "items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}

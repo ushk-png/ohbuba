@@ -26,6 +26,7 @@ class KnowhowContext:
     off: Callable[[], str]  # 저장을 막는 이유(기억 끔, "저장하지 마"). 없으면 빈 글
     source: Callable[[], str] = lambda: ""  # 사용자가 건넨 자료의 출처(웹 주소, 문서 이름). 코드가 채운다
     saved: Callable[[str, str], None] = lambda item_id, source: None
+    when: Callable[[], str] = lambda: "대화를 시작할 때 붙습니다."  # 도구에 딸리지 않은 노하우가 붙는 때
 
 
 def build_card(text: str, args: dict[str, str], when: str, source: str = "") -> Card:
@@ -91,14 +92,14 @@ class KnowhowDraftWrite:
         if reason:
             raise ToolError("노하우로 저장하지 않음", reason, "내용을 고쳐 다시 시도하거나 저장하지 마세요.")
         scope = str(args.get("scope") or "project")
-        bound, when = {}, "대화를 시작할 때 붙습니다."
+        bound, when = {}, ctx.when()
         tool = str(args.get("tool") or "").strip()
         if tool:
             wanted = str(args.get("program") or "").strip()
             hit = next((f for f in reversed(env.failures)
                         if f["tool"] == tool and (not wanted or f["program"] == wanted)), None)
             if hit is None:
-                when = "직전 실패 기록이 없어, 도구 실패 때가 아니라 대화를 시작할 때 붙습니다."
+                when = f"직전 실패 기록이 없어, 도구 실패 때가 아니라 {ctx.when()}"
             else:
                 bound = {"tool": tool, "program": hit["program"], "code": hit["code"], "shape": hit["shape"]}
                 label = " · ".join(x for x in (tool, hit["program"], f"종료 코드 {hit['code']}" if hit["code"] != "-" else "")

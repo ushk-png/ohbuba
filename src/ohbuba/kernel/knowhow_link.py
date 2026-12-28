@@ -74,7 +74,10 @@ def tool_hooks(kernel: Any) -> dict[str, Any]:
             links.edit_meta(ohbuba_home(), item_id,
                             lambda row: row.update({"approved": day, **({"source": where} if where else {})}))
 
-    return {"source": source, "saved": saved}
+    def when() -> str:
+        return "요청에 맞을 때 대화 끝에 붙습니다." if on(kernel) else "대화를 시작할 때 붙습니다."
+
+    return {"source": source, "saved": saved, "when": when}
 
 
 def pool(kernel: Any) -> list[dict[str, Any]]:
