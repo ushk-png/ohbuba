@@ -34,7 +34,7 @@ def _run_row(record: dict[str, Any]) -> dict[str, Any]:
     def rows(key: str) -> list[dict[str, Any]]:
         return [{"title": e["title"], "before": sum(t is True for t in e["before"]), "before_n": len(e["before"]),
                  "after": sum(t is True for t in e["after"]), "after_n": len(e["after"]),
-                 "reused": e["reused"], "skipped": e["skipped"], "notes": e["notes"][:3]}
+                 "reused": e["reused"], "skipped": e["skipped"], "notes": list(dict.fromkeys(e["notes"]))[:3]}
                 for e in record.get(key, [])]
 
     return {**{k: record.get(k) for k in ("id", "kind", "ref", "date", "model", "state", "note", "verdict", "cost_usd")},
