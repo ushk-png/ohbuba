@@ -926,13 +926,18 @@ class Kernel:
         """멈춘 작업을 이어 갈 명령. 한도로 멈췄으면 `/계속`, 그 밖의 일시 정지는 `/재개`, 멈춘 작업이 없으면 None."""
         paused = self._paused
         if paused is None:
-            return None
+            return "/계속" if step5c_hooks.stored(self) else None
         return "/계속" if paused.kind == "limit" else "/재개"
 
     def continue_after_limit(self) -> str:
         """한도로 멈춘 작업을 사용자의 명시적 결정으로 이어 간다(Rev 2.3 W4). 수준 규칙과 상관없이 기본 한도만큼 더 준다.
         단 상위 시간 한도와 하루 예산은 넘지 못한다. 이어 갈 수 없으면 이유를 돌려주고 멈춘 채로 둔다."""
         paused = self._paused
+        if paused is None and step5c_hooks.stored(self):  # 다시 켠 뒤 등: 저장해 둔 남은 항목을 새 실행으로 잇는다
+            if self._spent_today() is not None and self._spent_today() >= self._config.daily_usd:
+                return "하루 예산에 닿아 이어 갈 수 없습니다."
+            self.handle(step5c_hooks.CONTINUE_MESSAGE)
+            return ""
         if paused is None or paused.kind != "limit" or paused.limit_kind is None or paused.granted is None:
             return "이어 갈 한도 중단 작업이 없습니다."
         ctl, kind = self._limits, paused.limit_kind
@@ -1920,10 +1925,13 @@ class Kernel:
                 self._session.citation_optional = citation_optional_for(message, uploads)
                 self._memory.note_user_message(self._session.user_texts[-1])
                 contract_hooks.seed_requirements(self, run, message)
+                step5c_hooks.new_request(self, run, message)
+                step5c_hooks.announce(self, run)
             else:  # /재개·/계속: 대화는 그대로 두고 실패 요약만 끝에 붙인다
                 summary = contract_hooks.failure_notice(self)
                 if summary:
                     supervisor_hooks.inject_notice(self, "failure_summary", summary)
+                step5c_hooks.resume_run(self, run)
             ending = self._loop(run)
         except KeyboardInterrupt:
             self._plan_check.finish(run)
@@ -1961,6 +1969,8 @@ class Kernel:
         step5c_tail = step5c_hooks.finish_run(self, run, ending.run_status)
         if step5c_tail and ending.text:
             ending = replace(ending, text=ending.text + step5c_tail)
+        elif step5c_tail:  # 시간 한도처럼 본문 없이 끝난 실행: 답 끝 줄로 붙인다
+            run.command_notes.append(step5c_tail.strip())
         guess_line = intent_checks.finish_run(self, run, ending.text or "", answered=ending.outcome == "answer")
         verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
         if guess_line:  # 확인 상태 판정은 모델의 답만 보도록 뒤에 붙인다
@@ -2607,6 +2617,7 @@ class Kernel:
             if self._midrun_available():
                 self._apply_midrun(run)
             self._plan_check.poll(run)
+            step5c_hooks.announce(self, run)  # 항목을 알게 되면 바로 한 줄(기다리지 않는다)
             for notice in intent_hooks.take_notices(self):  # 사용자가 화면에서 뺀·합친 항목
                 supervisor_hooks.inject_notice(self, "intent_edit", notice)
             for notice in prohibit_hooks.take_notices(run):
@@ -2668,6 +2679,7 @@ class Kernel:
             latency = self._clock.monotonic() - mono_start
             raw_text = response.text or ""  # 대화 문맥에는 원문을, 그 밖에는 숨은 줄을 뗀 글을 쓴다
             response = intent_hooks.strip(self, run, response)
+            step5c_hooks.announce(self, run)
             if was_cut(response.text or ""):
                 run.stream_guard_fired = True
                 self._observer.note_event(run.run_id, "stream_guard_fired", "cuts=1")  # 반복 출력 차단이 글을 잘랐다(횟수만)
@@ -3219,6 +3231,8 @@ class Kernel:
         blocked_retry, step5c_hint = step5c_hooks.before_tool(self, run, name, args)
         if blocked_retry is not None:
             return ToolResult(False, blocked_retry, keep_full=True)
+        if verdict is None and (later := step5c_hooks.defer(self, run, name, args, tool)) is not None:
+            return ToolResult(False, later, keep_full=True)
         if verdict is None:
             verdict = self._gate.review(tool, args, self._env, run_id=run.run_id,
                                         user_texts=self._session.user_texts, model_note=self._model_note)

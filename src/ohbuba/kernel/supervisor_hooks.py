@@ -26,7 +26,7 @@ NOTICE_KINDS = ("nudge", "seed", "open_notice",  # 기존 재촉, 시드 알림,
                 "meta_evidence", "failure_summary",  # 하네스 묶음 1-1b
                 "checkpoint", "verify",  # 하네스 묶음 1-2차(kernel/checkpoint_hooks.py)
                 "escalation",  # 막혔을 때의 조언(kernel/stuck.py)
-                "intent_edit", "intent_check", "signal",
+                "intent_edit", "intent_check", "signal", "continuation",
                 "prohibit", "gear")  # 사용자가 화면에서 뺀·합친 항목(kernel/intent_hooks.py)
 LIMIT_KINDS = ("time", "cost", "steps")
 STOP_STATUS = "supervisor_stop"  # 실행 상태 이름(runs.status). 사용자에게 보이는 문구가 아니다

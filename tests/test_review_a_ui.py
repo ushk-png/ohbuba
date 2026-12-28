@@ -200,6 +200,7 @@ def test_settings_are_grouped_so_general_stays_short_and_names_do_not_collide():
 
     code = js()
     script = "\n".join([
+        _block(code, "  var WORKSTYLE_KEYS = [", "];"),
         _block(code, "  var GROUPS = [", "];"), _block(code, "  var CATEGORIES = [", "];"),
         _block(code, "  function categoryOf(group) {", "\n  }"), _block(code, "  function groupOf(key) {", "\n  }"),
         _block(code, "  var HIDDEN_KEYS = {", "};"),
@@ -211,8 +212,11 @@ def test_settings_are_grouped_so_general_stays_short_and_names_do_not_collide():
     got = _json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True,
                                      encoding="utf-8").stdout)
     freq = 3  # "자주 쓰는 설정"은 위 키를 한 번 더 보인다
-    assert len(got["cats"]["일반"]) + freq <= 10, got["cats"]["일반"]
-    assert all(k.startswith(("ui.", "queue.")) for k in got["cats"]["일반"])
+    workstyle = {"methods.enabled", "gear.enabled", "signals.enabled", "multi_item.enabled"}  # "작업 방식" 묶음(사용자 결정)
+    rest = [k for k in got["cats"]["일반"] if k not in workstyle]
+    assert set(got["cats"]["일반"]) - set(rest) == workstyle
+    assert len(rest) + freq <= 10, rest
+    assert all(k.startswith(("ui.", "queue.")) for k in rest)
     assert "예산과 모델" not in got["groups"] and "예산과 한도" in got["groups"]
     assert all(k in got["cats"]["연결과 모델"] for k in ("pairing.code_digits", "attachments.keep_days"))
     assert "memory.session_retention_days" not in sum(got["cats"].values(), [])  # 옛 키는 숨긴다

@@ -22,6 +22,7 @@ from typing import Any
 from ohbuba.safety.approval import Card, action_hash
 from ohbuba.safety.scope import Scope
 from ohbuba.safety.secrets import redact
+from ohbuba.schedule import resume
 from ohbuba.schedule.limits import consecutive_limit_stops
 from ohbuba.schedule.nongit import NONGIT_WARNING, settle
 from ohbuba.schedule.present import (
@@ -41,7 +42,7 @@ _SERVICE: dict[str, Any] = {}
 LOCAL_CHANNELS = (None, "cli", "web")
 HISTORY_ROWS = 10
 RESULT_SHOW_CHARS = 1500
-USAGE = ("사용법: /예약 · /예약 만들기 <말> · /예약 실행 <ID> · /예약 일시정지 <ID> · /예약 재개 <ID> · "
+USAGE = ("사용법: /예약 · /예약 만들기 <말> · /예약 실행 <ID> · /예약 이어하기 <ID> [새로] [추가=금액] · /예약 일시정지 <ID> · /예약 재개 <ID> · "
          "/예약 수정 <ID> [이름= 일정= 시간= 비용= 단계= 범위= 승인필요시= 기억= 알림= 만료= 스킬= 지시문=] · "
          "/예약 삭제 <ID> · /예약 기록 <ID>")
 LOCAL_ONLY = "이 명령은 이 컴퓨터(웹 화면이나 터미널)에서만 할 수 있습니다. 예약 설정은 보호 항목이라 원격에서 바꾸지 않습니다."
@@ -93,7 +94,8 @@ def _now(kernel: Any) -> datetime:
     return datetime.fromtimestamp(clock.time(), UTC)
 
 
-def schedule_command(rest: str, kernel: Any, channel: str | None = None) -> str:
+def schedule_command(rest: str, kernel: Any, channel: str | None = None, *, user: str | None = None,
+                     by_model: bool = False) -> str:
     sub, _, arg = rest.strip().partition(" ")
     arg = arg.strip()
     remote = channel not in LOCAL_CHANNELS
@@ -110,6 +112,10 @@ def schedule_command(rest: str, kernel: Any, channel: str | None = None) -> str:
             return f"예약 {sid}을(를) 찾지 못했습니다. /예약 으로 목록을 보세요."
         if sub == "실행":
             return _run_now(sid)
+        if sub == "이어하기":
+            if by_model:
+                return "이어하기는 사용자만 할 수 있습니다. /예약 이어하기 <ID>를 직접 입력하거나 화면 단추를 눌러 주세요."
+            return _resume_stopped(sid, more.strip(), remote or user == "web-remote")
         if sub == "일시정지":
             store.set_enabled(sid, False)
             return f"예약 {sid}을(를) 껐습니다. 다시 켜려면 /예약 재개 {sid}"
@@ -212,6 +218,32 @@ def _run_now(sid: str) -> str:
     return run_now_result(sid)[1]
 
 
+def resume_stopped_result(sid: str, *, data_mode: str, extra: Any, remote: bool) -> tuple[bool, str]:
+    """멈춘 실행 이어하기. 명령과 웹 단추가 함께 쓴다. 더할 금액은 이 컴퓨터에서만 받는다."""
+    amount = resume.parse_extra(extra)
+    if amount is None:
+        return False, "더할 금액은 0 이상의 숫자로 적어 주세요."
+    if amount > 0 and remote:
+        return False, "비용 추가는 이 컴퓨터에서만 할 수 있습니다. 남은 금액으로만 이어 가려면 추가 없이 다시 하세요."
+    loop = _SERVICE.get("loop")
+    if loop is None:
+        return False, "예약 실행이 켜져 있지 않아(schedule.enabled, ohbuba web·service 실행 중) 이어 갈 수 없습니다."
+    ok, text = loop.scheduler.resume_stopped(sid, data_mode=data_mode, extra_usd=amount)
+    return ok, text if ok else f"이어 가지 못했습니다: {text}"
+
+
+def _resume_stopped(sid: str, options: str, remote: bool) -> str:
+    data_mode, extra = "saved", ""
+    for word in options.split():
+        if word == "새로":
+            data_mode = "refresh"
+        elif word.startswith("추가="):
+            extra = word[len("추가="):]
+        else:
+            return "사용법: /예약 이어하기 <ID> [새로] [추가=금액]"
+    return resume_stopped_result(sid, data_mode=data_mode, extra=extra, remote=remote)[1]
+
+
 def resume_result(store: ScheduleStore, sid: str, check_with: str | None = None) -> tuple[bool, str]:
     """예약 켜기. (켰는지, 사용자에게 보일 문장). check_with는 파일이 바뀌었을 때 확인하는 방법(웹은 '파일 확인' 단추)."""
     sched = store.load(sid)
@@ -248,7 +280,7 @@ def _history(store: ScheduleStore, sid: str, remote: bool) -> str:
             stamp = local(datetime.fromisoformat(when), tz) if isinstance(when, str) else "?"
         except ValueError:
             stamp = "?"
-        manual = " (직접 실행)" if r.get("trigger") == "manual" else ""
+        manual = {"manual": " (직접 실행)", "resume": " (이어하기)"}.get(str(r.get("trigger")), "")
         lines.append(f"- {stamp}{manual} " + one_line(name, r, STATUS_LABELS).split("] ", 1)[-1])
         if r.get("tools") or r.get("tools_skipped"):  # 도구: 목록에 넣은 것(버전)과 넣지 못한 것(이유)
             used_t = ", ".join(r.get("tools") or []) or "없음"
