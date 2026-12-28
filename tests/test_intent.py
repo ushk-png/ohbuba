@@ -599,3 +599,44 @@ def test_after_a_new_record_later_writes_are_not_returned(tmp_path):
     _run_turn_via_gw(gw, rig, "a 만들어 줘")
     assert (rig.session.workspace.primary / "b.txt").exists()
     assert not rig.observer.rows("events", kind="intent_midrun_reminder")
+
+
+def _change_type_during_work(tmp_path, *, methods: bool, during: bool = True):
+    config = Config()
+    config.raw["methods"]["enabled"] = methods
+    rig = None
+
+    def change(_request):
+        row_id = intent_hooks.view(rig.kernel)["items"][0]["id"]
+        assert intent_hooks.edit(rig.kernel, {"op": "type", "ids": [row_id], "type": 4}) == {"ok": True}
+        return tool_response(("files_read", {"path": "a.txt"}))
+
+    first = tool_response(("intent_set", {"relation": "새 일", "items": [{"goal": "로그 오류", "type": "고치기"}]}))
+    steps = [first, change, text_response("끝")] if during else [first, text_response("끝"), text_response("둘")]
+    rig = make_rig(tmp_path, steps, config=config)
+    (rig.workspace_root / "a.txt").write_text("x\n", encoding="utf-8")
+    rig.kernel.handle("로그 오류 고쳐 줘")
+    if not during:
+        row_id = intent_hooks.view(rig.kernel)["items"][0]["id"]
+        intent_hooks.edit(rig.kernel, {"op": "type", "ids": [row_id], "type": 4})
+        rig.kernel.handle("계속")
+    return rig
+
+
+def _type_notices(request):
+    return [m["content"] for m in request.messages if "유형을 바꿨습니다" in str(m.get("content"))]
+
+
+@pytest.mark.parametrize("methods", [True, False])
+def test_type_change_during_work_is_told_once_without_touching_the_front(tmp_path, methods):
+    rig = _change_type_during_work(tmp_path, methods=methods)
+    before, after = rig.model.requests[1], rig.model.requests[2]
+    (note,) = _type_notices(after)
+    assert not _type_notices(before) and "로그 오류" in note and "원인 찾기" in note
+    assert ("방법표" in note) is methods
+    assert after.messages[0] == before.messages[0] and after.tools == before.tools
+
+
+def test_type_change_between_runs_adds_no_notice(tmp_path):
+    rig = _change_type_during_work(tmp_path, methods=True, during=False)
+    assert not any(_type_notices(r) for r in rig.model.requests)

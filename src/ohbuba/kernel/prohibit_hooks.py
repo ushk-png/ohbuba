@@ -24,6 +24,7 @@ from ohbuba.kernel import prohibit
 from ohbuba.safety import origin
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.approval import Card, action_hash, unanswered
+from ohbuba.safety.modes import AUTO
 from ohbuba.safety.pathcheck import is_within, real_path
 from ohbuba.safety.readonly_shell import classify_shell_command
 from ohbuba.safety.secrets import redact
@@ -319,9 +320,14 @@ def check(kernel: Any, run: Any, prepared: Any) -> ToolResult | None:
             rule.asked = True
         items = "\n".join(f"- id {r.row_id}: {r.sentence}" for r in fresh)
         return _refuse(kernel, run, prepared, ASK_MODEL.format(items=items), "")
+    nobody = ""  # 물을 수 없는 까닭(작업 설계서: 예약과 자동 방식)
     if kernel._unattended is not None or kernel._session.kind == "scheduled":
+        nobody = "물을 사람이 없어 하지 않았습니다"
+    elif getattr(kernel._approver, "approval_mode", None) == AUTO:
+        nobody = "자동 방식이라 묻지 않고 하지 않았습니다"
+    if nobody:
         run.prohibit.stopped.update(_key(r) for r in unclear)
-        return _refuse(kernel, run, prepared, HELD_TEXT.format(why="물을 사람이 없어 하지 않았습니다", sentence=sentences),
+        return _refuse(kernel, run, prepared, HELD_TEXT.format(why=nobody, sentence=sentences),
                        f"금지 대상이 불분명해 하지 않았어요: {unclear[0].sentence}")
     return _ask_user(kernel, run, prepared, unclear, sentences)
 

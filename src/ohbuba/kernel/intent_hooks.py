@@ -302,6 +302,7 @@ def edit(kernel: Any, data: dict[str, Any]) -> dict[str, Any]:
     ids = [x for x in data.get("ids", []) if isinstance(x, int)] if isinstance(data.get("ids"), list) else []
     changed: list[intent.Item] = []
     with current.lock:
+        was = next((i.shown_type for i in current.active() if ids and i.row_id == ids[0]), None)
         if op == "type" and len(ids) == 1 and isinstance(data.get("type"), int):
             item = current.set_type(ids[0], data["type"])
             changed = [item] if item else []
@@ -315,6 +316,14 @@ def edit(kernel: Any, data: dict[str, Any]) -> dict[str, Any]:
             current.notices.append(f"{NOTICE_HEAD} 사용자가 항목을 뺐습니다: {changed[0].goal}. 이 항목은 하지 마세요.")
         elif kernel._run is not None and op == "merge":
             current.notices.append(f"{NOTICE_HEAD} 사용자가 항목을 하나로 합쳤습니다: {changed[0].goal}")
+        elif kernel._run is not None and op == "type" and changed[0].shown_type != was:
+            from ohbuba.kernel import methods_hooks  # methods_hooks가 이 모듈을 가져온다
+
+            name = intent.TYPES[changed[0].shown_type]
+            note = f"{NOTICE_HEAD} 사용자가 항목의 유형을 바꿨습니다: {changed[0].goal} → {name}."
+            if methods_hooks.settings(kernel)[0] and changed[0].shown_type:
+                note += f" 이제부터 방법표의 '{name}' 줄을 따르세요."
+            current.notices.append(note)
         sync_requirements(kernel._session, current)
     _safe(kernel, "저장", lambda: store(kernel).save_items(kernel.last_run_id or 0, kernel._session.conversation_id, changed))
     return {"ok": True}

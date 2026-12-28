@@ -401,3 +401,27 @@ def test_the_undo_button_needs_the_csrf_value_and_restores_only_the_saved_file(t
     finally:
         s.stop.set()
         s.thread.join(10)
+
+
+def _unclear_edit_steps():
+    return [tool_response(edit("app.py", "new", "old", 1, 1)), tool_response(edit("app.py", "new", "old", 1, 1)),
+            text_response("끝")]
+
+
+def test_auto_mode_holds_the_unclear_item_without_asking(tmp_path):
+    """자동 방식은 물을 수 없다: 예약처럼 그 일만 보류하고 이유를 알린다."""
+    approver = ScriptedApprover(True)  # 물으면 승인해 버리는 승인자: 물은 것 자체가 실패다
+    approver.approval_mode = "auto"
+    rig = rig_with(tmp_path, _unclear_edit_steps(), approver=approver, files={"app.py": "old\n"})
+    rig.kernel.handle("값을 바꿔. 설정 파일은 고치지 마")
+    assert cards(rig) == [] and read(rig, "app.py") == "old\n"
+    assert "자동 방식이라 묻지 않고 하지 않았습니다" in tool_texts(rig)[1]
+
+
+@pytest.mark.parametrize("mode", ["medium_up", "high_only"])
+def test_other_modes_still_show_one_card(tmp_path, mode):
+    approver = ScriptedApprover(False)
+    approver.approval_mode = mode
+    rig = rig_with(tmp_path, _unclear_edit_steps(), approver=approver, files={"app.py": "old\n"})
+    rig.kernel.handle("값을 바꿔. 설정 파일은 고치지 마")
+    assert len(cards(rig)) == 1 and read(rig, "app.py") == "old\n"
