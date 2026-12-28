@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -392,6 +393,174 @@ def _code_stems(code_files: tuple[str, ...]) -> set[str]:
     return stems
 
 
+_IMPORT_HOPS = 3  # 시험 파일에서 따라가는 import 깊이(2-hop 이상 포함)
+_IMPORT_FILES = 64  # 한 판정에서 읽는 파일 수 상한
+_READ_CHARS = 100_000
+_SKIP_DIRS = frozenset({".git", ".ohbuba", ".venv", "venv", "node_modules", "__pycache__"})
+_JS_SUFFIXES = (".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs")
+_JS_SPEC = re.compile(
+    r"""(?:\bimport\s*\(\s*|\brequire\s*\(\s*|\bfrom\s+|\bimport\s+)['"]([^'"\n]+)['"]"""
+)
+_PY_FROM_RE = re.compile(
+    r"^[ \t]*from[ \t]+(\.*)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)?[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)",
+    re.M,
+)
+_PY_IMPORT_RE = re.compile(r"^[ \t]*import[ \t]+([^\n#]+)", re.M)
+
+
+def _read_source(path: Path) -> str | None:
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(_READ_CHARS * 4)
+    except OSError:
+        return None
+    return data.decode("utf-8", errors="ignore")[:_READ_CHARS]
+
+
+def _inside(root: Path, path: Path) -> Path | None:
+    """작업 공간 안의 실제 파일이면 정규화한 경로, 아니면 None."""
+    try:
+        real = path.resolve()
+        rel = real.relative_to(root.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if _SKIP_DIRS.intersection(rel.parts) or not real.is_file():
+        return None
+    return real
+
+
+def _py_imports(text: str) -> list[tuple[int, str, tuple[str, ...]]]:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return _py_imports_regex(text)
+    found: list[tuple[int, str, tuple[str, ...]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [(0, alias.name, ()) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = tuple(a.name for a in node.names if a.name != "*")
+            found.append((node.level or 0, node.module or "", names))
+    return found
+
+
+def _import_names(raw: str) -> tuple[str, ...]:
+    names = []
+    for part in raw.strip().strip("()").replace("\n", " ").split(","):
+        name = part.strip().split(" as ")[0].strip()
+        if name and name != "*" and name.isidentifier():
+            names.append(name)
+    return tuple(names)
+
+
+def _py_imports_regex(text: str) -> list[tuple[int, str, tuple[str, ...]]]:
+    found: list[tuple[int, str, tuple[str, ...]]] = []
+    for dots, module, names in _PY_FROM_RE.findall(text):
+        found.append((len(dots), module or "", _import_names(names)))
+    for raw in _PY_IMPORT_RE.findall(text):
+        for part in raw.split(","):
+            name = part.strip().split(" as ")[0].strip()
+            if name and all(p.isidentifier() for p in name.split(".")):
+                found.append((0, name, ()))
+    return found
+
+
+def _py_module_files(base: Path, dotted: str) -> list[Path]:
+    """dotted 모듈과 그 상위 패키지(__init__.py)의 후보 경로."""
+    out: list[Path] = []
+    cur = base
+    for part in [p for p in dotted.split(".") if p]:
+        cur = cur / part
+        out.append(cur / "__init__.py")
+        out.append(cur.with_name(cur.name + ".py"))
+    return out
+
+
+def _search_bases(root: Path, importer: Path) -> list[Path]:
+    bases = [importer.parent, root, root / "src"]
+    for parent in importer.parents:
+        if parent == root:
+            break
+        bases.append(parent)
+    return list(dict.fromkeys(bases))
+
+
+def _py_targets(root: Path, importer: Path, imports: list[tuple[int, str, tuple[str, ...]]]) -> list[Path]:
+    out: list[Path] = []
+    for level, module, names in imports:
+        if level:
+            base = importer.parent
+            for _ in range(level - 1):
+                base = base.parent
+            bases = [base]
+        else:
+            bases = _search_bases(root, importer)
+        for base in bases:
+            if module:
+                out += _py_module_files(base, module)
+                sub_base = base.joinpath(*module.split("."))
+            else:
+                sub_base = base
+            for name in names:
+                out += _py_module_files(sub_base, name)
+    return out
+
+
+def _js_targets(importer: Path, text: str) -> list[Path]:
+    out: list[Path] = []
+    for spec in _JS_SPEC.findall(text):
+        if not spec.startswith("."):
+            continue  # 외부 패키지·별칭은 따라가지 않는다
+        raw = importer.parent / spec
+        cands = [raw] if raw.suffix in _JS_SUFFIXES else []
+        cands += [raw.with_name(raw.name + ext) for ext in _JS_SUFFIXES]
+        cands += [raw / ("index" + ext) for ext in _JS_SUFFIXES]
+        out += cands
+    return out
+
+
+def _reaches_changed(
+    root: Path, start: Path, changed: tuple[str, ...], stems: set[str], budget: list[int],
+) -> bool:
+    """start에서 작업 공간 안 import를 제한된 깊이로 따라가 바뀐 파일에 닿는지 본다."""
+    changed_norm = [c.replace("\\", "/").lstrip("./").lower() for c in changed]
+    seen = {start}
+    frontier = [start]
+    for _hop in range(_IMPORT_HOPS):
+        nxt: list[Path] = []
+        for current in frontier:
+            if budget[0] <= 0:
+                return False
+            budget[0] -= 1
+            text = _read_source(current)
+            if text is None:
+                continue
+            if current.suffix == ".py":
+                cands = _py_targets(root, current, _py_imports(text))
+            elif current.suffix in _JS_SUFFIXES:
+                cands = _js_targets(current, text)
+            else:
+                continue
+            for cand in cands:
+                real = _inside(root, cand)
+                if real is None or real in seen:
+                    continue
+                seen.add(real)
+                rel = real.relative_to(root).as_posix().lower()
+                if any(rel == c or rel.endswith("/" + c) or c.endswith("/" + rel) for c in changed_norm):
+                    return True
+                if real.stem.lower() in stems:
+                    return True
+                body = _read_source(real)
+                if body is not None and any(re.search(rf"\b{re.escape(s)}\b", body.lower()) for s in stems):
+                    return True
+                nxt.append(real)
+        frontier = nxt
+        if not frontier:
+            break
+    return False
+
+
 def assess_test_relevance(
     code_files: tuple[str, ...],
     test_commands: tuple[str, ...],
@@ -430,6 +599,11 @@ def assess_test_relevance(
                 if any(re.search(rf"\b{re.escape(s)}\b", text) for s in stems):
                     return "related"
         if readable > 0:
+            budget = [_IMPORT_FILES]
+            for target in all_targets:
+                start = _inside(root.resolve(), root / target)
+                if start is not None and _reaches_changed(root.resolve(), start, code_files, stems, budget):
+                    return "related"
             return "unrelated"
     return "unknown"
 
