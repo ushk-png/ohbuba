@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ohbuba.dbconn import fetchall
 from ohbuba.kernel import intent_hooks, multi_item, supervisor_hooks
 from ohbuba.safety.approval import action_hash
 from ohbuba.safety.card_reduce_suggest import find_frequent_card_candidates
@@ -186,8 +187,8 @@ def resume_run(kernel: Any, run: Any) -> None:
 
 
 def _saved_denials(kernel: Any, run_id: int) -> list[multi_item.DeniedAction]:
-    rows = kernel._observer.db.execute(
-        "SELECT detail FROM events WHERE run_id = ? AND kind = 'denied_action' ORDER BY id", (run_id,)).fetchall()
+    rows = fetchall(kernel._observer.db,
+        "SELECT detail FROM events WHERE run_id = ? AND kind = 'denied_action' ORDER BY id", (run_id,))
     parsed = []
     for row in rows:
         try:

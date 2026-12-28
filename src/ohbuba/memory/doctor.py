@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ohbuba.dbconn import fetchone
 from ohbuba.memory.store import MemoryStore
 from ohbuba.sessionlog import SessionLog
 
@@ -44,7 +45,7 @@ def _index(home: Path, mem: dict[str, Any], rebuild: bool) -> list[tuple[str, st
         done = "기록과 색인이 맞음" + (f"(색인을 기다리는 기록 {waiting}건은 다음 대화 때 저절로 채워짐)" if waiting else "")
         out = [("ok", "세션 색인", done, "")] if problem is None else [
             ("warn", "세션 색인", problem, "ohbuba doctor --rebuild-index")]
-        old = log._db.execute("SELECT COUNT(*) FROM messages WHERE ts < ?", (time.time() - OLD_DAYS * 86400,)).fetchone()[0]
+        old = fetchone(log._db, "SELECT COUNT(*) FROM messages WHERE ts < ?", (time.time() - OLD_DAYS * 86400,))[0]
         if old:
             out.append(("warn", "오래된 세션 기록", f"{OLD_DAYS}일이 지난 기록 {old}건",
                         "memory.session_retention_days를 정하면 시작 때 지웁니다(0이면 지우지 않음)"))

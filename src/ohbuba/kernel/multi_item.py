@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from ohbuba.dbconn import SharedDb
+from ohbuba.dbconn import SharedDb, fetchone
 
 MANY_ITEMS_THRESHOLD = 6
 NEW_CONVERSATION_MIN_CHARS = 60
@@ -560,7 +560,7 @@ class ContinuationStore:
     def latest(self, conversation_id: str, *, only_open: bool = True) -> dict[str, Any] | None:
         clause = "AND resumed_run_id IS NULL" if only_open else ""
         with self._db:
-            row = self._db.execute(
+            row = fetchone(self._db,
                 f"""
                 SELECT id, run_id, conversation_id, created_at, reason,
                        done_items_json, remaining_items_json, intent_version, file_state_json, resumed_run_id
@@ -569,7 +569,7 @@ class ContinuationStore:
                 ORDER BY id DESC LIMIT 1
                 """,
                 (str(conversation_id),),
-            ).fetchone()
+            )
         if row is None:
             return None
         return {

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ohbuba.clock import Clock, SystemClock
-from ohbuba.dbconn import SharedDb
+from ohbuba.dbconn import SharedDb, fetchall, fetchone
 from ohbuba.safety.secrets import redact
 
 MIN_QUOTE_CHARS = 4
@@ -86,7 +86,7 @@ class Ledger:
         return self._get(int(cur.lastrowid or 0))
 
     def _get(self, entry_id: int) -> LedgerEntry:
-        row = self._db.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+        row = fetchone(self._db, "SELECT * FROM ledger WHERE id = ?", (entry_id,))
         return LedgerEntry(**{k: row[k] for k in LedgerEntry.__dataclass_fields__})
 
     # ---- 쓰기 (모델 경로는 인용 검증을 거친다)
@@ -119,10 +119,10 @@ class Ledger:
         return self._get(entry_id)
 
     def _find(self, entry_id: int, status: str) -> LedgerEntry | None:
-        row = self._db.execute(
+        row = fetchone(self._db,
             "SELECT id FROM ledger WHERE id = ? AND session_id = ? AND status = ?",
             (entry_id, self.session_id, status),
-        ).fetchone()
+        )
         return self._get(entry_id) if row else None
 
     # ---- 읽기
@@ -132,5 +132,5 @@ class Ledger:
         if kind:
             sql += " AND kind = ?"
             params.append(kind)
-        rows = self._db.execute(sql + " ORDER BY id", params).fetchall()
+        rows = fetchall(self._db, sql + " ORDER BY id", params)
         return [self._get(r["id"]) for r in rows]

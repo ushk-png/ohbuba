@@ -11,6 +11,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
+from ohbuba.dbconn import fetchall, fetchone
 from ohbuba.safety.secrets import redact
 
 # 저장은 번호로 한다. 번호의 뜻은 바꾸지 않고, 새 유형은 뒤에 더한다
@@ -231,7 +232,7 @@ class Store:
     def __init__(self, db: Any) -> None:
         self._db = db
         db.executescript(SCHEMA)
-        if "gear" not in {row[1] for row in db.execute("PRAGMA table_info(intent_items)")}:  # 2~4단계의 DB
+        if "gear" not in {row[1] for row in fetchall(db, "PRAGMA table_info(intent_items)")}:  # 2~4단계의 DB
             with db:
                 db.execute("ALTER TABLE intent_items ADD COLUMN gear INTEGER NOT NULL DEFAULT 0")
 
@@ -277,11 +278,11 @@ class Store:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         with self._db:
             self._db.execute("INSERT OR IGNORE INTO intent_configs (hash, parts, ts) VALUES (?,?,?)", (digest, text, ts))
-            return int(self._db.execute("SELECT id FROM intent_configs WHERE hash = ?", (digest,)).fetchone()["id"])
+            return int(fetchone(self._db, "SELECT id FROM intent_configs WHERE hash = ?", (digest,))["id"])
 
     def rows(self, table: str) -> list[dict[str, Any]]:
         """읽기용(시험)."""
         if table not in {"intent_records", "intent_items", "intent_configs", "intent_messages"}:
             raise ValueError(table)
         order = "run_id" if table == "intent_records" else "id"
-        return [dict(r) for r in self._db.execute(f"SELECT * FROM {table} ORDER BY {order}").fetchall()]
+        return [dict(r) for r in fetchall(self._db, f"SELECT * FROM {table} ORDER BY {order}")]

@@ -110,31 +110,33 @@ def _collect(proc: subprocess.Popen[bytes], fd: int, timeout: float) -> tuple[by
     timed_out = capped = abandoned = False
     deadline = time.monotonic() + timeout
     kill_deadline: float | None = None
-    with selectors.DefaultSelector() as sel:
-        sel.register(fd, selectors.EVENT_READ)
-        while True:
-            now = time.monotonic()
-            if kill_deadline is None and now >= deadline:
-                timed_out = True
-                _kill_tree(proc)
-                kill_deadline = now + KILL_WAIT_SEC
-            if kill_deadline is not None and now >= kill_deadline:
-                abandoned = True
-                break
-            if not sel.select((kill_deadline or deadline) - now):
-                continue
-            try:
-                data = os.read(fd, _CHUNK)
-            except BlockingIOError:
-                continue
-            if not data:
-                break
-            buf += data
-            if len(buf) > READ_CAP_BYTES:
-                capped = True
-                _kill_tree(proc)
-                break
-    os.close(fd)  # 상한 초과나 포기면 남은 출력은 버린다(파이프를 쥔 자손은 쓰기에서 끝난다)
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(fd, selectors.EVENT_READ)
+            while True:
+                now = time.monotonic()
+                if kill_deadline is None and now >= deadline:
+                    timed_out = True
+                    _kill_tree(proc)
+                    kill_deadline = now + KILL_WAIT_SEC
+                if kill_deadline is not None and now >= kill_deadline:
+                    abandoned = True
+                    break
+                if not sel.select((kill_deadline or deadline) - now):
+                    continue
+                try:
+                    data = os.read(fd, _CHUNK)
+                except BlockingIOError:
+                    continue
+                if not data:
+                    break
+                buf += data
+                if len(buf) > READ_CAP_BYTES:
+                    capped = True
+                    _kill_tree(proc)
+                    break
+    finally:  # 예외가 나도 닫는다. 상한 초과나 포기면 남은 출력은 버린다(파이프를 쥔 자손은 쓰기에서 끝난다)
+        os.close(fd)
     abandoned = _reap(proc) or abandoned
     return bytes(buf), timed_out, capped, abandoned
 

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ohbuba.dbconn import fetchall
 from ohbuba.safety.pathcheck import is_within, real_path
 from ohbuba.safety.paths import resolve_home
 from ohbuba.safety.secrets import redact
@@ -418,7 +419,7 @@ class Store:
                 rule.row_id = int(cur.lastrowid or 0)
 
     def load(self, conversation_id: str) -> list[Rule]:
-        rows = self._db.execute("SELECT * FROM prohibitions WHERE conversation_id = ? ORDER BY id", (conversation_id,)).fetchall()
+        rows = fetchall(self._db, "SELECT * FROM prohibitions WHERE conversation_id = ? ORDER BY id", (conversation_id,))
         out = []
         for row in rows:
             targets = json.loads(row["targets"])

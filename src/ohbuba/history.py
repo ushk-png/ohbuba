@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from ohbuba.context import estimate_tokens
+from ohbuba.dbconn import fetchall
 from ohbuba.errors import ConversationBusy
 from ohbuba.sessionlog import PAGE, SessionLog, make_title
 
@@ -178,7 +179,7 @@ def resolve(kernel: Any, ref: str, channel: str | None = None) -> str | None:
         return shown[int(ref) - 1]
     if len(ref) >= 8 and all(c in "0123456789abcdef" for c in ref.lower()):
         log: SessionLog = kernel._session_log
-        rows = log.db.execute("SELECT id FROM conversations WHERE id LIKE ?", (ref.lower() + "%",)).fetchall()
+        rows = fetchall(log.db, "SELECT id FROM conversations WHERE id LIKE ?", (ref.lower() + "%",))
         if len(rows) == 1:
             return str(rows[0]["id"])
     return None
@@ -369,11 +370,11 @@ def workcard_ids(log: SessionLog, cid: str) -> list[str]:
     열린 대화 하나의 메시지에서 출발하므로 다른 대화의 카드를 훑지 않는다."""
     marks = ",".join("?" for _ in WORKCARD_TOOLS)
     try:
-        rows = log.db.execute(
+        rows = fetchall(log.db,
             f"SELECT a.detail FROM audit a JOIN runs r ON r.id = a.run_id WHERE a.kind = 'result' AND a.ok = 1 "
             f"AND a.tool IN ({marks}) AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ? "
             "AND m.session_id = r.session_id AND m.ts BETWEEN r.started_at - 2 AND COALESCE(r.ended_at, r.started_at + 86400) + 2) "
-            "ORDER BY a.id", (*WORKCARD_TOOLS, cid)).fetchall()
+            "ORDER BY a.id", (*WORKCARD_TOOLS, cid))
     except sqlite3.Error:  # 호출·감사 표가 아직 없으면(새 설치) 카드도 없다
         return []
     found: list[str] = []

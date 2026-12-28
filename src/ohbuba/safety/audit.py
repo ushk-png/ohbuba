@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ohbuba.clock import Clock, SystemClock
-from ohbuba.dbconn import SharedDb
+from ohbuba.dbconn import SharedDb, fetchall, fetchone
 from ohbuba.safety.secrets import redact
 
 SCHEMA = """
@@ -143,36 +143,36 @@ class AuditLog:
 
     def first_ts(self, kinds: tuple[str, ...]) -> float | None:
         marks = ",".join("?" for _ in kinds)
-        row = self._db.execute(f"SELECT MIN(ts) FROM audit WHERE kind IN ({marks})", kinds).fetchone()
+        row = fetchone(self._db, f"SELECT MIN(ts) FROM audit WHERE kind IN ({marks})", kinds)
         return None if row is None or row[0] is None else float(row[0])
 
     def has(self, kind: str, detail: str) -> bool:
-        return self._db.execute("SELECT 1 FROM audit WHERE kind = ? AND detail = ? LIMIT 1", (kind, detail)).fetchone() is not None
+        return fetchone(self._db, "SELECT 1 FROM audit WHERE kind = ? AND detail = ? LIMIT 1", (kind, detail)) is not None
 
     def last_id(self) -> int:
         """감사 표의 마지막 줄 번호(비어 있으면 0)."""
-        row = self._db.execute("SELECT MAX(id) FROM audit").fetchone()
+        row = fetchone(self._db, "SELECT MAX(id) FROM audit")
         return int(row[0]) if row is not None and row[0] is not None else 0
 
     def denials_after(self, last_id: int) -> list[sqlite3.Row]:
         """last_id보다 뒤에 생긴 거부 줄만 읽는다(표 전체를 읽지 않는다)."""
-        return self._db.execute("SELECT * FROM audit WHERE id > ? AND kind = 'denial' ORDER BY id",
-                                (int(last_id),)).fetchall()
+        return fetchall(self._db, "SELECT * FROM audit WHERE id > ? AND kind = 'denial' ORDER BY id",
+                                (int(last_id),))
 
     def denial_details(self, run_id: int) -> list[str]:
         """이 실행의 거부 줄에 적힌 이유(개선 후보 수집)."""
-        rows = self._db.execute("SELECT detail FROM audit WHERE kind = 'denial' AND run_id = ?", (run_id,)).fetchall()
+        rows = fetchall(self._db, "SELECT detail FROM audit WHERE kind = 'denial' AND run_id = ?", (run_id,))
         return [str(r["detail"] or "") for r in rows]
 
     def denied_after(self, last_id: int, run_id: int) -> bool:
         """last_id보다 뒤에 이 실행의 거부 줄이 있는가."""
-        return self._db.execute("SELECT 1 FROM audit WHERE id > ? AND kind = 'denial' AND run_id = ? LIMIT 1",
-                                (int(last_id), int(run_id))).fetchone() is not None
+        return fetchone(self._db, "SELECT 1 FROM audit WHERE id > ? AND kind = 'denial' AND run_id = ? LIMIT 1",
+                                (int(last_id), int(run_id))) is not None
 
     def rows(self, kind: str | None = None) -> list[sqlite3.Row]:
         if kind:
-            return self._db.execute("SELECT * FROM audit WHERE kind = ? ORDER BY id", (kind,)).fetchall()
-        return self._db.execute("SELECT * FROM audit ORDER BY id").fetchall()
+            return fetchall(self._db, "SELECT * FROM audit WHERE kind = ? ORDER BY id", (kind,))
+        return fetchall(self._db, "SELECT * FROM audit ORDER BY id")
 
     # ---- 재시작 규칙: 실행 의도와 완료 표시
     def begin_intent(self, *, run_id: int | None, tool: str, args: str, action_hash: str) -> int:
@@ -195,11 +195,11 @@ class AuditLog:
         _ = self.session_id  # 지금 대화의 값도 이 프로세스의 것으로 센다
         own = sorted(self._own_ids)
         marks = ",".join("?" for _ in own)
-        rows = self._db.execute(
+        rows = fetchall(self._db,
             f"SELECT * FROM intents WHERE status = 'pending' AND session_id NOT IN ({marks}) ORDER BY id",
             tuple(own),
-        ).fetchall()
+        )
         return [Intent(r["id"], r["session_id"], r["tool"], r["args"], r["action_hash"]) for r in rows]
 
     def intent_status(self, intent_id: int) -> str:
-        return str(self._db.execute("SELECT status FROM intents WHERE id = ?", (intent_id,)).fetchone()["status"])
+        return str(fetchone(self._db, "SELECT status FROM intents WHERE id = ?", (intent_id,))["status"])
