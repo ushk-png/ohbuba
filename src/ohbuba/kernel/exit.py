@@ -52,6 +52,7 @@ class PatchInfo:
     location: str  # 사용자에게 알릴 패치 파일 위치(작업 공간 기준)
     binary: bool = False  # 패치에 이진 파일 변경이 들어 있음
     binary_only: bool = False  # 패치의 변경이 모두 이진 파일
+    original: str = ""  # 원본이 바뀌었거나 바뀌었을 수 있을 때 패치 앞에 붙일 글(kernel/original_watch.py)
 
 
 @dataclass(frozen=True)
@@ -123,17 +124,19 @@ def _patch_section(patch: PatchInfo) -> str:
         if len(lines) > PATCH_PREVIEW_LINES
         else ""
     )
+    untouched = "" if patch.original else "원본에는 아무것도 바뀌지 않았습니다. "
+    warning = f"\n\n{patch.original}" if patch.original else ""
     if patch.binary_only:
-        guide = ("원본에는 아무것도 바뀌지 않았습니다. 이 변경은 이진 파일뿐이라 패치로는 옮길 수 없습니다. "
+        guide = (f"{untouched}이 변경은 이진 파일뿐이라 패치로는 옮길 수 없습니다. "
                  "아래 '만든 파일' 목록의 파일을 그대로 내보내야 합니다.")
     elif patch.binary:
-        guide = (f"원본에는 아무것도 바뀌지 않았습니다. 검토한 뒤 글자 파일만 합치려면 프로젝트 폴더에서 "
+        guide = (f"{untouched}검토한 뒤 글자 파일만 합치려면 프로젝트 폴더에서 "
                  f"`git apply {patch.location}`를 실행하세요. 이진 파일은 이 방법으로 옮겨지지 않습니다.")
     else:
-        guide = ("원본에는 아무것도 바뀌지 않았습니다. 검토한 뒤 합치려면 프로젝트 폴더에서 "
+        guide = (f"{untouched}검토한 뒤 합치려면 프로젝트 폴더에서 "
                  f"`git apply {patch.location}`를 실행하세요.")
     return (
-        f"\n\n변경 패치(파일 {patch.files}개), 패치 파일: {patch.location}\n"
+        f"{warning}\n\n변경 패치(파일 {patch.files}개), 패치 파일: {patch.location}\n"
         f"{guide}\n"
         f"```diff\n{chr(10).join(shown)}{more}\n```"
     )

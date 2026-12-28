@@ -64,6 +64,8 @@ class Session:
     lint_notes: tuple = ()  # 이번 답에 붙일 린트 참고(스타일 지적은 실패가 아니다)
     tests_passed: Any = None
     run_prior_names: frozenset = frozenset()  # 이번 실행 전에 작업 복사본에 이미 새로 있던 함수·클래스 이름
+    original_runs: list[str] = field(default_factory=list)  # 원본 폴더에서 돌았거나 원본을 가리킨 실행(패치 안내용)
+    original_changes: dict[str, str] = field(default_factory=dict)  # 그 실행에서 바뀐 것이 확인된 원본 파일
     program_ran: bool = False  # 이번 실행에서 만든 프로그램을 직접 실행해 성공했음(테스트는 아님)
     model_tests_passed: Any = None  # 이번 실행에서 모델이 직접 돌려 통과시킨 테스트 수(0이면 수는 모름, None이면 없음)
     model_tests_fingerprint: Any = None  # 모델이 마지막으로 테스트를 통과시킨 시점의 작업 공간 파일 지문
