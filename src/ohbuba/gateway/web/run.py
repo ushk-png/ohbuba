@@ -22,7 +22,7 @@ from ohbuba.gateway.telegram.api import TelegramError
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
-from ohbuba.kernel import improve_flow, intent_hooks, prohibit_hooks
+from ohbuba.kernel import improve_flow, intent_hooks, knowhow_effect, prohibit_hooks
 from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
@@ -525,7 +525,8 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
             # 작업 방식: 도구 목록·지시문을 바꾸는 것(방법표·기어·여러 항목·질문 규칙)은 대화마다 고정해 둔 값이 있어 새 대화부터,
             # 나머지(신호·유형 어긋남·읽기 일의 수정 확인)는 부를 때마다 읽어 바로 적용된다
             "methods.": limits, "gear.": limits, "gear3.": limits, "signals.": limits, "multi_item.": limits,
-            "ask_rules.": limits, "type_check.": limits, "read_write_check.": limits}
+            "ask_rules.": limits, "type_check.": limits, "read_write_check.": limits,
+            "knowhow_link.": limits}  # 대화마다 고정해 두어 새 대화부터
 
 
 def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -672,7 +673,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     kernel.prohibit_emit = lambda item: adapter._emit("item", item)
     kernel.move_emit = adapter.show_move_batch
     from ohbuba.kernel import verify_status
-    adapter.rating_fn = lambda data: verify_status.rate_item_api(kernel, data)
+    adapter.rating_fn = lambda data: knowhow_effect.rate_api(kernel, data)
     adapter.type_stats_fn = lambda: verify_status.type_stats_api(kernel)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)

@@ -255,18 +255,36 @@
       list.appendChild(lbl);
     });
     badBox.appendChild(list);
+    // 붙였던 노하우: "방법이 나쁨"을 고르면 해당하는 것을 고를 수 있다
+    var applied = footer.applied || [], knowChecks = [];
+    var knowBox = el("div", "verify-bad-reasons verify-kh-pick"); knowBox.hidden = true;
+    if (applied.length) {
+      knowBox.appendChild(el("div", "verify-kh", "붙였던 노하우 중 해당하는 것"));
+      applied.forEach(function (a) {
+        var lbl = el("label", "verify-bad-opt");
+        var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = a.ref;
+        knowChecks.push(cb);
+        lbl.appendChild(cb); lbl.appendChild(el("span", "", a.text));
+        knowBox.appendChild(lbl);
+      });
+      checks.forEach(function (c) {
+        if (c.value === "방법이 나쁨") c.onchange = function () { knowBox.hidden = !c.checked; };
+      });
+      badBox.appendChild(knowBox);
+    }
     var noteRow = el("div", "verify-bad-row");
     var noteIn = document.createElement("input"); noteIn.type = "text"; noteIn.className = "verify-bad-note";
     noteIn.placeholder = "한 줄 이유 (선택)"; noteIn.maxLength = 200; noteIn.setAttribute("aria-label", "아쉬웠던 이유 한 줄");
     var bSave = el("button", "small", "저장"); bSave.type = "button";
     noteRow.appendChild(noteIn); noteRow.appendChild(bSave);
     badBox.appendChild(noteRow);
-    function sendRating(rating, pickedReasons, noteText) {
+    function sendRating(rating, pickedReasons, noteText, pickedKnowhow) {
       bGood.disabled = true; bBad.disabled = true; bSave.disabled = true;
       Promise.all(footer.items.map(function (it) {
         return connectPost("/api/rating", {
           run_id: footer.run_id, item_id: it.item_id || 0, rating: rating,
-          reasons: pickedReasons || [], note: noteText || ""
+          reasons: pickedReasons || [], note: noteText || "",
+          knowhow: applied.length ? (pickedKnowhow || []) : undefined
         }).then(function (r) { if (!r || !r.ok) throw new Error((r && r.error) || "평가를 저장하지 못했습니다"); it.rating = rating; });
       })).then(function () {
         bGood.disabled = false; bBad.disabled = false; bSave.disabled = false;
@@ -285,7 +303,8 @@
     };
     bSave.onclick = function () {
       var picked = checks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-      sendRating("bad", picked, noteIn.value.trim());
+      sendRating("bad", picked, noteIn.value.trim(),
+        knowChecks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }));
       badBox.hidden = true;
     };
     acts.appendChild(bGood); acts.appendChild(bBad);
