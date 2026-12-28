@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from ohbuba import commands
 from ohbuba.config import Config
 from ohbuba.gateway.events import AGENT_RESPONSE, Event
@@ -758,3 +760,146 @@ def test_relevance_keeps_truly_unrelated_tests_unrelated(tmp_path: Path):
     r = _status_after_pass("rates.py", rel)
     assert r.status == UNVERIFIED
     assert "관계없는" in r.reason
+
+
+def _init_git_repo_for_rerun(repo: Path) -> str:
+    from gitrepo import git, make_repo
+
+    make_repo(repo, {
+        "app.py": "VALUE = 1\n",
+        "test_app.py": "import app\nassert app.VALUE == 1\n",
+    })
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
+def _fake_kernel_for_rerun(shell_kind: str = "posix"):
+    from types import SimpleNamespace
+
+    gate = SimpleNamespace(
+        _shell=shell_kind,
+        review=lambda *a, **kw: SimpleNamespace(proceed=True),
+    )
+    return SimpleNamespace(
+        _tools={"shell_run": object()},
+        _gate=gate,
+        _env=object(),
+        _session=SimpleNamespace(user_texts=()),
+        _model_note="",
+        _config=SimpleNamespace(check_timeout_sec=15),
+    )
+
+
+def test_rerun_pre_edit_tests_works_with_posix_shell_kind_and_strips_secret_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from ohbuba.kernel.verify_status import TestDiffReport, rerun_pre_edit_tests
+
+    repo = tmp_path / "repo"
+    base_commit = _init_git_repo_for_rerun(repo)
+    # 공통 시험 파일이 바뀐 상황을 만든다(작업본에서는 실패하게 고쳤지만, base_commit 복원 후에는 통과해야 함)
+    (repo / "test_app.py").write_text("import app\nassert app.VALUE == 999\n", encoding="utf-8")
+
+    monkeypatch.setenv("XAI_API_KEY", "xai-secret-value-for-test")
+    monkeypatch.setenv("OHBUBA_TEST_INTERNAL", "should-not-leak")
+    monkeypatch.setenv("CUSTOM_API_TOKEN", "tok-secret")
+
+    # 비밀 환경변수가 전달되지 않고, base_commit의 test_app.py가 복원되어 통과하는지 한 번에 검증
+    py = sys.executable.replace("\\", "/")
+    cmd = (
+        f'"{py}" -c "import os, pathlib; '
+        "assert 'XAI_API_KEY' not in os.environ; "
+        "assert 'OHBUBA_TEST_INTERNAL' not in os.environ; "
+        "assert 'CUSTOM_API_TOKEN' not in os.environ; "
+        "exec(pathlib.Path('test_app.py').read_text(encoding='utf-8'))\""
+    )
+    diff = TestDiffReport(common_test_changed=True, changed_test_files=("test_app.py",))
+    res = rerun_pre_edit_tests(
+        _fake_kernel_for_rerun("posix"),
+        SimpleNamespace(run_id=1),
+        cmd,
+        diff,
+        base_commit=base_commit,
+        repo_root=repo,
+    )
+    assert res is True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 심볼릭 링크 동작 검증")
+def test_rerun_pre_edit_tests_handles_broken_and_external_symlinks(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from ohbuba.kernel.verify_status import TestDiffReport, rerun_pre_edit_tests
+
+    repo = tmp_path / "repo"
+    base_commit = _init_git_repo_for_rerun(repo)
+    outside = tmp_path / "outside_secret.txt"
+    outside.write_text("DO_NOT_COPY", encoding="utf-8")
+    orig = repo / "orig_secret.txt"
+    orig.write_text("ORIGINAL", encoding="utf-8")
+    (repo / "broken_link").symlink_to(tmp_path / "does_not_exist")
+    (repo / "ext_link").symlink_to(outside)
+    (repo / "orig_link").symlink_to(orig.resolve())
+    (repo / "inside.txt").write_text("INSIDE", encoding="utf-8")
+    (repo / "inside_link").symlink_to("inside.txt")
+
+    # 복사본에서는 복사본 밖(외부·원본)을 가리키는 링크와 깨진 링크가 지워져 있어야 하고,
+    # 그 이름으로 써도 외부·원본 파일은 바뀌지 않아야 한다. 복사본 안의 상대 링크는 남는다.
+    py = sys.executable.replace("\\", "/")
+    cmd = (
+        f'"{py}" -c "import pathlib; '
+        "assert not pathlib.Path('broken_link').is_symlink(); "
+        "assert not pathlib.Path('ext_link').is_symlink(); "
+        "assert not pathlib.Path('orig_link').is_symlink(); "
+        "assert pathlib.Path('inside_link').is_symlink(); "
+        "assert pathlib.Path('inside_link').read_text(encoding='utf-8') == 'INSIDE'; "
+        "pathlib.Path('ext_link').write_text('CHANGED', encoding='utf-8'); "
+        "pathlib.Path('orig_link').write_text('CHANGED', encoding='utf-8'); "
+        "exec(pathlib.Path('test_app.py').read_text(encoding='utf-8'))\""
+    )
+    diff = TestDiffReport(common_test_changed=True, changed_test_files=("test_app.py",))
+    res = rerun_pre_edit_tests(
+        _fake_kernel_for_rerun("posix"),
+        SimpleNamespace(run_id=2),
+        cmd,
+        diff,
+        base_commit=base_commit,
+        repo_root=repo,
+    )
+    assert res is True
+    assert outside.read_text(encoding="utf-8") == "DO_NOT_COPY"
+    assert orig.read_text(encoding="utf-8") == "ORIGINAL"
+    assert (repo / "ext_link").is_symlink()
+    assert (repo / "orig_link").is_symlink()
+    assert (repo / "broken_link").is_symlink()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 심볼릭 링크 동작 검증")
+def test_rerun_pre_edit_tests_does_not_write_original_through_absolute_symlink(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from ohbuba.kernel.verify_status import TestDiffReport, rerun_pre_edit_tests
+
+    repo = tmp_path / "repo"
+    base_commit = _init_git_repo_for_rerun(repo)
+    secret = repo / "secret.txt"
+    secret.write_text("ORIGINAL", encoding="utf-8")
+    (repo / "link_to_orig").symlink_to(secret.resolve())
+
+    import sys as _sys
+    py = _sys.executable.replace("\\", "/")
+    cmd = (
+        f'"{py}" -c "import pathlib; p = pathlib.Path(\'link_to_orig\'); '
+        "p.write_text('CHANGED', encoding='utf-8') if p.exists() or p.is_symlink() else None\""
+    )
+    diff = TestDiffReport(common_test_changed=True, changed_test_files=("test_app.py",))
+    rerun_pre_edit_tests(
+        _fake_kernel_for_rerun("posix"),
+        SimpleNamespace(run_id=3),
+        cmd,
+        diff,
+        base_commit=base_commit,
+        repo_root=repo,
+    )
+    assert secret.read_text(encoding="utf-8") == "ORIGINAL"

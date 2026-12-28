@@ -419,3 +419,123 @@ def test_8_priority_strictest_wins_and_merges_reasons(tmp_path: Path, monkeypatc
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS 전용 키체인 경로 확인은 맥에서만 실행")
 def test_macos_keychain_secret_path() -> None:
     assert is_sensitive_path("/Users/ushk-png/Library/Keychains/login.keychain-db") is True
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed 's/a/b/e' f.txt",
+    "sed 's/a/b/ge' f.txt",
+    "sed 's/a/b/w out.txt' f.txt",
+    "sed 's|a|b|w out.txt' f.txt",
+    "sed -e 's/a/b/e' f.txt",
+    "sed --expression='s/a/b/w out.txt' f.txt",
+    "sed '1,3w out.txt' f.txt",
+    "sed '/foo/e' f.txt",
+    "sed -f script.sed f.txt",
+    "sed -fscript.sed f.txt",
+    "sed -nf script.sed f.txt",
+    "sed --file=script.sed f.txt",
+    "sed --file script.sed f.txt",
+    "awk -f script.awk f.txt",
+    "awk -fscript.awk f.txt",
+    "awk --file=script.awk f.txt",
+    "awk -E script.awk f.txt",
+    "gawk -i inplace '{sub(/a/,\"b\")}1' f.txt",
+    "gawk --include=inplace '{print}' f.txt",
+    "gawk -l filefuncs 'BEGIN{}'",
+    "gawk --load=filefuncs 'BEGIN{}'",
+    "awk '@load \"filefuncs\"; BEGIN{}'",
+    "gawk '@include \"other.awk\"; {print}' f.txt",
+])
+def test_readonly_shell_blocks_sed_and_awk_bypass_vectors(tmp_path: Path, cmd: str) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    cls = classify_shell_command(cmd, workspace=str(ws), home=str(fake_home))
+    assert cls.is_read_only is False
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed -n '1,10p' f.txt",
+    "sed 's/foo/bar/g' f.txt",
+    "sed -e 's/a/b/g' -e 's/c/d/p' f.txt",
+    "echo hi | sed 's/h/j/'",
+    "awk '{print $1}' f.txt",
+    "awk -F, '{print $2}' f.txt",
+    "awk -F : '{print $1}' f.txt",
+    "gawk -v x=1 '{print $1, x}' f.txt",
+])
+def test_readonly_shell_keeps_normal_sed_and_awk_read_only(tmp_path: Path, cmd: str) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    cls = classify_shell_command(cmd, workspace=str(ws), home=str(fake_home))
+    assert cls.is_read_only is True
+
+
+def test_readonly_shell_transliterate_y_is_outside_allowlist(tmp_path: Path) -> None:
+    # y 명령은 허용 목록(p, d, =, q, w·e 없는 s) 밖이므로 읽기 전용으로 보지 않는다.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    cls = classify_shell_command("sed 'y/abc/wxe/' f.txt", workspace=str(ws), home=str(fake_home))
+    assert cls.is_read_only is False
+
+
+def test_readonly_shell_collects_sed_and_awk_sensitive_paths(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake_home = tmp_path / "home"
+    (fake_home / ".ssh").mkdir(parents=True)
+    for cmd in (
+        "sed -n '1,5p' ~/.ssh/id_rsa",
+        "awk '{print $1}' ~/.ssh/id_rsa",
+        "sed -f ~/.ssh/id_rsa f.txt",
+    ):
+        cls = classify_shell_command(cmd, workspace=str(ws), home=str(fake_home))
+        assert cls.is_read_only is False
+        assert cls.touches_secret is True
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed --fil=s a.txt",
+    "sed --expr='1e touch m' a.txt",
+    "sed '/x/{e touch m\n}' a.txt",
+    "sed --in-p a.txt",
+    "awk --fil=s a.txt",
+    "awk -W exec s a.txt",
+    "gawk --loa=x '{print}' a.txt",
+    "gawk -p '{print}' a.txt",
+    "gawk -o '{print}' a.txt",
+    "gawk -d '{print}' a.txt",
+    "gawk -D '{print}' a.txt",
+    "gawk --dump-variables=out '{print}' a.txt",
+    "awk 'BEGIN{f=\"system\"; @f(\"id\")}' a.txt",
+])
+def test_readonly_shell_allowlist_blocks_remaining_sed_awk_bypasses(tmp_path: Path, cmd: str) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    cls = classify_shell_command(cmd, workspace=str(ws), home=str(fake_home))
+    assert cls.is_read_only is False
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed -n '1,20p' a.txt",
+    "awk '{print $1}' a.txt",
+    "sed -E 's/a/b/' a.txt",
+    "sed -e 's/a/b/g' a.txt",
+    "sed 's/a/b/g' a.txt",
+    "awk -F: '{print $1}' a.txt",
+    "awk -v x=1 '{print x}' a.txt",
+])
+def test_readonly_shell_allowlist_keeps_common_sed_awk_reads(tmp_path: Path, cmd: str) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    cls = classify_shell_command(cmd, workspace=str(ws), home=str(fake_home))
+    assert cls.is_read_only is True

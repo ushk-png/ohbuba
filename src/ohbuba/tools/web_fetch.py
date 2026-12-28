@@ -145,6 +145,18 @@ def _bad_url(why: str, hint: str) -> ToolError:
     return ToolError("web_fetch에 쓸 수 없는 주소", why, hint)
 
 
+def _origin(url: str) -> tuple[str, int] | None:
+    """정규화한 (호스트, 유효 포트). http 기본 80, https 기본 443."""
+    parsed = urlrisk.split_host(url)
+    if parsed is None:
+        return None
+    host, port = parsed
+    if port is None:
+        scheme = urlsplit(url).scheme.lower()
+        port = 443 if scheme == "https" else 80
+    return host, port
+
+
 def check_url(url: str) -> None:
     if len(url) > MAX_URL_CHARS:
         raise _bad_url(f"주소가 {MAX_URL_CHARS}자를 넘습니다.", "더 짧은 주소로 다시 호출하세요.")
@@ -240,10 +252,19 @@ class WebFetch:
         try:
             with httpx.Client(transport=self._transport, timeout=httpx.Timeout(TIMEOUT_SEC),
                               follow_redirects=False) as client:
-                for _ in range(MAX_REDIRECTS + 1):
+                initial_origin = _origin(url)
+                initial_addresses: frozenset[str] | None = None
+                for hop_idx in range(MAX_REDIRECTS + 1):
                     check_url(current)
                     client.cookies.clear()  # 쿠키를 보내지 않는다
-                    result = self._get_once(client, current, env, deadline)
+                    result, addresses = self._get_once(
+                        client, current, env, deadline,
+                        is_redirect=hop_idx > 0,
+                        initial_origin=initial_origin,
+                        initial_addresses=initial_addresses,
+                    )
+                    if hop_idx == 0:
+                        initial_addresses = frozenset(addresses)
                     if isinstance(result, str):  # 리다이렉트 대상 주소
                         nxt = urljoin(current, result)
                         check_url(nxt)
@@ -270,7 +291,17 @@ class WebFetch:
             "재시도하지 말고 다른 출처를 찾거나 사용자에게 알리세요.",
         )
 
-    def _get_once(self, client: httpx.Client, url: str, env: ToolEnv, deadline: float):
+    def _get_once(
+        self,
+        client: httpx.Client,
+        url: str,
+        env: ToolEnv,
+        deadline: float,
+        *,
+        is_redirect: bool = False,
+        initial_origin: tuple[str, int] | None = None,
+        initial_addresses: frozenset[str] | None = None,
+    ):
         parsed = urlrisk.split_host(url)
         assert parsed is not None
         host, _port = parsed
@@ -289,10 +320,23 @@ class WebFetch:
         if not addresses:
             raise ToolError("웹 주소의 이름을 찾지 못함", f"`{host}`의 IP를 알 수 없습니다.", "주소를 확인하세요.")
         private = [a for a in addresses if urlrisk.is_private_ip(a)]
-        if private and urlrisk.PRIVATE not in env.approved_risks:
+        same_approved_origin = (
+            is_redirect
+            and urlrisk.PRIVATE in env.approved_risks
+            and initial_origin is not None
+            and _origin(url) == initial_origin
+            and initial_addresses is not None
+            and set(addresses) <= initial_addresses
+        )
+        if private and not same_approved_origin and (is_redirect or urlrisk.PRIVATE not in env.approved_risks):
+            why = (
+                f"리다이렉트 대상 `{host}`은(는) 사설·로컬 주소({', '.join(private)})로 연결됩니다."
+                if is_redirect
+                else f"`{host}`은(는) {', '.join(private)}(으)로 연결됩니다. 승인 카드에서 확인된 주소가 아닙니다."
+            )
             raise ToolError(
                 "사설·로컬 주소로는 연결하지 않음",
-                f"`{host}`은(는) {', '.join(private)}(으)로 연결됩니다. 승인 카드에서 확인된 주소가 아닙니다.",
+                why,
                 "재시도하지 말고 사용자에게 알리세요. 사용자가 그 주소를 직접 요청해 승인하면 읽을 수 있습니다.",
             )
         ip = next((a for a in addresses if not urlrisk.is_private_ip(a)), addresses[0])  # 연결할 IP를 고정한다
@@ -302,7 +346,7 @@ class WebFetch:
         with client.stream("GET", target, headers=headers, extensions=extensions) as response:
             status = response.status_code
             if 300 <= status < 400 and response.headers.get("location"):
-                return response.headers["location"]
+                return response.headers["location"], addresses
             if status >= 400:
                 response.read()
                 raise _http_error(status, url)
@@ -336,7 +380,7 @@ class WebFetch:
                     "같은 내용의 HTML 페이지(초록 페이지 등)를 찾으세요.",
                 )
             body = b"".join(chunks)[:limit]
-            return status, content_type, body, capped
+            return (status, content_type, body, capped), addresses
 
     @staticmethod
     def _to_text(body: bytes, content_type: str, url: str) -> str:
