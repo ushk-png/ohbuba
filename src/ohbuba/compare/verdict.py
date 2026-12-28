@@ -106,11 +106,13 @@ def judge(problems: Sequence[Problem], others: Sequence[Problem] = (), *, finish
     if not finished or not problems or not all(_known(p) for p in everything):
         return Verdict(HELD, failed, **facts)
     counted = sum(1 for i in failed if stable(problems[i].history))  # 흔들리는 문제의 새 실패는 세지 않는다
+    broke_elsewhere = sum(1 for p in others if new_failure(p.before, p.after) and stable(p.history))
+    counted += broke_elsewhere
     if counted >= 2 or stops_after > stops_before or drop >= OTHERS_WORSE:
         return Verdict(WORSE, failed, **facts)
     if drop >= OTHERS_WATCH:
         return Verdict(WATCH, failed, **facts)
-    if fixed and not failed:  # 완료율이 늘지 않으면 시간·비용이 좋아져도 "유지"가 아니다
+    if fixed and not failed and not broke_elsewhere:  # 완료율이 늘지 않으면 시간·비용이 좋아져도 "유지"가 아니다
         settled = all(stable(p.history) for p in everything if usable_before(p.before))
         if settled and len(others) >= OTHERS_NEEDED:
             return Verdict(KEEP, failed, **facts)

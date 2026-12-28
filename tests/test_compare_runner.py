@@ -190,3 +190,24 @@ def test_second_press_is_refused_while_running(tmp_path):
     gate.set()
     one.wait(60)
     assert not one.running()
+
+
+def test_a_new_looking_failure_in_another_method_is_run_three_more_times(tmp_path):
+    def reply(request):
+        asked = "\n".join(str(m.get("content")) for m in request.messages if m.get("role") == "user")
+        if "깨질" in asked and MARK in request.messages[0]["content"]:
+            return "모름"
+        return reply_by_problem(request)
+
+    rig = _kernel(tmp_path, Solver(reply))
+    version = _proposal()
+    _problem(0, text="고칠 문제")
+    for n in range(1, 5):
+        _problem(n)
+    _problem(5, type_id=1, text="깨질 문제")
+    assert runner.preview(rig.kernel, "method", version["id"])["max_runs"] == (5 + 1) * 3 * 3
+    result = _compare(rig, version)
+    assert result["state"] == "done", result["note"]
+    other, = result["others"]
+    assert other["before"] == [True] * 3 and other["after"] == [False] * 6
+    assert result["verdict"]["others_drop"] == 3  # 통과 감소는 처음 3번으로만
