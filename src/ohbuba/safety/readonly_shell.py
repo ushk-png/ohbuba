@@ -367,6 +367,81 @@ def _check_sed_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, l
     return True, "ok", paths
 
 
+_VAR_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789@*#?$!-{[")
+_WORD_SEPARATORS = frozenset(" \t\n\r|;&()<>")
+_OPTION_GLOBS = frozenset("*?[")
+
+
+def _shell_expansion_reason(command: str) -> str | None:
+    """모든 명령 공통: 셸이 낱말을 바꾸거나 새로 만들 수 있는 펼침이 있으면 사유를 돌려준다.
+
+    따옴표 상태를 따라가며 본다.
+    - 따옴표 밖의 중괄호({ })
+    - 작은따옴표 밖의 $'...', $"..."
+    - 작은따옴표 밖(따옴표 밖·큰따옴표 안)의 이스케이프되지 않은 변수 펼침($VAR, ${..}, $1, $@ 등)
+    - 첫 글자가 따옴표·역슬래시로 보호되지 않았고 *, ?, [ 로 시작하는 낱말(옵션 이름으로 펼쳐질 수 있는 글롭)
+    """
+    quote: str | None = None  # None, "'", '"'
+    word_start = True
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if ch == "\\":
+            # 역슬래시 이스케이프(줄 이음 포함)는 다음 글자를 글자 그대로 만든다.
+            if i + 1 < n:
+                word_start = False
+            i += 2
+            continue
+        if ch == "$":
+            nxt = command[i + 1] if i + 1 < n else ""
+            if quote is None and nxt in ("'", '"'):
+                return "shell_ansi_quoting"
+            if nxt in _VAR_START:
+                return "shell_variable"
+            word_start = False
+            i += 1
+            continue
+        if quote == '"':
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        # 따옴표 밖
+        if ch in ("'", '"'):
+            quote = ch
+            word_start = False
+            i += 1
+            continue
+        if ch in "{}":
+            return "shell_brace"
+        if ch in _WORD_SEPARATORS:
+            word_start = True
+            i += 1
+            continue
+        if word_start and ch in _OPTION_GLOBS:
+            return "shell_option_glob"
+        word_start = False
+        i += 1
+    return None
+
+
+def _awk_program_has_line_continuation(pieces: list[list[str]]) -> bool:
+    r"""awk 프로그램 안의 줄 이음(\ 바로 뒤 줄바꿈)은 awk가 이어 붙여 system( 같은 호출을 만들 수 있다."""
+    for piece in pieces:
+        if not piece or os.path.basename(piece[0]) not in _AWK_CMDS:
+            continue
+        for tok in piece[1:]:
+            if "\\\n" in tok or "\\\r\n" in tok:
+                return True
+    return False
+
+
 def _check_awk_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, list[str]]:
     paths: list[str] = []
     positional: list[str] = []
@@ -663,6 +738,26 @@ def classify_shell_command(
             parsed=False,
             first_word=first,
             reason="unparsed_syntax",
+            target_paths=tuple(risk_paths),
+            has_network=has_net,
+            has_delete=has_del,
+            has_priv_esc=has_priv,
+            has_install=has_inst,
+            has_write=has_write,
+            writes_inside_workspace=writes_inside,
+            is_bulk_kill=is_bulk_kill,
+            kill_pids=kill_pids,
+        )
+
+    expansion = _shell_expansion_reason(command)
+    if expansion is None and _awk_program_has_line_continuation(pieces):
+        expansion = "awk_line_continuation"
+    if expansion is not None:
+        return ShellClassification(
+            is_read_only=False,
+            parsed=False,
+            first_word=first,
+            reason=expansion,
             target_paths=tuple(risk_paths),
             has_network=has_net,
             has_delete=has_del,
