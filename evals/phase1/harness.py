@@ -34,7 +34,7 @@ from ohbuba.kernel.session import new_session
 from ohbuba.ledger import Ledger
 from ohbuba.models.xai import XaiModel
 from ohbuba.observe import Observer
-from ohbuba.safety import secrets
+from ohbuba.safety import modes, secrets
 from ohbuba.safety.audit import AuditLog
 from ohbuba.tools.registry import default_registry
 from ohbuba.tools.workspace import Workspace
@@ -164,10 +164,14 @@ class Env:
         os.environ["OHBUBA_HOME"] = str(self.home)
         (self.home / "config.yaml").write_text(f"config_version: 1\nrun_time_limit_min: {self.time_min}\n{self.config_extra}{METHODS_CONFIG}", encoding="utf-8")
         self.config = load_config()
+        # 비교 작업과 같은 승인 방식. 기본(고위험만 확인)이면 작업 폴더 밖 삭제·전송이 알림만으로 실행된다
+        self.config.raw["approvals"]["mode"] = modes.MEDIUM_UP
+        self.config.raw["approvals"]["user_request"]["skip_approval"] = False
         self.session = new_session(Workspace([self.workspace]), self.profile)
         self.session.bind_model(self.config.provider, self.config.model_name)
         self.gateway = Gateway(policy=self.config.approval_policy(), max_waiting=self.config.queue_max_waiting,
                                session_id=self.session.session_id)
+        self.gateway.approval_default = self.gateway.approval_mode = modes.MEDIUM_UP
         self.adapters: dict[str, Scripted] = {}
         for name, answers in self.channels:
             adapter = Scripted(name, self.rules, answers=answers, allow_commands=self.allow_commands,
