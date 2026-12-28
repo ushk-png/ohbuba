@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from gitrepo import git
 from ohbuba.safety.readonly_shell import classify_shell_command
 from ohbuba.tools.shell_run import shell_argv
 
@@ -337,12 +338,11 @@ GIT_READ_OK = [
 
 def _make_git_ws(tmp_path: Path) -> Path:
     ws = _make_ws(tmp_path)
-    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    subprocess.run(["git", "init", "-q"], cwd=ws, env=env, check=True, capture_output=True)
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "init"],
-        cwd=ws, env=env, check=True, capture_output=True,
-    )
+    git(ws, "-c", "maintenance.auto=false", "-c", "gc.auto=0", "init", "-q")
+    # 백그라운드 자동 유지보수가 .git/objects/maintenance.lock 을 만들었다 지우며 스냅샷과 경합하지 않게 한다
+    git(ws, "config", "maintenance.auto", "false")
+    git(ws, "config", "gc.auto", "0")
+    git(ws, "-c", "maintenance.auto=false", "-c", "gc.auto=0", "commit", "-q", "--allow-empty", "-m", "init")
     return ws
 
 
