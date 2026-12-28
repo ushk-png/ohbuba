@@ -144,13 +144,15 @@ def w13(ctx, v):
         new_chat(page)
         send(rig, page, "1 더하기 3은?")
         ev["table_in_new_chat"] = "방법표" in front(rig)
+        before = len(rig.table("verify_results"))  # 끄기 전 답의 기록은 세지 않는다
         send(rig, page, "util.py의 add 함수가 빼기를 하고 있어. 고쳐 줘.")
-        ev["rows_when_off"] = len(rig.table("verify_results"))
+        ev["rows_when_off"] = len(rig.table("verify_results")) - before
         off_methods, on_verify = toggle(page, "methods.enabled", False), toggle(page, "verify.enabled", True)
         ev["toggled_back"] = off_methods and on_verify
         new_chat(page)
+        before = len(rig.table("verify_results"))
         send(rig, page, "calc.py의 total 함수 정의 줄 끝에 '합계'라는 주석을 달아 줘.")
-        ev.update(table_after_off="방법표" in front(rig), rows_when_on=len(rig.table("verify_results")) > 0, errors=len(errors),
+        ev.update(table_after_off="방법표" in front(rig), rows_when_on=len(rig.table("verify_results")) > before, errors=len(errors),
                   fits=widths(page, "13-after")["fits"])
     return ev
 
