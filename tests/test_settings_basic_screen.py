@@ -31,7 +31,7 @@ def table_kinds() -> dict[str, str]:
 # ------------------------------------------------------------------ 분류가 조사 보고서의 표와 같다
 def test_classification_matches_the_inventory_table_and_loses_no_setting():
     table = table_kinds()
-    assert len(table) == len(ALL_KEYS) == 218 and set(table) == set(ALL_KEYS)  # 지운 설정 0개, 표와 스키마가 같은 키
+    assert len(table) == len(ALL_KEYS) == 219 and set(table) == set(ALL_KEYS)  # 지운 설정 0개, 표와 스키마가 같은 키
     names = {"기본 화면": "basic", "말로 조정(한도류)+고급": "limit", "고급(접힘)": "plain", "고급(접힘)·보안 성격": "security"}
     for key, label in table.items():
         want = "fixed" if key in settings_view.FIXED_KEYS else names[label]
@@ -280,7 +280,7 @@ def test_first_screen_lists_exactly_the_eight_basic_items():
 
 
 def test_advanced_section_lists_every_other_setting_once_in_groups():
-    """첫 화면 8개, 화면에서 빼기로 이미 정한 3개(HIDDEN_KEYS), 일반의 "작업 방식" 묶음 9개를 뺀 모든 설정이
+    """첫 화면 8개, 화면에서 빼기로 이미 정한 3개(HIDDEN_KEYS), 일반의 "작업 방식" 묶음 10개를 뺀 모든 설정이
     고급에 한 번씩 나온다."""
     code = f"""
       function el(tag, cls, text) {{ var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }}
@@ -308,10 +308,10 @@ def test_advanced_section_lists_every_other_setting_once_in_groups():
     out, _ = run_ui(code)
     assert out["dup"] == 0 and len(out["hidden"]) == 3 and len(out["basic"]) == 8
     assert out["workstyle"] == ["methods.enabled", "gear.enabled", "gear3.max_minutes", "gear3.max_usd", "signals.enabled",
-                                "multi_item.enabled", "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled",
+                                "multi_item.enabled", "knowhow_link.enabled", "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled",
                                 "supervisor.verify.enabled"]
-    assert out["leaked"] == [] and out["grouped"] == ["작업 방식"] * 9
-    assert out["seen"] == 218 - 8 - 3 - 9 == 198  # 기본 8 + 화면에서 뺀 3 + 작업 방식 9 + 고급 198 = 218
+    assert out["leaked"] == [] and out["grouped"] == ["작업 방식"] * 10
+    assert out["seen"] == 219 - 8 - 3 - 10 == 198  # 기본 8 + 화면에서 뺀 3 + 작업 방식 10 + 고급 198 = 219
 
 
 def test_search_covers_name_description_and_key_and_has_a_clear_button():

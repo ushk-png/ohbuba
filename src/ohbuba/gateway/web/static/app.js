@@ -1945,7 +1945,7 @@
   $("ctx-size").oninput = markModelDirty;
   $("model-apply").onclick = applyModel;
 
-  var WORKSTYLE_KEYS = ["methods.enabled", "gear.enabled", "gear3.max_minutes", "gear3.max_usd", "signals.enabled", "multi_item.enabled",
+  var WORKSTYLE_KEYS = ["methods.enabled", "gear.enabled", "gear3.max_minutes", "gear3.max_usd", "signals.enabled", "multi_item.enabled", "knowhow_link.enabled",
     "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled", "supervisor.verify.enabled"];  // 일하는 방식은 한곳에
   var GROUPS = [
     ["자주 쓰는 설정", []],
@@ -2163,6 +2163,7 @@
     "gear3.max_minutes": ["기어 3 시간 상한(분)", "기어 3 한 번이 쓸 수 있는 시간이에요. 바꾸면 바로 적용돼요. 이미 돌고 있는 작업은 시작할 때의 값을 따라요."],
     "gear3.max_usd": ["기어 3 비용 상한($)", "기어 3 한 번이 쓸 수 있는 비용이에요. 하루 예산은 그대로예요. 바꾸면 바로 적용돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
+    "knowhow_link.enabled": ["노하우 연결", "요청에 맞는 노하우를 두 개까지만 붙이고, 기억 화면에 후보함을 열어요. 저장은 내가 승인해야만 돼요. 바꾸면 새 대화부터 적용돼요. 끄면 기존과 같아요."],
     "multi_item.enabled": ["여러 항목·파일 이동·예약 보조", "여러 일을 시키면 승인이 필요한 것은 뒤로 미루고, 멈추면 이어서 해요. 파일 이동 도구와 핵심 파일 알림도 켜요. 끄면 기존과 같아요. 바꾸면 새 대화부터 적용돼요. 예약 이어하기는 바로 적용돼요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
     "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],
