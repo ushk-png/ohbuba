@@ -401,3 +401,29 @@ def test_approved_private_url_direct_request_without_redirect_still_succeeds(env
     result, server = fetch({"url": "http://127.0.0.1:8080/ok"}, env, server)
     assert "로컬 응답" in result.text
     assert len(server.requests) == 1
+
+
+def test_approved_private_redirect_to_same_host_and_port_is_followed(env):
+    env.approved_risks = frozenset({urlrisk.PRIVATE})
+
+    def handler(request):
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": "/next"})
+        return httpx.Response(200, headers={"content-type": "text/plain"}, text="같은 로컬")
+
+    result, server = fetch({"url": "http://127.0.0.1:8080/start"}, env, Server(handler))
+    assert "같은 로컬" in result.text
+    assert len(server.requests) == 2
+
+
+def test_approved_private_redirect_to_same_host_absolute_same_port_is_followed(env):
+    env.approved_risks = frozenset({urlrisk.PRIVATE})
+
+    def handler(request):
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": "http://127.0.0.1:8080/next"})
+        return httpx.Response(200, headers={"content-type": "text/plain"}, text="절대 같은 포트")
+
+    result, server = fetch({"url": "http://127.0.0.1:8080/start"}, env, Server(handler))
+    assert "절대 같은 포트" in result.text
+    assert len(server.requests) == 2

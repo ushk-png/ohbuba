@@ -211,76 +211,99 @@ def _sed_skip_delimited(expr: str, start: int, delim: str) -> int:
     return -1
 
 
-def _sed_script_is_dangerous(expr: str) -> bool:
-    """sed 표현식에 쓰기(w/W)·셸 실행(e) 명령이나 치환 플래그(s/.../.../e, w)가 있는지 본다."""
-    if _SED_WRITE_RE.search(expr):
-        return True
+def _sed_parse_address(expr: str, i: int) -> int:
+    """단순 주소 하나를 읽고 다음 인덱스를 돌려준다. 주소가 아니면 i, 해석 불가면 -1."""
+    n = len(expr)
+    if i >= n:
+        return i
+    ch = expr[i]
+    if ch.isdigit():
+        while i < n and expr[i].isdigit():
+            i += 1
+        return i
+    if ch == "$":
+        return i + 1
+    if ch == "/":
+        return _sed_skip_delimited(expr, i + 1, "/")
+    if ch == "\\" and i + 1 < n and expr[i + 1] not in "\n\\":
+        return _sed_skip_delimited(expr, i + 2, expr[i + 1])
+    return i
+
+
+def _sed_script_is_safe(expr: str) -> bool:
+    """허용 목록: 단순 주소 뒤의 p, d, =, q, 그리고 w·e 플래그 없는 s만 읽기 전용."""
     i = 0
     n = len(expr)
+    saw_command = False
     while i < n:
-        while i < n and expr[i] in " \t\r\n;{}":
+        while i < n and expr[i] in " \t\r":
             i += 1
         if i >= n:
             break
+        if expr[i] in ";\n":
+            i += 1
+            continue
         if expr[i] == "#":
             nl = expr.find("\n", i)
             if nl == -1:
                 break
             i = nl + 1
             continue
-        while i < n:
-            ch = expr[i]
-            if ch in " \t0123456789$,+~!":
+        start = i
+        i = _sed_parse_address(expr, i)
+        if i == -1:
+            return False
+        if i < n and expr[i] == ",":
+            i += 1
+            while i < n and expr[i] in " \t":
                 i += 1
-            elif ch == "/":
-                nxt = _sed_skip_delimited(expr, i + 1, "/")
-                if nxt == -1:
-                    return True
-                i = nxt
-            elif ch == "\\" and i + 1 < n:
-                nxt = _sed_skip_delimited(expr, i + 2, expr[i + 1])
-                if nxt == -1:
-                    return True
-                i = nxt
-            else:
-                break
+            nxt = _sed_parse_address(expr, i)
+            if nxt == -1 or nxt == i:
+                return False
+            i = nxt
+        while i < n and expr[i] in " \t":
+            i += 1
+        if i < n and expr[i] == "!":
+            i += 1
+            while i < n and expr[i] in " \t":
+                i += 1
         if i >= n:
-            break
+            return False
         cmd = expr[i]
-        if cmd in ("w", "W", "e"):
-            return True
-        if cmd == "s" and i + 1 < n:
+        if cmd in ("p", "d", "=", "q"):
+            i += 1
+            if i < n and expr[i] not in " \t\r;\n":
+                return False
+            saw_command = True
+            continue
+        if cmd == "s":
+            if i + 1 >= n:
+                return False
             delim = expr[i + 1]
-            if delim in ("\n", "\\"):
-                return True
+            if delim in ("\n", "\\", " "):
+                return False
             after_pat = _sed_skip_delimited(expr, i + 2, delim)
             if after_pat == -1:
-                return True
+                return False
             after_repl = _sed_skip_delimited(expr, after_pat, delim)
             if after_repl == -1:
-                return True
+                return False
             j = after_repl
-            while j < n and expr[j] not in ";\n}":
-                if expr[j] in ("e", "w", "W"):
-                    return True
-                j += 1
+            while j < n and expr[j] not in ";\n":
+                flag = expr[j]
+                if flag in " \t\r":
+                    j += 1
+                    continue
+                if flag in "gp" or flag.isdigit() or flag in "iImM":
+                    j += 1
+                    continue
+                return False
             i = j
+            saw_command = True
             continue
-        if cmd == "y" and i + 1 < n:
-            delim = expr[i + 1]
-            if delim in ("\n", "\\"):
-                return True
-            after_src = _sed_skip_delimited(expr, i + 2, delim)
-            if after_src == -1:
-                return True
-            after_dst = _sed_skip_delimited(expr, after_src, delim)
-            if after_dst == -1:
-                return True
-            i = after_dst
-            continue
-        while i < n and expr[i] not in ";\n}":
-            i += 1
-    return False
+        _ = start
+        return False
+    return saw_command or expr.strip() == ""
 
 
 def _check_sed_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, list[str]]:
@@ -288,54 +311,26 @@ def _check_sed_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, l
     scripts: list[str] = []
     positional: list[str] = []
     has_explicit_script = False
-    end_opts = False
     i = 0
     while i < len(args):
         a = args[i]
-        if end_opts or not a.startswith("-") or a == "-":
+        if not a.startswith("-") or a == "-":
             positional.append(a)
             i += 1
             continue
-        if a == "--":
-            end_opts = True
-            i += 1
-            continue
         if a.startswith("--"):
-            if a == "--in-place" or a.startswith("--in-place="):
-                return False, "sed_inplace", paths
-            if a == "--file":
-                if i + 1 < len(args):
-                    paths.append(_resolve_arg_path(args[i + 1], cwd, home))
-                return False, "sed_script_file", paths
-            if a.startswith("--file="):
+            # 긴 옵션은 허용 목록 밖. -f/--file 스크립트 경로는 민감 경로 검사를 위해 모은다.
+            if a == "--file" and i + 1 < len(args):
+                paths.append(_resolve_arg_path(args[i + 1], cwd, home))
+            elif a.startswith("--file="):
                 val = a.split("=", 1)[1]
                 if val:
                     paths.append(_resolve_arg_path(val, cwd, home))
-                return False, "sed_script_file", paths
-            if a == "--expression":
-                has_explicit_script = True
-                if i + 1 < len(args):
-                    scripts.append(args[i + 1])
-                    i += 2
-                    continue
-            elif a.startswith("--expression="):
-                has_explicit_script = True
-                scripts.append(a.split("=", 1)[1])
-            i += 1
-            continue
+            return False, "sed_option_not_allowed", paths
         flags = a[1:]
         j = 0
         while j < len(flags):
             ch = flags[j]
-            if ch == "i":
-                return False, "sed_inplace", paths
-            if ch == "f":
-                val = flags[j + 1:]
-                if val:
-                    paths.append(_resolve_arg_path(val, cwd, home))
-                elif i + 1 < len(args):
-                    paths.append(_resolve_arg_path(args[i + 1], cwd, home))
-                return False, "sed_script_file", paths
             if ch == "e":
                 has_explicit_script = True
                 val = flags[j + 1:]
@@ -344,103 +339,76 @@ def _check_sed_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, l
                 elif i + 1 < len(args):
                     scripts.append(args[i + 1])
                     i += 1
+                else:
+                    return False, "sed_missing_expression", paths
                 break
+            if ch not in "nEr":
+                if ch == "f":
+                    val = flags[j + 1:]
+                    if val:
+                        paths.append(_resolve_arg_path(val, cwd, home))
+                    elif i + 1 < len(args):
+                        paths.append(_resolve_arg_path(args[i + 1], cwd, home))
+                return False, "sed_option_not_allowed", paths
             j += 1
         i += 1
 
     file_args = positional if has_explicit_script else positional[1:]
-    if not has_explicit_script and positional:
+    if not has_explicit_script:
+        if not positional:
+            return False, "sed_missing_script", paths
         scripts.append(positional[0])
     for p in file_args:
         if p != "-":
             paths.append(_resolve_arg_path(p, cwd, home))
     for expr in scripts:
-        if _sed_script_is_dangerous(expr):
+        if not _sed_script_is_safe(expr):
             return False, "sed_write_or_exec", paths
     return True, "ok", paths
 
 
 def _check_awk_piece(args: list[str], cwd: str, home: str) -> tuple[bool, str, list[str]]:
     paths: list[str] = []
-    scripts: list[str] = []
     positional: list[str] = []
-    has_explicit_script = False
-    end_opts = False
     i = 0
     while i < len(args):
         a = args[i]
-        if end_opts or not a.startswith("-") or a == "-":
+        if not a.startswith("-") or a == "-":
             positional.append(a)
             i += 1
             continue
-        if a == "--":
-            end_opts = True
-            i += 1
-            continue
         if a.startswith("--"):
-            if a in ("--file", "--exec"):
-                if i + 1 < len(args):
-                    paths.append(_resolve_arg_path(args[i + 1], cwd, home))
-                return False, "awk_script_file", paths
-            if a.startswith(("--file=", "--exec=")):
+            if a == "--file" and i + 1 < len(args):
+                paths.append(_resolve_arg_path(args[i + 1], cwd, home))
+            elif a.startswith("--file="):
                 val = a.split("=", 1)[1]
                 if val:
                     paths.append(_resolve_arg_path(val, cwd, home))
-                return False, "awk_script_file", paths
-            if a in ("--include", "--load") or a.startswith(("--include=", "--load=")):
-                return False, "awk_include_or_load", paths
-            if a == "--source":
-                has_explicit_script = True
-                if i + 1 < len(args):
-                    scripts.append(args[i + 1])
-                    i += 2
-                    continue
-            elif a.startswith("--source="):
-                has_explicit_script = True
-                scripts.append(a.split("=", 1)[1])
-            elif a in ("--field-separator", "--assign"):
-                i += 2
-                continue
-            i += 1
-            continue
+            return False, "awk_option_not_allowed", paths
         flags = a[1:]
-        j = 0
-        while j < len(flags):
-            ch = flags[j]
-            if ch in ("f", "E"):
-                val = flags[j + 1:]
+        if not flags or flags[0] not in ("F", "v"):
+            if flags.startswith("f"):
+                val = flags[1:]
                 if val:
                     paths.append(_resolve_arg_path(val, cwd, home))
                 elif i + 1 < len(args):
                     paths.append(_resolve_arg_path(args[i + 1], cwd, home))
-                return False, "awk_script_file", paths
-            if ch in ("i", "l"):
-                return False, "awk_include_or_load", paths
-            if ch == "e":
-                has_explicit_script = True
-                val = flags[j + 1:]
-                if val:
-                    scripts.append(val)
-                elif i + 1 < len(args):
-                    scripts.append(args[i + 1])
-                    i += 1
-                break
-            if ch in ("F", "v"):
-                if not flags[j + 1:] and i + 1 < len(args):
-                    i += 1
-                break
-            j += 1
+            return False, "awk_option_not_allowed", paths
+        if len(flags) == 1:
+            if i + 1 >= len(args):
+                return False, "awk_missing_option_arg", paths
+            i += 2
+            continue
         i += 1
 
-    file_args = positional if has_explicit_script else positional[1:]
-    if not has_explicit_script and positional:
-        scripts.append(positional[0])
-    for p in file_args:
+    if not positional:
+        return False, "awk_missing_program", paths
+    program = positional[0]
+    for p in positional[1:]:
         if p != "-" and "=" not in p:
             paths.append(_resolve_arg_path(p, cwd, home))
-    for expr in scripts:
-        if _AWK_DANGEROUS_RE.search(expr):
-            return False, "awk_system_or_write", paths
+    if "@" in program or _AWK_DANGEROUS_RE.search(program):
+        return False, "awk_system_or_write", paths
     return True, "ok", paths
 
 

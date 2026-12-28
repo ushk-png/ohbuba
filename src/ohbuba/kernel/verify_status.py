@@ -829,6 +829,26 @@ def _git_diff_for_run(workspace: Any) -> tuple[str, str | None, Path | None, tup
     return (res.out if res.rc == 0 else "", base, root, _git_untracked(git, root))
 
 
+
+def _drop_escaping_symlinks(copy_root: Path) -> None:
+    """복사본 밖(원본 포함)을 가리키는 심볼릭 링크를 지운다. 복사본 안의 상대 링크만 남긴다."""
+    root = copy_root.resolve()
+    for dirpath, dirnames, filenames in os.walk(copy_root, followlinks=False):
+        base = Path(dirpath)
+        for name in (*dirnames, *filenames):
+            link = base / name
+            if not link.is_symlink():
+                continue
+            try:
+                target = Path(os.path.realpath(link))
+                target.relative_to(root)
+            except (OSError, ValueError):
+                try:
+                    link.unlink()
+                except OSError:
+                    pass
+
+
 def rerun_pre_edit_tests(
     kernel: Any,
     run: Any,
@@ -861,11 +881,14 @@ def rerun_pre_edit_tests(
         child_tmp = tmp_dir / "tmp"
         child_tmp.mkdir(parents=True, exist_ok=True)
         shutil.copytree(repo_root, copy_root, ignore=_COPY_IGNORE, symlinks=True)
+        _drop_escaping_symlinks(copy_root)
         for rel in test_diff.changed_test_files:
             dest = copy_root / rel
             shown = git.run(["show", f"{base_commit}:{rel}"], repo_root)
             if shown.rc == 0:
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                if dest.is_symlink():
+                    dest.unlink()
                 dest.write_text(shown.out, encoding="utf-8")
             elif dest.exists() or dest.is_symlink():
                 dest.unlink()  # 고치기 전에는 없던 새 시험 파일은 제거
