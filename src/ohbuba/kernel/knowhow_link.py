@@ -123,23 +123,25 @@ def _take(kernel: Any, run: Any) -> list[str]:
              if understood and run.intent.recorded else [])
     first, state.calls = state.calls == 0, state.calls + 1
     everything = pool(kernel)
-    # 유형을 봐야 하는 것이 있으면, 첫 호출에는 조건 없는 것으로 자리를 채우지 않는다
+    # 유형을 봐야 하는 것이 있으면, 첫 호출에는 조건 없는 것이 마지막 한 자리를 채우지 않는다
     waiting = bool(first and understood and not run.intent.recorded
                    and any(p["meta"].get("types") for p in everything))
     ranked, seen = [], set()
     for p in everything:
         found = match.match(p["meta"], said, types)
-        if found is None or (waiting and not found[0]):
+        if found is None:
             continue
         ranked.append(((found[0], p["scope"] == "project", found[1], p["ts"]), p))
     ranked.sort(key=lambda pair: pair[0], reverse=True)
     lines: list[str] = []
-    for _, p in ranked:
+    for rank, p in ranked:
         line, key = _line(p["text"]), match.plain(p["text"])
         if key in seen or _present(kernel._session.conversation, line):
             seen.add(key)
             continue
         if p["ref"] not in state.added and len(state.added) >= match.PER_REQUEST:
+            continue
+        if waiting and not rank[0] and len(state.added) >= match.PER_REQUEST - 1:  # rank[0]: 조건이 맞았는가
             continue
         seen.add(key)
         state.added[p["ref"]] = p["text"]  # 압축으로 사라진 것을 다시 붙이면 새로 세지 않는다
