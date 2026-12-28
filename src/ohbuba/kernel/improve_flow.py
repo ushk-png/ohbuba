@@ -91,11 +91,16 @@ def _run_facts(kernel: Any, run_id: int) -> dict[str, Any] | None:
             "tags": summary.get("tags", []), "tools_calls_failures": tools}
 
 
-def _ask(kernel: Any, bundle: str) -> str:
+def ask_once(kernel: Any, bundle: str, prompt: Path, purpose: str) -> str:
+    """다른 화면의 한 번 호출(노하우 초안). 예산·상한·기록은 진단과 같다."""
+    return _ask(kernel, bundle, prompt, purpose)
+
+
+def _ask(kernel: Any, bundle: str, prompt: Path = _PROMPT, purpose: str = PURPOSE) -> str:
     """모델 1번 호출. 하루 예산과 1회 상한을 넘길 것 같으면 부르지 않는다."""
     table = kernel._config.price_table()
     spent = kernel._spent_today()
-    messages = [{"role": "system", "content": _PROMPT.read_text(encoding="utf-8")}, {"role": "user", "content": bundle}]
+    messages = [{"role": "system", "content": prompt.read_text(encoding="utf-8")}, {"role": "user", "content": bundle}]
     estimate = 0.0 if table is None else call_cost_usd(estimate_messages_tokens(messages), 0, OUTPUT_TOKENS, table) or 0.0
     if estimate > MAX_USD:
         raise Refused(f"예상 비용이 진단 1회 상한(${MAX_USD:.2f})을 넘어 부르지 않았어요.")
@@ -103,7 +108,7 @@ def _ask(kernel: Any, bundle: str) -> str:
         raise Refused("하루 예산에 가까워 부르지 않았어요.")
     session = kernel._session
     request = ModelRequest(messages=messages, tools=[], conv_id=str(uuid.uuid4()), model=kernel._model_name,
-                           reasoning_effort=kernel._call_effort(), purpose=PURPOSE, timeout_sec=TIMEOUT_SEC,
+                           reasoning_effort=kernel._call_effort(), purpose=purpose, timeout_sec=TIMEOUT_SEC,
                            web_search=False)
     model = getattr(kernel._model, "_inner", kernel._model)  # 다시 시도로 호출이 늘지 않게 한 번만
     observer, clock = kernel._observer, kernel._clock
@@ -118,10 +123,10 @@ def _ask(kernel: Any, bundle: str) -> str:
     usage = response.usage
     cost = None if table is None or usage.input_tokens is None else call_cost_usd(
         usage.input_tokens, usage.cached_tokens, usage.output_tokens, table)
-    observer.record_call(run_id=run_id, session_id=session.session_id, conv_id=request.conv_id, purpose=PURPOSE,
+    observer.record_call(run_id=run_id, session_id=session.session_id, conv_id=request.conv_id, purpose=purpose,
                          model=request.model, started_at=started, latency_sec=clock.monotonic() - mono, usage=usage,
                          tool_calls=0, slow=False, cost_usd=cost)
-    observer.end_run(run_id, PURPOSE)
+    observer.end_run(run_id, purpose)
     return response.text or ""
 
 

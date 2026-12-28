@@ -255,18 +255,36 @@
       list.appendChild(lbl);
     });
     badBox.appendChild(list);
+    // 붙였던 노하우: "방법이 나쁨"을 고르면 해당하는 것을 고를 수 있다
+    var applied = footer.applied || [], knowChecks = [];
+    var knowBox = el("div", "verify-bad-reasons verify-kh-pick"); knowBox.hidden = true;
+    if (applied.length) {
+      knowBox.appendChild(el("div", "verify-kh", "붙였던 노하우 중 해당하는 것"));
+      applied.forEach(function (a) {
+        var lbl = el("label", "verify-bad-opt");
+        var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = a.ref;
+        knowChecks.push(cb);
+        lbl.appendChild(cb); lbl.appendChild(el("span", "", a.text));
+        knowBox.appendChild(lbl);
+      });
+      checks.forEach(function (c) {
+        if (c.value === "방법이 나쁨") c.onchange = function () { knowBox.hidden = !c.checked; };
+      });
+      badBox.appendChild(knowBox);
+    }
     var noteRow = el("div", "verify-bad-row");
     var noteIn = document.createElement("input"); noteIn.type = "text"; noteIn.className = "verify-bad-note";
     noteIn.placeholder = "한 줄 이유 (선택)"; noteIn.maxLength = 200; noteIn.setAttribute("aria-label", "아쉬웠던 이유 한 줄");
     var bSave = el("button", "small", "저장"); bSave.type = "button";
     noteRow.appendChild(noteIn); noteRow.appendChild(bSave);
     badBox.appendChild(noteRow);
-    function sendRating(rating, pickedReasons, noteText) {
+    function sendRating(rating, pickedReasons, noteText, pickedKnowhow) {
       bGood.disabled = true; bBad.disabled = true; bSave.disabled = true;
       Promise.all(footer.items.map(function (it) {
         return connectPost("/api/rating", {
           run_id: footer.run_id, item_id: it.item_id || 0, rating: rating,
-          reasons: pickedReasons || [], note: noteText || ""
+          reasons: pickedReasons || [], note: noteText || "",
+          knowhow: applied.length ? (pickedKnowhow || []) : undefined
         }).then(function (r) { if (!r || !r.ok) throw new Error((r && r.error) || "평가를 저장하지 못했습니다"); it.rating = rating; });
       })).then(function () {
         bGood.disabled = false; bBad.disabled = false; bSave.disabled = false;
@@ -285,7 +303,8 @@
     };
     bSave.onclick = function () {
       var picked = checks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-      sendRating("bad", picked, noteIn.value.trim());
+      sendRating("bad", picked, noteIn.value.trim(),
+        knowChecks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }));
       badBox.hidden = true;
     };
     acts.appendChild(bGood); acts.appendChild(bBad);
@@ -590,6 +609,7 @@
     if ((c.reasons || []).length > 1) node.appendChild(el("div", "warn", "⚠ " + c.reasons[1]));
     node.appendChild(el("h3", "", "노하우 저장 · " + k.where));
     node.appendChild(el("div", "meta", k.when));
+    if (k.source) node.appendChild(el("div", "meta", "출처: " + k.source));
     var ta = el("textarea", "knowhow-text"); ta.value = k.text; ta.rows = 2; ta.maxLength = 200;
     ta.setAttribute("aria-label", "저장할 노하우(고칠 수 있습니다)"); node.appendChild(ta);
     node.appendChild(el("div", "slot")); fillKnowhowCard(node, c); return node;
@@ -1187,6 +1207,84 @@
         },
         edit: memEditor
       }));
+      renderKnowhowBox(r.box);
+    });
+  }
+
+  // 노하우 후보함(기억 화면 안). 알림은 없고, 사용자가 열어 볼 때만 보인다. 저장은 [저장]을 눌러야만 된다
+  function boxCall(body) {
+    return connectPost("/api/memory", body).then(function (r) {
+      $("mem-note").textContent = r.message || r.error || "";
+      if (!r.draft) loadMemory(true);
+      return r;
+    });
+  }
+  function boxButton(row, text, cls, fn) {
+    var b = el("button", cls, text); b.type = "button"; b.onclick = function () { fn(b); }; row.appendChild(b); return b;
+  }
+  function boxField(card, label, value) {
+    var wrap = el("label", "kh-field", label), input = document.createElement("input");
+    input.type = "text"; input.value = value || ""; wrap.appendChild(input); card.appendChild(wrap); return input;
+  }
+  function candidateCard(c, types) {
+    var card = el("div", "kh-card");
+    card.appendChild(el("div", "kh-why", c.why + " · " + c.date));
+    (c.goals.length ? c.goals : ["(요청 기록 없음)"]).forEach(function (g) { card.appendChild(el("div", "kh-goal", g)); });
+    var line = el("textarea", "knowhow-text"); line.rows = 2; line.maxLength = 200;
+    line.placeholder = "다음에 참고할 요령 한 줄"; line.setAttribute("aria-label", "저장할 노하우"); card.appendChild(line);
+    var more = el("details"); more.appendChild(el("summary", "", "쓸 때·범위"));
+    var typeBox = el("div", "verify-bad-reasons"), picks = [];
+    types.forEach(function (t) {
+      var lbl = el("label", "verify-bad-opt"), cb = document.createElement("input");
+      cb.type = "checkbox"; cb.value = t.no; cb.checked = c.types.indexOf(t.no) >= 0; picks.push(cb);
+      lbl.appendChild(cb); lbl.appendChild(el("span", "", t.name)); typeBox.appendChild(lbl);
+    });
+    more.appendChild(typeBox);
+    var exts = boxField(more, "파일 확장자", c.exts), words = boxField(more, "핵심어 1~3개(쉼표)", "");
+    var avoid = boxField(more, "쓰지 말아야 할 말(쉼표)", "");
+    var wide = el("label", "verify-bad-opt"), all = document.createElement("input"); all.type = "checkbox";
+    wide.appendChild(all); wide.appendChild(el("span", "", "모든 프로젝트에서 쓰기")); more.appendChild(wide);
+    card.appendChild(more);
+    var row = el("div", "row");
+    boxButton(row, "저장", "small ok", function () {
+      boxCall({ op: "box_save", id: c.id, text: line.value, exts: exts.value, words: words.value, avoid: avoid.value,
+        types: picks.filter(function (p) { return p.checked; }).map(function (p) { return Number(p.value); }),
+        scope: all.checked ? "user" : "project" });
+    });
+    boxButton(row, "초안 만들기", "small", function (b) {
+      b.disabled = true;
+      boxCall({ op: "box_draft", id: c.id }).then(function (r) { b.disabled = false; if (r.draft) line.value = r.draft; });
+    });
+    boxButton(row, "빼기", "small", function () { boxCall({ op: "box_dismiss", id: c.id }); });
+    card.appendChild(row);
+    return card;
+  }
+  function renderKnowhowBox(box) {
+    var node = $("mem-box"); node.textContent = ""; node.hidden = !box;
+    if (!box) return;
+    node.appendChild(el("h3", "", "노하우 후보함"));
+    if (!box.candidates.length && !box.widen.length && !box.tidy.length) {
+      node.appendChild(el("p", "hint", "후보가 없습니다. 답에 \"좋았어요\"를 누르면 여기에 올라옵니다."));
+      return;
+    }
+    box.widen.forEach(function (w) {
+      var card = el("div", "kh-card");
+      card.appendChild(el("div", "kh-why", "두 프로젝트에 비슷한 노하우가 있어요. 전체로 넓힐까요?"));
+      card.appendChild(el("div", "kh-goal", w.text));
+      if (w.other !== w.text) card.appendChild(el("div", "hint", "다른 쪽: " + w.other));
+      var row = el("div", "row");
+      boxButton(row, "넓히기", "small ok", function () { boxCall({ op: "box_widen", key: w.key }); });
+      boxButton(row, "그대로 두기", "small", function () { boxCall({ op: "box_widen_no", key: w.key }); });
+      card.appendChild(row); node.appendChild(card);
+    });
+    box.candidates.forEach(function (c) { node.appendChild(candidateCard(c, box.types)); });
+    box.tidy.forEach(function (t) {
+      var card = el("div", "kh-card");
+      card.appendChild(el("div", "kh-why", t.note));
+      card.appendChild(el("div", "kh-goal", t.text));
+      card.appendChild(el("div", "hint", t.memo ? "경험 메모입니다. 지우려면 설정의 개선 화면에서 지우세요."
+        : "지우려면 위 노하우 목록에서 삭제하세요. 자동으로 끄지 않습니다."));
+      node.appendChild(card);
     });
   }
 
@@ -1847,7 +1945,7 @@
   $("ctx-size").oninput = markModelDirty;
   $("model-apply").onclick = applyModel;
 
-  var WORKSTYLE_KEYS = ["methods.enabled", "gear.enabled", "gear3.max_minutes", "gear3.max_usd", "signals.enabled", "multi_item.enabled",
+  var WORKSTYLE_KEYS = ["methods.enabled", "gear.enabled", "gear3.max_minutes", "gear3.max_usd", "signals.enabled", "multi_item.enabled", "knowhow_link.enabled",
     "supervisor.plan_check.enabled", "supervisor.checkpoint.enabled", "supervisor.verify.enabled"];  // 일하는 방식은 한곳에
   var GROUPS = [
     ["자주 쓰는 설정", []],
@@ -2065,6 +2163,7 @@
     "gear3.max_minutes": ["기어 3 시간 상한(분)", "기어 3 한 번이 쓸 수 있는 시간이에요. 바꾸면 바로 적용돼요. 이미 돌고 있는 작업은 시작할 때의 값을 따라요."],
     "gear3.max_usd": ["기어 3 비용 상한($)", "기어 3 한 번이 쓸 수 있는 비용이에요. 하루 예산은 그대로예요. 바꾸면 바로 적용돼요."],
     "verify.enabled": ["확인과 평가", "답 아래에 유형·확인 상태·평가 한 줄을 보이고 유형별 현황을 집계해요."],
+    "knowhow_link.enabled": ["노하우 연결", "요청에 맞는 노하우를 두 개까지만 붙이고, 기억 화면에 후보함을 열어요. 저장은 내가 승인해야만 돼요. 바꾸면 새 대화부터 적용돼요. 끄면 기존과 같아요."],
     "multi_item.enabled": ["여러 항목·파일 이동·예약 보조", "여러 일을 시키면 승인이 필요한 것은 뒤로 미루고, 멈추면 이어서 해요. 파일 이동 도구와 핵심 파일 알림도 켜요. 끄면 기존과 같아요. 바꾸면 새 대화부터 적용돼요. 예약 이어하기는 바로 적용돼요."],
     "memory.remote_view": ["원격에서 기억 보기", "Telegram에서 기억 목록을 보여 줄지 정합니다."],
     "attachments.enabled": ["파일 첨부", "대화에 파일을 붙일 수 있게 합니다. 받은 파일은 열거나 실행하지 않고 저장만 합니다. 모르는 형식은 안쪽 내용을 검사하지 못합니다. 100MB 5개면 한 메시지에 최대 500MB가 30일 보관됩니다. Telegram은 20MB까지입니다."],

@@ -22,7 +22,14 @@ from ohbuba.gateway.telegram.api import TelegramError
 from ohbuba.gateway.web.adapter import WEB_CAPABILITIES, WEB_SECURITY, WebAdapter
 from ohbuba.gateway.web.markdown import to_html
 from ohbuba.gateway.web.server import WebServer
-from ohbuba.kernel import improve_flow, intent_hooks, prohibit_hooks
+from ohbuba.kernel import (
+    improve_flow,
+    intent_hooks,
+    knowhow_box,
+    knowhow_effect,
+    knowhow_link,
+    prohibit_hooks,
+)
 from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
 from ohbuba.portinfo import explain_busy
@@ -37,6 +44,8 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     manager = kernel._memory
     op = data.get("op")
     knowhow = kernel._knowhow.store
+    if op in knowhow_box.OPS:
+        return knowhow_box.act(kernel, str(op), data, remote)
     if op == "knowhow_delete":
         found = knowhow.remove(str(data.get("id", "")))
         return {"message": "노하우를 삭제했습니다(다음 새 대화부터 반영)." if found else "없는 노하우입니다."}
@@ -58,7 +67,12 @@ def memory_api(kernel: Any, data: dict[str, Any], remote: bool) -> dict[str, Any
     tips = [{"id": i.id, "ts": i.ts, "scope": i.scope, "tool": i.tool, "program": i.program, "code": i.code,
              "text": i.text[:REMOTE_CHARS] + "…" if remote and len(i.text) > REMOTE_CHARS else i.text}
             for i in reversed(knowhow.items()) if not q or q.lower() in i.text.lower()]
-    return {"knowhow": tips[:5] if remote and q else tips,
+    box = {}
+    if knowhow_link.setting(kernel) and not remote and not q:
+        badges = knowhow_link.badges(kernel)
+        tips = [{**t, "note": badges.get(t["id"], ""), "when": "" if t["tool"] else "요청에 맞을 때"} for t in tips]
+        box = {"box": knowhow_box.view(kernel)}
+    return {**box, "knowhow": tips[:5] if remote and q else tips,
             "items": items, "mode": manager.settings.save_mode, "problems": list(manager.store.problems), "editable": not remote}
 
 
@@ -525,7 +539,8 @@ def live_appliers(gateway: Any, kernel: Any) -> dict[str, Any]:
             # 작업 방식: 도구 목록·지시문을 바꾸는 것(방법표·기어·여러 항목·질문 규칙)은 대화마다 고정해 둔 값이 있어 새 대화부터,
             # 나머지(신호·유형 어긋남·읽기 일의 수정 확인)는 부를 때마다 읽어 바로 적용된다
             "methods.": limits, "gear.": limits, "gear3.": limits, "signals.": limits, "multi_item.": limits,
-            "ask_rules.": limits, "type_check.": limits, "read_write_check.": limits}
+            "ask_rules.": limits, "type_check.": limits, "read_write_check.": limits,
+            "knowhow_link.": limits}  # 대화마다 고정해 두어 새 대화부터
 
 
 def workbench_api(kernel: Any, gateway: Any, op: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -672,7 +687,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     kernel.prohibit_emit = lambda item: adapter._emit("item", item)
     kernel.move_emit = adapter.show_move_batch
     from ohbuba.kernel import verify_status
-    adapter.rating_fn = lambda data: verify_status.rate_item_api(kernel, data)
+    adapter.rating_fn = lambda data: knowhow_effect.rate_api(kernel, data)
     adapter.type_stats_fn = lambda: verify_status.type_stats_api(kernel)
     adapter.history_fn = lambda op, data, local: history_api(kernel, gateway, op, data, local)
     adapter.workbench_fn = lambda op, data: workbench_api(kernel, gateway, op, data)

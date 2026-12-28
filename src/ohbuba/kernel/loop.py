@@ -68,6 +68,7 @@ from ohbuba.kernel import (
     guards,
     intent_checks,
     intent_hooks,
+    knowhow_link,
     limitreview,
     meta_notice,
     methods_hooks,
@@ -425,6 +426,7 @@ class _RunState:
     checks: intent_checks.State = field(default_factory=intent_checks.State)  # 4단계 보완
     signal: signal_hooks.State = field(default_factory=signal_hooks.State)  # 신호와 전환(5단계 나)
     method: methods_hooks.State = field(default_factory=methods_hooks.State)  # 방법표·기어(작업 설계서 5단계)
+    link: knowhow_link.State = field(default_factory=knowhow_link.State)  # 노하우 연결(작업 설계서 7단계)
     intent_fresh: bool = True  # /재개·/계속이 아닌 새 요청(빠진 기록 되돌림은 여기서만)
     verify: verify_status.RunTrace = field(default_factory=verify_status.RunTrace)  # 확인 상태 도구 기록(4단계)
 
@@ -794,7 +796,7 @@ class Kernel:
         self._knowhow = KnowhowContext(
             KnowhowStore(ohbuba_home(), project_id(session.workspace.original_root)),
             review=None if unattended is not None else self._review_knowhow,
-            remote=lambda: self._turn_remote(), off=self._knowhow_off)
+            remote=lambda: self._turn_remote(), off=self._knowhow_off, **knowhow_link.tool_hooks(self))
         self._env.knowhow = self._knowhow
         self._intent_store: Any = None  # kernel.intent.Store: 처음 저장할 때 만든다
         self._prohibit_store: Any = None  # kernel.prohibit.Store: 처음 저장할 때 만든다
@@ -1507,6 +1509,7 @@ class Kernel:
             self._skills.new_conversation()  # 스킬 목록은 새 대화에서만 다시 만든다(한 대화 안에서는 바이트까지 같다)
             self._refresh_skill_block()
             self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
+            knowhow_link.new_conversation(self)  # 켜고 끈 것은 새 대화의 앞부분부터
             self._compose_prompt()
             self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
             if restore_model is not None:
@@ -1569,14 +1572,17 @@ class Kernel:
     def _load_memory_prefix(self) -> str:
         """프로필과 현재 프로젝트의 기억을 고정 앞부분(시스템 지시 뒤)에 붙인다. 세션 시작 때와 /기억 새로고침 때만 부른다."""
         budget = max(100, int(self._config.raw["memory"]["load_budget_tokens"]))
+        knowhow_link.load(self)  # 켠 대화: 일반 노하우·경험 메모는 앞부분에 붙이지 않는다
         if not self._memory.settings.enabled:
             block, notes = "", []
         else:
             block, notes = build_block(self._memory.store, budget)
-            tips, tip_notes = knowhow_inject.build_block(self._knowhow.store)  # 기억 뒤의 고정 앞부분(캐시 보존)
+            tips, tip_notes = (("", []) if knowhow_link.on(self)
+                               else knowhow_inject.build_block(self._knowhow.store))  # 기억 뒤의 고정 앞부분(캐시 보존)
             block, notes = "\n\n".join(x for x in (block, tips) if x), [*notes, *tip_notes]
         self._memory_block = block
-        self._experience_block = improve_memo.block(improve_memo.path_in(ohbuba_home()))  # 승인한 경험 메모(11-2)
+        self._experience_block = ("" if knowhow_link.on(self)
+                                  else improve_memo.block(improve_memo.path_in(ohbuba_home())))  # 승인한 경험 메모(11-2)
         self._compose_prompt()
         self._prefix_notes = [*notes, *getattr(self, "_skill_notes", [])]
         self._skill_notes = []
@@ -1988,6 +1994,7 @@ class Kernel:
         guess_line = intent_checks.finish_run(self, run, ending.text or "", answered=ending.outcome == "answer")
         verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
         verify_footer = checkpoint_hooks.footer(self, run, verify_footer)  # "검증 중"
+        verify_footer = knowhow_link.finish_run(self, run, ending, verify_footer)
         if guess_line:  # 확인 상태 판정은 모델의 답만 보도록 뒤에 붙인다
             ending = replace(ending, text=ending.text + guess_line)
         if run.method.wrap and ending.outcome == "answer" and self._paused is None:  # 기어 3의 80%: 남은 길을 이어 하게 저장
@@ -2654,6 +2661,8 @@ class Kernel:
                 supervisor_hooks.inject_notice(self, "intent_check", notice)
             for notice in methods_hooks.take_notices(self, run):  # 기어 1의 순서는 대화 끝에
                 supervisor_hooks.inject_notice(self, "gear", notice)
+            for notice in knowhow_link.take_notices(self, run):  # 맞는 노하우는 대화 끝에
+                supervisor_hooks.inject_notice(self, "knowhow", notice)
             choose = (lambda ready: signal_hooks.take(self, run, ready)) if signal_hooks.enabled(self) else None
             before = len(session.conversation)
             signals = meta_notice.check(self, run, choose)  # 도구 결과를 모두 붙인 뒤의 지점: 고정 문구 알림은 여기서만 붙는다

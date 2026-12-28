@@ -13,6 +13,7 @@ from ohbuba.safety.scope import _expand, _norm, home_dirs
 
 WRITE_DENY = ("skills", "drafts", "registry.json", "skill_trash", "tools")
 READ_DENY = ("registry.json", "skill_trash")
+KNOWHOW_FILES = ("knowhow.jsonl", "knowhow_meta.jsonl", "knowhow_candidates.jsonl")  # 승인 카드와 웹에서만 바뀐다
 SHELL_READABLE = ("skills", "drafts", "tools")  # 셸에서도 읽기 명령은 된다(파일 도구와 같게)
 _READ_ONLY_CMDS = frozenset({"cat", "head", "tail", "grep", "egrep", "rg", "ls", "wc", "stat", "diff", "type",
                              "get-content", "gc", "select-string", "sls"})
@@ -42,7 +43,7 @@ def _parts_under(raw: str, ohbuba_home: str, home: str, ws_root: str) -> str | N
 
 def path_denied(raw: str, *, write: bool, ohbuba_home: str, home: str, ws_root: str) -> bool:
     first = _parts_under(raw, ohbuba_home, home, ws_root)
-    if first == "safety" and raw.replace("\\", "/").rstrip("/").lower().endswith("knowhow.jsonl"):
+    if first == "safety" and raw.replace("\\", "/").rstrip("/").lower().endswith(KNOWHOW_FILES):
         return True  # 노하우는 승인 카드와 웹 삭제로만 바뀐다
     if first is None:
         return False
@@ -82,7 +83,7 @@ def shell_denied(command: str, *, ohbuba_home: str, home: str) -> bool:
             if not tail.startswith("/"):
                 continue
             first = tail[1:].split("/")[0]
-            if tail.startswith("/safety/knowhow.jsonl"):
+            if tail.startswith(tuple(f"/safety/{name}" for name in KNOWHOW_FILES)):
                 return True
             for stop in (" ", "'", '"', ";", "|", "&", ")", ">", "<", "*", "`"):
                 first = first.split(stop)[0]

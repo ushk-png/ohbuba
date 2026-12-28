@@ -58,6 +58,10 @@ class KnowhowStore:
                 items.append(item)
         return items
 
+    def all_projects(self) -> list[Item]:
+        """모든 프로젝트의 항목("전체로 넓힐까요?" 판정용)."""
+        return [i for i in self._read() if reject_reason(i.text) is None]
+
     def items(self) -> list[Item]:
         """지금 프로젝트에서 쓰는 항목(프로젝트 범위는 만든 프로젝트만). 오래된 것이 앞."""
         return [i for i in self._read()
