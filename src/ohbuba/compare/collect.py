@@ -56,16 +56,24 @@ def mask(text: str) -> str:
 
 # ------------------------------------------------------------------ 후보
 def candidates(kernel: Any, taken: set[int], limit: int = 20) -> list[dict[str, Any]]:
-    """"아쉬워요"를 받은 작업과 막혔다가 풀린 작업. 담는 것은 사용자가 한다."""
+    """담을 만한 지난 작업. "아쉬워요"와 막혔다가 풀린 작업이 먼저, 그다음 유형을 바로잡은 작업과 확인된 작업이다.
+    담는 것은 사용자가 한다."""
     observer, found = kernel._observer, {}
-    verify = _verify_rows(kernel, "SELECT run_id FROM item_ratings WHERE rating = 'bad'")
-    for row in verify:
+    for row in _verify_rows(kernel, "SELECT run_id FROM item_ratings WHERE rating = 'bad'"):
         found[row["run_id"]] = "아쉬워요"
     for row in observer.rows("events"):
         if row["kind"] in STUCK_EVENTS:
             found.setdefault(row["run_id"], "막혔다가 풀림")
+    first = set(found)
+    from ohbuba.kernel import intent_hooks
+
+    for row in intent_hooks.store(kernel)._db.execute(
+            "SELECT run_id FROM intent_items WHERE type_changes NOT IN ('', '[]')").fetchall():
+        found.setdefault(row["run_id"], "유형을 바로잡음")
+    for row in _verify_rows(kernel, "SELECT run_id FROM verify_results WHERE status = 'verified'"):
+        found.setdefault(row["run_id"], "확인됨")
     out = []
-    for run_id in sorted(found, reverse=True):
+    for run_id in sorted(found, key=lambda r: (r in first, r), reverse=True):
         runs = observer.rows("runs", id=run_id)
         if run_id in taken or not runs or (found[run_id] != "아쉬워요" and runs[0]["status"] in _BAD_END):
             continue

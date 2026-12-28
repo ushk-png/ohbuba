@@ -113,6 +113,18 @@ def test_stuck_and_disliked_tasks_are_candidates_only(tmp_path):
     assert collect.candidates(rig.kernel, {run_id}) == []
 
 
+def test_verified_tasks_are_listed_after_disliked_ones(tmp_path):
+    from ohbuba.kernel import verify_status
+
+    rig, run_id = _fix_run(tmp_path)
+    db = verify_status.store(rig.kernel)._db
+    db.execute("DELETE FROM verify_results")
+    assert collect.candidates(rig.kernel, set()) == []
+    db.execute("INSERT INTO verify_results (run_id, conversation_id, item_id, item_no, type_id, status, reason, "
+               "held, test_changed, has_code_check, ts) VALUES (?, 'c', 1, 1, 7, 'verified', '', 0, 0, 1, 0)", (run_id,))
+    assert [(c["run_id"], c["why"]) for c in collect.candidates(rig.kernel, set())] == [(run_id, "확인됨")]
+
+
 def test_only_successfully_opened_pages_are_saved():
     class Web:
         def risks(self, args, env):

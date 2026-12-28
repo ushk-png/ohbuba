@@ -162,7 +162,7 @@
     }
 
     var candidates = section(list, "담을 후보 (" + r.candidates.length + ")", opened["담을 후보"]);
-    if (!r.candidates.length) candidates.appendChild(el("div", "hint", "\"아쉬워요\"를 준 작업과 막혔다가 풀린 작업이 여기 올라와요."));
+    if (!r.candidates.length) candidates.appendChild(el("div", "hint", "\"아쉬워요\"를 준 작업, 막혔다가 풀린 작업, 유형을 바로잡았거나 확인된 작업이 여기 올라와요."));
     r.candidates.forEach(function (c) {
       var line = el("div", "row"); line.appendChild(el("span", "", c.why + " · " + c.title));
       var slot = el("div", "");
