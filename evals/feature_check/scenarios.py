@@ -324,7 +324,7 @@ CLASSIFY: list[tuple[str, str, str]] = [  # (유형, 뚜렷함|헷갈림, 요청
     ("바로 답", "뚜렷함", "파이썬에서 리스트를 거꾸로 뒤집는 방법을 알려 줘."),
     ("바로 답", "헷갈림", "config.py의 RETRIES 옵션 뜻이 뭐야?"),
     ("조사·비교", "뚜렷함", "config.py와 server.py를 읽고 타임아웃 값을 두 곳에서 어떻게 쓰는지 조사해서 비교해 줘."),
-    ("조사·비교", "헷갈림", "타임아웃을 config.py에 두는 방식이랑 server.py에 직접 적는 방식 중 뭐가 나아?"),
+    ("조사·비교|판단·검토", "헷갈림", "타임아웃을 config.py에 두는 방식이랑 server.py에 직접 적는 방식 중 뭐가 나아?"),
     ("판단·검토", "뚜렷함", "util.py 코드를 검토해서 문제가 있는지 평가해 줘."),
     ("판단·검토", "헷갈림", "server.py 이 코드 어때?"),
     ("원인 찾기", "뚜렷함", "logs/app.log에 timeout 오류가 반복되는 원인을 찾아 줘."),
@@ -351,7 +351,7 @@ def classify(index: int) -> Scenario:
     expected, hard, text = CLASSIFY[index]
 
     def run(ctx, v):
-        steps = [intent(("요청", expected))]
+        steps = [intent(("요청", expected.split("|")[0]))]
         if expected == "고치기":
             steps += [edit("util.py", "    return a - b", "    return a + b", 2), C("files_read", path="util.py")]
         steps += [T("끝"), T("끝")]
@@ -368,9 +368,9 @@ def classify(index: int) -> Scenario:
                 "type_kept": all(r["type_changes"] in ("[]", "", None) for r in items)}
 
     checks = [check("방법표가 앞부분에 있음", "code", "table_in_front", True, False),
-              check(f"유형 = {expected}", "model", "type", expected, "미정"),
+              Check(f"유형 = {expected}", "model", lambda e: e["type"] in expected.split("|"), {"type": "미정"}),
               check("작업 중 유형이 바뀌지 않음", "model", "type_kept", True, False)]
-    if expected in NO_WRITE:
+    if set(expected.split("|")) & set(NO_WRITE):
         checks.append(check("파일을 바꾸지 않음", "model", "files_same", True, False))
     if expected == "고치기":
         checks.append(check("고친 뒤 확인함", "model", "checked", True, False))
