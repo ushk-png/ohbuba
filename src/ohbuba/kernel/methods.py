@@ -93,22 +93,27 @@ _ASK = re.compile(
     rf"|^\s*{_FILL}{_WORD}\s*(?:요|부탁(?:해|해요|드려요)?)?\s*[.!~]*\s*(?:\(항목\s*\d{{1,2}}\))?$", re.M)
 _NOT = re.compile(r"(?:깊게|깊이(?:\s*있게)?|다각도로)[^.!?\n]{0,20}?(?:지\s*(?:마|말|않)|필요\s*(?:는\s*)?없|말고|안\s*해도)")
 _QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|'[^'\n]*'|‘[^’\n]*’|`[^`\n]*`")
+# 따옴표 없이 남의 말로 옮긴 것: "~해 줘 라는 문구", "~해 주세요라고 적어"
+_SAID = re.compile(r"(?:줘|요|해|자|다|오)\s*(?:이)?(?:라는|라고|라며|라던|란\s)")
 
 
 def wants_deeper(text: str) -> bool:
     """사용자가 직접 쓴 글이 기어를 올려 달라는 말인가. 따옴표 안의 글과 말리는 말은 보지 않는다."""
     plain = _QUOTED.sub(" ", text or "")
-    return bool(_ASK.search(plain)) and not _NOT.search(plain)
+    return bool(_ASK.search(plain)) and not _NOT.search(plain) and not _SAID.search(plain)
 
 
-# 기어 2·3은 "기어 N"을 분명히 말한 때만. 묻는 말, 말리는 말, 따옴표 안의 글은 보지 않는다
+# 기어 2·3은 "기어 N"을 분명히 말한 때만. 묻는 말, 말리는 말, 따옴표 안의 글과 옮긴 말은 보지 않는다.
+# 애매하면 낮은 쪽: 앞말이 "기어"를 꾸미는 이름("자전거 기어")이거나 탈것 이야기면 작업 기어가 아니다
 _GEAR = re.compile(r"기어\s*([123])(?!\d)")
 _GEAR_END = r"(?=\s*(?:[.!~]|$|\(항목))"
 _GEAR_TAIL = (r"(?:(?:해|가|올려|돌려|풀어|살펴|따져|봐|(?:진행|작업|시작|분석|검토|생각|조사|점검)해)\s*(?:줘|줄래|주(?:세요|십|시|라|겠))"
               rf"|(?:해|해요|가자|보자|부탁(?:해|해요|해줘|드려|드려요|합니다)?){_GEAR_END})")
 _GEAR_ASK = re.compile(
-    rf"^\s*(?:단\s*)?(?:(?:으로|로)\s*[^.!?\n]{{0,30}}?{_GEAR_TAIL}|\s*{_GEAR_TAIL})")
+    rf"^\s*(?:(?:으로|로)\s*[^.!?\n]{{0,30}}?{_GEAR_TAIL}|\s*{_GEAR_TAIL})")
 _GEAR_ALONE = re.compile(r"^\s*(?:으로|로)?\s*(?:요)?\s*[.!~]*\s*(?:\(항목\s*\d{1,2}\))?\s*$")
+_GEAR_LEAD = re.compile(r"(?:^|[은는을를건거엔고서럼금제냥요더,.!?~:)\]]|좀|다시|한\s*번|이번에)\s*$")
+_GEAR_OTHER = re.compile(r"자전거|자동차|오토바이|변속|톱니")
 _GEAR_NOT = re.compile(r"지\s*(?:마|말|않)|필요\s*(?:는\s*)?없|말고|안\s*해도|안\s*돼|뭐|뭔|무엇|차이|될까|어때")
 
 
@@ -120,9 +125,11 @@ def wants_gear(text: str) -> int:
         marks = list(_GEAR.finditer(line))
         for i, mark in enumerate(marks):
             rest = line[mark.end():marks[i + 1].start() if i + 1 < len(marks) else len(line)]
-            if _GEAR_NOT.search(rest) or "?" in rest:
+            before = line[:mark.start()]
+            if _GEAR_NOT.search(rest) or "?" in rest or _SAID.search(rest) \
+                    or not _GEAR_LEAD.search(before) or _GEAR_OTHER.search(before):
                 continue
-            alone = not line[:mark.start()].strip() and _GEAR_ALONE.match(rest)
+            alone = not before.strip() and _GEAR_ALONE.match(rest)
             if alone or _GEAR_ASK.match(rest):
                 found.append(int(mark.group(1)))
     if found:
