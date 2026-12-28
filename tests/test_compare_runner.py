@@ -11,7 +11,7 @@ from ohbuba.compare.store import Store
 from ohbuba.config import DEFAULTS, Config, _merge, ohbuba_home
 from ohbuba.models.base import ModelResponse, Usage
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="실모델 비교는 macOS·Linux만")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="작업 프로세스 격리가 Windows에서는 안 된다")
 
 ON = {"compare": {"enabled": True, "run_limit_usd": 5, "month_limit_usd": 30}}
 FIX = 7  # 고치기
@@ -34,6 +34,12 @@ class Solver:
         if isinstance(out, ModelResponse):
             return out
         return ModelResponse(text=out, usage=self.usage, finish_reason="stop")
+
+
+@pytest.fixture(autouse=True)
+def as_mac(monkeypatch):
+    """비교 실행은 macOS에서만 된다. Linux CI에서도 시험하게 값을 바꿔 끼운다."""
+    monkeypatch.setattr(runner, "PLATFORM", "darwin")
 
 
 def _kernel(tmp_path, model, config=ON):

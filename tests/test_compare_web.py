@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 
 import pytest
@@ -19,6 +20,28 @@ from test_compare_runner import FIX, MARK, Solver, _problem
 from test_integration import wait_for
 from test_settings_basic_screen import post
 from test_usability import _close, _stack
+
+
+@pytest.fixture(autouse=True)
+def as_mac(monkeypatch):
+    """비교 실행은 macOS에서만 된다. Linux CI에서도 실행 길을 시험하게 값을 바꿔 끼운다(Windows는 그대로)."""
+    if sys.platform != "win32":
+        monkeypatch.setattr(runner, "PLATFORM", "darwin")
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_refused_outside_macos(web, monkeypatch, platform):
+    monkeypatch.setattr(runner, "PLATFORM", platform)
+    model = web.kernel._model = Solver()
+    turn_on(web)
+    for n in range(5):
+        _problem(n)
+    act(web, op="propose", type_id=FIX, cells=["재현한다. " + MARK, "통과하는가", "다시 적는다"])
+    version = view(web)["versions"][0]["id"]
+    assert "macOS에서만" in view(web)["blocked"]
+    assert "macOS에서만" in act(web, op="preview", kind="method", ref=version)["preview"]["blocked"]
+    assert "macOS에서만" in act(web, op="run", kind="method", ref=version)["error"]
+    assert not view(web)["running"] and view(web)["runs"] == [] and not model.requests
 
 
 @pytest.fixture

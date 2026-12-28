@@ -47,7 +47,7 @@ def test_model_reading_a_problem_is_denied_in_a_real_conversation(tmp_path):
     assert all("비밀정답" not in str(r.messages) for r in rig.model.requests)
 
 
-pytestmark_posix = pytest.mark.skipif(sys.platform == "win32", reason="비교 실행은 macOS·Linux만")
+pytestmark_posix = pytest.mark.skipif(sys.platform == "win32", reason="작업 프로세스 격리가 Windows에서는 안 된다")
 
 
 def _call(name, **args):

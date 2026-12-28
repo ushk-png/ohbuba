@@ -43,6 +43,7 @@ OUTPUT_RESERVE = 8_000  # 호출 전 예상에 잡는 출력 토큰
 SEARCH_RESERVE = 10
 TRIAL_TIMEOUT_SEC = 900
 RUN_LIMIT_USD, MONTH_LIMIT_USD = 5.0, 30.0
+PLATFORM = sys.platform  # 시험에서 바꿔 끼운다
 _DROP_CONFIG = {"telegram", "web", "schedule", "apps", "connectors", "mcp", "skills", "history", "compare",
                 "approvals", "attachments", "folders", "safety", "notify"}
 
@@ -57,7 +58,7 @@ class _Stop(Exception):
 
 def supported() -> str:
     """실모델 비교를 할 수 없는 까닭. 할 수 있으면 빈 글."""
-    return "" if sys.platform != "win32" else "Windows에서는 격리(PATH 잠금)를 지킬 수 없어 비교 실행을 하지 않아요."
+    return "" if PLATFORM == "darwin" else "실모델 비교는 macOS에서만 해요. 여기서는 문제 담기와 기록만 됩니다."
 
 
 def settings(raw: dict[str, Any]) -> tuple[bool, float, float]:
