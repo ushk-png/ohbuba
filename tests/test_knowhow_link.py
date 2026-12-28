@@ -2,9 +2,11 @@
 
 import json
 
+import pytest
+
 from fakes import make_rig
 from ohbuba.config import Config, ohbuba_home
-from ohbuba.kernel import knowhow_link, supervisor_hooks
+from ohbuba.kernel import knowhow_effect, knowhow_link, supervisor_hooks
 from ohbuba.kernel.intent import TYPES
 from ohbuba.knowhow import links, match
 from ohbuba.models.fake import text_response as text
@@ -127,3 +129,47 @@ def test_project_scope_first_and_tool_output_cannot_forge(tmp_path):
 
     assert not inject.neutralize(knowhow_link.HEADER).startswith("[노하우")
     assert "knowhow" in supervisor_hooks.NOTICE_KINDS
+
+
+def test_effect_and_blame(tmp_path):
+    rig = fresh(tmp_path, [text("네")] * 2, config=ON)
+    item = add(rig, "한 줄")
+    restart(rig)
+    rig.kernel.handle("첫 말")
+    row = links.load_meta(ohbuba_home())[item.id]
+    run_id = row["uses"][0]["run_id"]
+    assert knowhow_effect.stats(rig.kernel, row) == {
+        "uses": 1, "helped": 0, "harmed": 0, "blamed": 0, "suspect": False}  # 평가 없고 확인 못 함
+
+    def rate(rating, reasons=(), picked=()):
+        status, _ = knowhow_effect.rate_api(rig.kernel, {"run_id": run_id, "item_id": 0, "rating": rating,
+                                                         "reasons": list(reasons), "knowhow": list(picked)})
+        assert status == 200
+        return knowhow_effect.stats(rig.kernel, links.load_meta(ohbuba_home())[item.id])
+
+    assert rate("good")["helped"] == 1
+    got = rate("bad", ["방법이 나쁨"], [item.id])
+    assert (got["helped"], got["harmed"], got["blamed"]) == (0, 1, 1)
+    assert rate("bad", ["결과가 틀림"], [item.id])["blamed"] == 0  # "방법이 나쁨"일 때만
+    rate("bad", ["방법이 나쁨"], [item.id])
+    links.add_use(ohbuba_home(), item.id, 999, "2026-01-02")
+    links.edit_meta(ohbuba_home(), item.id, lambda line: line.update(blamed=[run_id, 999]))
+    assert knowhow_effect.stats(rig.kernel, links.load_meta(ohbuba_home())[item.id])["suspect"]
+    assert rig.kernel._knowhow.store.items()  # 끄거나 지우지 않는다
+
+
+def test_footer_lists_what_was_attached(tmp_path):
+    rig = fresh(tmp_path, [text("네")], config=ON)
+    item = add(rig, "한 줄")
+    restart(rig)
+    rig.kernel.handle("첫 말")
+    footer = rig.sink.responses[-1].footer
+    assert footer["applied"] == [{"ref": item.id, "text": "한 줄"}] and footer["knowhow_count"] == 1
+
+
+@pytest.mark.parametrize("uses, created, since, expected", [
+    ([], "2026-01-01 10:00", "2026-01-01", True), ([], "2026-01-01 10:00", "2026-05-01", False),
+    ([{"run_id": 1, "date": "2026-04-30"}], "2026-01-01", "2026-01-01", False),
+])
+def test_unused(uses, created, since, expected):
+    assert knowhow_effect.unused({"uses": uses}, created, since, "2026-05-20") is expected
