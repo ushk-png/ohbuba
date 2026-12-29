@@ -264,6 +264,7 @@ def build_stop_report(kernel: Any, run: Any, ending: Any) -> str | None:
     how = ("`/계속`을 입력해 한도를 늘려 이어 가세요." if ending.run_status == "limit_paused"
            else "응답이 없던 승인 카드의 일은 하지 않았습니다. 다시 시작하려면 `이어서 해줘`라고 입력하고, 새로 뜨는 카드를 "
                 "이 컴퓨터나 연결된 채널에서 바로 승인하거나 거절하세요." if ending.run_status == "approval_limit"
+           else "원인을 고친 뒤 `이어서 해줘`라고 입력하세요." if ending.run_status == "repeat_fail"
            else "이어서 하려면 `/재개` 또는 `이어서 해줘`라고 입력하세요.")
     return format_stop_report(
         reason=reason,
