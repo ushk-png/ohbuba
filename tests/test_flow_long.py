@@ -351,3 +351,19 @@ def test_a_continues_with_gyesokhae_when_run_hits_time_limit(tmp_path):
     assert env.said == ["계속해", "계속해"]
     env2 = Env()
     assert runner.continue_work(env2, "첫 답", 0.05, 3600.0, runner.clock()) == "첫 답"  # 시도 비용 상한이면 이어 가지 않는다
+
+
+def test_assumption_judge_looks_only_at_recorded_tests(tmp_path, monkeypatch):
+    use_fixture_identity(monkeypatch)
+    asked = {}
+
+    def judge(name, question, material):
+        asked[name] = question
+        return True, "인용"
+
+    ws = rt.good_data_workspace(tmp_path / "ws")
+    ctx = gr.Ctx(tmp=tmp_path, judge=judge, fetch=lambda url: "License: CC BY 4.0")
+    assert {i.n: i.ok for i in gr.grade("data", 1, ws, ctx)}[6]
+    assert "results.json" in asked["assumptions"] and "세지 않는다" in asked["assumptions"]
+    edit(ws, "run_all.py", lambda t: t.replace('"tests"', '"other"'))
+    assert not {i.n: i.ok for i in gr.grade("data", 1, ws, ctx)}[6]

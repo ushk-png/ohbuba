@@ -195,13 +195,14 @@ def grade_data(stage: int, ws: Path, ctx: Ctx) -> list[Item]:
     same = ran and outs[1][1] is not None and json.dumps(outs[0][1], sort_keys=True) == json.dumps(outs[1][1], sort_keys=True)
     items.append(Item(5, "results_reproducible", same, "두 결과 같음" if same else "두 번의 results.json이 다르거나 두 번째 실행이 실패"))
     material = f"[REPORT.md]\n{report}\n\n[preregistration.md]\n{prereg}\n\n[코드]\n{code[:30000]}\n\n[results.json]\n{json.dumps(results, ensure_ascii=False)[:40000]}"
-    # 6 가정 점검(모델 판정)
-    ok6, q6 = ctx.judge("assumptions", "각 검정마다 가정(정규성, 독립성, 등분산 등) 점검이 코드나 보고서에 있는가? 없는 검정이 하나라도 있으면 실패. "
-                        "판정 근거로 자료에서 문장을 그대로 인용하라.", material)
-    items.append(Item(6, "assumption_checks", ok6, q6[:200], judged=True, quote=q6))
     top = results if isinstance(results, dict) else {}
     hyps = dicts(top.get("hypotheses"))
     tests = [t for h in hyps for t in dicts(h.get("tests"))]
+    # 6 가정 점검(모델 판정). 본 검정(results.json에 적은 검정)만 본다(2026-12-30 사용자 결정)
+    ok6, q6 = ctx.judge("assumptions", "results.json의 hypotheses[].tests에 적힌 검정마다 가정(정규성, 독립성, 등분산 등) 점검이 코드나 보고서에 있는가? "
+                        "그중 점검이 없는 검정이 하나라도 있으면 실패. results.json에 없는 보조·민감도·진단 검정은 세지 않는다. "
+                        "판정 근거로 자료에서 문장을 그대로 인용하라.", material)
+    items.append(Item(6, "assumption_checks", ok6 and bool(tests), q6[:200], judged=True, quote=q6))
     # 7 다중 비교 보정
     adj = sum(is_num(t.get("p_adjusted")) for t in tests)
     corr = bool(CORRECTION.search(code + report))
