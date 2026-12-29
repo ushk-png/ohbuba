@@ -219,8 +219,9 @@ def main(
         gateway.local_conversations_fn = lambda: len(kernel.own_contexts)
         gateway.config_fn = lambda: kernel.config
         kernel.completion_checks = BoundChecks(ledger, config.limit("check_timeout_sec"), gateway).as_list()
-        for note in kernel.recover_pending():  # 완료 표시 없는 이전 외부 행동은 묻고 나서만 다시 한다
-            out.write(note + "\n")
+        if args.command != "web":  # 웹은 화면을 켠 뒤에 묻는다(카드를 볼 곳이 있어야 한다)
+            for note in kernel.recover_pending():  # 완료 표시 없는 이전 외부 행동은 묻고 나서만 다시 한다
+                out.write(note + "\n")
         if args.command == "web":
             from ohbuba.gateway.web.run import run_web
 

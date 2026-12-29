@@ -892,6 +892,9 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
 
         workers = ConversationWorkers(gateway, kernel, handler)
     try:
+        for note in kernel.recover_pending():  # 화면이 켜진 뒤에 묻는다. 그 사이 온 메시지는 큐에서 기다린다
+            out.write(note + "\n")
+            gateway.notify(note, "web")
         while until is None or not until.is_set():
             if workers is not None:
                 try:
