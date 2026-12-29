@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from fakes import make_rig
-from ohbuba.compare import method_lines, runner
+from ohbuba.compare import method_lines, runner, verdict
 from ohbuba.compare.store import Store
 from ohbuba.config import DEFAULTS, Config, _merge, ohbuba_home
 from ohbuba.models.base import ModelResponse, Usage
@@ -205,9 +205,78 @@ def test_a_new_looking_failure_in_another_method_is_run_three_more_times(tmp_pat
     for n in range(1, 5):
         _problem(n)
     _problem(5, type_id=1, text="깨질 문제")
-    assert runner.preview(rig.kernel, "method", version["id"])["max_runs"] == (5 + 1) * 3 * 3
+    # 바꾼 방법 5문제 x (전·후·재확인 9번) + 다른 방법 후보 1개 x (고르기 3 + 전·후·재확인 9)
+    assert runner.preview(rig.kernel, "method", version["id"])["max_runs"] == 5 * 9 + (3 + 9)
     result = _compare(rig, version)
     assert result["state"] == "done", result["note"]
     other, = result["others"]
     assert other["before"] == [True] * 3 and other["after"] == [False] * 6
     assert result["verdict"]["others_drop"] == 3  # 통과 감소는 처음 3번으로만
+
+
+def test_preview_max_runs_counts_every_candidate_of_other_methods(tmp_path):
+    rig = _kernel(tmp_path, Solver())
+    version = _proposal()
+    for n in range(5):
+        _problem(n)
+    for n in range(5, 8):
+        _problem(n, type_id=1)  # 같은 방법의 후보 3개: 앞의 둘이 통과하지 못해 뺄 수 있다
+    shown = runner.preview(rig.kernel, "method", version["id"])
+    assert shown["max_runs"] == 5 * 9 + (3 * 2 + 12)
+    assert shown["notice"] == verdict.NOTICE
+
+
+def _fading(request):
+    """"흔들릴" 문제: 바꾸기 전 방법표로는 _fading.on이 꺼진 동안만 통과한다(고른 뒤에 운이 꺼지는 경우)."""
+    asked = "\n".join(str(m.get("content")) for m in request.messages if m.get("role") == "user")
+    if "흔들릴" not in asked or MARK in request.messages[0]["content"]:
+        return reply_by_problem(request)
+    return "모름" if _fading.on else "성공"
+
+
+def _fading_set(rig):
+    version = _set(rig)
+    _problem(7, type_id=3, text="흔들릴 문제")
+    _fading.on = False
+    return version
+
+
+def test_other_methods_are_judged_on_fresh_before_runs_not_the_ones_that_picked_them(tmp_path):
+    rig = _kernel(tmp_path, Solver(_fading))
+    version = _fading_set(rig)
+    first = _compare(rig, version)
+    wobbly = next(e for e in first["others"] if e["title"] == "문제 7")
+    assert wobbly["pick"] == [True] * 3 and wobbly["before"] == [True] * 3  # 저장된 결과가 없어 고르는 3번을 따로 돌렸다
+    _fading.on = True  # 고른 뒤에는 바꾸기 전에도 통과하지 못한다
+    second = _compare(rig, version)
+    wobbly = next(e for e in second["others"] if e["title"] == "문제 7")
+    assert wobbly["pick"] == [True] * 3 and not wobbly["reused"]  # 저장된 결과는 고르는 데만 쓴다
+    assert wobbly["before"] == [False] * 3  # 판정에는 새로 돈 3번
+    assert wobbly["after"] == [True] * 6  # 새로 통과해 보여 3번 더
+    assert second["verdict"]["others_drop"] == -3  # 합쳤다면 3/6 통과로 보여 0에 가까웠을 것이다
+
+
+def test_history_does_not_take_back_the_runs_that_picked_the_problem(tmp_path):
+    rig = _kernel(tmp_path, Solver(_fading))
+    version = _fading_set(rig)
+    _compare(rig, version)
+    _fading.on = True
+    plan = runner.plan(rig.kernel, "method", version["id"])
+    job = runner.Comparison(rig.kernel, plan, threading.Event())
+    job.run()
+    wobbly = next(e for e in job.record["others"] if e["title"] == "문제 7")
+    assert wobbly["pick"] == [True] * 3
+    assert job._problem(wobbly).history == [False] * 3  # 고르는 데 쓴 저장 결과는 기록에서도 뺀다
+
+
+def test_a_stored_failure_skips_the_problem_without_running_it(tmp_path):
+    model = Solver(reply_by_problem)
+    rig = _kernel(tmp_path, model)
+    version = _set(rig)
+    _compare(rig, version)  # 늘 실패하는 문제 6은 고르는 3번에서 빠진다
+    seen = len(model.requests)
+    second = _compare(rig, version)
+    never = next(e for e in second["others"] if e["title"] == "문제 6")
+    assert never["skipped"] and never["before"] == [False] * 3 and never["after"] == []
+    runs = len(model.requests) - seen
+    assert runs == 5 * 3 + 3 + 6  # 바꾼 방법: 바꾼 뒤 15번 + 재확인 3번(바꾸기 전은 다시 씀), 다른 방법 1개: 전 3 + 후 3

@@ -72,7 +72,7 @@ def test_keep_needs_no_new_failure_stable_records_and_seven_other_problems():
     assert v.judge([SAME] * 5, OTHERS).result == v.UNKNOWN
     assert v.judge([GAIN, _p([T, T, T], [T, T, T], [T] * 3)], OTHERS).result == v.WATCH  # 기록이 모자람
     assert v.judge([GAIN, SAME], [SAME] * 6).result == v.WATCH  # 다른 방법의 문제가 모자람
-    assert v.judge([GAIN, SAME], [SAME] * 6 + [_p([F, F, T], [F, F, F])]).result == v.WATCH  # 전에 실패한 것은 안 센다
+    assert v.judge([GAIN, SAME], [SAME] * 6 + [_p([F, F, T], [F, F, F])]).result == v.KEEP  # 새로 돈 전 결과는 거르지 않는다
     one = v.judge([GAIN, GAIN, BROKE], OTHERS)
     assert one.result == v.UNKNOWN and one.new_failed == (2,) and one.fixed == (0, 1)
 
@@ -125,3 +125,16 @@ def test_a_recovered_or_shaky_failure_in_another_method_is_not_counted():
     shaky = _p(OTHER_BROKE.before, OTHER_BROKE.after, [T, F, T])
     got = v.judge([GAIN, SAME], [shaky] * 2 + [SAME] * 5)
     assert (got.result, got.others_drop) == (v.WATCH, 4)  # 통과 감소로만 센다
+
+
+def test_other_methods_are_not_filtered_by_their_fresh_before_runs():
+    """고른 뒤에 새로 돌린 전 결과로 다시 거르면 같은 쏠림이 돌아온다. 새로 돌린 것은 그대로 센다."""
+    lucky_pick = _p([F, F, F], [F, F, F])  # 저장 결과로 골랐지만 새로 돌리니 전부 실패
+    got = v.judge([GAIN, SAME], [SAME] * 6 + [lucky_pick])
+    assert (got.result, got.others_drop) == (v.KEEP, 0)
+    fading = [_p([F, F, T], [F, F, F])] * 3 + [SAME] * 4  # 전 1/3 -> 후 0/3 이 셋
+    assert v.judge([GAIN, SAME], fading).others_drop == 3
+
+
+def test_notice_text_is_fixed():
+    assert v.NOTICE == "이 비교로는 좋아진 것을 거의 확인하기 어렵습니다. 참고용으로 보세요."
