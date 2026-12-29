@@ -40,10 +40,15 @@ def screen(s):
     return json.loads(s.req("GET", "/api/memory")[1])
 
 
+# 후보 조건(도구 5번 이상, 실패 2번, shell_run)을 채우는 일. 실제 도구가 돈다
+WORK = (("files_read", {"path": "no-a.py"}), ("files_read", {"path": "no-b.py"}),
+        ("files_search", {"pattern": "a"}), ("files_search", {"pattern": "b"}), ("shell_run", {"command": "echo ok"}))
+
+
 def ask(s, text="타임아웃 고쳐 줘"):
     model = script(s, tool_response(("intent_set", {"relation": "새 일",
                                                     "items": [{"goal": "타임아웃", "type": "고치기"}]})),
-                   text_response("끝"))
+                   tool_response(*WORK), text_response("끝"))
     s.kernel.handle(text)
     return model
 
@@ -89,6 +94,29 @@ def test_good_rating_makes_a_candidate_that_only_the_save_button_stores(stack):
     assert box["box"]["candidates"] == [] and box["knowhow"][0]["note"] == "지켜보는 중 0/10"
 
 
+def test_simple_answer_with_good_rating_is_not_a_candidate(stack):
+    switch(stack, True)
+    script(stack, tool_response(("intent_set", {"relation": "새 일", "items": [{"goal": "인사", "type": "고치기"}]})),
+           text_response("끝"))
+    stack.kernel.handle("이게 뭐야")
+    post(stack, "/api/rating", {"run_id": last_run(stack), "item_id": 0, "rating": "good"})
+    assert screen(stack)["box"]["candidates"] == []
+
+
+def test_procedure_draft_uses_the_real_run_record(stack):
+    switch(stack, True)
+    ask(stack)
+    post(stack, "/api/rating", {"run_id": last_run(stack), "item_id": 0, "rating": "good"})
+    (c,) = screen(stack)["box"]["candidates"]
+    model = script(stack, text_response("형식이 아닌 답"))
+    status, got = post(stack, "/api/memory", {"op": "box_procedure", "id": c["id"]}, csrf=False)
+    assert status == 403 and model.requests == []
+    got = post(stack, "/api/memory", {"op": "box_procedure", "id": c["id"]})[1]
+    sent = model.requests[0].messages[1]["content"]
+    assert "shell_run [성공] command=echo ok" in sent and "files_read [실패] path=no-a.py" in sent
+    assert "검사를 통과하지 못했어요" in got["message"] and len(screen(stack)["box"]["candidates"]) == 1
+
+
 def test_remote_cannot_approve(stack):
     switch(stack, True)
     assert "이 컴퓨터" in knowhow_box.act(stack.kernel, "box_save", {"id": 1, "text": "x"}, True)["message"]
@@ -112,7 +140,7 @@ def test_correction_is_a_candidate_but_a_one_off_fact_is_not(stack, tmp_path):
     switch(stack, True)
     for said in ("이름은 그게 아니라 이거야", "배포 전에 시험을 돌리지 않았잖아, 고쳐"):
         script(stack, tool_response(("intent_set", {"relation": "정정", "items": [{"goal": "다시", "type": "고치기"}]}),
-                                    ("files_list", {})), text_response("끝"))
+                                    *WORK), text_response("끝"))
         stack.kernel.handle(said)
     assert [c["why"] for c in screen(stack)["box"]["candidates"]] == ["결과를 고친 부분"]
 

@@ -1273,6 +1273,10 @@
       b.disabled = true;
       boxCall({ op: "box_draft", id: c.id }).then(function (r) { b.disabled = false; if (r.draft) line.value = r.draft; });
     });
+    boxButton(row, "절차 초안 만들기", "small", function (b) {
+      b.disabled = true;
+      boxCall({ op: "box_procedure", id: c.id }).then(function () { b.disabled = false; });
+    });
     boxButton(row, "빼기", "small", function () { boxCall({ op: "box_dismiss", id: c.id }); });
     card.appendChild(row);
     return card;
@@ -1282,7 +1286,7 @@
     if (!box) return;
     node.appendChild(el("h3", "", "노하우 후보함"));
     if (!box.candidates.length && !box.widen.length && !box.tidy.length) {
-      node.appendChild(el("p", "hint", "후보가 없습니다. 답에 \"좋았어요\"를 누르면 여기에 올라옵니다."));
+      node.appendChild(el("p", "hint", "후보가 없습니다. 도구를 여러 번 쓴 복잡한 작업이 성공하면 올라옵니다(확인되지 않은 것은 \"좋았어요\"를 누를 때)."));
       return;
     }
     box.widen.forEach(function (w) {

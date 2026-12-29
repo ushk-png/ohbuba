@@ -1,6 +1,6 @@
 """후보함(작업 설계서 7단계): 웹 기억 화면 안에서 사용자가 열어 본다. 알림은 보내지 않는다.
 
-후보를 쌓고 보여 줄 때는 모델을 부르지 않는다. [초안 만들기]를 누를 때만 한 번 부른다.
+후보를 쌓고 보여 줄 때는 모델을 부르지 않는다. [초안 만들기]나 [절차 초안 만들기]를 누를 때만 한 번 부른다.
 저장은 이 컴퓨터 화면에서 사용자가 [저장]을 누를 때만 한다. 모델이 부를 수 있는 길은 없다.
 """
 
@@ -12,12 +12,12 @@ from typing import Any
 
 from ohbuba.config import ohbuba_home
 from ohbuba.dbconn import fetchall
-from ohbuba.kernel import intent_hooks, knowhow_link, verify_status
+from ohbuba.kernel import intent_hooks, knowhow_link, knowhow_procedure, verify_status
 from ohbuba.kernel.intent import TYPES
 from ohbuba.knowhow import links, match
 from ohbuba.safety.secrets import redact
 
-OPS = ("box_save", "box_dismiss", "box_draft", "box_widen", "box_widen_no")
+OPS = ("box_save", "box_dismiss", "box_draft", "box_procedure", "box_widen", "box_widen_no")
 _PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "knowhow_draft.md"
 PURPOSE = "knowhow_draft"
 SHOWN = 20
@@ -139,10 +139,7 @@ def _save(kernel: Any, data: dict[str, Any]) -> str:
     return "노하우로 저장했어요."
 
 
-def _draft(kernel: Any, data: dict[str, Any]) -> str:
-    from ohbuba.kernel import improve_flow
-
-    row = _row(kernel, data.get("id"))
+def _material(kernel: Any, row: dict[str, Any]) -> list[str]:
     verify_status.store(kernel)
     db = kernel._observer.db
     lines = [f"후보가 된 까닭: {row.get('why', '')}"]
@@ -152,6 +149,23 @@ def _draft(kernel: Any, data: dict[str, Any]) -> str:
         lines.append(f"확인: {r['status']} {r['reason']}")
     for r in fetchall(db, "SELECT note FROM item_ratings WHERE run_id = ? AND note != ''", (row["run_id"],)):
         lines.append(f"사용자 말: {r['note']}")
+    return lines
+
+
+def _procedure(kernel: Any, data: dict[str, Any]) -> str:
+    row = _row(kernel, data.get("id"))
+    try:
+        name = knowhow_procedure.draft(kernel, row, _material(kernel, row))
+    except knowhow_procedure.Refused as exc:
+        raise Refused(str(exc)) from exc
+    _close(row["id"], "done")
+    return f"스킬 `{name}` 초안을 검토 목록에 올렸어요. 설정의 스킬 검토에서 승인해야 쓸 수 있어요."
+
+
+def _draft(kernel: Any, data: dict[str, Any]) -> str:
+    from ohbuba.kernel import improve_flow
+
+    lines = _material(kernel, _row(kernel, data.get("id")))
     try:
         answer = improve_flow.ask_once(kernel, redact("\n".join(lines)), _PROMPT, PURPOSE)
     except improve_flow.Refused as exc:
@@ -188,6 +202,8 @@ def act(kernel: Any, op: str, data: dict[str, Any], remote: bool) -> dict[str, A
             return {"message": _save(kernel, data)}
         if op == "box_draft":
             return {"draft": _draft(kernel, data), "message": "초안이에요. 고친 뒤 [저장]을 누르세요."}
+        if op == "box_procedure":
+            return {"message": _procedure(kernel, data)}
         if op == "box_dismiss":
             _close(_row(kernel, data.get("id"))["id"], "dismissed")
             return {"message": "후보를 뺐어요."}

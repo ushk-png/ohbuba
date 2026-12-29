@@ -1415,7 +1415,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
             elif path == "/api/memory":
                 if adapter.memory_fn is None or data.get("op") not in ("delete", "undo", "update", "mode", "refresh",
                                                                         "knowhow_delete", "box_save", "box_dismiss",
-                                                                        "box_draft", "box_widen", "box_widen_no"):
+                                                                        "box_draft", "box_widen", "box_widen_no",
+                                                                        "box_procedure"):
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "알 수 없는 요청입니다"})
                 elif str(data.get("op")).startswith("box_") and not (local and self._csrf_ok(data)):
                     self._deny(HTTPStatus.FORBIDDEN, "후보함은 이 컴퓨터 화면에서만 쓸 수 있습니다")  # 노하우 승인

@@ -169,6 +169,12 @@ class AuditLog:
         return fetchone(self._db, "SELECT 1 FROM audit WHERE id > ? AND kind = 'denial' AND run_id = ? LIMIT 1",
                                 (int(last_id), int(run_id))) is not None
 
+    def run_rows(self, run_id: int, kinds: tuple[str, ...]) -> list[sqlite3.Row]:
+        """한 실행의 줄 가운데 고른 종류만 순서대로."""
+        marks = ",".join("?" for _ in kinds)
+        return fetchall(self._db, f"SELECT * FROM audit WHERE run_id = ? AND kind IN ({marks}) ORDER BY id",
+                        (int(run_id), *kinds))
+
     def rows(self, kind: str | None = None) -> list[sqlite3.Row]:
         if kind:
             return fetchall(self._db, "SELECT * FROM audit WHERE kind = ? ORDER BY id", (kind,))
