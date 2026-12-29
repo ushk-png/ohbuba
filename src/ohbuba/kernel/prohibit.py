@@ -87,9 +87,14 @@ class Rule:
     row_id: int = 0
 
     def label(self) -> str:
-        targets = ", ".join(self.paths + [f"{f}()" for f in self.functions])
+        kept_paths = [p for p in self.paths if p not in self.released]
+        kept_functions = [f for f in self.functions if f not in self.released]
+        targets = ", ".join(kept_paths + [f"{f}()" for f in kept_functions])
         what = targets or ("모든 대상" if self.scope == ALL else "대상 불분명")
-        return f"#{self.row_id or '?'} {'·'.join(self.verbs)} 금지({what}): {self.sentence}"
+        freed = ""
+        if self.released:  # 일부만 푼 금지: 남은 대상만 금지로 적고, 푼 대상은 따로 적는다
+            freed = " · 해제: " + ", ".join(f"{t}()" if t in self.functions else t for t in self.released)
+        return f"#{self.row_id or '?'} {'·'.join(self.verbs)} 금지({what}){freed}: {self.sentence}"
 
 
 def sentences(text: str) -> list[str]:
