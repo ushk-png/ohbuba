@@ -30,4 +30,6 @@ class RunState:
     secret_read: bool = False  # 이 대화에서 비밀 경로를 읽었는가(받기 명령을 카드 없이 넘기지 않는다)
     outside_seen: bool = False  # 이 대화에서 작업 폴더 밖 파일을 읽었는가(빌드·시험·주소 받기를 카드 없이 넘기지 않는다)
     nongit_ok: bool = False  # 사용자가 이 대화에서 비git 편집 경고를 허용했는가(실행이 바뀌어도 이 대화 동안 유지)
+    snapshot: Any = None  # 셸 명령 전 백업(safety.snapshot.ShellSnapshot). 대화 동안 유지
+    snapshot_skip: set[str] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)  # 답 본문에 붙일 안내(실행 끝에 비운다)

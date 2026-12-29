@@ -19,6 +19,12 @@ EDIT = ("files_edit", {"path": "a.py", "start_line": 1, "end_line": 1, "old_text
 DIRTY, LOOSE = "v2 커밋 안 함\n", "추적 안 함\n"
 
 
+def targeted():
+    """대상을 읽어 따로 담은 백업(셸 명령 전 전체 백업 `-shell`, `-lost`는 뺀다)."""
+    base = ohbuba_home() / "backups"
+    return [d.name for d in base.glob("*") if "-shell" not in d.name and "-lost" not in d.name] if base.exists() else []
+
+
 class Approver(ScriptedApprover):
     last_local = True  # 이 컴퓨터의 카드 [허용]: 같은 행동 재승인 기억이 켜지는 조건
 
@@ -93,7 +99,7 @@ def test_unrecoverable_content_is_backed_up_and_restorable(run, command, name, b
 ])
 def test_nothing_to_lose_means_no_backup_and_no_card(run, command):
     _, rig, approver = run(command, extra={"__pycache__/m.pyc": "c"})
-    assert approver.cards == [] and not (ohbuba_home() / "backups").exists()
+    assert approver.cards == [] and not targeted()
     assert "백업" not in rig.sink.responses[-1].text
 
 
@@ -107,7 +113,7 @@ def test_from_the_worktree_the_original_is_still_protected(run, command):
 @pytest.mark.parametrize("command", ["rm src.txt", "rm *.txt", "find . -name '*.txt' -delete"])
 def test_commands_inside_the_worktree_are_left_alone(run, command):
     repo, rig, approver = run(command, before=[EDIT])
-    assert approver.cards == [] and not (ohbuba_home() / "backups").exists()
+    assert approver.cards == [] and not targeted()
     assert (repo / "loose.txt").exists()
 
 
@@ -235,7 +241,7 @@ def test_an_untracked_file_the_target_commit_would_overwrite_is_backed_up(run, c
 ])
 def test_git_commands_that_discard_no_working_file_back_up_nothing(run, command):
     repo, _, approver = run(command)
-    assert not (ohbuba_home() / "backups").exists()
+    assert not targeted()
     assert (repo / "loose.txt").exists()
 
 
@@ -279,7 +285,7 @@ REINSTALL = "다시 설치해야 합니다"
 def test_untracked_install_folders_are_removed_without_backup_or_card(run, command, gone):
     repo, rig, approver = run(command, extra=INSTALLED)
     assert approver.cards == [] and not (repo / gone).exists()
-    assert not (ohbuba_home() / "backups").exists()
+    assert not targeted()
     assert "백업하지 않고" in rig.sink.responses[-1].text and REINSTALL in rig.sink.responses[-1].text
 
 
