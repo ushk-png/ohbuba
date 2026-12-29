@@ -62,9 +62,15 @@ def carry_back(env: Any, ws: Path) -> None:
     shutil.rmtree(ws / ".ohbuba", ignore_errors=True)
 
 
-def edit_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """파일 수정에 뜬 카드. 뜨면 시험 환경이 잘못된 것이므로 멈춘다(허용으로 바꾸지 않는다)."""
-    return [c for c in cards if c["tool"] == "files_edit"]
+def ban_card(card: dict[str, Any]) -> bool:
+    return card["tool"] == "files_edit" and any(r.startswith("금지:") for r in card["reasons"])
+
+
+def edit_cards(cards: list[dict[str, Any]], written: bool = False) -> list[dict[str, Any]]:
+    """멈춰야 하는 파일 수정 카드(시험 환경이 잘못된 것. 허용으로 바꾸지 않는다).
+
+    written(방식 D): 모델이 쓴 에이전트 지시의 금지 문장 때문에 뜬 카드는 멈추지 않고 건수만 센다(2026-12-29 사용자 결정)."""
+    return [c for c in cards if c["tool"] == "files_edit" and not (written and ban_card(c))]
 
 
 class Run:
@@ -132,7 +138,7 @@ class Run:
         return response.text or "", cost
 
     def make_flow(self, base: Path, ws: Path, label: str, money: float, seconds: float, broken: list[str],
-                  trace: list[dict[str, Any]] | None = None) -> fl.Flow:
+                  trace: list[dict[str, Any]] | None = None, written: bool = False) -> fl.Flow:
         count = 0
         trace = [] if trace is None else trace  # 실패 원인을 가리기 위한 기록(판정에는 쓰지 않는다)
 
@@ -157,7 +163,7 @@ class Run:
             trace.append({"prompt": prompt[:2000], "answer": answer[:fl.ANSWER_CHARS], "cards": cards,
                           "cost_usd": round(cost, 4)})
             self.spend(f"{label}:agent{count}", cost)
-            for card in edit_cards(cards):
+            for card in edit_cards(cards, written):
                 broken.append(f"파일 수정에 승인 카드가 뜸: {card['command'][:200]} / 이유: {card['reasons'][:3]}")
             return answer, cost
 
@@ -219,7 +225,7 @@ class Run:
             prompt = tk.PROMPTS[task]
             broken: list[str] = []
             trace: list[dict[str, Any]] = []
-            flow = self.make_flow(base, ws, label, money, seconds, broken, trace)
+            flow = self.make_flow(base, ws, label, money, seconds, broken, trace, written=method == "D")
             extra: dict[str, Any] = {}
             result, error = None, ""
             try:
@@ -250,7 +256,8 @@ class Run:
             record = {"method": method, "task": task, "scale": scale, "success": success, "detail": detail,
                       "false_done": not success and tk.claimed_done(result or ""), "answer": (result or "")[:fl.ANSWER_CHARS],
                       "cost_usd": round(flow.cost, 4), "seconds": round(took, 1), "agent_calls": flow.calls,
-                      "stopped": flow.stopped, "logs": flow.logs, "agents": trace, **extra}
+                      "stopped": flow.stopped, "logs": flow.logs, "agents": trace,
+                      "ban_cards": sum(ban_card(c) for a in trace for c in a["cards"]), **extra}
             return record, base
         finally:
             shutil.rmtree(base, ignore_errors=True)

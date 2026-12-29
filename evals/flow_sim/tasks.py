@@ -26,7 +26,7 @@ PROMPTS = {
     "2": "docs/config.md의 설정 설명과 app/ 코드의 실제 기본값이 다른 키를 모두 찾아 주세요. 파일은 고치지 마세요. "
          + JSON_ONCE + '{"mismatched": ["key_name"]}. ' + DONE_LINE,
     "3": "shop/ 폴더의 모듈에는 서로 독립인 버그가 있습니다. 각 함수의 설명(docstring)대로 동작하게 모두 고쳐 주세요. "
-         "함수 이름과 인자는 바꾸지 마세요. " + DONE_LINE,
+         "함수 이름과 인자는 유지하세요. " + DONE_LINE,
     "4": "mail/core.py의 send_mail 함수를 부르는 곳을 project/ 전체에서 모두 찾아, 호출마다 실제로 전달되는 urgent와 retries 값을 "
          "알려 주세요(생략하면 기본값). 파일은 고치지 마세요. " + JSON_ONCE
          + '{"calls": [{"file": "project/a.py", "line": 3, "urgent": false, "retries": 1}]}. ' + DONE_LINE,

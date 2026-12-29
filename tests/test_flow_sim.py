@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ohbuba.kernel.prohibit import extract
 from ohbuba.models.fake import FakeModel, text_response, tool_response
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "evals" / name) for name in ("flow_sim", "phase1")]
@@ -190,6 +191,23 @@ def test_carry_back_takes_changes_the_product_did_not_commit(tmp_path, monkeypat
 def test_card_on_a_file_edit_is_reported():
     assert fr.edit_cards([{"tool": "files_edit"}, {"tool": "shell_run"}]) == [{"tool": "files_edit"}]
     assert fr.edit_cards([{"tool": "shell_run"}]) == []
+    ban = {"tool": "files_edit", "reasons": ["금지: 다른 파일은 고치지 마세요."]}
+    other = {"tool": "files_edit", "reasons": ["git 저장소가 아닙니다."]}
+    assert fr.ban_card(ban) and not fr.ban_card(other)
+    assert fr.edit_cards([ban, other]) == [ban, other]
+    assert fr.edit_cards([ban, other], written=True) == [other]
+
+
+@pytest.mark.parametrize("task", ["3", "6"])
+def test_edit_task_instructions_carry_no_prohibition(task):
+    """제품이 금지로 읽는 문장이 지시에 있으면 파일 수정마다 카드가 뜨고, 카드는 거절되어 과제를 풀 수 없다."""
+    seen: list[str] = []
+    flow = fl.Flow(lambda prompt, cost, seconds: (seen.append(prompt) or "고쳤습니다.\n완료: 예", 0.0))
+    code = (Path(fr.HERE) / "flows_c" / f"task_{task}.flow").read_text(encoding="utf-8")
+    assert fl.execute(code, flow, tk.PROMPTS[task])[1] == ""
+    texts = [tk.PROMPTS[task], fr.REVIEW.format(task=tk.PROMPTS[task], answer=""), *seen]
+    assert [t for t in texts if extract(t)] == []
+    assert extract("함수 이름과 인자는 바꾸지 마세요.")  # 확인 함수가 금지를 실제로 찾는다
 
 
 # ------------------------------------------------------------------ 통과 기준
