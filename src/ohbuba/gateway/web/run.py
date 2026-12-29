@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from ohbuba import auth, interrupt, workbench
+from ohbuba import auth, interrupt, provider_select, workbench
 from ohbuba.attachments.intake import Intake
 from ohbuba.attachments.store import cleanup
 from ohbuba.channel_commands import attach_telegram, register_channel_commands
@@ -34,6 +34,7 @@ from ohbuba.kernel import (
 )
 from ohbuba.kernel.context import bind_conversation
 from ohbuba.kernel.exit import uncounted_note
+from ohbuba.models import claude_cli
 from ohbuba.portinfo import explain_busy
 from ohbuba.safety.secrets import redact
 from ohbuba.supervisor import cases
@@ -415,7 +416,7 @@ def model_api(kernel: Any, op: str, data: dict[str, Any], local: bool) -> tuple[
     서버가 목록 밖 모델(연결되지 않은 공급자의 모델 포함)과 범위 밖 컨텍스트 창을 거부한다. 하나라도 틀리면 아무것도 바꾸지 않는다."""
     from ohbuba.models.provider import REASONING_LABELS, check_model_choice, model_catalog
 
-    provider = kernel._config.provider
+    provider = kernel._provider  # 지금 대화의 공급자(설정을 바꿔도 진행 중인 대화는 그대로)
     if op == "set":
         if not local:
             return 403, {"error": "이 컴퓨터에서 변경하세요"}
@@ -691,6 +692,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     adapter.memory_fn = lambda data, remote: memory_api(kernel, data, remote)
     adapter.approvals_fn = lambda op, data, local: approvals_api(kernel, op, data, local)
     adapter.model_fn = lambda op, data, local: model_api(kernel, op, data, local)
+    adapter.provider_fn = lambda op, data, local: provider_select.provider_api(kernel, op, data, local)
     adapter.intent_fn = lambda data: intent_hooks.edit(kernel, data)
     adapter.prohibit_undo_fn = lambda undo_id: prohibit_hooks.undo(kernel, undo_id)
     kernel.prohibit_emit = lambda item: adapter._emit("item", item)
@@ -822,11 +824,19 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
                       "고친 뒤 웹 화면 설정 > 연결에서 [다시 연결]을 누르세요. `ohbuba doctor`로 점검할 수도 있습니다.\n")
     adapter.start(gateway)
     out.write(f"웹 화면이 켜졌습니다: {server.open_url()}\n")
-    from ohbuba.models.xai import XaiModel
+    from ohbuba.models.router import ProviderRouter
 
-    if isinstance(model, XaiModel) and auth.load_token() is None:  # 로그인 전에도 켠다(첫 실행 안내가 방법을 보여 준다)
-        out.write(f"아직 xAI에 로그인하지 않았습니다. 다른 터미널에서 `{auth.login_command()}`을 실행하세요. "
-                  "다시 시작하지 않아도 로그인한 뒤부터 답합니다.\n")
+    if isinstance(model, ProviderRouter):
+        model.set_notify(lambda text: gateway.notify(text, "web"))  # Claude 로그인 만료 예고
+        if config.provider == "xai" and auth.load_token() is None:  # 로그인 전에도 켠다(첫 실행 안내가 방법을 보여 준다)
+            out.write(f"아직 xAI에 로그인하지 않았습니다. 다른 터미널에서 `{auth.login_command()}`을 실행하세요. "
+                      "다시 시작하지 않아도 로그인한 뒤부터 답합니다.\n")
+        elif config.provider == "claude-cli":
+            claude = claude_cli.status()
+            if not claude.usable:
+                out.write(f"아직 Claude에 로그인하지 않았습니다. 다른 터미널에서 `{claude_cli.login_command()}`을 실행하세요.\n")
+            elif warning := claude.expiry_warning():
+                gateway.notify(warning, "web")
     if lan:
         out.write("같은 네트워크의 다른 기기에서는 아래 주소를 여세요(이 주소의 토큰은 한 번만 쓸 수 있습니다). "
                   "http라 암호화되지 않으니 믿을 수 있는 망에서만 쓰세요.\n")
@@ -842,7 +852,7 @@ def run_web(args: Any, config: Any, gateway: Any, kernel: Any, observer: Any, au
     out.write("끝내려면 Ctrl+C\n")
     out.flush()
 
-    intake = Intake(config.raw, lambda: kernel._session.session_id, gateway.notify)  # 웹과 Telegram의 첨부가 같은 길로 들어온다
+    intake = Intake(config.raw, lambda: kernel._session.session_id, gateway.notify, provider=lambda: kernel._provider)  # 웹과 Telegram의 첨부가 같은 길로 들어온다
     adapter.attach_limits = intake.limits
     gateway.midrun_wired = True
     gateway.midrun_prepare = intake.prepare

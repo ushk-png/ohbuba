@@ -15,6 +15,14 @@ def ohbuba_home(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    """시험은 이 컴퓨터의 claude를 부르지 않는다(설치되지 않은 것으로 본다). 필요한 시험은 가짜 실행기를 넣는다."""
+    from ohbuba.models import claude_cli
+
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def no_intent_reminder(request):
     """대본 모델(FakeModel)은 intent_set을 부르지 않아, "기록 없는 첫 쓰기를 한 번 되돌리기"가 있으면 대본이 어긋난다.
     그 되돌림만 끈다(도구·지시문·숨은 줄 처리는 켜진 채다). 되돌림은 @pytest.mark.intent_reminder 시험이 확인한다."""
