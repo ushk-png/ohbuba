@@ -1,12 +1,13 @@
 """복잡한 작업의 절차를 배워 다시 쓰기: 후보 조건, 초안 재료, 초안 검사. 모델은 가짜다."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from fakes import make_rig
 from ohbuba.config import Config, ohbuba_home
-from ohbuba.kernel import knowhow_box, knowhow_procedure, knowhow_record
+from ohbuba.kernel import knowhow_box, knowhow_link, knowhow_procedure, knowhow_record
 from ohbuba.knowhow import links
 from ohbuba.models.fake import FakeModel, text_response
 
@@ -169,3 +170,12 @@ def test_remote_off_and_skills_disabled_are_refused(rig):
     rig.kernel._config.raw["knowhow_link"]["enabled"] = False
     assert "꺼져" in press(rig, skill())["message"]
     assert rig.kernel._model.requests == [] and len(open_rows()) == 1
+
+
+@pytest.mark.parametrize("status,state", [("확인됨", "open"), ("확인 못 함", "seen")])
+def test_confirmed_work_is_a_candidate_right_away(rig, status, state):
+    work(rig)
+    run = SimpleNamespace(run_id=1, link=knowhow_link.State(), verify=SimpleNamespace(steps=[], edited_paths=[]),
+                          intent=SimpleNamespace(relation="새 일"), tool_uses=5)
+    knowhow_link._record(rig.kernel, run, SimpleNamespace(outcome="answer"), {"items": [{"status": status}]})
+    assert [r["state"] for r in links.load_box(ohbuba_home())] == [state]
