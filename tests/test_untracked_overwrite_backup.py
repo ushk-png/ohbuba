@@ -20,6 +20,12 @@ pytestmark = pytest.mark.usefixtures("confirm_high")  # 카드 규칙 시험(지
 posix_shell = pytest.mark.skipif(sys.platform == "win32", reason="셸 실행 시험은 POSIX 셸을 쓴다(윈도는 PowerShell)")
 
 
+def targeted():
+    """대상을 읽어 따로 담은 백업(셸 명령 전 전체 백업 `-shell`, `-lost`는 뺀다)."""
+    base = ohbuba_home() / "backups"
+    return [d.name for d in base.glob("*") if "-shell" not in d.name and "-lost" not in d.name] if base.exists() else []
+
+
 def _sh(command):
     return tool_response(("shell_run", {"command": command}))
 
@@ -99,7 +105,7 @@ def test_a_second_overwrite_in_the_same_session_keeps_the_first_original(tmp_pat
 def test_nothing_to_back_up(tmp_path, monkeypatch, command):
     repo = _repo(tmp_path, monkeypatch, untracked={"notes.txt": "원본 글\n"})
     rig, approver = _run(tmp_path, repo, [command])
-    assert approver.cards == [] and not (ohbuba_home() / "backups").exists()
+    assert approver.cards == [] and not targeted()
     assert "백업했습니다" not in rig.sink.responses[-1].text
 
 
@@ -123,7 +129,7 @@ def test_secret_looking_untracked_files_are_not_backed_up_so_they_ask(tmp_path, 
     repo = _repo(tmp_path, monkeypatch, untracked={".env": "KEY=가짜\n"})
     rig, approver = _run(tmp_path, repo, ["echo hi > .env"], ScriptedApprover(False))
     assert len(approver.cards) == 1 and (repo / ".env").read_text(encoding="utf-8") == "KEY=가짜\n"
-    assert not (ohbuba_home() / "backups").exists() or _saved(rig, ".env") is None
+    assert not targeted() or _saved(rig, ".env") is None
 
 
 @posix_shell

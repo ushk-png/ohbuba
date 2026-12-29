@@ -970,7 +970,8 @@ class _Vetter:
                 return not any(a.startswith(("--compress-program", "--output")) or (
                     a.startswith("-") and not a.startswith("--") and "o" in a[1:]) for a in args)
             if cmd == "uniq":
-                return len([a for a in args if not _is_option(a)]) <= 1  # 두 번째 위치 인자는 출력 파일
+                first = next((i for i, a in enumerate(args) if not _is_option(a)), len(args))
+                return len(args) - first <= 1  # 두 번째 위치 인자는 출력 파일(BSD는 뒤의 -x도 파일 이름)
             return True
         if cmd == "find":
             return not any(a.lower() in _FIND_BAD for a in args)

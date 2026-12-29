@@ -113,7 +113,7 @@ def _split_chain(command: str) -> list[list[str]] | None:
     pieces: list[list[str]] = []
     cur: list[str] = []
     for tok in tokens:
-        if tok in ("|", ";", "&&", "||"):
+        if tok in ("|", "|&", ";", "&&", "||"):
             if not cur:
                 return None
             pieces.append(cur)
@@ -131,6 +131,12 @@ def _split_chain(command: str) -> list[list[str]] | None:
 
 def _is_option(tok: str) -> bool:
     return tok.startswith("-") and tok != "-"
+
+
+def _uniq_operands(args: list[str]) -> list[str]:
+    """uniq의 위치 인자. BSD uniq는 첫 위치 인자(`-` 포함) 뒤를 옵션으로 읽지 않으므로 뒤는 모두 인자로 본다."""
+    first = next((i for i, a in enumerate(args) if not _is_option(a)), len(args))
+    return args[first:]
 
 
 def _resolve_arg_path(raw: str, cwd: str, home: str) -> str:
@@ -580,8 +586,7 @@ def _check_piece(
                 elif a.startswith("-") and "o" in a[1:]:
                     return False, "sort_write_option", cwd, paths
         if cmd == "uniq":
-            pos = [a for a in args if not _is_option(a)]
-            if len(pos) > 1:
+            if len(_uniq_operands(args)) > 1:
                 return False, "uniq_output_file", cwd, paths
         if cmd in ("grep", "egrep", "fgrep"):
             pos = [a for a in args if not _is_option(a)]

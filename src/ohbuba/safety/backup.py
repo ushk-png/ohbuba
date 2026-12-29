@@ -149,6 +149,28 @@ class BackupStore:
         self._done.add(rel)
         return status
 
+    def keep(self, source: Path, rel: str) -> None:
+        """source의 지금 내용을 rel 자리에 담는다. 목록에는 record로 한 번에 적는다(파일이 많을 때)."""
+        dest = self.root / rel
+        _private_dir(dest.parent)
+        shutil.copy2(source, dest)
+        if os.name != "nt":
+            dest.chmod(0o600)
+        self._done.add(rel)
+
+    def record(self, rels: list[str], *, mark_secrets: bool = True) -> None:
+        """mark_secrets는 내용의 키 모양 표시. 1MB에 약 0.15초가 걸려 파일이 많은 명령 전 백업에서는 끈다."""
+        data = self._load()
+        h = workspace_hash(self.workspace)
+        data["workspaces"][h] = self.workspace.as_posix()
+        for rel in rels:
+            entry = {"workspace": h, "path": rel, "ts": time.time()}
+            if mark_secrets and _has_secret(self.root / rel):
+                entry["secret"] = True
+            data["backed_up"].append(entry)
+        _private_dir(self.session_dir)
+        write_private(self._manifest_path(), json.dumps(data, ensure_ascii=False, indent=2))
+
     def _manifest_path(self) -> Path:
         return self.session_dir / "manifest.json"
 

@@ -3347,6 +3347,7 @@ class Kernel:
             try:
                 prohibit_note = prohibit_hooks.after_shell(self, run, snapshot)
                 original_watch.after(self, original)
+                self._gate.after_shell(self._env)
             finally:
                 if write_lock is not None:
                     write_lock.release()

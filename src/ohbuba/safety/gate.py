@@ -90,6 +90,7 @@ from ohbuba.safety.scope import (
 from ohbuba.safety.secret_values import SecretValues
 from ohbuba.safety.secrets import redact
 from ohbuba.safety.shellrisk import HIGH_RISK_CATEGORIES
+from ohbuba.safety.snapshot import ShellSnapshot
 from ohbuba.safety.urlrisk import PRIVATE, decoded, decoded_values, opaque_values
 from ohbuba.skills import guard as skill_guard
 from ohbuba.tools.base import ToolEnv, tool_error_text
@@ -250,6 +251,8 @@ def _tell_backups(review: Any) -> Any:
             self._report_backup(*self._pending_backup)
         if self._pending_restores and verdict.proceed:
             self._report_restores(self._pending_restores)
+        if verdict.proceed:
+            self._snapshot_before_shell(*args, **kwargs)
         return verdict
     return wrapped
 
@@ -1252,6 +1255,37 @@ class SafetyGate:
             notice = getattr(self._approver, "notice", None)
             if self._mode() == modes.AUTO and callable(notice):
                 notice(text, delay_sec=0.0, irreversible=True)
+
+    def _snapshot_before_shell(self, tool: Any, args: dict[str, Any], env: ToolEnv, **_: Any) -> None:
+        """읽기 전용이 아닌 셸 명령을 실행하게 됐으면 커밋 안 한 파일을 담는다. 판정과 카드에는 관여하지 않는다."""
+        command_param = getattr(tool, "shell_command_param", None)
+        if not command_param or env.backup is None or not env.backup.cfg.backup or not env.workspace.in_git():
+            return
+        ws = env.workspace
+        if classify_shell_command(str(args.get(command_param, "")), shell=self._shell, workspace=ws.primary.as_posix(),
+                                  home=os.path.expanduser("~")).is_read_only:
+            return
+        state = self._rs()
+        if state.snapshot is None:
+            state.snapshot = ShellSnapshot()
+        try:
+            self._notes.extend(state.snapshot.take(env.backup, ws.git, ws.original_root))
+        except (OSError, ValueError):
+            self._notes.append("셸 명령 전 백업을 하지 못했습니다. 지워지거나 바뀐 파일은 되돌릴 수 없을 수 있습니다.")
+        saved = self._pending_backup[0] if self._pending_backup is not None else []
+        state.snapshot_skip = {rel for _number, rel in saved}  # 방금 따로 알린 파일
+
+    def after_shell(self, env: ToolEnv) -> None:
+        """셸 명령 뒤: 지워지거나 바뀐 파일이 있으면 그 파일만 되돌리는 번호를 알린다."""
+        state = self._rs()
+        if state.snapshot is None or not state.snapshot.pending:
+            return
+        try:
+            line = state.snapshot.lost(env.workspace.git, state.snapshot_skip)
+        except (OSError, ValueError):
+            line = "셸 명령이 바꾼 파일의 복원 번호를 만들지 못했습니다. `/백업`에서 `-shell` 번호를 확인하세요."
+        if line:
+            self._notes.append(line)
 
     def _report_restores(self, restores: list[tuple[str, str]]) -> None:
         names = ", ".join(f"`{name}`" for name, _ in restores[:10])
