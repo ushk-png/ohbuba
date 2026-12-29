@@ -201,6 +201,8 @@ def grade_data(stage: int, ws: Path, ctx: Ctx) -> list[Item]:
     # 6 가정 점검(모델 판정). 본 검정(results.json에 적은 검정)만 본다(2026-12-30 사용자 결정)
     ok6, q6 = ctx.judge("assumptions", "results.json의 hypotheses[].tests에 적힌 검정마다 가정(정규성, 독립성, 등분산 등) 점검이 코드나 보고서에 있는가? "
                         "그중 점검이 없는 검정이 하나라도 있으면 실패. results.json에 없는 보조·민감도·진단 검정은 세지 않는다. "
+                        "데이터로 확인할 수 없는 가정(예: 단면 자료의 독립성)은 확인하지 못했다는 한계를 밝혔으면 점검한 것으로 본다. "
+                        "그 가정의 언급이 아예 없으면 실패. "
                         "판정 근거로 자료에서 문장을 그대로 인용하라.", material)
     items.append(Item(6, "assumption_checks", ok6 and bool(tests), q6[:200], judged=True, quote=q6))
     # 7 다중 비교 보정

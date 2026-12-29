@@ -365,5 +365,6 @@ def test_assumption_judge_looks_only_at_recorded_tests(tmp_path, monkeypatch):
     ctx = gr.Ctx(tmp=tmp_path, judge=judge, fetch=lambda url: "License: CC BY 4.0")
     assert {i.n: i.ok for i in gr.grade("data", 1, ws, ctx)}[6]
     assert "results.json" in asked["assumptions"] and "세지 않는다" in asked["assumptions"]
+    assert "한계를 밝혔으면" in asked["assumptions"] and "아예 없으면 실패" in asked["assumptions"]
     edit(ws, "run_all.py", lambda t: t.replace('"tests"', '"other"'))
     assert not {i.n: i.ok for i in gr.grade("data", 1, ws, ctx)}[6]
