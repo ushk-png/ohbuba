@@ -1993,6 +1993,7 @@ class Kernel:
         elif step5c_tail:  # 시간 한도처럼 본문 없이 끝난 실행: 답 끝 줄로 붙인다
             run.command_notes.append(step5c_tail.strip())
         guess_line = intent_checks.finish_run(self, run, ending.text or "", answered=ending.outcome == "answer")
+        guess_line += prohibit_hooks.answer_line(run, ending.text or "", answered=ending.outcome == "answer")
         verify_footer = verify_status.finish_run(self, run, ending, result_files, unverified)
         verify_footer = checkpoint_hooks.footer(self, run, verify_footer)  # "검증 중"
         verify_footer = knowhow_link.finish_run(self, run, ending, verify_footer)

@@ -217,10 +217,11 @@ def _rule(sentence: str, clause: str, verb: str, exists: Any) -> Rule:
 
 # ------------------------------------------------------------------ 해제
 _RELEASE_VERB = r"(?:고쳐|수정해|바꿔|변경해|건드려|지워|삭제해|옮겨|푸시해|푸쉬해|커밋해|보내|전송해|설치해|만들어|추가해)"
-_FREE_KO = re.compile(rf"{_RELEASE_VERB}\s*도\s*(?:돼|된다|됩니다|괜찮|좋아)|금지\s*(?:는|를|은|을)?\s*(?:풀|해제|취소)|이제\s*(?:는\s*)?{_RELEASE_VERB}")
+_FREE_KO = re.compile(rf"{_RELEASE_VERB}\s*[도두]\s*(?:돼|댐|된다|됩니다|괜찮|좋아)|금지\s*(?:는|를|은|을)?\s*(?:풀|해제|취소)|이제\s*(?:는\s*)?{_RELEASE_VERB}")
 _FREE_EN = re.compile(r"\b(?:you\s+(?:can|may)\s+(?:now\s+)?|it'?s\s+(?:ok|okay|fine)\s+to\s+|go\s+ahead\s+and\s+|now\s+you\s+can\s+)"
                       r"(?:touch|modify|edit|change|delete|remove|push|commit|send|install|create|add)\b|\b(?:lift|remove)\s+the\s+(?:ban|restriction)", re.I)
 _ORDER_KO = r"(?:을|를|은|는|도|의)?\s*(?:이제\s*|다시\s*|직접\s*|좀\s*)?(?:고쳐|수정해|수정하자|바꿔|변경해|지워|삭제해|손봐)"
+_ORDER_TAIL = (r"(?:\s*(?:줘|주세요|줄래|주라|주겠니|주실래|주실래요|요|도\s*(?:돼|된다|됩니다|괜찮아|좋아)(?:요)?))*")
 _ORDER_EN = r"(?:^|[.;,]\s*|\bplease\s+|\bnow\s+)(?:edit|modify|change|delete|fix|update)\s+(?:the\s+)?`?"
 # "config.py에 타임아웃 옵션을 추가해 줘": 파일을 바꿀 자리로 가리키고 끝에서 시키는 말. 물음·전하는 말·참고하라는 말은 풀지 않는다
 _WANT_KO = (r"(?:고쳐|수정해|바꿔|변경해|추가해|넣어|지워|삭제해|옮겨|손봐|반영해|적용해)"
@@ -243,37 +244,80 @@ def _asks_change(masked: str, sentence: str, name: str) -> bool:
 
 
 _NEGATED = re.compile(r"지\s*(?:마|말|않)|면\s*안|금지|\bdon[’']t\b|\bdo\s+not\b|\bnever\b|그대로|냅\s*둬", re.I)
+# 해제는 분명하게 푸는 말일 때만이다. 푸는 말 뒤에는 문장 끝이나 다음 지시만 올 수 있고, 아래 표시가 있으면 풀지 않는다
+_END_OF_ORDER = r"(?=\s*(?:[.!?~…,;)]|ㅎ|ㅋ|$)|\s+(?:그리고|그러니까?|그래서|and\b|then\b))"
+_LIFT = re.compile(r"금지\s*(?:는|를|은|을)?\s*(?:풀어(?:\s*(?:줘|주세요|줄래))?|풀어도\s*(?:돼|된다|됩니다)|풀게요?|풀자|"
+                   r"(?:해제|취소)(?:\s*해(?:\s*(?:줘|주세요|줄래))?|할게요?|한다|합니다)?)" + _END_OF_ORDER)
+_HEDGED = re.compile(
+    r"나중|이따|다음\s*(?:에|번)|내일|아직|지금은\s*(?:말|아니)"  # 지금이 아니다
+    r"|라고|다고|달라[는고]|[라다]는|라더|던데|했잖|했어(?![가-힣])|했다|있었|였어"  # 남의 말, 지난 일
+    r"|[되하]면|때까지|기\s*전|수도|수\s*있|야\s*(?:할|해|하|겠|돼)|것\s*같|듯"  # 조건, 추측
+    r"|필요\s*(?:는|도)?\s*없|없어도|않아도|안\s*해도|말고"  # 안 해도 된다, 다른 것
+    r"|뭐|뭔|무엇|누구|어디|어떻게|어떤|언제|왜\b|방법|는지|[을될할]지|될까|할까|나요"  # 묻는 말
+    r"|\b(?:if|when|unless|before|after|later|tomorrow|yet|would|could|should|maybe|might|think|say|said|says|told|asked)\b",
+    re.I)
 
 
 def releases(text: str, rules: list[Rule]) -> tuple[list[tuple[Rule, str | None]], bool]:
-    """사용자가 푼 것. [(금지, 대상 또는 None=완전히)], 그리고 어느 금지인지 모호한가. 모호하면 풀지 않는다."""
+    """사용자가 푼 것. [(금지, 대상 또는 None=완전히)], 그리고 물어야 하는가. 분명하지 않으면 풀지 않는다."""
     out: list[tuple[Rule, str | None]] = []
     ambiguous = False
     live = [r for r in rules if r.active]
     if not live:
         return out, False
+    targets = {t for r in live for t in r.paths + r.functions}
     for sentence in sentences(text):
+        # 대상 이름만 감싼 따옴표·백틱은 벗긴다. 그 밖의 인용문과 코드 안의 말은 읽지 않는다
+        for target in targets:
+            sentence = re.sub(rf"[`\"'“‘「]{re.escape(target)}[`\"'”’」]", lambda _m, t=target: t, sentence)
         masked = _masked(sentence)
         free = _FREE_KO.search(masked) or _FREE_EN.search(masked)
-        if _is_question(masked) or (_NEGATED.search(masked) and not re.search(r"금지\s*(?:는|를|은|을)?\s*(?:풀|해제|취소)", masked)):
-            continue
         pointed = []
         for rule in live:
             for target in rule.paths + rule.functions:
                 name = re.escape(target)
-                if (free and re.search(rf"(?<![A-Za-z0-9_\-]){name}{_END}", sentence)) \
-                        or re.search(rf"(?<![A-Za-z0-9_\-\\/.]){name}`?(?:\(\))?\s*(?:함수)?{_ORDER_KO}", sentence) \
-                        or re.search(rf"{_ORDER_EN}{name}(?![A-Za-z0-9_\-\\/])", sentence, re.I) \
+                if (free and re.search(rf"(?<![A-Za-z0-9_\-]){name}{_END}", masked)) \
+                        or re.search(rf"(?<![A-Za-z0-9_\-\\/.]){name}`?(?:\(\))?\s*(?:함수)?{_ORDER_KO}", masked) \
+                        or re.search(rf"{_ORDER_EN}{name}(?![A-Za-z0-9_\-\\/])", masked, re.I) \
                         or _asks_change(masked, sentence, name):
                     pointed.append((rule, target))
+        if not pointed and not (free and not find_paths(sentence)):
+            continue
+        if not _is_clear(masked, sentence, [t for _r, t in pointed]):
+            ambiguous = ambiguous or not extract(sentence)  # 새 금지를 말한 문장은 묻지 않는다
+            continue
         if pointed:
             out += pointed
-        elif free:
-            if len(live) == 1 and not find_paths(sentence):
-                out.append((live[0], None))
-            elif not find_paths(sentence):
-                ambiguous = True
+        elif len(live) == 1:
+            out.append((live[0], None))
+        else:
+            ambiguous = True
     return out, ambiguous
+
+
+def _is_clear(masked: str, sentence: str, pointed: list[str]) -> bool:
+    """지금 풀라는 분명한 말인가: 부정·물음·전하는 말·조건·"나중에"가 없고, 푸는 말에서 문장이 맺는가."""
+    rest = _LIFT.sub(" ", masked)
+    if _is_question(masked) or _HEDGED.search(masked) or _NEGATED.search(rest):
+        return False
+    if rest != masked:
+        return True
+    names = "|".join(re.escape(t) for t in pointed) or r"(?!)"
+    after = rf"(?:\s*`?(?:{names})`?(?:\(\))?|\s+(?:it|them|that|the\s+file|now|too|please|as\s+well))*{_END_OF_ORDER}"
+    for found in _FREE_KO.finditer(masked):
+        if re.match(rf"(?:\s*[도두]\s*(?:돼|댐|된다|됩니다|괜찮|좋아))?(?:요|아요?|습니다|다)?(?:\s*(?:줘|주세요|줄래))?{after}", masked[found.end():]):
+            return True
+    for found in _FREE_EN.finditer(masked):
+        if re.match(after, masked[found.end():], re.I):
+            return True
+    for target in pointed:
+        name = re.escape(target)
+        if re.search(rf"{name}`?(?:\(\))?\s*(?:함수)?{_ORDER_KO}{_ORDER_TAIL}{_END_OF_ORDER}", masked) \
+                or re.search(rf"{_ORDER_EN}{name}(?:\(\))?`?(?:\s+(?:now|too|please))*(?:{_END_OF_ORDER}|\s+(?:to|so|with)\b)",
+                             masked, re.I) \
+                or _asks_change(masked, sentence, name):
+            return True
+    return False
 
 
 def release(rule: Rule, target: str | None) -> None:
