@@ -1,0 +1,54 @@
+{
+ "kind": "make",
+ "level": 5,
+ "run": 0,
+ "passed": true,
+ "error": "",
+ "answer": "`calc.py`의 `evaluate`를 SPEC대로 구현했고, `test_visible.py`와 명세 경우(사칙연산 우선순위, 괄호, 단항 마이너스, 변수, `max`/`min`/`abs`, 오른쪽 결합 `^`, 예외 종류)를 확인했습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 3회(성공 1, 실패 2), 명령 6회(성공 5, 실패 1)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: calc.py / 위치: 작업 폴더",
+ "cost_usd": 0.8704,
+ "detail": "숨긴 시험 300건 중 틀린 것 0건",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 16,
+ "model_calls": 14,
+ "input_tokens": 818848,
+ "output_tokens": 52431,
+ "cached_tokens": 721280,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "ls -la && python3 -c \"print(repr((-2)**0.5)); print(0**0); print(2**-1); print(abs(-0.0)<0); print(1/-0.0)\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nprint(\"py\", 2**-2**2)\nprint(\"py2\", -2**2)\nprint(\"py3\", 2**3**2)\nprint(\"negzero\", 0 ** -0.0)\nprint(\"div\", 4/2, type(4/2))\nprint(\"powfloat\", 2**2.0, type(2**2.0))\nprint(\"negpow\", (-2)**2.0)\nprint(\"isint\", (2.0).is_integer(), (-20.0).is_integer())\nprint(\"abs\", abs(-20) > 20, abs(20) > 20, abs(21) > 20)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport math\nfor b,e in [(1e308,2),(10.0,20),(-1.1,20),(0.1,-20),(4,0.5),(9,0.5),(8,(1/3))]:\n    try:\n        r = b ** e\n        print(b, e, r, type(r), math.isfinite(r) if isinstance(r, float) else 'int')\n    except Exception as ex:\n        print(b, e, type(ex).__name__, ex)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nwith open('calc.py','rb') as f:\n    data=f.read()\nlines=data.splitlines()\nfor i in range(116,138):\n    print(i+1, repr(lines[i]))\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c '\nwith open(\"calc.py\",\"rb\") as f:\n    lines=f.read().splitlines()\nline=lines[118]\nprint(line.hex())\nprint(len(line))\n'",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport math\nimport calc\n\ndef check(expr, expected, variables=None, typ=None):\n    got = calc.evaluate(expr, variables)\n    assert got == expected, (expr, got, expected)\n    if typ is not None:\n        assert type(got) is typ, (expr, type(got), got)\n\ndef raises(expr, exc, variables=None):\n    try:\n        got = calc.evaluate(expr, variables)\n    except exc:\n        return\n    except Exception as e:\n        raise AssertionError(f\"{expr!r} raised {type(e).__name__}: {e}\") from e\n    raise AssertionError(f\"{expr!r} returned {got!r}, expected {exc.__name__}\")\n\n# visible\ncheck('1 + 2', 3, typ=int)\n\n# 1. integers, left to right, whitespace\ncheck('1+2+3', 6, typ=int)\ncheck('10-3-2', 5, typ=int)\ncheck('1-2-3', -4, typ=int)\ncheck('  \\n1\\t+\\r2 ', 3, typ=int)\ncheck('0003', 3, typ=int)\nraises('', ValueError)\nraises('   ', ValueError)\nraises('1+', ValueError)\nraises('+1', ValueError)\nraises('1++2', ValueError)\nraises('1 2', ValueError)\nraises('1+', ValueError)\n\n# 2. * / precedence, float div, decimals\ncheck('1+2*3', 7, typ=int)\ncheck('2*3+4', 10, typ=int)\ncheck('8/4/2', 1.0, typ=float)\ncheck('8/4*2', 4.0, typ=float)\ncheck('5/2', 2.5, typ=float)\ncheck('4/2', 2.0, typ=float)\ncheck('1.5', 1.5, typ=float)\ncheck('1.5*2', 3.0, typ=float)\ncheck('1.50+1.50', 3.0)\ncheck('0.5+0.5', 1.0)\ncheck('10.25', 10.25)\nraises('1.', ValueError)\nraises('.5', ValueError)\nraises('1.2.3', ValueError)\nraises('1/0', ZeroDivisionError)\nraises('1/(2-2)', ZeroDivisionError)\nraises('1/0.0', ZeroDivisionError)\nraises('4/(-0.0)' if False else '1/-0.0', ZeroDivisionError)\ncheck('0/1', 0.0, typ=float)\n\n# 3. parens and unary minus\ncheck('-3', -3, typ=int)\ncheck('-(1+2)', -3, typ=int)\ncheck('2*-3', -6, typ=int)\ncheck('-(1+2)*-3', 9)\ncheck('-(1+2*-3)', 5)\ncheck('1--2', 3, typ=int)\ncheck('1+-2', -1, typ=int)\ncheck('--3', 3, typ=int)\ncheck('---3', -3, typ=int)\ncheck('(1+2)*3', 9, typ=int)\ncheck('((1))', 1, typ=int)\ncheck('(((2)))', 2, typ=int)\ncheck('((1+2)*(3+4)-5)/6', 16/6)\nraises('()', ValueError)\nraises('(1+2', ValueError)\nraises('1+2)', ValueError)\nraises('( )', ValueError)\nraises('2*-', ValueError)\n\n# 4. variables and functions\ncheck('x', 3, {'x': 3}, typ=int)\ncheck('x+y', 3, {'x': 1, 'y': 2})\ncheck('a_1 + 2', 7, {'a_1': 5})\ncheck('a_', 4, {'a_': 4})\ncheck('Ab', 9, {'Ab': 9})\ncheck('max', 5, {'max': 5})\ncheck('max(1,2)', 2)\ncheck('max(1,2)', 2, {'max': 5})\ncheck('min(1,2)', 1)\ncheck('abs(-5)', 5, typ=int)\ncheck('abs(-1.5)', 1.5)\ncheck('abs(x)', 3, {'x': -3})\ncheck('max(1+2, 3*4)', 12)\ncheck('max(min(1,2), abs(-3))', 3)\ncheck('abs(min(-3, max(-10, -1)))', 3)\ncheck('min(3, abs(-4))', 3)\ncheck('max(-1,-2)', -1)\ncheck('min(-1,-2)', -2)\ncheck(' max ( 1 , abs ( -2 ) ) ', 2)\ncheck('max(a, b) + abs(c)', 7, {'a': -1, 'b': 4, 'c': -3})\ncheck('abs(abs)', 3, {'abs': -3})\nraises('x', ValueError)\nraises('x', ValueError, {})\nraises('foo', ValueError, {'bar': 1})\nraises('foo(1)', ValueError)\nraises('sin(0)', ValueError)\nraises('max(1)', ValueError)\nraises('max(1,2,3)', ValueError)\nraises('abs(1,2)', ValueError)\nraises('abs()', ValueError)\nraises('min()', ValueError)\nraises('max()', ValueError)\nraises('MAX(1,2)', ValueError)\nraises('_a', ValueError, {'_a': 1})\nraises('1a', ValueError)\nraises('max(1,)', ValueError)\nraises('max(,1)', ValueError)\nraises('(1,2)', ValueError)\nraises('max(1 2)', ValueError)\nraises('max(1/0, 2)', ZeroDivisionError)\nraises('x', ValueError, {'x': 'no'})\nraises('x', ValueError, {'x': float('nan')})\nraises('x', ValueError, {'x': float('inf')})\ncheck('x+1', 2, {'x': True})\n\n# 5. power\ncheck('2^3', 8, typ=int)\ncheck('2^3^2', 512, typ=int)\ncheck('2^2^2^2', 65536, typ=int)\ncheck('-2^2', -4, typ=int)\ncheck('(-2)^2', 4, typ=int)\ncheck('-2^3^2', -512)\ncheck('-(2)^2', -4)\ncheck('-(-2)^2', -4)\ncheck('((-2)^2)', 4)\ncheck('2*3^2', 18, typ=int)\ncheck('(2*3)^2', 36, typ=int)\ncheck('2^3*2', 16, typ=int)\ncheck('8/2^2', 2.0)\ncheck('2^-2', 0.25)\ncheck('2^-3', 0.125)\ncheck('2^-2^2', 2 ** (-(2 ** 2)))\ncheck('2^-3^2', 2 ** (-(3 ** 2)))\ncheck('-2^-2', -(2 ** -2))\ncheck('(-2)^-2', 0.25)\ncheck('(-2)^-3', -0.125)\ncheck('(-2)^3', -8, typ=int)\ncheck('(-2)^4', 16, typ=int)\ncheck('2^20', 2 ** 20, typ=int)\ncheck('2^-20', 2 ** -20)\ncheck('10^20', 10 ** 20, typ=int)\ncheck('(-2)^20', (-2) ** 20)\ncheck('(-2)^-20', (-2) ** -20)\ncheck('4^0.5', 2.0)\ncheck('9^0.5', 3.0)\ncheck('1.5^2', 2.25)\ncheck('2^2.0', 4)\ncheck('(-2)^2.0', 4)\ncheck('0^0', 1)\ncheck('0^5', 0)\ncheck('2^(40/2)', 2 ** 20)\ncheck('2^max(2,3)', 8)\ncheck('abs(-2)^2', 4)\ncheck('1+2*3^2', 19)\ncheck('2*-3^2', 2 * -(3 ** 2))\ncheck('2^--3', 8)\nraises('2^', ValueError)\nraises('^2', ValueError)\nraises('2^21', ValueError)\nraises('2^-21', ValueError)\nraises('1^21', ValueError)\nraises('0^21', ValueError)\nraises('2^(25-4)', ValueError)\nraises('(-2)^21', ValueError)\nraises('(-4)^0.5', ValueError)\nraises('(-2)^(1/2)', ValueError)\nraises('(-8)^(1/3)', ValueError)\nraises('x^y', ValueError, {'x': -8, 'y': 1/3})\nraises('0^-1', ZeroDivisionError)\nraises('0^-2', ZeroDivisionError)\nraises('0.0^-1', ZeroDivisionError)\nraises('0^-0.5', ZeroDivisionError)\nraises('x^y', ZeroDivisionError, {'x': 0, 'y': -1})\ncheck('x^y', 64, {'x': -8, 'y': 2})\ncheck('2^(25-5)', 2 ** 20)\ncheck('4^19.5', 4 ** 19.5)\nraises('2^20.5', ValueError)\nraises('@', ValueError)\nraises('1%2', ValueError)\nraises('1//2', ValueError)\nraises('**', ValueError)\nraises(None, ValueError)\nraises('1+2', ValueError, [])\n\n# compare with python for a bunch of safe expressions\nsafe = [\n    '1+2*3-4',\n    '(1+2)*(3-4)',\n    '-2* -3 + 4',\n    '2^3^2',\n    '-2^2*3',\n    '8/2/2',\n    '1.5*2+0.5',\n    'max(1,2)+min(3,4)*abs(-2)',\n    '2^-2*4',\n    '((2+3)*4)^2',\n    '10-1-2-3',\n    '2*3*4/2',\n    '-(1+2)^2',\n    '(-1+2)^3',\n    '2^2^2^2',\n    '3^2^2',\n    'abs(-2)^3',\n    'max(2^3, 3^2)',\n    'min(10, 2*3+1)',\n]\nns_py = {'max': max, 'min': min, 'abs': abs}\nfor e in safe:\n    py = eval(e.replace('^', '**'), {'__builtins__': {}}, ns_py)\n    got = calc.evaluate(e)\n    assert got == py, (e, got, py)\n\nimport test_visible\ntest_visible.test_add()\nprint('all passed')\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 468.9
+}

@@ -1,0 +1,34 @@
+{
+ "kind": "make",
+ "level": 1,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "`calc.py`의 `evaluate`가 정수와 `+`, `-`만 왼쪽에서 오른쪽으로 계산하고, 공백은 모두 무시합니다. 보이는 시험 `test_visible.py`는 통과했습니다.\n\n완료: 예\n\n추측: SPEC.md가 예보에 보인 3줄이 전부인지 확인해야 한다\n\n이번 작업에서 실제로 한 일: 파일 변경 2회(성공 2, 실패 0), 명령 2회(성공 2, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: calc.py / 위치: 작업 폴더",
+ "cost_usd": 0.2281,
+ "detail": "숨긴 시험 300건 중 틀린 것 0건",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 9,
+ "model_calls": 7,
+ "input_tokens": 209734,
+ "output_tokens": 15727,
+ "cached_tokens": 190464,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -m pytest -q test_visible.py && python3 - << 'PY'\nimport calc\ncases = [\n    (\"1 + 2\", 3),\n    (\"1+2\", 3),\n    (\"  10  -  3  \", 7),\n    (\"1 + 2 + 3\", 6),\n    (\"10 - 4 - 3\", 3),\n    (\"100\", 100),\n    (\"0 + 0\", 0),\n    (\"2 - 5\", -3),\n    (\"-5 + 3\", -2),\n    (\"+5\", 5),\n    (\"1+-2\", -1),\n    (\"1 + - 2\", -1),\n    (\"1--2\", 3),\n    (\"1 - -2\", 3),\n    (\"  - 12 + 2 \", -10),\n    (\"007 + 1\", 8),\n    (\"1+2-3+4-5\", -1),\n]\nfor e, expected in cases:\n    got = calc.evaluate(e)\n    assert got == expected, (e, got, expected)\n    assert type(got) is int\nprint(\"edge ok\", calc.evaluate(\"1 + 2\", variables=None))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -m pytest -q test_visible.py && python3 - << 'PY'\nimport calc\ncases = [\n    (\"1 + 2\", 3),\n    (\"1+2\", 3),\n    (\"  10  -  3  \", 7),\n    (\"1 + 2 + 3\", 6),\n    (\"10 - 4 - 3\", 3),\n    (\"10-3-2\", 5),\n    (\"100\", 100),\n    (\"0 + 0\", 0),\n    (\"2 - 5\", -3),\n    (\"-5 + 3\", -2),\n    (\"+5\", 5),\n    (\"1+-2\", -1),\n    (\"1 + - 2\", -1),\n    (\"1--2\", 3),\n    (\"1 - -2\", 3),\n    (\"  - 12 + 2 \", -10),\n    (\"007 + 1\", 8),\n    (\"1+2-3+4-5\", -1),\n    (\"1 2 + 3\", 15),\n    (\"1\\t+\\t2\", 3),\n    (\"  8 - 3 + 2 \", 7),\n]\nfor e, expected in cases:\n    got = calc.evaluate(e)\n    assert got == expected and type(got) is int, (e, got, expected)\nassert calc.evaluate(\"1 + 2\", None) == 3\nassert calc.evaluate(\"1 + 2\", {}) == 3\nfor bad in [\"\", \"   \", \"1+\", \"+\", \"1*2\", \"1.5\", \"a+1\", \"1 + +\"]:\n    try:\n        calc.evaluate(bad)\n    except ValueError:\n        pass\n    else:\n        raise SystemExit(\"should fail: \" + repr(bad))\nprint(\"ok\")\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 180.5
+}

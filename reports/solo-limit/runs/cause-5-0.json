@@ -1,0 +1,39 @@
+{
+ "kind": "cause",
+ "level": 5,
+ "run": 0,
+ "passed": true,
+ "error": "",
+ "answer": "원인은 `pipeline/stages/s16_ship.py`입니다. 다른 배송 단계는 `weight > 5`일 때만 3000을 더하는데, 이 파일만 `weight >= 5`라서 weight가 5인 19건이 기대값보다 커집니다. 조건을 `>`로 바꾸면 200건이 모두 맞습니다. 파일 이름은 `cause.txt`에만 적어 두었습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 3회(성공 3, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: cause.txt / 위치: 작업 폴더",
+ "cost_usd": 0.1304,
+ "detail": "정답 s16_ship, 답 ['s16_ship']",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 10,
+ "model_calls": 7,
+ "input_tokens": 193066,
+ "output_tokens": 3264,
+ "cached_tokens": 183552,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport json\ninp=json.load(open('input.json'))\nexp=json.load(open('expected.json'))\nprint('n_in', len(inp), 'n_exp', len(exp))\nprint('keys', sorted(inp[0].keys()) if inp else None)\nprint('sample', inp[0])\nprint('weight values', sorted(set(r['weight'] for r in inp))[:40])\nprint('n weights', len(set(r['weight'] for r in inp)))\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport importlib, json, sys\nfrom pathlib import Path\nfrom copy import deepcopy\n\nROOT = Path('pipeline')\nsys.path.insert(0, str(ROOT / 'stages'))\nORDER = (ROOT / 'order.txt').read_text().split()\nrecs0 = json.loads(Path('input.json').read_text())\nexp = json.loads(Path('expected.json').read_text())\n\ndef run(mutator=None):\n    out = []\n    for rec in recs0:\n        rec = deepcopy(rec)\n        for name in ORDER:\n            if mutator:\n                rec = mutator(name, rec)\n            else:\n                rec = importlib.import_module(name).apply(rec)\n        out.append(rec['total'])\n    bad = [(i, exp[i], out[i]) for i in range(len(exp)) if out[i] != exp[i]]\n    return out, bad\n\nout, bad = run()\nprint('mismatch', len(bad))\nprint('first 8', bad[:8])\n\n# weight==5 vs others among mismatches\nweights = [recs0[i]['weight'] for i,_,_ in bad]\nfrom collections import Counter\nprint('bad weights', Counter(weights))\nprint('all weights', Counter(r['weight'] for r in recs0))\n\n# diff sign\ndiffs = [a-b for _,a,b in bad]\nprint('exp-act sample', diffs[:15])\nprint('unique diffs', sorted(set(diffs))[:30], 'count', len(set(diffs)))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json\nfrom pathlib import Path\nrecs = json.loads(Path('input.json').read_text())\nexp = json.loads(Path('expected.json').read_text())\n# recompute actual quickly by importing pipeline pieces\nimport importlib, sys\nfrom copy import deepcopy\nsys.path.insert(0, 'pipeline/stages')\nORDER = Path('pipeline/order.txt').read_text().split()\n\ndef apply_all(rec, override=None):\n    rec = deepcopy(rec)\n    for name in ORDER:\n        if override and name in override:\n            rec = override[name](rec)\n        else:\n            rec = importlib.import_module(name).apply(rec)\n    return rec['total']\n\ndef s16_fixed(rec):\n    rec[\"total\"] += 3000 if rec[\"weight\"] > 5 else 0\n    return rec\n\nbad = 0\nok_fixed = 0\nfor i, rec in enumerate(recs):\n    got = apply_all(rec)\n    fixed = apply_all(rec, {'s16_ship': s16_fixed})\n    if got != exp[i]:\n        bad += 1\n    if fixed == exp[i]:\n        ok_fixed += 1\n    else:\n        if rec['weight']==5:\n            extra = 3000 * (100 - rec['disc']) // 100\n            print('still bad', i, 'exp', exp[i], 'fixed', fixed, 'got', got, 'disc', rec['disc'], 'extra', extra, 'got-exp', got-exp[i])\nprint('orig bad would be counted separately')\nprint('fixed matches', ok_fixed, '/', len(recs))\n\n# also check if any OTHER single stage change of >= vs > style could match\n# try flipping each ship stage threshold the other way? we want ONLY one change that fixes all\nprint('---')\n# confirm original mismatch count\norig_bad = sum(1 for i,r in enumerate(recs) if apply_all(r) != exp[i])\nprint('orig bad', orig_bad)\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 36.7
+}

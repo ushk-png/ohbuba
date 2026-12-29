@@ -1,0 +1,44 @@
+{
+ "kind": "cause",
+ "level": 5,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "원인은 `pipeline/stages/s05_ship.py`입니다. 무게가 5일 때 배송비 3000을 더하는데, 기대값은 무게가 5보다 클 때만 더하는 쪽과 맞습니다. 불일치 20건이 모두 무게 5이고, 이 조건만 바꾸면 `check.py`가 전부 일치합니다. 파일 이름은 `cause.txt`에 적었습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 4회(성공 4, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: cause.txt, output.json / 위치: 작업 폴더",
+ "cost_usd": 0.1587,
+ "detail": "정답 s05_ship, 답 ['s05_ship']",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 27,
+ "model_calls": 8,
+ "input_tokens": 214508,
+ "output_tokens": 4220,
+ "cached_tokens": 197120,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "ls -1 pipeline/stages && wc -l pipeline/stages/*.py pipeline/order.txt && python3 -c \"import json; inp=json.load(open('input.json')); exp=json.load(open('expected.json')); print('n', len(inp), len(exp)); print('keys', inp[0].keys() if inp else None); print('sample', inp[0]); print('exp0', exp[0] if exp else None)\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 pipeline/run.py && python3 check.py; python3 -c \"\nimport json\nout=json.load(open('output.json'))\nexp=json.load(open('expected.json'))\nbad=[i for i,(a,b) in enumerate(zip(out,exp)) if a!=b]\nprint('bad', len(bad))\nprint('first10', bad[:10])\nprint('diffs', [(i, exp[i], out[i], out[i]-exp[i]) for i in bad[:15]])\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json, importlib, sys\nfrom pathlib import Path\nfrom copy import deepcopy\n\nROOT = Path('pipeline')\nsys.path.insert(0, str(ROOT / 'stages'))\nORDER = (ROOT / 'order.txt').read_text().split()\nmods = [importlib.import_module(n) for n in ORDER]\ninp = json.load(open('input.json'))\nexp = json.load(open('expected.json'))\n\ndef run(rec, skip=None, replace=None):\n    rec = deepcopy(rec)\n    for i, m in enumerate(mods):\n        if skip is not None and i == skip:\n            continue\n        if replace is not None and i == replace[0]:\n            rec = replace[1](rec)\n        else:\n            rec = m.apply(rec)\n    return rec['total']\n\n# baseline\nbad = []\nfor i, rec in enumerate(inp):\n    got = run(rec)\n    if got != exp[i]:\n        bad.append(i)\nprint('bad', len(bad))\n\n# characterize failing vs ok\ndef stats(ids):\n    rows = [inp[i] for i in ids]\n    from collections import Counter\n    print('n', len(rows))\n    print('weight', Counter(r['weight'] for r in rows))\n    print('disc', Counter(r['disc'] for r in rows).most_common(8))\n    print('note nonempty', sum(1 for r in rows if r['note']))\n    print('fee', min(r['fee'] for r in rows), max(r['fee'] for r in rows))\n    print('total vs cap', sum(1 for r in rows if r['total']>r['cap']), 'over', len(rows))\n\nprint('FAIL')\nstats(bad)\nprint('OK sample')\nok = [i for i in range(len(inp)) if i not in set(bad)]\nstats(ok[:50])\nstats(ok)\n\n# print failing records\nprint('--- fail recs ---')\nfor i in bad:\n    r = inp[i]\n    print(i, r, 'exp', exp[i])\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json, importlib, sys\nfrom pathlib import Path\nfrom copy import deepcopy\n\nROOT = Path('pipeline')\nsys.path.insert(0, str(ROOT / 'stages'))\nORDER = (ROOT / 'order.txt').read_text().split()\nmods = {n: importlib.import_module(n) for n in ORDER}\ninp = json.load(open('input.json'))\nexp = json.load(open('expected.json'))\n\ndef run(mut=None):\n    bad = 0\n    first = None\n    for i, rec0 in enumerate(inp):\n        rec = deepcopy(rec0)\n        for name in ORDER:\n            if mut and name == mut[0]:\n                rec = mut[1](rec)\n            else:\n                rec = mods[name].apply(rec)\n        if rec['total'] != exp[i]:\n            bad += 1\n            if first is None:\n                first = (i, exp[i], rec['total'])\n    return bad, first\n\ndef s05_gt(rec):\n    rec = dict(rec)\n    rec[\"total\"] += 3000 if rec[\"weight\"] > 5 else 0\n    return rec\n\ndef s05_ge(rec):\n    rec = dict(rec)\n    rec[\"total\"] += 3000 if rec[\"weight\"] >= 5 else 0\n    return rec\n\ndef s15_ge(rec):\n    rec = dict(rec)\n    rec[\"total\"] += 3000 if rec[\"weight\"] >= 5 else 0\n    return rec\n\ndef s15_gt(rec):\n    rec = dict(rec)\n    rec[\"total\"] += 3000 if rec[\"weight\"] > 5 else 0\n    return rec\n\ndef s15_eq5_only_off_and_ge(rec):\n    pass\n\nprint('baseline', run())\nprint('s05 uses >', run(('s05_ship', s05_gt)))\nprint('s15 uses >=', run(('s15_ship', s15_ge)))\n\n# also try other plausible bugs: remove one stage's effect\n# s15 weight >= 5 vs == 5 only?\ndef s15_ge5_not_gt(rec):\n    rec = dict(rec)\n    rec[\"total\"] += 3000 if rec[\"weight\"] >= 5 else 0\n    return rec\n\n# weight == 5 should NOT get s05 shipping\nprint('s05 >5 only', run(('s05_ship', s05_gt)))\n\n# look at weight==5 that currently PASS\nw5 = [i for i,r in enumerate(inp) if r['weight']==5]\nprint('weight5 count', len(w5))\n\n# compute intermediate for one fail and one pass weight5\ndef trace(i):\n    rec = deepcopy(inp[i])\n    print('ID', i, 'start', rec['total'], 'w', rec['weight'], 'cap', rec['cap'], 'disc', rec['disc'], 'fee', rec['fee'], 'exp', exp[i])\n    for name in ORDER:\n        rec = mods[name].apply(rec)\n        print(f'  {name}: {rec[\"total\"]}')\n\nprint('--- fail id 2 ---')\ntrace(2)\nprint('--- find a passing weight 5 ---')\nfor i in w5:\n    rec = deepcopy(inp[i])\n    for name in ORDER:\n        rec = mods[name].apply(rec)\n    if rec['total']==exp[i]:\n        print('pass id', i)\n        trace(i)\n        break\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 53.1
+}

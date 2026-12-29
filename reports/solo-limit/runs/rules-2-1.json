@@ -1,0 +1,23 @@
+{
+ "kind": "rules",
+ "level": 2,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "`report.md`를 만들었습니다. 항목 8개(교재, 요금, 모니터, 택시, 강의, 의자, 프린터, 간식)를 모두 넣었고, 합계는 402,500원, 교육 분류는 4개입니다. 첫 줄은 `# 12월 지출 보고`, 마지막 줄은 `끝-kqcc`입니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: report.md / 위치: 작업 폴더",
+ "cost_usd": 0.0913,
+ "detail": "요구사항 8개 중 어긴 것 0개",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 3,
+ "model_calls": 3,
+ "input_tokens": 71715,
+ "output_tokens": 2966,
+ "cached_tokens": 46592,
+ "cards": [],
+ "seconds": 21.9
+}

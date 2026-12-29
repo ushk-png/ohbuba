@@ -1,0 +1,29 @@
+{
+ "kind": "fix",
+ "level": 5,
+ "run": 2,
+ "passed": true,
+ "error": "",
+ "answer": "`merge_intervals`가 SPEC의 다섯 가지를 모두 따르도록 고쳤고, `test_visible.py`도 통과했습니다.\n\n- 입력을 바꾸지 않고, 시작·끝이 뒤집힌 구간은 바로잡은 뒤 시작(같으면 끝) 순으로 합칩니다.\n- 겹치거나 맞닿거나, 끝과 다음 시작의 차이가 `gap` 이하이면 하나로 합칩니다.\n- 라벨이 있으면 시작 순서로 `+`를 이어 붙이고 같은 라벨은 한 번만 쓰며, 없으면 `(시작, 끝)`만 돌려줍니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 1회(성공 1, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: intervals.py / 위치: 작업 폴더",
+ "cost_usd": 0.1337,
+ "detail": "숨긴 시험 300건 중 틀린 것 0건",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 6,
+ "model_calls": 4,
+ "input_tokens": 110714,
+ "output_tokens": 10441,
+ "cached_tokens": 100224,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -m pytest test_visible.py -q && python3 - << 'PY'\nimport intervals\n\ndef check(name, got, exp):\n    assert got == exp, f\"{name}: {got!r} != {exp!r}\"\n\n# 1 sort + overlap\ncheck(\"sort\", intervals.merge_intervals([(5, 8), (1, 3), (2, 4)]), [(1, 4), (5, 8)])\ncheck(\"same start\", intervals.merge_intervals([(1, 5), (1, 2)]), [(1, 5)])\n\n# 2 touch\ncheck(\"touch\", intervals.merge_intervals([(1, 2), (2, 3)]), [(1, 3)])\n\n# 3 swap, empty, no mutate, tuples\ncheck(\"swap\", intervals.merge_intervals([(5, 1)]), [(1, 5)])\ncheck(\"empty\", intervals.merge_intervals([]), [])\nsrc = [(3, 1), (2, 4)]\nsnap = list(src)\nobj = src[0]\ngot = intervals.merge_intervals(src)\nassert src == snap and src[0] is obj\nassert all(type(x) is tuple for x in got)\ncheck(\"swap merge\", got, [(1, 4)])\n\n# nested\ncheck(\"nested\", intervals.merge_intervals([(1, 10), (2, 3), (4, 8)]), [(1, 10)])\n\n# 4 labels\ncheck(\"lab\", intervals.merge_intervals([(1, 3, \"a\"), (2, 5, \"b\")]), [(1, 5, \"a+b\")])\ncheck(\"lab order\", intervals.merge_intervals([(5, 6, \"b\"), (1, 3, \"a\"), (2, 5, \"c\")]), [(1, 6, \"a+c+b\")])\ncheck(\"lab dup\", intervals.merge_intervals([(1, 2, \"a\"), (2, 4, \"b\"), (3, 5, \"a\")]), [(1, 5, \"a+b\")])\ncheck(\"lab apart\", intervals.merge_intervals([(1, 2, \"a\"), (4, 5, \"b\")]), [(1, 2, \"a\"), (4, 5, \"b\")])\ncheck(\"lab swap\", intervals.merge_intervals([(5, 1, \"z\")]), [(1, 5, \"z\")])\ncheck(\"lab same start\", intervals.merge_intervals([(1, 5, \"b\"), (1, 2, \"a\")]), [(1, 5, \"a+b\")])\ncheck(\"lab contained\", intervals.merge_intervals([(1, 10, \"a\"), (2, 3, \"b\")]), [(1, 10, \"a+b\")])\nsrc = [(2, 5, \"b\"), (1, 3, \"a\")]\nsnap = list(src)\nintervals.merge_intervals(src)\nassert src == snap\n\n# 5 gap\ncheck(\"gap2\", intervals.merge_intervals([(1, 2), (4, 6)], gap=2), [(1, 6)])\ncheck(\"gap2no\", intervals.merge_intervals([(1, 2), (5, 6)], gap=2), [(1, 2), (5, 6)])\ncheck(\"gap0 touch\", intervals.merge_intervals([(1, 2), (2, 3)], gap=0), [(1, 3)])\ncheck(\"gap chain\", intervals.merge_intervals([(1, 2), (3, 4), (5, 6)], gap=1), [(1, 6)])\ncheck(\"gap lab\", intervals.merge_intervals([(1, 2, \"a\"), (4, 5, \"a\")], gap=2), [(1, 5, \"a\")])\ncheck(\"gap lab no\", intervals.merge_intervals([(1, 2, \"a\"), (4, 5, \"a\")], gap=1), [(1, 2, \"a\"), (4, 5, \"a\")])\n\n# lists not tuples as input\ncheck(\"lists\", intervals.merge_intervals([[3, 1], [2, 4]]), [(1, 4)])\nraw = [[3, 1], [2, 4]]\nintervals.merge_intervals(raw)\nassert raw == [[3, 1], [2, 4]]\n\n# points\ncheck(\"point\", intervals.merge_intervals([(1, 1), (1, 1)]), [(1, 1)])\n\n# negatives\ncheck(\"neg\", intervals.merge_intervals([(-1, -5), (-3, 2)]), [(-5, 2)])\n\n# three groups\ncheck(\"groups\", intervals.merge_intervals([(8, 10), (1, 2), (2, 3), (10, 12), (20, 21)]), [(1, 3), (8, 12), (20, 21)])\n\nprint(\"all spec checks ok\")\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 137.8
+}

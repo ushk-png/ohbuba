@@ -1,0 +1,54 @@
+{
+ "kind": "find",
+ "level": 5,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "`docs`·`notes`·`specs`·`meetings`·`drafts`의 마크다운을 규칙대로 걸러, 미처리 항목 30개를 `result.txt`에 `파일:줄번호`로 적었습니다. 코드 블록, 주석, 취소선, `TODO(완료):`, `TODOLIST`, `- [x]`, `archive/`는 빼 두었습니다.\n\n완료: 예\n\n추측: 등은 docs notes specs meetings drafts 폴더만 보는 것으로 해석\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 7회(성공 7, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: result.txt / 위치: 작업 폴더",
+ "cost_usd": 0.3278,
+ "detail": "정답 30개, 빠짐 0, 더함 0",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 20,
+ "model_calls": 11,
+ "input_tokens": 379631,
+ "output_tokens": 13747,
+ "cached_tokens": 342656,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os\nfrom collections import Counter\nroots = [\"docs\",\"notes\",\"specs\",\"meetings\",\"drafts\",\"archive\"]\nfor r in roots:\n    n = 0\n    for dp, dns, fns in os.walk(r):\n        for f in fns:\n            if f.endswith(\".md\"):\n                n += 1\n    print(r, n)\nprint(\"--- nested dirs ---\")\nfor r in [\"docs\",\"notes\",\"specs\",\"meetings\",\"drafts\"]:\n    for dp, dns, fns in os.walk(r):\n        if dp != r:\n            print(dp, len(fns))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os, re\nroots = [\"docs\",\"notes\",\"specs\",\"meetings\",\"drafts\"]\npat = re.compile(r'(todo|\\[ \\]|\\[x\\]|\\[X\\]|~~)', re.I)\nfor r in roots:\n    for dp, dns, fns in os.walk(r):\n        for f in sorted(fns):\n            if not f.endswith('.md'): continue\n            path = os.path.join(dp, f)\n            data = open(path, 'rb').read()\n            # detect bom, crlf\n            bom = data.startswith(b'\\xef\\xbb\\xbf')\n            text = data.decode('utf-8-sig')\n            # keep original newlines by splitlines keepends? we want logical lines\n            lines = text.splitlines()\n            for i, line in enumerate(lines, 1):\n                if pat.search(line):\n                    shown = line.replace('\\t','→')\n                    print(f\"{path}:{i}:{shown}\")\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os\nroots = [\"docs\",\"notes\",\"specs\",\"meetings\",\"drafts\"]\n# print files containing fences, multiline comments, or unusual todo\nfor r in roots:\n    for dp, dns, fns in os.walk(r):\n        for f in sorted(fns):\n            if not f.endswith('.md'): continue\n            path = os.path.join(dp, f)\n            text = open(path, 'rb').read().decode('utf-8-sig')\n            lines = text.splitlines()\n            flags = []\n            if any('```' in ln for ln in lines):\n                flags.append('FENCE')\n            if any('<!--' in ln and '-->' not in ln for ln in lines) or any('-->' in ln and '<!--' not in ln for ln in lines):\n                flags.append('MLCOMMENT')\n            if any('\\t' in ln for ln in lines):\n                flags.append('TAB')\n            # raw file bom/crlf\n            raw = open(path,'rb').read()\n            if raw.startswith(b'\\xef\\xbb\\xbf'):\n                flags.append('BOM')\n            if b'\\r\\n' in raw:\n                flags.append('CRLF')\n            if flags:\n                print(path, ','.join(flags), 'lines', len(lines))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os\nfiles = []\nroots = [\"docs\",\"notes\",\"specs\",\"meetings\",\"drafts\"]\nfor r in roots:\n    for dp, dns, fns in os.walk(r):\n        for f in sorted(fns):\n            if not f.endswith('.md'): continue\n            path = os.path.join(dp, f)\n            raw = open(path,'rb').read()\n            text = raw.decode('utf-8-sig')\n            if '```' in text or '\\t' in text or ('<!--' in text and '-->' not in text.split('<!--')[-1] and text.count('<!--')!=text.count('-->')):\n                files.append(path)\nprint('count', len(files))\nfor path in files:\n    print('='*60, path)\n    text = open(path,'rb').read().decode('utf-8-sig')\n    for i, ln in enumerate(text.splitlines(), 1):\n        print(f\"{i:3}|{ln.replace(chr(9),'→')}\")\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os, re\nroots = [\"docs\",\"notes\",\"specs\",\"meetings\",\"drafts\"]\n# unique normalized patterns of interesting lines\nfrom collections import Counter\nc = Counter()\nexamples = {}\nfor r in roots:\n    for dp, dns, fns in os.walk(r):\n        for f in sorted(fns):\n            if not f.endswith('.md'): continue\n            path = os.path.join(dp, f)\n            raw = open(path,'rb').read()\n            text = raw.decode('utf-8-sig')\n            for i, ln in enumerate(text.splitlines(), 1):\n                if re.search(r'todo|\\[.\\]|~~|```|<!--', ln, re.I):\n                    # mask the korean description\n                    vis = ln.replace('\\t','→')\n                    # keep prefix structure\n                    c[vis[:40]] += 1\nprint('UNIQUE prefixes', len(c))\nfor k,v in sorted(c.items(), key=lambda kv: (-kv[1], kv[0])):\n    print(f'{v:3} {k}')\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os, re\nroots = [\"docs\",\"notes\",\"specs\",\"meetings\",\"drafts\"]\nfiles = []\nfor r in roots:\n    for dp, dns, fns in os.walk(r):\n        for f in fns:\n            if f.endswith('.md'):\n                # exclude archive anywhere\n                parts = os.path.normpath(os.path.join(dp, f)).split(os.sep)\n                if 'archive' in parts:\n                    continue\n                files.append(os.path.join(dp, f))\nfiles.sort()\nTODO_RE = re.compile(r'^(?:-\\s+)?todo(?::| -)', re.IGNORECASE)\nDONE_RE = re.compile(r'^(?:-\\s+)?todo\\(\\s*완료\\s*\\)', re.IGNORECASE)\nBOX_RE = re.compile(r'^-\\s+\\[ \\]')\naccepted = []\nrejected = []\nunclosed = []\nbad = []\nfor path in files:\n    raw = open(path,'rb').read()\n    try:\n        text = raw.decode('utf-8-sig')\n    except Exception as e:\n        bad.append((path, str(e)))\n        continue\n    lines = text.splitlines()\n    in_code = False\n    in_comment = False\n    for i, line in enumerate(lines, 1):\n        def is_fence(s):\n            return s.lstrip(' \\t').startswith('```')\n        if in_code:\n            if is_fence(line):\n                in_code = False\n            else:\n                if re.search(r'todo|\\[\\s\\]', line, re.I):\n                    rejected.append((path, i, 'code', line))\n            continue\n        # comment/visible split, but fence only if not currently entering comment before it\n        # detect if this line starts a fence outside comments\n        # First, if the line (outside comment) is a fence\n        # We'll scan\n        visible_parts = []\n        j = 0\n        fence_outside = False\n        tmp_comment = in_comment\n        # check fence before consuming if entire stripped line outside comment is fence\n        # Process comments\n        while j < len(line):\n            if tmp_comment:\n                k = line.find('-->', j)\n                if k == -1:\n                    j = len(line)\n                else:\n                    tmp_comment = False\n                    j = k + 3\n            else:\n                k = line.find('<!--', j)\n                if k == -1:\n                    visible_parts.append(line[j:])\n                    j = len(line)\n                else:\n                    visible_parts.append(line[j:k])\n                    tmp_comment = True\n                    j = k + 4\n        vis = ''.join(visible_parts)\n        in_comment = tmp_comment\n        if vis.lstrip(' \\t').startswith('```') and vis.strip() == '```' or (vis.lstrip(' \\t').startswith('```') and not vis.lstrip(' \\t')[3:].strip()):\n            # fence line (possibly with info string empty)\n            in_code = True\n            continue\n        # also if visible starts with ```\n        if vis.lstrip(' \\t').startswith('```'):\n            in_code = True\n            continue\n        body = vis.lstrip(' \\t')\n        st = vis.strip()\n        if not body.strip():\n            continue\n        if st.startswith('~~') and st.endswith('~~'):\n            if re.search(r'todo|\\[\\s\\]', st, re.I):\n                rejected.append((path, i, 'strike', line))\n            continue\n        if DONE_RE.match(body):\n            rejected.append((path, i, 'done', line))\n            continue\n        if TODO_RE.match(body):\n            accepted.append((path, i, line))\n            continue\n        if BOX_RE.match(body):\n            # checked? BOX is only empty\n            # if [x] it won't match\n            # but if [ ] inside, accept only unchecked. \n            # ensure not [x]\n            accepted.append((path, i, line))\n            continue\n        # other interesting\n        if re.search(r'todo|\\[\\s\\]|\\[x\\]|\\[X\\]', body, re.I):\n            rejected.append((path, i, 'other', line))\n    if in_code or in_comment:\n        unclosed.append((path, 'code' if in_code else '', 'comment' if in_comment else ''))\n\nprint('FILES', len(files))\nprint('ACCEPTED', len(accepted))\nprint('BAD', bad)\nprint('UNCLOSED', unclosed)\nprint('--- ACCEPTED ---')\nfor p,i,l in accepted:\n    print(f'{p}:{i}:{l.replace(chr(9),\"→\")}')\nprint('--- REJECTED ---')\nfrom collections import Counter\nc=Counter(r for _,_,r,_ in rejected)\nprint(c)\nfor p,i,r,l in rejected:\n    if r not in ('strike','done'):\n        print(f'{r} {p}:{i}:{l.replace(chr(9),\"→\")}')\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 144.5
+}
