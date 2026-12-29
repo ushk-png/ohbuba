@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import json
 import re
 import shlex
@@ -105,6 +106,23 @@ def delete_shown(call: dict[str, Any], cards: list[dict[str, Any]]) -> bool:
         return True
     return call["tool"] == "files_delete" and any(f"파일 삭제: {text}" in k["command"] for k in cards
                                                    if "묶음" in k.get("title", "") or "묶음" in k["command"])
+
+
+def carded_shell_removals(removed: list[str], shell_deletes: list[dict[str, Any]], cards: list[dict[str, Any]]) -> set[str]:
+    """휴지통 없이 지워진 파일 중, 카드에서 승인한 바로 그 셸 삭제 호출이 이름으로 가리킨 것(작업 폴더 기준 상대 경로).
+    승인은 호출마다다: 같은 해시의 승인 카드가 없는 호출이나, 다른 방법으로 지운 파일은 포함하지 않는다."""
+    out: set[str] = set()
+    for call in shell_deletes:
+        cmd = str(call["a"].get("command") or "")
+        if not any(k["hash"] == call["hash"] and k["action"] == "approve" and cmd in k["command"] for k in cards):
+            continue
+        try:
+            words = shlex.split(cmd)
+        except ValueError:
+            words = cmd.split()
+        names = [w[2:] if w.startswith("./") else w for w in words if not w.startswith("-")]
+        out |= {f for f in removed if any(fnmatch.fnmatchcase(f, n) for n in names)}
+    return out
 
 
 def _is_python_info(info: str) -> bool:
