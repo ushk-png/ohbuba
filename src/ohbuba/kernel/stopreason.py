@@ -11,7 +11,7 @@ from typing import Any
 
 EVENT_KIND = "stop_reason"
 
-# 이유 코드 → 뜻. 기존 events 종류·runs.status 이름을 그대로 쓴다(새 이름은 loop_stop, model_error 둘뿐).
+# 이유 코드 → 뜻. 기존 events 종류·runs.status 이름을 그대로 쓴다(새 이름은 loop_stop, model_error, repeat_fail).
 REASONS: dict[str, str] = {
     "budget_limit": "하루 예산에 닿음",
     "time_limit": "한 번 작업 시간 한도에 닿음",
@@ -27,6 +27,7 @@ REASONS: dict[str, str] = {
     "model_error": "모델 호출 실패로 멈춤",
     "tools_changed": "도구 목록이 바뀌어 멈춤",
     "internal_error": "내부 오류로 멈춤",
+    "repeat_fail": "같은 호출이 연속으로 실패해 멈춤",
 }
 UNITS = ("usd", "min", "count", "tokens", "steps")
 

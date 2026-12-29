@@ -257,6 +257,8 @@ def ack_line(text: str) -> str:
     return ACK_DEFAULT if any(p in squeezed for p in ACK_DONE_PHRASES) else text
 
 
+REPEAT_FAIL_STOP = 10  # 같은 도구·같은 인자의 실패가 연속 이만큼이면 실행을 멈춘다(사용자 결정 2026-12-29)
+
 # 약속만 하고 끝난 턴(2F-4 D2): 좁은 휴리스틱이다. 차단하지 않고, 한 요청에 한 번만 코드가 재촉한다.
 NUDGE_TEXT = "[코드가 보낸 재촉, 사용자의 요청이 아님] 말한 작업을 도구로 실제로 실행해 주세요."
 PROMISE_MAX_CHARS = 200
@@ -360,6 +362,14 @@ def _prune_captures() -> None:
         pass
 
 
+def _shown_args(raw_args: str) -> str:
+    """보여 줄 인자 한 줄(한글을 \\u 표기로 두지 않는다)."""
+    try:
+        return json.dumps(json.loads(raw_args or "{}"), ensure_ascii=False)
+    except ValueError:
+        return " ".join(raw_args.split())
+
+
 @dataclass
 class _RunState:
     run_id: int
@@ -377,6 +387,9 @@ class _RunState:
     plan_calls: int = 0
     repeats: dict[str, int] = field(default_factory=dict)
     failed: dict[str, tuple[str, int]] = field(default_factory=dict)  # 같은 실패 차단: 호출 → (실패 지문, 횟수)
+    fail_key: str = ""  # 방금 실패한 호출(도구+인자). 성공하거나 다른 호출이 오면 다시 센다
+    fail_count: int = 0
+    fail_note: tuple[str, str, str] = ("", "", "")  # (도구, 인자, 실패 글): 멈출 때 알린다
     failed_text: dict[str, str] = field(default_factory=dict)  # 호출 → 마지막 실패 글 앞부분(조언 근거)
     work_ok: int = 0  # 성공한 작업 도구 수(계획 도구 제외)
     step_mark: int = 0  # 마지막 단계 완료 표시 때의 work_ok
@@ -2823,12 +2836,18 @@ class Kernel:
                             {"role": "tool", "tool_call_id": call.id, "content": run.intent.reminder})
                         continue
                     if call.name == intent_hooks.TOOL_NAME and intent_hooks.enabled(self):
+                        run.fail_key, run.fail_count = "", 0  # 다른 호출이 끼었다
                         session.conversation.append(self._run_intent(call.id, call.arguments))
                         continue
                     session.conversation.append(
                         self._run_tool(run, call.id, call.name, call.arguments, batched.get(call.id)))
                     if call.id in batched:  # 묶음 카드의 거부 줄은 도구 처리 전에 생기지만, 지난번 확인 뒤의 줄이라 함께 본다
                         stall_notice.after_tool(self, run, call.name, stall_batch_approvals)
+                    if run.fail_count >= REPEAT_FAIL_STOP:
+                        for skipped in response.tool_calls[index + 1:]:
+                            session.conversation.append(
+                                {"role": "tool", "tool_call_id": skipped.id, "content": "실행하지 않음: 같은 실패가 반복돼 멈췄습니다."})
+                        return self._repeat_fail_stop(run)
                     if self._midrun_available():
                         self._cancel_remaining_tools(session, response.tool_calls[index + 1:])
                         interrupted = True
@@ -2980,6 +2999,13 @@ class Kernel:
                     self._note_approval_timeout(run, any(v.carded and not v.proceed for v in verdicts))
         return out
 
+    def _repeat_fail_stop(self, run: _RunState) -> _Ending:
+        name, args, failure = run.fail_note
+        how = "원인을 고친 뒤 예약을 다시 실행하세요." if self._unattended is not None else \
+            "원인을 해결하거나 방법을 바꿔 달라고 이 대화에 이어서 말해 주세요(예: \"다른 방법으로 이어서 해 줘\"). 지금까지 한 일은 남아 있습니다."
+        return self._stop(run, "repeat_fail", f"같은 도구 호출이 {run.fail_count}번 연속 실패해 멈췄습니다",
+                          f"{name} {args} → {failure}", how, used=run.fail_count, limit=REPEAT_FAIL_STOP, unit="count")
+
     def _run_tool(self, run: _RunState, call_id: str, name: str, raw_args: str,
                   verdict: Verdict | None = None) -> dict[str, Any]:
         started = self._clock.monotonic()
@@ -3076,6 +3102,15 @@ class Kernel:
             self._note_local_read(f"{name}({self._source_label(prepared.args) if prepared else '?'})", text)
             if prepared is not None:  # 비밀 경로에서 읽은 값은 길이와 상관없이 따로 기억한다(2F-55 PR 1)
                 self._gate.note_secret_read(name, prepared.args, result.text, self._env, self._source_label(prepared.args))
+        if result.ok:
+            run.fail_key, run.fail_count = "", 0
+        else:
+            run.fail_count = run.fail_count + 1 if key == run.fail_key else 1
+            run.fail_key = key
+            shown = redact(_shown_args(raw_args))
+            last = run.failed_text.get(key, result.text) if repeat_blocked else result.text  # 차단 글이 아니라 실제 실패 까닭
+            failure = " ".join(redact(last).split())
+            run.fail_note = (name, shown[:120], failure[:300])
         if repeat_n >= self._config.limit("repeat_warn_at") and not repeat_blocked:
             text += (
                 f"\n[경고] 같은 도구를 같은 인자로 {repeat_n}번째 호출했습니다. "

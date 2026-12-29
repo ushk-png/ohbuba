@@ -245,7 +245,8 @@ def test_approval_timeout_notifies_with_timeout_text(tmp_path, sched):
 
 # ---------------------------------------------------------------- 진척 신호
 def _tool_steps(n: int):
-    return [tool_response(("files_list", {"path": "."})) for _ in range(n)] + [text_response("끝")]
+    # 호출마다 인자를 다르게 둔다. 같은 호출이 10번 실패하면 실행이 멈추기 때문이다.
+    return [tool_response(("files_list", {"path": f"./{i}"})) for i in range(n)] + [text_response("끝")]
 
 
 def test_progress_stall_recorded_after_12_calls_with_plan(tmp_path, sched):
