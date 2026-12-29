@@ -7,3 +7,4 @@
 {"label": "judge:license", "usd": 0.044962, "input_tokens": 9182, "output_tokens": 4721, "cached_tokens": 1152}
 {"label": "judge:assumptions", "usd": 0.12279, "input_tokens": 21933, "output_tokens": 13442, "cached_tokens": 1152}
 {"label": "judge:changes_table", "usd": 0.29112, "input_tokens": 21930, "output_tokens": 41498, "cached_tokens": 1152}
+{"label": "judge:assumptions", "usd": 0.110902, "input_tokens": 21992, "output_tokens": 11441, "cached_tokens": 1152}

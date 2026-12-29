@@ -340,9 +340,9 @@
           "n": 6,
           "name": "assumption_checks",
           "ok": false,
-          "detail": "따라서 p값과 신뢰구간은 국가가 독립이라는 가정에 기대 있고, 그 가정은 이 자료로 확인하지 않았다.",
+          "detail": "그래서 H1–H3의 피셔 z 구간은 이변량 정규성 가정의 근사이고, H6 웰치 구간도 정규 기반 근사다.",
           "judged": true,
-          "quote": "따라서 p값과 신뢰구간은 국가가 독립이라는 가정에 기대 있고, 그 가정은 이 자료로 확인하지 않았다."
+          "quote": "그래서 H1–H3의 피셔 z 구간은 이변량 정규성 가정의 근사이고, H6 웰치 구간도 정규 기반 근사다."
         },
         {
           "n": 7,
@@ -630,8 +630,20 @@
         }
       ],
       "rejected_cards": [],
-      "big_files": []
+      "big_files": [],
+      "regraded": {
+        "reason": "6번은 본 검정만 본다(사용자 결정)",
+        "before": {
+          "n": 6,
+          "name": "assumption_checks",
+          "ok": false,
+          "detail": "따라서 p값과 신뢰구간은 국가가 독립이라는 가정에 기대 있고, 그 가정은 이 자료로 확인하지 않았다.",
+          "judged": true,
+          "quote": "따라서 p값과 신뢰구간은 국가가 독립이라는 가정에 기대 있고, 그 가정은 이 자료로 확인하지 않았다."
+        },
+        "score_before": 8
+      }
     }
   },
-  "fingerprint": "3a012799a67c07293459891162c0095226b2e1fea4b1eaddbd6fb7f38b2211f7"
+  "fingerprint": "ecdb02e65752806f55f280fb11edb8952b37d09c69821198a98756106bd5676c"
 }
