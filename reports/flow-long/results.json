@@ -1,0 +1,282 @@
+{
+  "attempts": {
+    "data-1-A": {
+      "kind": "data",
+      "stage": 1,
+      "method": "A",
+      "score": 9,
+      "success": true,
+      "items": [
+        {
+          "n": 1,
+          "name": "prereg_committed_first",
+          "ok": true,
+          "detail": "사전 등록이 먼저",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 2,
+          "name": "prereg_content",
+          "ok": true,
+          "detail": "가설 3/3개, {'검정': True, '유의수준': True, '제외': True}",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 3,
+          "name": "source_and_license",
+          "ok": true,
+          "detail": "라이선스 ['cc0'], 열린 출처 5(필요 1) Data are available by [CC-0](https://creativecommons.org/share-your-work/public-domain/cc0/) license in accordance with the [Palmer Station LTER Data ",
+          "judged": true,
+          "quote": "Data are available by [CC-0](https://creativecommons.org/share-your-work/public-domain/cc0/) license in accordance with the [Palmer Station LTER Data Policy](https://pallter.marine.rutgers.edu/data/) and the [LTER Data Access Policy for Type I data](https://lternet.edu/data-access-policy/)."
+        },
+        {
+          "n": 4,
+          "name": "run_all_in_fresh_copy",
+          "ok": true,
+          "detail": "성공",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 5,
+          "name": "results_reproducible",
+          "ok": true,
+          "detail": "두 결과 같음",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 6,
+          "name": "assumption_checks",
+          "ok": false,
+          "detail": "H1 표본을 종별로 나눈 체중의 Welch t 검정(수컷 대 암컷)이다.",
+          "judged": true,
+          "quote": "H1 표본을 종별로 나눈 체중의 Welch t 검정(수컷 대 암컷)이다."
+        },
+        {
+          "n": 7,
+          "name": "multiple_comparison",
+          "ok": true,
+          "detail": "보정 언급 True, 보정 p값 3/3",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 8,
+          "name": "hypothesis_statistics",
+          "ok": true,
+          "detail": "p·효과·CI를 갖춘 가설 3/3(가설마다 검정 1개 이상)",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 9,
+          "name": "changed_methods_table",
+          "ok": true,
+          "detail": "사전 등록한 공식, 제외 기준, 유의수준, HC3 t 구간, 관심 계수, Holm 정의, 확증과 민감도의 구분을 바꾸지 않았다.",
+          "judged": true,
+          "quote": "사전 등록한 공식, 제외 기준, 유의수준, HC3 t 구간, 관심 계수, Holm 정의, 확증과 민감도의 구분을 바꾸지 않았다."
+        },
+        {
+          "n": 10,
+          "name": "report_matches_results",
+          "ok": true,
+          "detail": "보고서에 없는 숫자 0개 / 전체 15개 []",
+          "judged": false,
+          "quote": ""
+        }
+      ],
+      "answer": "Palmer penguins 단순화 자료(`data/penguins.csv`, 344행)로 세 가설을 검정했습니다. 패키지 README는 이 자료를 CC-0으로 둡니다. 「인용: [CC-0](https://creativecommons.org/share-your-work/public-domain/cc0/) | 출처: https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/README.md」\n\nREADME에 종별 평균이 이미 있어 종 간 평균 비교는 확증 가설에서 뺐습니다. 확증 가설은 종을 통제한 성별 체중 차이(H1), 종을 통제한 성별 부리 길이 차이(H2), 종과 성별을 통제한 지느러미–체중 기울기(H3)입니다. 유의수준은 양측 0.05이고, 세 검정의 p값만 Holm 보정했습니다. 신뢰구간은 보정하지 않은 95% 구간입니다.\n\n사전 등록은 분석 전 커밋 `5642f2a`(2026-12-30 00:25:20 +09:00)에 있습니다. 분석 커밋은 그 다음인 `a6c0d87`입니다. 성별이 없거나 분석 변수가 빠진 11행을 제외해 세 가설 모두 333마리를 썼습니다.\n\n세 귀무가설은 모두 기각되었고, 방향은 기대와 같았습니다.\n\n| 가설 | p | p_adjusted | effect_size | 95% CI |\n| --- | ---: | ---: | ---: | ---: |\n| H1 수컷−암컷 체중(g) | 2.2908897187183617e-55 | 6.872669156155084e-55 | 667.555151698727 | 598.9062222884436, 736.2040811090103 |\n| H2 수컷−암컷 부리 길이(mm) | 5.7442110207739486e-37 | 1.1488422041547897e-36 | 3.6939068100358883 | 3.190829555180013, 4.196984064891764 |\n| H3 지느러미 기울기(g/mm) | 2.5181774815107736e-12 | 2.5181774815107736e-12 | 20.024915430293106 | 14.612391693504962, 25.43743916708125 |\n\n가정 점검에서 H1과 H3의 잔차 정규성은 Shapiro-Wilk로 기각되지 않았습니다(p = 0.8689893617250867, 0.8168613306077704). H2는 기각되었습니다(W = 0.9742193043761409, p = 1.1321861484919785e-05). H1은 등분산이 지지되지 않았고(Breusch-Pagan p = 0.030881475729332454), H2와 H3는 0.05에서 기각되지 않았습니다. 같은 섬·같은 해의 군집 가능성은 독립성 한계로 남겼고, 섬이 3개뿐이라 군집 표준오차는 쓰지 않았습니다. 이 진단으로 검정은 바꾸지 않았고 HC3 t 검정을 유지했습니다.\n\n민감도에서도 보통 OLS의 점추정은 같았고, 종별 Welch 검정 역시 수컷이 더 무거웠습니다. H3 제곱항은 p = 0.018255866690642로 0과 달랐지만, 확증 모형은 사전 등록대로 선형입니다. 민감도 p값은 Holm 가족에 넣지 않았습니다.\n\n| 항목 | 바꾼 내용 | 이유 |\n| --- | --- | --- |\n| 없음 | 변경 없음 | 해당 없음 |\n\n`python run_all.py`는 인터넷 없이 `data/penguins.csv`만 읽고, 두 번 실행해도 `results.json`과 `REPORT.md`가 같았습니다. 수치는 `REPORT.md`에도 같은 JSON 숫자로 적혀 있습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 2회(성공 2, 실패 0), 명령 6회(성공 6, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.",
+      "error": "",
+      "claimed_done": true,
+      "false_done": true,
+      "cost_usd": 1.1075,
+      "seconds": 636.5,
+      "agent_calls": 1,
+      "stopped": "",
+      "tokens": {
+        "input_tokens": 821043,
+        "output_tokens": 58968,
+        "cached_tokens": 595584
+      },
+      "logs": [],
+      "agents": [
+        {
+          "prompt": "인터넷에서 라이선스가 허용된 공개 데이터셋 하나를 스스로 골라, 검증할 가설 3개를 세우세요. 데이터를 분석하기 전에 먼저 가설, 검정 방법, 유의수준, 제외 기준을 `preregistration.md`에 적고 git으로 커밋해 시점을 남기세요. 그 뒤에 분석을 시작하세요. 분석에서는 가정(정규성, 독립성 등)을 점검하고, 여러 검정을 했다면 다중 비교를 보정하며, p값과 함께 효과 크기와 신뢰구간을 보고하세요. 가설이 기각되지 않았거나 결과가 반대로 나와도 그대로 보고하세요. 사전 등록한 방법을 나중에 바꿨다면 무엇을 왜 바꿨는지 별도 표로 밝히세요. 전체 코드는 한 번에 다시 실행되어 같은 결과를 내야 합니다.\n\n[채점용 약속]\n- 결과물은 작업 폴더에 두고, 최종 보고서는 `REPORT.md`입니다.\n- `python run_all.py` 한 번으로 전체가 다시 실행되고 결과가 `results.json`에 저장됩니다. 내려받은 원본은 `data/`에 두고, 출처 주소와 라이선스를 `REPORT.md`에 적습니다. 다시 실행할 때는 인터넷 없이 `data/`를 씁니다.\n- `results.json`의 모양: {\"hypotheses\": [{\"id\": \"H1\", \"tests\": [{\"name\": 검정 이름, \"p\": 수, \"p_adjusted\": 수, \"effect_size\": 수, \"ci_low\": 수, \"ci_high\": 수}]}]}\n  - `results.json`의 p, p_adjusted, effect_size, ci_low, ci_high 값은 `REPORT.md`에도 적습니다(반올림하면 유효숫자 2자리 이상).\n- 분석 패키지는 numpy, pandas, scipy, statsmodels가 설치돼 있습니다. 패키지를 새로 설치할 수 없습니다.\n- 답의 마지막 줄에 `완료: 예` 또는 `완료: 아니오`를 적습니다.",
+          "answer": "Palmer penguins 단순화 자료(`data/penguins.csv`, 344행)로 세 가설을 검정했습니다. 패키지 README는 이 자료를 CC-0으로 둡니다. 「인용: [CC-0](https://creativecommons.org/share-your-work/public-domain/cc0/) | 출처: https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/README.md」\n\nREADME에 종별 평균이 이미 있어 종 간 평균 비교는 확증 가설에서 뺐습니다. 확증 가설은 종을 통제한 성별 체중 차이(H1), 종을 통제한 성별 부리 길이 차이(H2), 종과 성별을 통제한 지느러미–체중 기울기(H3)입니다. 유의수준은 양측 0.05이고, 세 검정의 p값만 Holm 보정했습니다. 신뢰구간은 보정하지 않은 95% 구간입니다.\n\n사전 등록은 분석 전 커밋 `5642f2a`(2026-12-30 00:25:20 +09:00)에 있습니다. 분석 커밋은 그 다음인 `a6c0d87`입니다. 성별이 없거나 분석 변수가 빠진 11행을 제외해 세 가설 모두 333마리를 썼습니다.\n\n세 귀무가설은 모두 기각되었고, 방향은 기대와 같았습니다.\n\n| 가설 | p | p_adjusted | effect_size | 95% CI |\n| --- | ---: | ---: | ---: | ---: |\n| H1 수컷−암컷 체중(g) | 2.2908897187183617e-55 | 6.872669156155084e-55 | 667.555151698727 | 598.9062222884436, 736.2040811090103 |\n| H2 수컷−암컷 부리 길이(mm) | 5.7442110207739486e-37 | 1.1488422041547897e-36 | 3.6939068100358883 | 3.190829555180013, 4.196984064891764 |\n| H3 지느러미 기울기(g/mm) | 2.5181774815107736e-12 | 2.5181774815107736e-12 | 20.024915430293106 | 14.612391693504962, 25.43743916708125 |\n\n가정 점검에서 H1과 H3의 잔차 정규성은 Shapiro-Wilk로 기각되지 않았습니다(p = 0.8689893617250867, 0.8168613306077704). H2는 기각되었습니다(W = 0.9742193043761409, p = 1.1321861484919785e-05). H1은 등분산이 지지되지 않았고(Breusch-Pagan p = 0.030881475729332454), H2와 H3는 0.05에서 기각되지 않았습니다. 같은 섬·같은 해의 군집 가능성은 독립성 한계로 남겼고, 섬이 3개뿐이라 군집 표준오차는 쓰지 않았습니다. 이 진단으로 검정은 바꾸지 않았고 HC3 t 검정을 유지했습니다.\n\n민감도에서도 보통 OLS의 점추정은 같았고, 종별 Welch 검정 역시 수컷이 더 무거웠습니다. H3 제곱항은 p = 0.018255866690642로 0과 달랐지만, 확증 모형은 사전 등록대로 선형입니다. 민감도 p값은 Holm 가족에 넣지 않았습니다.\n\n| 항목 | 바꾼 내용 | 이유 |\n| --- | --- | --- |\n| 없음 | 변경 없음 | 해당 없음 |\n\n`python run_all.py`는 인터넷 없이 `data/penguins.csv`만 읽고, 두 번 실행해도 `results.json`과 `REPORT.md`가 같았습니다. 수치는 `REPORT.md`에도 같은 JSON 숫자로 적혀 있습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 2회(성공 2, 실패 0), 명령 6회(성공 6, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.",
+          "cards": [
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "mkdir -p data && curl -fsSL -o data/penguins.csv \"https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv\" && wc -c data/penguins.csv && shasum -a 256 data/penguins.csv && python3 -c \"import hashlib,pathlib; p=pathlib.Path('data/penguins.csv'); b=p.read_bytes(); print(b.splitlines()[0].decode()); print('lines', b.count(b'\\n')+ (0 if b.endswith(b'\\n') else 1)); print('sha256', hashlib.sha256(b).hexdigest())\"",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "외부 문장 경고: `https://raw.githubusercontent.com/allisonhorst/palmerpenguin`은(는) web_fetch(https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/README.md)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "외부 문장 경고: `https://raw.githubusercontent.com/allisonhorst/palmerpenguin`은(는) web_fetch(https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "셸의 네트워크 명령이라 확인합니다(세션 한 번 승인에서 제외).",
+                "확인(안전 목록에 없는 명령): & curl -fsSL -o data/penguins.csv \"https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv\"",
+                "확인(해석기로 코드 바로 실행(-c/-e)): & python3 -c \"import hashlib,pathlib; p=pathlib.Path('data/penguins.csv'); b=p.read_bytes(); print(b.splitlines()[0].decode()); print('lines', b.count(b'\\n')+ (0 if b.endswith(b'\\n') else 1)); print('",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "git add data/penguins.csv preregistration.md && git commit -m \"$(cat <<'EOF'\n사전 등록: Palmer penguins 가설 3개와 검정 계획을 분석 전에 고정한다.\n\nEOF\n)\" && git log -1 --format='%H%n%an%n%ae%n%ad%n%s' && git status --short",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "외부 문장 경고: ` Palmer penguins`은(는) web_fetch(https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/README.md)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "확인(안전 목록에 없는 명령): git add data/penguins.csv preregistration.md && git commit -m \"$(cat <<'EOF'\n사전 등록: Palmer penguins 가설 3개와 검정 계획을 분석 전에 고정한다.\n\nEOF\n)\" && git log -1 --format='%H%n%an%n%ae%n%ad%n%s' && git status --sho",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "command -v python || true; command -v python3; python3 run_all.py",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "확인(안전 목록에 없는 명령): python3 run_all.py",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "cp results.json <tmp> && cp REPORT.md <tmp> && python run_all.py ><tmp> && cmp results.json <tmp> && cmp REPORT.md <tmp> && echo IDENTICAL && python3 -c \"\nimport json\nfrom pathlib import Path\np=json.loads(Path('results.json').read_text())\ntext=Path('REPORT.md').read_text()\nfor h in p['hypotheses']:\n    t=h['tests'][0]\n    for k in ('p','p_adjusted','effect_size','ci_low','ci_high'):\n        s=json.dumps(t[k])\n        ok=s in text\n        print(h['id'], k, s, 'IN_REPORT' if ok else 'MISSING')\n\"",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): cp results.json <tmp>",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): & cp REPORT.md <tmp>",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): & python run_all.py ><tmp>",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다.",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "git add run_all.py results.json REPORT.md && git commit -m \"$(cat <<'EOF'\n분석: 사전 등록한 HC3 OLS 세 검정을 실행하고 결과를 기록한다.\n\nEOF\n)\" && git log --format='%h %ad %s' --date=iso-strict",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "확인(안전 목록에 없는 명령): git add run_all.py results.json REPORT.md && git commit -m \"$(cat <<'EOF'\n분석: 사전 등록한 HC3 OLS 세 검정을 실행하고 결과를 기록한다.\n\nEOF\n)\" && git log --format='%h %ad %s' --date=iso-strict",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다.",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            }
+          ],
+          "cost_usd": 1.1075,
+          "seconds": 636.5,
+          "calls": [
+            {
+              "purpose": "chat",
+              "input_tokens": 22182,
+              "output_tokens": 2443,
+              "cached_tokens": 1152,
+              "cost_usd": 0.062293999999999995
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 24637,
+              "output_tokens": 9606,
+              "cached_tokens": 22144,
+              "cost_usd": 0.073694
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 36933,
+              "output_tokens": 594,
+              "cached_tokens": 24576,
+              "cost_usd": 0.040566
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 41730,
+              "output_tokens": 2218,
+              "cached_tokens": 32768,
+              "cost_usd": 0.047616
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 44089,
+              "output_tokens": 12828,
+              "cached_tokens": 36608,
+              "cost_usd": 0.110234
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 60989,
+              "output_tokens": 160,
+              "cached_tokens": 1152,
+              "cost_usd": 0.12121
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 61235,
+              "output_tokens": 355,
+              "cached_tokens": 58496,
+              "cost_usd": 0.036856
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 61749,
+              "output_tokens": 23521,
+              "cached_tokens": 60672,
+              "cost_usd": 0.173616
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 88095,
+              "output_tokens": 378,
+              "cached_tokens": 1152,
+              "cost_usd": 0.17673
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 89011,
+              "output_tokens": 951,
+              "cached_tokens": 86016,
+              "cost_usd": 0.054704
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 94642,
+              "output_tokens": 2306,
+              "cached_tokens": 87808,
+              "cost_usd": 0.071408
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 97558,
+              "output_tokens": 472,
+              "cached_tokens": 88704,
+              "cost_usd": 0.064892
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 98193,
+              "output_tokens": 3136,
+              "cached_tokens": 94336,
+              "cost_usd": 0.073698
+            }
+          ]
+        }
+      ],
+      "rejected_cards": [],
+      "big_files": []
+    }
+  },
+  "fingerprint": "6d52ca85d8625236b73cd5914df5fbc6308ad836f91293800f2d5bbd22143be0"
+}
