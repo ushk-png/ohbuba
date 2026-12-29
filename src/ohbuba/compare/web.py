@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ohbuba.compare import checks, collect, method_lines, runner, signals
+from ohbuba.compare import checks, collect, method_lines, runner, signals, verdict
 from ohbuba.compare.store import Store
 from ohbuba.config import ohbuba_home
 from ohbuba.errors import OhbubaError
@@ -38,7 +38,8 @@ def _run_row(record: dict[str, Any]) -> dict[str, Any]:
                 for e in record.get(key, [])]
 
     return {**{k: record.get(k) for k in ("id", "kind", "ref", "date", "model", "state", "note", "verdict", "cost_usd")},
-            "type": intent.TYPES[record["type_id"]], "problems": rows("problems"), "others": rows("others")}
+            "type": intent.TYPES[record["type_id"]], "problems": rows("problems"), "others": rows("others"),
+            "notice": verdict.NOTICE}
 
 
 def view(kernel: Any, job: runner.Runner) -> dict[str, Any]:

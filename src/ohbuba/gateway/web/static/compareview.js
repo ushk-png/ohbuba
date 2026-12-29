@@ -105,7 +105,8 @@
     var card = el("div", "skill-row");
     card.appendChild(el("div", "set-name", p.type + " 비교를 실행할까요?"));
     card.appendChild(el("div", "hint", "문제 " + p.problems + "개를 전후 " + p.trials + "번씩, 나아졌을 때만 다른 방법 " +
-      p.others + "개를 더 돌려요. 모두 최대 " + p.max_runs + "번이에요."));
+      p.others + "개를 더 돌려요(다른 방법은 고른 뒤 바꾸기 전도 새로 3번 돌려요). 모두 최대 " + p.max_runs + "번이에요."));
+    card.appendChild(el("div", "hint", p.notice));
     card.appendChild(el("div", "hint", "비용 상한: 이번 $" + p.run_limit_usd + ", 이번 달 $" + p.month_limit_usd +
       "(지금까지 $" + p.month_spent_usd + "). 하루 예산도 함께 적용돼요."));
     card.appendChild(el("div", "hint", "임시 복사본의 파일은 묻지 않고 고칩니다. 그 밖의 승인이 필요한 일은 모두 거절해요."));
@@ -123,6 +124,7 @@
     var state = run.state === "done" && v ? v.result : (STATES[run.state] || run.state);
     card.appendChild(el("div", "set-name", "#" + run.id + " " + run.type + " · " + state + " · $" + Number(run.cost_usd).toFixed(2)));
     card.appendChild(el("div", "hint", run.date + " · " + run.model + (run.note ? " · " + run.note : "")));
+    if (v && run.state !== "running") card.appendChild(el("div", "hint", run.notice));
     if (v && run.state !== "running") card.appendChild(el("div", "hint", "새로 실패 " + v.new_failed.length + " · 해결 " +
       v.fixed.length + " · 계속 실패 " + v.still_failing.length + " · 비용 상한으로 멈춘 것 " + v.cost_stopped));
     [["바꾼 방법", run.problems], ["다른 방법", run.others]].forEach(function (group) {

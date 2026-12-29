@@ -99,6 +99,7 @@ def test_propose_compare_apply_revert(web):
     version = view(web)["versions"][0]
     shown = act(web, op="preview", kind="method", ref=version["id"])["preview"]
     assert shown["problems"] == 5 and shown["max_runs"] == 45 and not shown["blocked"]
+    assert shown["notice"] == "이 비교로는 좋아진 것을 거의 확인하기 어렵습니다. 참고용으로 보세요."
     assert not model.requests, "누르기 전에는 모델을 부르지 않는다"
     if runner.supported():
         return
@@ -107,6 +108,7 @@ def test_propose_compare_apply_revert(web):
     assert wait_for(lambda: not view(web)["running"], "비교 끝", 600)  # 작업 프로세스 수십 개를 띄운다. 병렬 시험에서는 느리다
     run = view(web)["runs"][0]
     assert run["state"] == "done" and run["verdict"]["result"] == "지켜보는 중", run
+    assert run["notice"] == shown["notice"]
     assert run["cost_usd"] > 0 and view(web)["limits"]["month_spent_usd"] > 0
     assert method_lines.active(ohbuba_home()) == {}, "비교만으로는 적용되지 않는다"
     assert act(web, op="apply", id=version["id"])["ok"]

@@ -16,6 +16,8 @@ OTHERS_NEEDED = 7  # 다른 방법의 문제. 채우지 못하면 "지켜보는 
 STABLE_RUNS, STABLE_PASS = 9, 8  # 새 실패 판정에는 쌓인 기록 9번 중 8번 이상 통과한 문제만
 OTHERS_WORSE, OTHERS_WATCH = 5, 3  # 다른 방법 7문제(21번)의 통과 횟수가 줄어든 수
 
+NOTICE = "이 비교로는 좋아진 것을 거의 확인하기 어렵습니다. 참고용으로 보세요."  # 미리보기와 결과에 늘 보인다
+
 KEEP, UNKNOWN, WORSE, WATCH, HELD = "유지", "차이 모름", "나빠짐", "지켜보는 중", "비교 보류"
 
 
@@ -92,8 +94,7 @@ class Verdict:
 
 def judge(problems: Sequence[Problem], others: Sequence[Problem] = (), *, finished: bool = True) -> Verdict:
     """비교 하나의 판정. finished가 거짓(중지, 비용 상한)이면 판정하지 않는다.
-    others는 바꾸기 전에 통과한 다른 방법의 문제만 센다."""
-    others = [p for p in others if usable_before(p.before)]
+    others의 바꾸기 전 결과는 고른 뒤에 새로 돈 것이다. 고르는 데 쓴 저장 결과는 합치지 않으므로, 새로 돈 결과로 다시 거르지 않는다."""
     everything = [*problems, *others]
     stops_before = cost_stops([p.before for p in everything])
     stops_after = cost_stops([p.after for p in everything])

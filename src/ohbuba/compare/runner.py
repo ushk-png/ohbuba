@@ -1,6 +1,8 @@
 """전후 비교의 실행(부모 쪽). [비교 실행]을 누를 때만 시작한다. 모델, 외부 글, 예약, 원격, 감독관은 시작하지 못한다.
 
-순서: 바꾼 방법의 5문제를 전후 3번씩 → 새로 실패해 보이는 문제만 바꾼 쪽 3번 더 → 나아졌을 때만 다른 방법의 문제(같은 재확인).
+순서: 바꾼 방법의 5문제를 전후 3번씩 → 새로 실패해 보이는 문제만 바꾼 쪽 3번 더 → 나아졌을 때만 다른 방법의 문제.
+다른 방법의 문제는 저장된 바꾸기 전 결과(없으면 고르는 3번)로 통과하는 것만 고르고, 판정에 쓰는 바꾸기 전 결과는
+고른 문제를 새로 3번 돌린 것이다. 고르는 데 쓴 결과는 판정과 기록에 다시 합치지 않는다(같은 결과로 고르고 비교하면 쏠린다).
 시도마다 새 임시 폴더와 임시 OHBUBA_HOME, 잠근 PATH와 임시 HOME에서 작업 프로세스를 띄운다. 모델 호출은 여기서
 대신 하고, 부를 때마다 실제 기록에 purpose=compare로 남긴다. 1회·월·하루 상한은 부르기 전에 확인한다.
 """
@@ -375,13 +377,21 @@ def plan(kernel: Any, kind: str, ref: Any) -> Plan:
     return out
 
 
+def max_runs(p: Plan) -> int:
+    """가장 많이 돌 때의 실행 수. 바꾼 방법 문제는 전·후·재확인 3번씩이다. 다른 방법은 후보마다 고르는 3번을 돌리고(저장된
+    결과가 없을 때), 마지막 후보만 새로 전 3번·후·재확인까지 돈다."""
+    each = 3 * verdict.TRIALS
+    return len(p.main) * each + sum(verdict.TRIALS * (len(choices) - 1) + verdict.TRIALS + each
+                                    for choices in p.others)
+
+
 def preview(kernel: Any, kind: str, ref: Any) -> dict[str, Any]:
     """누르기 전에 보일 것. 모델을 부르지 않는다."""
     enabled, run_limit, month_limit = settings(kernel._config.raw)
     p = plan(kernel, kind, ref)
     return {"kind": kind, "ref": ref, "type": intent.TYPES[p.type_id], "problems": len(p.main),
             "others": len(p.others), "trials": verdict.TRIALS,
-            "max_runs": (len(p.main) + len(p.others)) * 3 * verdict.TRIALS,  # 전, 후, 재확인
+            "max_runs": max_runs(p), "notice": verdict.NOTICE,
             "run_limit_usd": run_limit, "month_limit_usd": month_limit, "month_spent_usd": round(month_spent(kernel), 4),
             "blocked": ("방법 비교가 꺼져 있어요." if not enabled else supported())}
 
@@ -397,6 +407,7 @@ class Comparison:
         _, run_limit, month_limit = settings(kernel._config.raw)
         self.past = self.store.rows(self.store.runs_path)
         self.numbers: dict[tuple[bool, str], int] = {}
+        self.picked: set[int] = set()  # 다른 방법의 문제를 고르는 데 쓴 저장 기록(기록에서도 뺀다)
         self.spender = Spender(kernel, run_limit, month_limit, stop)
         self.record: dict[str, Any] = {
             "id": self.store.next_id(self.store.runs_path), "kind": plan_.kind, "ref": plan_.ref,
@@ -432,7 +443,8 @@ class Comparison:
     def _entries(self) -> list[tuple[float, dict[str, Any]]]:
         return [(r.get("ts", 0.0), e) for r in self.past for e in [*r.get("problems", []), *r.get("others", [])]]
 
-    def _reuse(self, problem: dict[str, Any], key: list[Any]) -> list[bool] | None:
+    def _find(self, problem: dict[str, Any], key: list[Any]) -> tuple[dict[str, Any], list[bool]] | None:
+        """다시 쓸 수 있는 저장된 바꾸기 전 결과(그 기록 항목과 3번의 결과)."""
         if problem.get("web"):
             return None
         oldest = self.kernel._clock.time() - REUSE_DAYS * 86400
@@ -440,12 +452,16 @@ class Comparison:
             trials = entry.get("before", [])
             if ts >= oldest and entry.get("key") == key and len(trials) >= verdict.TRIALS \
                     and None not in trials[:verdict.TRIALS] and not entry.get("reused"):
-                return trials[:verdict.TRIALS]
+                return entry, trials[:verdict.TRIALS]
         return None
+
+    def _reuse(self, problem: dict[str, Any], key: list[Any]) -> list[bool] | None:
+        found = self._find(problem, key)
+        return None if found is None else found[1]
 
     def _history(self, entry: dict[str, Any]) -> list[bool | None]:
         past = [t for _, e in self._entries() if e.get("key") == entry["key"] and not e.get("reused")
-                for t in e.get("before", [])]
+                and id(e) not in self.picked for t in e.get("before", [])]
         return [*past, *([] if entry.get("reused") else entry["before"])]
 
     def _once(self, entry: dict[str, Any], problem: dict[str, Any], side: str) -> None:
@@ -461,8 +477,8 @@ class Comparison:
                                   f"{'; '.join(result.get('failed', []))[:300]}")
         self._save()
 
-    def _pair(self, problem: dict[str, Any], rows: list[dict[str, Any]], *, need_pass: bool = False) -> dict[str, Any]:
-        """문제 하나를 전후로 3번씩. need_pass면 바꾸기 전에 통과하지 못한 문제는 바꾼 뒤를 돌리지 않는다."""
+    def _pair(self, problem: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+        """바꾼 방법의 문제 하나를 전후로 3번씩. 바꾸기 전 결과는 저장된 것을 다시 쓸 수 있다."""
         before_no, after_no = self._config_no(problem, "before"), self._config_no(problem, "after")
         self.record["config"] = {"before": before_no, "after": after_no}
         entry = {"id": problem["id"], "edition": problem["edition"], "title": problem["title"],
@@ -477,10 +493,35 @@ class Comparison:
                 self._once(entry, problem, "before")
                 if problem.get("web"):  # 검색 결과는 시간에 따라 달라 전후를 나란히 돌린다
                     self._once(entry, problem, "after")
-        if need_pass and not verdict.usable_before(entry["before"]):
-            entry["skipped"] = True  # 문제는 모음에 그대로 두고, 이번 비교에만 쓰지 않는다
+        for _ in range(verdict.TRIALS - len(entry["after"])):
+            self._once(entry, problem, "after")
+        return entry
+
+    def _other(self, problem: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+        """다른 방법의 문제 하나. 저장된 바꾸기 전 결과(없으면 고르는 3번)로 통과하는지만 보고 고른다.
+        고른 문제는 바꾸기 전을 새로 3번 돌려 판정에 쓴다. 고르는 데 쓴 결과는 합치지 않는다."""
+        before_no, after_no = self._config_no(problem, "before"), self._config_no(problem, "after")
+        self.record["config"] = {"before": before_no, "after": after_no}
+        entry = {"id": problem["id"], "edition": problem["edition"], "title": problem["title"],
+                 "key": self._key(problem, "before", before_no), "before": [], "after": [], "notes": [],
+                 "reused": False, "skipped": False, "pick": []}
+        rows.append(entry)
+        found = self._find(problem, entry["key"])
+        if found is not None:
+            self.picked.add(id(found[0]))
+            entry["pick"] = found[1]
+        else:
+            for _ in range(verdict.TRIALS):
+                self._once({**entry, "before": entry["pick"], "notes": []}, problem, "before")
+        if not verdict.usable_before(entry["pick"]):
+            # 문제는 모음에 그대로 두고, 이번 비교에만 쓰지 않는다. 저장된 결과를 옮겨 적은 것은 다시 쓴 것으로 표시한다
+            entry["skipped"], entry["before"], entry["reused"] = True, list(entry["pick"]), found is not None
             self._save()
             return entry
+        for _ in range(verdict.TRIALS):
+            self._once(entry, problem, "before")
+            if problem.get("web"):  # 검색 결과는 시간에 따라 달라 전후를 나란히 돌린다
+                self._once(entry, problem, "after")
         for _ in range(verdict.TRIALS - len(entry["after"])):
             self._once(entry, problem, "after")
         return entry
@@ -503,7 +544,7 @@ class Comparison:
         if verdict.improved(main):
             for choices in self.plan.others:
                 for problem in choices:
-                    entry = self._pair(problem, self.record["others"], need_pass=True)
+                    entry = self._other(problem, self.record["others"])
                     if not entry["skipped"]:
                         self._recheck(entry, problem)
                         others.append(self._problem(entry))
