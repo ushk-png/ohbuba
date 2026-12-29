@@ -295,7 +295,8 @@ def view(kernel: Any) -> dict[str, Any] | None:
 
 
 def edit(kernel: Any, data: dict[str, Any]) -> dict[str, Any]:
-    """웹에서 유형 바꾸기(type), 빼기(remove), 합치기(merge). 답을 기다리지 않고, 다음 모델 호출부터 반영한다."""
+    """웹에서 유형 바꾸기(type), 빼기(remove), 합치기(merge). 답을 기다리지 않고, 다음 모델 호출부터 반영한다.
+    답이 끝난 뒤에 바꾼 것은 다음 요청의 첫 모델 호출에 '이전 답의 항목'으로 한 번 알린다."""
     if not enabled(kernel):
         return {"ok": False, "error": "이해 기록이 꺼져 있습니다"}
     current, op = items(kernel), data.get("op")
@@ -312,18 +313,23 @@ def edit(kernel: Any, data: dict[str, Any]) -> dict[str, Any]:
             changed = current.merge(ids)
         if not changed:
             return {"ok": False, "error": "바꿀 항목이 없습니다. 화면을 새로 고침하세요"}
-        if kernel._run is not None and op == "remove":
-            current.notices.append(f"{NOTICE_HEAD} 사용자가 항목을 뺐습니다: {changed[0].goal}. 이 항목은 하지 마세요.")
-        elif kernel._run is not None and op == "merge":
-            current.notices.append(f"{NOTICE_HEAD} 사용자가 항목을 하나로 합쳤습니다: {changed[0].goal}")
-        elif kernel._run is not None and op == "type" and changed[0].shown_type != was:
+        running = kernel._run is not None  # 답이 끝난 뒤에 바꾼 것도 다음 요청의 첫 모델 호출에 한 번 알린다
+        before = "" if running else "이전 답의 항목을 "  # 새 주제의 요청까지 따르라고 읽히지 않게 밝힌다
+        tail = "" if running else " 이전 답의 항목이며, 지금 요청이 이어서 하는 일이 아니면 무시하세요."
+        if op == "remove":
+            current.notices.append(f"{NOTICE_HEAD} 사용자가 {before}항목을 뺐습니다: {changed[0].goal}. "
+                                   + ("이 항목은 하지 마세요." if running else tail.strip()))
+        elif op == "merge":
+            current.notices.append(f"{NOTICE_HEAD} 사용자가 {before}항목을 하나로 합쳤습니다: {changed[0].goal}"
+                                   + ("" if running else "." + tail))
+        elif op == "type" and changed[0].shown_type != was:
             from ohbuba.kernel import methods_hooks  # methods_hooks가 이 모듈을 가져온다
 
             name = intent.TYPES[changed[0].shown_type]
-            note = f"{NOTICE_HEAD} 사용자가 항목의 유형을 바꿨습니다: {changed[0].goal} → {name}."
-            if methods_hooks.settings(kernel)[0] and changed[0].shown_type:
+            note = f"{NOTICE_HEAD} 사용자가 {before}항목의 유형을 바꿨습니다: {changed[0].goal} → {name}."
+            if running and methods_hooks.settings(kernel)[0] and changed[0].shown_type:
                 note += f" 이제부터 방법표의 '{name}' 줄을 따르세요."
-            current.notices.append(note)
+            current.notices.append(note + tail)
         sync_requirements(kernel._session, current)
     _safe(kernel, "저장", lambda: store(kernel).save_items(kernel.last_run_id or 0, kernel._session.conversation_id, changed))
     return {"ok": True}

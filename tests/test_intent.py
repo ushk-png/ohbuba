@@ -319,7 +319,8 @@ def test_edit_after_the_work_is_only_recorded(tmp_path):
     assert intent_hooks.edit(rig.kernel, {"op": "merge", "ids": ids[:2]})["ok"]
     assert [r["changed"] for r in rows(rig, "intent_items")] == ["", intent.MERGED, ""]
     rig.kernel.handle("다음")
-    assert "합쳤습니다" not in json.dumps(rig.model.requests[-1].messages, ensure_ascii=False)
+    asked = json.dumps(rig.model.requests[-1].messages, ensure_ascii=False)  # 답 뒤에 바꾼 것은 다음 요청에 "이전 답의 항목"으로 한 번 알린다
+    assert "이전 답의 항목" in asked and "합쳤습니다" in asked
 
 
 # ------------------------------------------------------------------ 5·6. 도구 목록과 앞부분
@@ -637,6 +638,56 @@ def test_type_change_during_work_is_told_once_without_touching_the_front(tmp_pat
     assert after.messages[0] == before.messages[0] and after.tools == before.tools
 
 
-def test_type_change_between_runs_adds_no_notice(tmp_path):
-    rig = _change_type_during_work(tmp_path, methods=True, during=False)
-    assert not any(_type_notices(r) for r in rig.model.requests)
+@pytest.mark.parametrize("methods", [True, False])
+def test_type_change_after_the_answer_is_told_once_as_the_previous_answers_item(tmp_path, methods):
+    rig = _change_type_during_work(tmp_path, methods=methods, during=False)
+    assert not any(_type_notices(r) for r in rig.model.requests[:2])  # 바꾸기 전 호출에는 없다
+    (note,) = _type_notices(rig.model.requests[2])  # 다음 요청의 첫 모델 호출
+    assert "이전 답의 항목" in note and "로그 오류" in note and "원인 찾기" in note
+    assert "이제부터" not in note and "따르세요" not in note  # 새 주제의 요청까지 그 방법을 따르라고 읽히면 안 된다
+
+
+def _after_answer_rig(tmp_path, *, then):
+    """답이 끝난 뒤(실행 중이 아님) 항목을 둘 만들어 두고, then(rig)로 바꾼 다음 요청을 보낸다."""
+    steps = [text_response("네\n" + line(item("A"), item("B"))), tool_response(("files_search", {"pattern": "x"})),
+             text_response("끝"), text_response("셋")]
+    rig = make_rig(tmp_path, steps)
+    rig.kernel.handle("A와 B")
+    assert rig.kernel._run is None
+    then(rig)
+    return rig
+
+
+@pytest.mark.parametrize("edit", [
+    {"op": "type", "pick": 0, "type": 4, "word": "유형을 바꿨"}, {"op": "remove", "pick": 1, "word": "뺐습니다"},
+    {"op": "merge", "pick": None, "word": "합쳤습니다"}])
+def test_every_edit_after_the_answer_reaches_the_next_request_once(tmp_path, edit):
+    def change(rig):
+        ids = [i["id"] for i in intent_hooks.view(rig.kernel)["items"]]
+        data = {"op": edit["op"], "ids": ids if edit["pick"] is None else [ids[edit["pick"]]]}
+        if "type" in edit:
+            data["type"] = edit["type"]
+        assert intent_hooks.edit(rig.kernel, data) == {"ok": True}
+
+    rig = _after_answer_rig(tmp_path, then=change)
+    rig.kernel.handle("이어서 해 줘")  # 모델 호출이 둘(도구 한 번)인 요청
+    first, second = rig.model.requests[1], rig.model.requests[2]
+    notes = [m["content"] for m in first.messages if edit["word"] in str(m.get("content"))]
+    assert len(notes) == 1 and "이전 답의 항목" in notes[0]
+    assert "이제부터 방법표" not in notes[0]
+    assert not any(edit["word"] in str(m.get("content")) and "이전 답의 항목" in str(m.get("content")) for m in rig.model.requests[0].messages)
+    # 같은 요청의 다음 호출에는 대화에 이미 있는 그 한 줄뿐이다(새로 또 붙지 않는다)
+    assert sum(edit["word"] in str(m.get("content")) for m in second.messages) == 1
+    rig.kernel.handle("그리고 또")
+    assert sum(edit["word"] in str(m.get("content")) for m in rig.model.requests[-1].messages) == 1  # 세 번째 요청에서 두 번째로 붙지 않는다
+
+
+def test_an_edit_after_the_answer_does_not_cross_into_a_new_conversation(tmp_path):
+    def change(rig):
+        row_id = intent_hooks.view(rig.kernel)["items"][0]["id"]
+        assert intent_hooks.edit(rig.kernel, {"op": "remove", "ids": [row_id]})["ok"]
+
+    rig = _after_answer_rig(tmp_path, then=change)
+    rig.kernel.new_conversation()
+    rig.kernel.handle("전혀 다른 일")
+    assert not any("이전 답의 항목" in str(m.get("content")) for r in rig.model.requests[1:] for m in r.messages)
