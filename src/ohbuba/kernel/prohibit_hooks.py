@@ -48,7 +48,9 @@ FIX_TEXT = ("실행하지 않음: 사용자가 [고치고 진행]을 골랐습�
 STOP_TEXT = ("실행하지 않음: 사용자가 [그만두기]를 골랐습니다.\n금지: {sentence}\n다음: 이 일은 더 시도하지 말고, 못 한 일을 답에 적으세요.")
 HELD_TEXT = ("실행하지 않음: 금지 대상이 불분명한데 {why}. 사용자가 거절한 것은 아닙니다.\n금지: {sentence}\n"
              "다음: 이 일만 빼고 나머지를 하고, 못 한 일을 답에 적으세요.")
-AMBIGUOUS_NOTICE = "사용자가 금지를 푸는 듯한 말을 했지만 어느 금지인지 모호합니다. 금지는 그대로입니다. 필요하면 어느 것인지 물으세요."
+AMBIGUOUS_NOTICE = ("사용자가 금지를 푸는 듯한 말을 했지만 분명하지 않아(어느 금지인지 모름, 물음·조건 등) 금지는 그대로입니다. "
+                    "필요하면 풀지 물으세요.")
+KEPT_LINE = "금지를 그대로 두었어요. 풀려면 “금지 풀어 줘”처럼 말해 주세요."
 
 
 @dataclass
@@ -57,6 +59,7 @@ class State:
 
     stopped: set[str] = field(default_factory=set)  # 이번 실행에서 [그만두기]·응답 없음이 된 금지
     notices: list[str] = field(default_factory=list)
+    kept: bool = False  # 푸는 듯한 말이 있었지만 풀지 않았다. 답 아래에 한 줄로 묻는다
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,7 @@ def user_said(kernel: Any, run: Any, text: str) -> None:
         _say(kernel, f"금지를 풀었어요: {target or rule.sentence}")
     if ambiguous:
         run.prohibit.notices.append(AMBIGUOUS_NOTICE)
+        run.prohibit.kept = True
     rules = _own_rules(kernel)
     for rule in prohibit.extract(own, lambda token: _exists(kernel, token)):
         same = next((r for r in rules if (r.sentence, r.verbs) == (rule.sentence, rule.verbs)), None)
@@ -184,6 +188,11 @@ def declare(kernel: Any, raw: Any) -> None:
         rule.scope, rule.paths, rule.functions = prohibit.TARGET, paths[:20], functions[:20]
         _save(kernel, rule)
         _say(kernel, f"금지 대상을 이렇게 이해했어요(아니면 알려 주세요): {rule.label()}")
+
+
+def answer_line(run: Any, text: str, *, answered: bool) -> str:
+    """답 아래에 붙일 한 줄. 모델이 묻지 않아도 사용자가 금지가 남은 것을 안다."""
+    return f"\n\n{KEPT_LINE}" if run.prohibit.kept and answered and text else ""
 
 
 def take_notices(run: Any) -> list[str]:
