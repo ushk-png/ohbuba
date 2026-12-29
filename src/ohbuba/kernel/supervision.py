@@ -72,7 +72,7 @@ class Supervision:
               after_answer: bool = False, wait: bool = False) -> bool:
         """예산 안이면 호출을 띄운다(wait면 이 스레드에서 끝까지). 띄웠으면 True."""
         kernel = self._k
-        table = kernel._config.price_table()
+        table = kernel._config.price_table(kernel._model_name)
         if table is None:
             return False
         estimate = call_cost_usd(estimate_messages_tokens(messages), 0, rules.ESTIMATE_OUTPUT_TOKENS, table) or 0.0
@@ -83,7 +83,7 @@ class Supervision:
             return False
         request = ModelRequest(
             messages=messages, tools=[], conv_id=str(uuid.uuid4()), model=kernel._model_name, purpose=PURPOSE,
-            reasoning_effort=effective_effort(kernel._config.provider, kernel._model_name, rules.EFFORT, start=""),
+            reasoning_effort=effective_effort(kernel._provider, kernel._model_name, rules.EFFORT, start=""),
             timeout_sec=rules.TIMEOUT_SEC)
         session = kernel._session
         job = Job(kind, run, run.run_id, session.session_id, session.conversation_id, kernel.turn_origin[0], request,

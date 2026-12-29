@@ -91,7 +91,7 @@ def ask(kernel: Any, files: dict[str, str], neighbors: list[dict[str, str]]) -> 
     spent = k._spent_today()
     if spent is not None and spent >= k._config.daily_usd:
         raise ToolError("모델을 부르지 않았음", "하루 예산을 다 써서 점검하지 않았습니다.", "")
-    table = k._config.price_table()
+    table = k._config.price_table(k._model_name)
     cap = k._limits.base("cost")
     if table is not None:
         tokens = estimate_messages_tokens(messages)

@@ -98,7 +98,7 @@ def ask_once(kernel: Any, bundle: str, prompt: Path, purpose: str) -> str:
 
 def _ask(kernel: Any, bundle: str, prompt: Path = _PROMPT, purpose: str = PURPOSE) -> str:
     """모델 1번 호출. 하루 예산과 1회 상한을 넘길 것 같으면 부르지 않는다."""
-    table = kernel._config.price_table()
+    table = kernel._config.price_table(kernel._model_name)
     spent = kernel._spent_today()
     messages = [{"role": "system", "content": prompt.read_text(encoding="utf-8")}, {"role": "user", "content": bundle}]
     estimate = 0.0 if table is None else call_cost_usd(estimate_messages_tokens(messages), 0, OUTPUT_TOKENS, table) or 0.0

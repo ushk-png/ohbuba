@@ -121,7 +121,13 @@ class Config:
 
     @property
     def model_name(self) -> str:
-        return str(self.raw["model"]["name"])
+        name = str(self.raw["model"]["name"])
+        if self.provider == "claude-cli":  # provider만 바꾼 설정 파일: 그 공급자의 첫 모델을 쓴다
+            from ohbuba.models.provider import model_catalog
+
+            names = [m.name for m in model_catalog(self.provider)]
+            return name if name in names else names[0]
+        return name
 
     @property
     def run_time_limit_min(self) -> float:
@@ -175,7 +181,13 @@ class Config:
         """예약 실행의 추론 강도 시작값."""
         return str((self.raw.get("reasoning") or {}).get("scheduled") or "medium")
 
-    def price_table(self) -> PriceTable | None:
+    def price_table(self, model: str = "") -> PriceTable | None:
+        """model을 주면 그 모델 공급자의 가격표, 없으면 설정한 공급자의 것. Claude의 가격은 공급자 선언에 있다."""
+        from ohbuba.models.provider import CLAUDE_PRICES, provider_of
+
+        configured = str((self.raw.get("model") or {}).get("provider", "xai"))
+        if (provider_of(model, configured) if model else configured) == "claude-cli":
+            return parse_price_table(CLAUDE_PRICES)
         budget = self.raw.get("budget")
         if not isinstance(budget, dict):
             return None
