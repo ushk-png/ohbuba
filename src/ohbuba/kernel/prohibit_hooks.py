@@ -131,8 +131,8 @@ def _say(kernel: Any, text: str) -> None:
 def _save(kernel: Any, rule: prohibit.Rule) -> None:
     rules = _own_rules(kernel)
     listed = rules if rule in rules else [*rules, rule]
-    kernel._session.prohibitions = tuple(r.label() for r in listed if r.active)  # 압축이 읽는다
     _safe(kernel, "저장", lambda: store(kernel).save(kernel._session.conversation_id, rule, kernel._clock.time()))
+    kernel._session.prohibitions = tuple(r.label() for r in listed if r.active)  # 압축이 읽는다(저장 뒤: 새 금지의 번호가 정해진 다음)
 
 
 # ------------------------------------------------------------------ 사용자의 말
