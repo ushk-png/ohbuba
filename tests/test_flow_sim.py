@@ -9,13 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from ohbuba.models.fake import text_response
+from ohbuba.models.fake import FakeModel, text_response, tool_response
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "evals" / name) for name in ("flow_sim", "phase1")]
 
 import flow as fl  # noqa: E402
 import flow_run as fr  # noqa: E402
 import tasks as tk  # noqa: E402
+
+from gitrepo import make_repo, use_fixture_identity  # noqa: E402
 
 
 def make_flow(**kw):
@@ -146,6 +148,36 @@ def test_c_flows_run_within_limits():
         flow = make_flow()
         result, error = fl.execute(code, flow, tk.PROMPTS[task])
         assert error == "" and result and 1 <= flow.calls <= fl.MAX_AGENTS
+
+
+def test_edits_carry_over_between_agents_without_cards(tmp_path, monkeypatch):
+    use_fixture_identity(monkeypatch)
+    ws = tmp_path / "ws"
+    expected = tk.build("6", ws)
+    make_repo(ws, {})
+    old, new = FIXES["calc/price.py"]
+    edit = {"path": "calc/price.py", "start_line": 3, "end_line": 3}
+    line = (ws / "calc" / "price.py").read_text(encoding="utf-8").splitlines()[2]
+    model = FakeModel([tool_response(("files_read", {"path": "calc/price.py"})),
+                       tool_response(("files_edit", {**edit, "old_text": line, "new_text": line.replace(old, new)})),
+                       text_response("고쳤습니다.\n완료: 예"),
+                       tool_response(("files_read", {"path": "calc/price.py"})),
+                       text_response("확인했습니다.\n완료: 예")])
+    run = fr.Run(tmp_path / "out", model=model)
+    trace: list = []
+    broken: list = []
+    flow = run.make_flow(tmp_path / "trial", ws, "t", 1.0, 1500, broken, trace)
+    flow.agent("calc/price.py를 고쳐 주세요")
+    assert trace[0]["cards"] == [] and broken == []
+    assert new in (ws / "calc" / "price.py").read_text(encoding="utf-8") and not (ws / ".ohbuba").exists()
+    assert tk.judge("6", ws, "", expected)[0]
+    flow.agent("확인해 주세요")
+    assert new in json.dumps(model.requests[-1].messages, ensure_ascii=False)  # 다음 에이전트가 고친 파일을 본다
+
+
+def test_card_on_a_file_edit_is_reported():
+    assert fr.edit_cards([{"tool": "files_edit"}, {"tool": "shell_run"}]) == [{"tool": "files_edit"}]
+    assert fr.edit_cards([{"tool": "shell_run"}]) == []
 
 
 # ------------------------------------------------------------------ 통과 기준

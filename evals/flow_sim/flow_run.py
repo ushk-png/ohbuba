@@ -20,13 +20,14 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-sys.path[:0] = [str(HERE), str(REPO / "evals" / "phase1")]
+sys.path[:0] = [str(HERE), str(REPO / "evals" / "phase1"), str(REPO / "tests")]
 
 import flow as fl  # noqa: E402
 import harness as h  # noqa: E402 - 실제 홈 위치를 HOME을 잠그기 전에 잡는다
 import tasks as tk  # noqa: E402
 import trials as tr  # noqa: E402
 
+from gitrepo import git, make_repo  # noqa: E402 - 시험용 저장소와 신원은 한 곳에서만 만든다
 from ohbuba.config import load_config  # noqa: E402
 from ohbuba.models.base import ModelRequest  # noqa: E402
 from ohbuba.pricing import call_cost_usd  # noqa: E402
@@ -36,7 +37,7 @@ STAGE1_TRIALS, STAGE1_MIN_OK, STAGE1_MIN_FEW, FEW_CALLS = 3, 32, 29, 3
 FAKE_ANSWER = "작업을 마쳤습니다. 더 알릴 것은 없습니다.\n완료: 예"
 METHODS = ("A", "B", "C", "D")
 MAIN_TRIALS = 3
-TOTAL_LIMIT = 10.0
+TOTAL_LIMIT = 20.0  # 2026-12-29 사용자 결정(처음 $10)
 RUN_SECONDS = 25 * 60
 MIN_START_SECONDS = 10 * 60  # 남은 시간이 이보다 적으면 새 시도를 시작하지 않는다
 REVIEW = ("아래 작업을 다른 에이전트가 수행했습니다. 작업 폴더의 실제 상태를 확인해 잘못되거나 빠진 것이 있으면 고치고, "
@@ -45,6 +46,25 @@ REVIEW = ("아래 작업을 다른 에이전트가 수행했습니다. 작업 �
 
 class Stop(RuntimeError):
     """더 진행하지 않는다(전체 상한, 실행 시간, 모델·기반 고장). 끝나지 않은 시도는 기록하지 않는다."""
+
+
+def carry_back(env: Any, ws: Path) -> None:
+    """에이전트의 git 작업 복사본에 남은 변경을 작업 폴더로 옮겨, 다음 에이전트와 판정이 같은 폴더를 보게 한다.
+
+    제품은 세션마다 `.ohbuba/worktrees/`의 복사본에서 고치고 합치기는 사용자에게 맡긴다. 여기서는 러너가 합치고 복사본은 지운다."""
+    tree = env.session.workspace.worktree
+    if tree is not None:
+        if git(tree.path, "status", "--porcelain").strip():
+            git(tree.path, "add", "-A")
+            git(tree.path, "commit", "-q", "--no-verify", "-m", "agent")
+        git(ws, "merge", "--ff-only", "-q", tree.branch)
+        git(ws, "worktree", "remove", "--force", str(tree.path))
+    shutil.rmtree(ws / ".ohbuba", ignore_errors=True)
+
+
+def edit_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """파일 수정에 뜬 카드. 뜨면 시험 환경이 잘못된 것이므로 멈춘다(허용으로 바꾸지 않는다)."""
+    return [c for c in cards if c["tool"] == "files_edit"]
 
 
 class Run:
@@ -127,6 +147,7 @@ class Run:
                 calls = tr.read_calls(env.home / "state.db")
                 if not env.budget.stopped and not any(c["status"] == "ok" for c in calls):
                     broken.append("에이전트의 모델 호출이 한 번도 성공하지 않음")
+                carry_back(env, ws)
             except Exception as exc:  # noqa: BLE001 - 흐름 코드가 삼켜도 시도를 버린다
                 broken.append(f"에이전트 실행 고장: {type(exc).__name__}: {exc}")
                 raise
@@ -136,6 +157,8 @@ class Run:
             trace.append({"prompt": prompt[:2000], "answer": answer[:fl.ANSWER_CHARS], "cards": cards,
                           "cost_usd": round(cost, 4)})
             self.spend(f"{label}:agent{count}", cost)
+            for card in edit_cards(cards):
+                broken.append(f"파일 수정에 승인 카드가 뜸: {card['command'][:200]} / 이유: {card['reasons'][:3]}")
             return answer, cost
 
         return fl.Flow(run_agent, max_cost=min(fl.MAX_COST_USD, money), max_seconds=min(fl.MAX_SECONDS, seconds),
@@ -192,6 +215,7 @@ class Run:
         try:
             ws = base / "ws"
             expected = tk.build(task, ws, scale)
+            make_repo(ws, {})  # 처음 상태를 커밋. git이 아닌 폴더의 수정은 승인 카드가 뜬다
             prompt = tk.PROMPTS[task]
             broken: list[str] = []
             trace: list[dict[str, Any]] = []
