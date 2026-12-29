@@ -1,0 +1,6 @@
+first = agent("docs/config.md의 표를 읽고, app/part_0.py, part_1.py, part_2.py에 있는 키만 코드의 실제 기본값과 비교하세요. "
+              "파일은 고치지 마세요. 다른 키를 `키 문서값 코드값`으로 한 줄씩 적고, 확인한 키 수를 적으세요.")
+second = agent("app/ 폴더에서 part_0.py, part_1.py, part_2.py를 뺀 나머지 파일의 키만, docs/config.md의 값과 코드의 실제 기본값을 "
+               "비교하세요. 파일은 고치지 마세요. 다른 키를 `키 문서값 코드값`으로 한 줄씩 적고, 확인한 키 수를 적으세요.")
+result = agent(TASK + "\n\n아래는 코드를 나눠 확인한 결과입니다. 표의 키 수와 확인한 수를 맞춰 보고(빠진 키는 직접 확인), "
+               "요구한 형식으로 답하세요.\n\n" + first + "\n\n---\n\n" + second)

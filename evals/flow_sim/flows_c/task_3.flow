@@ -1,0 +1,9 @@
+names = ["cart", "stock", "paging", "slug", "coupon", "dedupe"]
+fixed = agents([
+    "shop/" + n + ".py의 함수가 설명(docstring)대로 동작하게 고쳐 주세요. 함수 이름과 인자는 바꾸지 마세요. 경계 조건"
+    "(빈 입력, 범위 밖 값, 원본 보존, 순서)을 확인하고 다른 파일은 고치지 마세요."
+    for n in names
+])
+log("모듈 6개 수정 끝")
+result = agent(TASK + "\n\n모듈마다 한 번씩 고친 상태입니다. shop/의 파일을 다시 읽어 설명과 다른 곳이 있으면 고치고, "
+               "요구한 형식으로 답하세요.\n\n" + "\n\n".join(x[:400] for x in fixed))
