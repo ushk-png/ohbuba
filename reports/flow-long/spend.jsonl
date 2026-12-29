@@ -12,3 +12,10 @@
 {"label": "judge:license", "usd": 0.077934, "input_tokens": 9279, "output_tokens": 10184, "cached_tokens": 1152}
 {"label": "judge:assumptions", "usd": 0.1265, "input_tokens": 23116, "output_tokens": 13666, "cached_tokens": 1152}
 {"label": "judge:changes_table", "usd": 0.197848, "input_tokens": 23054, "output_tokens": 25578, "cached_tokens": 1152}
+{"label": "data-2-D:write1", "usd": 0.25125, "input_tokens": 2463, "output_tokens": 41342, "cached_tokens": 1152}
+{"label": "data-2-D:agent1", "usd": 0.319034, "input_tokens": 203654, "output_tokens": 18597, "cached_tokens": 139904}
+{"label": "data-2-D:agent2", "usd": 0.35246, "input_tokens": 170902, "output_tokens": 29776, "cached_tokens": 112000}
+{"label": "data-2-D:agent3", "usd": 0.787858, "input_tokens": 775342, "output_tokens": 36829, "cached_tokens": 659200}
+{"label": "data-2-D:agent4", "usd": 0.49345, "input_tokens": 461756, "output_tokens": 26563, "cached_tokens": 392960}
+{"label": "judge:assumptions", "usd": 0.005702, "input_tokens": 1507, "output_tokens": 736, "cached_tokens": 1152}
+{"label": "judge:changes_table", "usd": 0.0046, "input_tokens": 1445, "output_tokens": 573, "cached_tokens": 1152}
