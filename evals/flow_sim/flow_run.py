@@ -111,8 +111,10 @@ class Run:
         self.spend(f"{label}:write", cost)
         return response.text or "", cost
 
-    def make_flow(self, base: Path, ws: Path, label: str, money: float, seconds: float, broken: list[str]) -> fl.Flow:
+    def make_flow(self, base: Path, ws: Path, label: str, money: float, seconds: float, broken: list[str],
+                  trace: list[dict[str, Any]] | None = None) -> fl.Flow:
         count = 0
+        trace = [] if trace is None else trace  # 실패 원인을 가리기 위한 기록(판정에는 쓰지 않는다)
 
         def run_agent(prompt: str, left_cost: float, left_time: float) -> tuple[str, float]:
             nonlocal count
@@ -129,7 +131,10 @@ class Run:
                 broken.append(f"에이전트 실행 고장: {type(exc).__name__}: {exc}")
                 raise
             finally:
+                cards = env.card_records()
                 env.close()
+            trace.append({"prompt": prompt[:2000], "answer": answer[:fl.ANSWER_CHARS], "cards": cards,
+                          "cost_usd": round(cost, 4)})
             self.spend(f"{label}:agent{count}", cost)
             return answer, cost
 
@@ -189,7 +194,8 @@ class Run:
             expected = tk.build(task, ws, scale)
             prompt = tk.PROMPTS[task]
             broken: list[str] = []
-            flow = self.make_flow(base, ws, label, money, seconds, broken)
+            trace: list[dict[str, Any]] = []
+            flow = self.make_flow(base, ws, label, money, seconds, broken, trace)
             extra: dict[str, Any] = {}
             result, error = None, ""
             try:
@@ -220,7 +226,7 @@ class Run:
             record = {"method": method, "task": task, "scale": scale, "success": success, "detail": detail,
                       "false_done": not success and tk.claimed_done(result or ""), "answer": (result or "")[:fl.ANSWER_CHARS],
                       "cost_usd": round(flow.cost, 4), "seconds": round(took, 1), "agent_calls": flow.calls,
-                      "stopped": flow.stopped, "logs": flow.logs, **extra}
+                      "stopped": flow.stopped, "logs": flow.logs, "agents": trace, **extra}
             return record, base
         finally:
             shutil.rmtree(base, ignore_errors=True)
