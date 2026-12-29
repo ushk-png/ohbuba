@@ -599,6 +599,8 @@ class Runner:
                 raise Refused("방법 비교가 꺼져 있어요.")
             if why := supported():
                 raise Refused(why)
+            if "claude-cli" in (kernel._config.provider, kernel._provider):
+                raise Refused("Claude에서는 방법 비교를 아직 지원하지 않아요.")
             if kernel._config.price_table() is None:
                 raise Refused("가격표가 없어 비용 상한을 지킬 수 없어요.")
             settle_leftovers(kernel)

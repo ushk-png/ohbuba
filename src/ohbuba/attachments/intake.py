@@ -16,16 +16,24 @@ from ohbuba.attachments.store import (
     render_for_model,
 )
 
-FIRST_NOTICE = "알림: 첨부한 파일의 내용은 모델 제공자(xAI)로 전달됩니다. 민감한 파일은 올리지 마세요."
+NOTICE_TEMPLATE = "알림: 첨부한 파일의 내용은 모델 제공자({vendor})로 전달됩니다. 민감한 파일은 올리지 마세요."
+FIRST_NOTICE = NOTICE_TEMPLATE.format(vendor="xAI")
+VENDORS = {"xai": "xAI", "claude-cli": "Anthropic"}
 
 
 class Intake:
-    def __init__(self, raw: dict[str, Any], session_id: str | Callable[[], str], notify: Callable[[str, str | None], None]) -> None:
+    def __init__(self, raw: dict[str, Any], session_id: str | Callable[[], str], notify: Callable[[str, str | None], None],
+                 provider: Callable[[], str] | None = None) -> None:
         self.limits = Limits.from_raw(raw)
         self._session_id = session_id  # 글자 또는 함수: 함수면 첨부를 저장할 때마다 불러 그때 도는 대화의 번호를 쓴다(상한 2)
-        self.images_ok = str((raw.get("model") or {}).get("provider", "xai")) == "xai"  # 이미지 입력을 확인한 공급자
+        configured = str((raw.get("model") or {}).get("provider", "xai"))
+        self._provider = provider or (lambda: configured)  # 지금 대화의 공급자
         self._notify = notify
         self._told = False
+
+    @property
+    def images_ok(self) -> bool:
+        return self._provider() == "xai"  # 이미지 입력을 확인한 공급자
 
     def prepare(self, task: Any) -> tuple[str, tuple[str, ...]]:
         """(모델에 줄 글, 함께 보낼 이미지 경로들). 받지 않은 파일은 이유를 채널에 알린다."""
@@ -49,7 +57,7 @@ class Intake:
                 discard_source(att)
         if stored and not self._told:
             self._told = True
-            self._notify(FIRST_NOTICE, task.channel)
+            self._notify(NOTICE_TEMPLATE.format(vendor=VENDORS.get(self._provider(), "xAI")), task.channel)
         note = render_for_model(stored, self.images_ok)
         images = tuple(str(s.path) for s in stored if s.kind == "image" and s.model_image and self.images_ok)
         return (f"{text}\n\n{note}" if text else note) if note else text, images

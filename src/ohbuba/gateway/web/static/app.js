@@ -1359,27 +1359,73 @@
     if (window.matchMedia("(max-width:700px)").matches) $("sidebar").hidden = true;  // 좁은 화면: 안내가 대화 목록에 가리지 않게
     $("guide").hidden = false;
     window.OhbubaGuide.render($("guide-box"), step, guideState, { go: showGuide, recheck: function () { loadGuide(true); },
-      openTelegram: guideTelegram, pickMode: guidePickMode, finish: closeGuide, login: guideLogin });
+      openTelegram: guideTelegram, pickMode: guidePickMode, finish: closeGuide, login: guideLogin, providerStatus: guideProviderStatus });
     var firstButton = $("guide-box").querySelector("button"); if (firstButton) firstButton.focus();  // 열리면 안내로 초점을 옮긴다
   }
   var loginTimer = null;
-  function guideLogin(note, btn) {  // 웹 로그인: 서버가 로그인 주소를 주면 새 탭으로 열고, 끝날 때까지 상태만 살핀다(토큰은 화면에 오지 않는다)
+  function providerLogin(id, note, onDone) {  // 로그인: Grok은 서버가 준 주소를 새 탭으로, Claude는 서버의 claude가 브라우저를 연다. 토큰은 화면에 오지 않는다
+    var claude = id === "claude-cli", name = claude ? "Claude" : "xAI", command = claude ? "ohbuba login claude" : "ohbuba login";
     note.textContent = "로그인 창을 여는 중입니다…";  // 창을 닫아도 버튼은 다시 누를 수 있다(기다리는 중이면 같은 주소를 준다)
-    connectPost("/api/login/start", {}).then(function (r) {
-      if (r.error || !r.url) { note.textContent = r.error || "로그인을 시작하지 못했습니다. 터미널에서 ohbuba login을 실행해도 됩니다."; return; }
-      var w = null; try { w = window.open(r.url, "_blank", "noopener"); } catch (e) { w = null; }
-      note.textContent = w ? "열린 창에서 xAI에 로그인하세요. 끝나면 이 화면이 알아서 넘어갑니다." : "새 창이 막혔습니다. 아래 링크를 눌러 로그인하세요.";
-      if (!w) { var a = document.createElement("a"); a.href = r.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "xAI 로그인 열기"; note.appendChild(document.createElement("br")); note.appendChild(a); }
+    function finish() {  // 로그인하면 그 공급자를 고른다(새 대화부터, 아직 비어 있는 대화는 바로)
+      connectPost("/api/provider", { provider: id }).then(function (r) {
+        note.textContent = r.error || "로그인됐습니다.";
+        if (!r.error) { onDone(r); try { refreshStatus(); } catch (e) { /* 상태 칩은 다음 갱신에 바뀐다 */ } }
+      }, function () { note.textContent = "로그인됐지만 공급자를 고르지 못했습니다. 설정 > 연결에서 고르세요."; });
+    }
+    connectPost("/api/login/start", claude ? { provider: id } : {}).then(function (r) {
+      if (claude && r.state === "done") { finish(); return; }
+      if (r.error || (claude ? r.state !== "waiting" : !r.url)) { note.textContent = r.error || "로그인을 시작하지 못했습니다. 터미널에서 " + command + "을 실행해도 됩니다."; return; }
+      var w = null; if (!claude) { try { w = window.open(r.url, "_blank", "noopener"); } catch (e) { w = null; } }
+      note.textContent = claude ? "열린 브라우저에서 Claude에 로그인하세요. 코드를 보여 주면 터미널에서 ohbuba login claude를 실행하세요."
+        : w ? "열린 창에서 " + name + "에 로그인하세요. 끝나면 이 화면이 알아서 넘어갑니다." : "새 창이 막혔습니다. 아래 링크를 눌러 로그인하세요.";
+      if (!claude && !w) { var a = document.createElement("a"); a.href = r.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "xAI 로그인 열기"; note.appendChild(document.createElement("br")); note.appendChild(a); }
       if (loginTimer) clearInterval(loginTimer);
       loginTimer = setInterval(function () {
-        fetch("/api/login/status", { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (x) { return x.json(); }).then(function (s) {
+        fetch("/api/login/status" + (claude ? "?provider=" + id : ""), { credentials: "same-origin", headers: { "X-OhBuba-CSRF": csrf } }).then(function (x) { return x.json(); }).then(function (s) {
           if (s.state === "waiting") return;
           clearInterval(loginTimer); loginTimer = null;
-          if (s.state === "done") { note.textContent = "로그인됐습니다."; guideStep = 2; loadGuide(true); try { refreshStatus(); } catch (e) { /* 상태 칩은 다음 갱신에 바뀐다 */ } }
+          if (s.state === "done") finish();
           else note.textContent = s.error || "로그인이 끝나지 않았습니다. 다시 시도하세요.";
         }, function () { /* 일시적 실패는 다음 주기에 다시 본다 */ });
       }, 2000);
     }, function () { note.textContent = "로그인을 시작하지 못했습니다."; });
+  }
+  function guideLogin(note, btn, provider) {
+    providerLogin(provider || "xai", note, function () { guideStep = 2; loadGuide(true); });
+  }
+  function providerText(p) {
+    return [p.detail, p.warning, p.note].filter(Boolean).join(" · ");
+  }
+  function guideProviderStatus(notes) {
+    api("/api/providers").then(function (r) {
+      (r.providers || []).forEach(function (p) { if (notes[p.id] && !notes[p.id].textContent.trim()) notes[p.id].textContent = providerText(p); });
+    }, function () { /* 상태를 못 받으면 비워 둔다 */ });
+  }
+  function appendProviders(box) {  // 설정 > 연결: 모델 공급자 고르기. 고른 것은 새 대화부터
+    var row = el("div", "set-row"); box.appendChild(row);
+    row.appendChild(el("div", "set-name", "모델 공급자"));
+    if (settingsData.local === false) { row.appendChild(el("div", "hint", "이 컴퓨터에서 변경하세요.")); return; }
+    api("/api/providers").then(function (r) {
+      (r.providers || []).forEach(function (p) {
+        var item = el("div", "set-row");
+        item.appendChild(el("div", "set-name", p.title + (r.selected === p.id ? " · 선택됨" : "")));
+        var note = el("div", "hint", providerText(p)); item.appendChild(note);
+        var login = el("button", p.logged_in ? "" : "primary", "브라우저에서 로그인"); login.type = "button";
+        login.onclick = function () { providerLogin(p.id, note, function () { renderSettings(); }); };
+        item.appendChild(login);
+        if (p.logged_in && r.selected !== p.id) {
+          var pick = el("button", "primary", "이 모델 쓰기"); pick.type = "button";
+          pick.onclick = function () {
+            connectPost("/api/provider", { provider: p.id }).then(function (x) {
+              if (x.error) { note.textContent = x.error; return; }
+              renderSettings(); setProgress(x.result === "applied" ? "이 대화부터 " + p.title + "을 써요." : "새 대화부터 " + p.title + "을 써요.");
+            });
+          };
+          item.appendChild(pick);
+        }
+        row.appendChild(item);
+      });
+    }, function () { row.appendChild(el("div", "hint", "상태를 불러오지 못했습니다.")); });
   }
   function closeGuide() {
     guideStore("done"); guideStep = 0; $("guide").hidden = true;
@@ -2818,6 +2864,7 @@
       if (group === "스킬과 도구") { appendSkillTools(box); appendUserTools(box); appendExternalApps(box); }
       if (group === "대화 기록" && window.OhbubaHistory) window.OhbubaHistory.appendSettingsTools(box);
       if (group === "연결") {
+        appendProviders(box);
         box.parentNode.appendChild($("tg-block")); $("tg-block").hidden = false;
         box.parentNode.appendChild($("web-block")); $("web-block").hidden = false;
         loadConnections();

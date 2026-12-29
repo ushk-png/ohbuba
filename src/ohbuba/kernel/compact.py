@@ -166,7 +166,7 @@ class Compactor:
         if state.compacted_at is not None and run.calls == state.compacted_at:
             return False  # 압축 뒤 아직 모델을 부르지 않았다(보고값이 아직 없다)
         size = session.last_input_tokens
-        threshold = effective_threshold(config.auto_compact_tokens, config.price_table())
+        threshold = effective_threshold(config.auto_compact_tokens, config.price_table(kernel._model_name))
         if size is None or size < threshold:
             state.check_next = False
             state.recompacted = False
@@ -246,7 +246,7 @@ class Compactor:
             kernel._observer.note_event(run.run_id, "auto_compact_failed", type(exc).__name__)
             return None
         usage = response.usage
-        table = config.price_table()
+        table = config.price_table(kernel._model_name)
         cost = None if table is None else call_cost_usd(usage.input_tokens, usage.cached_tokens,
                                                          usage.output_tokens, table)
         kernel._observer.record_call(

@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
-from ohbuba import auth, folders
+from ohbuba import auth, folders, provider_select
 from ohbuba import logs as logs_mod
 from ohbuba import service as service_mod
 from ohbuba.checks.replay import load_cases, run_cases
@@ -27,6 +27,7 @@ from ohbuba.kernel.loop import Kernel
 from ohbuba.kernel.session import new_session
 from ohbuba.ledger import Ledger
 from ohbuba.models.base import Model
+from ohbuba.models.provider import PROVIDERS
 from ohbuba.observe import Observer
 from ohbuba.safety import secrets
 from ohbuba.safety.audit import AuditLog
@@ -41,15 +42,27 @@ EXIT_WORDS = {"/exit", "/quit", "/종료"}
 
 
 def default_model_factory(config: Config, *, require_login: bool = True) -> Model:
-    if config.provider != "xai":
+    """설정한 공급자를 바로 만들고(로그인이 없으면 여기서 알린다), 다른 공급자는 처음 쓸 때 만든다."""
+    if config.provider not in PROVIDERS.names():
         raise ConfigError(
             f"지원하지 않는 모델 제공자: {config.provider}",
-            "지금은 xai만 지원합니다.",
-            "config.yaml의 model.provider를 xai로 두세요.",
+            f"지원하는 것은 {', '.join(PROVIDERS.names())}입니다.",
+            "config.yaml의 model.provider를 고치세요.",
         )
+    from ohbuba.models.claude_cli import ClaudeCliModel, not_usable_error
+    from ohbuba.models.claude_cli import status as claude_status
+    from ohbuba.models.router import ProviderRouter
     from ohbuba.models.xai import XaiModel
 
-    return XaiModel.from_oauth(require_login=require_login)
+    selected = config.provider
+    router = ProviderRouter(
+        {"xai": lambda: XaiModel.from_oauth(require_login=require_login and selected == "xai"),
+         "claude-cli": ClaudeCliModel},
+        default=lambda: config.provider)
+    router.get(selected)
+    if require_login and selected == "claude-cli" and not (state := claude_status()).usable:
+        raise not_usable_error(state)
+    return router
 
 
 def _add_common(parser: argparse.ArgumentParser, suffix: str = "") -> None:
@@ -85,8 +98,12 @@ def build_parser() -> argparse.ArgumentParser:
     dev.add_argument("--lan", action="store_true")
     service = sub.add_parser("service", help="macOS 백그라운드 서비스(LaunchAgent) 관리")
     service_mod.add_arguments(service)
-    sub.add_parser("login", help="xAI 구독 계정으로 OAuth 로그인합니다")
-    sub.add_parser("logout", help="저장된 xAI 로그인 토큰을 지웁니다")
+    for name, help_text in (("login", "모델에 로그인합니다(기본 Grok, `login claude`는 Claude 구독)"),
+                            ("logout", "로그인을 해제합니다(기본 Grok, `logout claude`는 어부바에서만)")):
+        account = sub.add_parser(name, help=help_text)
+        account.add_argument("account", nargs="?", choices=("grok", "claude"), default="grok")
+        account.add_argument("--config", type=Path, dest="config_sub", default=None,
+                             help="설정 파일 경로(기본: ~/.ohbuba/config.yaml)")
     sub.add_parser("replay", help="예전에 실패했던 사례를 다시 돌려 지금은 통과하는지 봅니다")
     sub.add_parser("update", help="새 버전이 있으면 확인을 받고 설치합니다(터미널에서 직접 실행)")
     for entry in LOCAL_COMMANDS.entries():  # 설정 명령은 명령 등록부에서 만든다(C4)
@@ -136,8 +153,16 @@ def main(
 
     try:
         if args.command == "login":
-            return _login(out, inp)
+            if args.account == "claude":
+                return provider_select.login_claude(out, config_arg)
+            code = _login(out, inp)
+            if code == 0 and load_config(config_arg).provider != "xai":
+                provider_select.save_provider("xai", config_arg)
+                out.write("새 대화부터는 Grok을 씁니다.\n")
+            return code
         if args.command == "logout":
+            if args.account == "claude":
+                return provider_select.logout_claude(out, config_arg)
             removed = auth.remove_token()
             out.write("저장된 로그인 토큰을 지웠습니다.\n" if removed else "저장된 토큰이 없습니다.\n")
             return 0

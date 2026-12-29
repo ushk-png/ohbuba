@@ -153,7 +153,7 @@ class LimitControl:
 
     def _next_cost(self, run: _RunState) -> float:
         """기어 3만: 다음 호출이 상한을 넘기지 않게 직전 호출의 크기로 본 예상 비용."""
-        table = self.k._config.price_table()
+        table = self.k._config.price_table(self.k._model_name)
         if _caps(run) is None or table is None or not run.last_input_tokens:
             return 0.0
         return call_cost_usd(run.last_input_tokens, 0, REVIEW_OUTPUT_TOKENS, table) or 0.0
@@ -339,7 +339,7 @@ class LimitControl:
         request = ModelRequest(
             messages=[*messages, {"role": "user", "content": text}], tools=k._tool_defs, conv_id=k._session.conv_id,
             model=k._model_name, reasoning_effort=run.effort, purpose="limit_review", timeout_sec=60.0, web_search=False)
-        table = k._config.price_table()
+        table = k._config.price_table(k._model_name)
         spent = k._spent_today()
         if table is not None:
             tokens = estimate_messages_tokens(request.messages)

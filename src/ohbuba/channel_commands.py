@@ -81,7 +81,7 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
     def models(args: str, channel: str, user_id: str | None) -> str:
         from ohbuba.models.provider import model_catalog
 
-        names = [m.name for m in model_catalog(kernel._config.provider)]
+        names = [m.name for m in model_catalog(kernel._provider)]
         lines = [f"지금 쓰는 모델: {kernel.model_name}", "쓸 수 있는 모델:", *[f"- {n}" for n in names],
                  "바꾸려면 /model 모델이름"]
         return "\n".join(lines)
@@ -92,7 +92,7 @@ def channel_commands(gateway: Any, kernel: Any) -> list[ChannelCommand]:
         name = args.strip()
         if not name:
             return f"지금 쓰는 모델: {kernel.model_name} (목록은 /models)"
-        provider = kernel._config.provider
+        provider = kernel._provider
         if check_model_choice(provider, name, "") is not None:
             return MODEL_UNKNOWN_TEXT  # 목록(설정에 선언된 모델)에 있는 이름만 받는다
         if kernel.is_busy() or gateway.queue.running is not None:

@@ -128,7 +128,7 @@ def compact_now(run: Any, reason: str) -> bool:
     size = session.last_input_tokens
     if size is None:
         size = compactor._estimate(kernel, session.conversation)
-    threshold = effective_threshold(kernel._config.auto_compact_tokens, kernel._config.price_table())
+    threshold = effective_threshold(kernel._config.auto_compact_tokens, kernel._config.price_table(kernel._model_name))
     compactor._compact(kernel, current, max(1, int(size)), threshold)
     state.compacted_at, state.check_next = current.calls, True
     return True
