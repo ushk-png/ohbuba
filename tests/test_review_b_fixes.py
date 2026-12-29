@@ -187,10 +187,13 @@ def test_c3_timeout_is_not_retried_when_no_time_is_left():
     from ohbuba.models.recovery import RATE, TIMEOUT, ProviderError, RecoveringModel, RetryPolicy
 
     seen: list[float | None] = []
+    clock = [0.0]
 
     def step(kind):
         def run(request):
             seen.append(request.timeout_sec)
+            if kind == TIMEOUT:
+                clock[0] += request.timeout_sec  # 남은 시간을 다 쓰고 끊겼다
             raise ProviderError("오류", "이유", "다음", kind=kind)
         return run
 
@@ -200,7 +203,8 @@ def test_c3_timeout_is_not_retried_when_no_time_is_left():
 
     req = ModelRequest(messages=[{"role": "user", "content": "hi"}], tools=[], conv_id="c", model="m", timeout_sec=900)
     sleeps: list[float] = []
-    model = RecoveringModel(FakeModel([step(TIMEOUT), ok]), RetryPolicy(), sleep=sleeps.append, jitter=lambda: 0.0)
+    model = RecoveringModel(FakeModel([step(TIMEOUT), ok]), RetryPolicy(), sleep=sleeps.append, jitter=lambda: 0.0,
+                            monotonic=lambda: clock[0])
     with pytest.raises(ProviderError):
         model.complete(req)
     assert seen == [900] and sleeps == []  # 900초를 다 쓴 뒤 900초를 더 주지 않는다

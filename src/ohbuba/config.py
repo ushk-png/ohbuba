@@ -248,14 +248,34 @@ def read_config_file(path: Path) -> dict[str, Any]:
     return data
 
 
+def _check_sections(data: dict[str, Any], defaults: dict[str, Any], prefix: str, warnings: list[str]) -> None:
+    """묶음이어야 할 자리에 다른 값이 있으면 이유를 말한다. 빈 묶음은 적지 않은 것과 같이 보고 알린다."""
+    for key in list(data):
+        base, path = defaults.get(key), f"{prefix}{key}"
+        if not isinstance(base, dict) or path in config_schema.BY_PATH:
+            continue
+        value = data[key]
+        if value is None:
+            del data[key]
+            warnings.append(f"설정 `{path}`이(가) 비어 있어 기본값을 씁니다.")
+        elif not isinstance(value, dict):
+            raise ConfigError(f"설정 `{path}` 형식이 올바르지 않음: {value!r}",
+                              "아래에 항목을 `이름: 값`으로 적는 묶음이어야 합니다.",
+                              f"config.yaml의 `{path}`를 고치거나 그 줄을 지우세요.")
+        else:
+            _check_sections(value, base, f"{path}.", warnings)
+
+
 def load_config(path: Path | None = None) -> Config:
     path = path if path is not None else ohbuba_home() / "config.yaml"
     if not path.is_file():
         return Config()
     data = read_config_file(path)
+    emptied: list[str] = []
+    _check_sections(data, DEFAULTS, "", emptied)
     warnings = config_schema.validate(data, known_roots=frozenset(DEFAULTS),
                                       known_keys={"limits": frozenset(DEFAULTS["limits"]), "context": frozenset(DEFAULTS["context"])})
-    config = Config(_merge(DEFAULTS, data), tuple(warnings))
+    config = Config(_merge(DEFAULTS, data), (*emptied, *warnings))
     # 값 검사를 시작할 때 한 번에 한다.
     _ = (config.run_time_limit_min, config.slow_call_sec)
     return config
