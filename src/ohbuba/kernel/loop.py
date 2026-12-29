@@ -114,6 +114,7 @@ from ohbuba.memory import commands as memory_commands
 from ohbuba.memory.manager import MemorySettings, manager_for
 from ohbuba.memory.prefix import build_block
 from ohbuba.models.base import Model, ModelRequest, SearchCall, Usage
+from ohbuba.models.provider import provider_of
 from ohbuba.models.recovery import (
     BILLED_KINDS,
     ProviderPause,
@@ -1001,7 +1002,7 @@ class Kernel:
             return
         tokens = estimate_messages_tokens(request.messages) + estimate_tokens(
             json.dumps(request.tools, ensure_ascii=False))  # 도구 정의도 입력에 들어간다(점검 B C9)
-        table = self._config.price_table()
+        table = self._config.price_table(request.model)
         cost = None if table is None else call_cost_usd(tokens, 0, 0, table)
         self._observer.record_call(
             run_id=run_id, session_id=self._session.session_id, conv_id=request.conv_id, purpose="failed",
@@ -1137,7 +1138,7 @@ class Kernel:
         돌려주는 값: "applied" 또는 "pending". 새 대화는 설정의 기본 모델로 돌아간다."""
         from ohbuba.models.provider import check_model_choice
 
-        problem = check_model_choice(self._config.provider, model, effort)
+        problem = check_model_choice(self._provider, model, effort)  # 대화 도중에는 같은 공급자 안에서만 고른다
         if problem is not None:
             raise ValueError(problem)
         if self.is_busy():
@@ -1151,11 +1152,24 @@ class Kernel:
         from ohbuba.models.provider import effective_effort
 
         start = self._config.reasoning_scheduled if self._session.kind == "scheduled" else ""
-        return effective_effort(self._config.provider, self._model_name, self._reasoning, start=start)
+        return effective_effort(self._provider, self._model_name, self._reasoning, start=start)
 
     def _apply_model(self, model: str, effort: str) -> None:
         self._model_name, self._reasoning, self._pending_model = model, effort, None
         self._session.model_name = model  # 사용자가 직접 고른 전환이라 bind_model의 고정을 거치지 않는다
+        self._session.provider = provider_of(model, self._config.provider)
+
+    @property
+    def _provider(self) -> str:
+        """지금 대화의 공급자. 진행 중인 대화는 설정을 바꿔도 그대로다."""
+        return provider_of(self._model_name, self._config.provider)
+
+    def use_default_model(self) -> bool:
+        """아직 아무 말도 하지 않은 대화는 설정의 기본 모델로 바로 바꾼다. 진행 중인 대화는 두고 False."""
+        if self.is_busy() or any(m.get("role") != "system" for m in self._session.conversation):
+            return False
+        self._apply_model(self._config.model_name, "")
+        return True
 
     def _rebuild_tools(self) -> None:
         """대화를 시작할 때 모델에게 갈 도구 목록을 고정한다: 내장 도구 + 켜져 있고 해시가 맞는 사용자 도구.
@@ -1248,7 +1262,7 @@ class Kernel:
                 raise TimeoutError(str(exc)) from exc
             raise
         usage = response.usage
-        table = self._config.price_table()
+        table = self._config.price_table(model)
         cost = None if table is None else call_cost_usd(
             usage.input_tokens, usage.cached_tokens, usage.output_tokens, table,
             search_calls=usage.search_calls, search_usd_per_call=self._config.search_usd_per_call)
@@ -1530,7 +1544,7 @@ class Kernel:
                 from ohbuba.models.provider import check_model_choice
 
                 model, effort = restore_model
-                if model and check_model_choice(self._config.provider, model, effort) is None:
+                if model and check_model_choice(provider_of(model, self._config.provider), model, effort) is None:
                     self._apply_model(model, effort)  # 이 대화에서 쓰던 모델(목록에 아직 있을 때만)
             session.history_block = history_block
 
@@ -2752,7 +2766,7 @@ class Kernel:
                 run.slow_call = True
                 self._observer.record_event(run.run_id, "slow_call", f"latency={latency:.1f}s")
             usage = response.usage
-            table = self._config.price_table()
+            table = self._config.price_table(self._model_name)
             cost = (
                 None
                 if table is None
@@ -3782,7 +3796,7 @@ class Kernel:
         finally:
             self._runless_call_id = None
         usage = response.usage
-        table = self._config.price_table()
+        table = self._config.price_table(self._model_name)
         cost = None if table is None else call_cost_usd(
             usage.input_tokens, usage.cached_tokens, usage.output_tokens, table,
             search_calls=usage.search_calls, search_usd_per_call=self._config.search_usd_per_call,

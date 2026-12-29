@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from ohbuba import folders, telegram_lock
+from ohbuba import folders, provider_select, telegram_lock
 from ohbuba.attachments.names import clean_name, extension
 from ohbuba.attachments.store import BLOCKED_EXT
 from ohbuba.clock import Clock, SystemClock
@@ -29,6 +29,7 @@ from ohbuba.errors import OhbubaError
 from ohbuba.fileio import write_private
 from ohbuba.gateway.web.adapter import WebAdapter
 from ohbuba.gateway.web.denial_log import DenialLog
+from ohbuba.models import claude_cli
 from ohbuba.safety import portshare
 from ohbuba.safety.audit import AuditLog
 from ohbuba.safety.paths import short_home
@@ -145,6 +146,7 @@ class WebServer:
         self._masked: set[str] = set()  # 가림 목록에 올려 둔 쿠키 값
         self._csrf: dict[str, str] = {}
         self.web_login: Any = None  # 웹 화면에서 하는 xAI 로그인(auth.WebLogin). 처음 누를 때 만든다
+        self.claude_login: Any = None  # Claude 로그인(claude_cli.ClaudeWebLogin)
         self._fails: dict[str, tuple[int, float]] = {}  # 주소 → (연속 실패 수, 마지막 실패 시각). 오래된 것이 앞
         self._blocked: dict[str, float] = {}  # 주소 → 차단이 풀리는 시각. 차단 시간이 모두 같아 앞쪽이 먼저 풀린다
         self._overflow_until = 0.0  # 차단 표가 상한을 넘어 차단 중인 주소를 버렸을 때, 그 주소가 풀릴 시각까지 모든 주소를 막는다
@@ -520,8 +522,14 @@ class WebServer:
             mode = getattr(gw, "approval_default", mode)
         rt = self.telegram_runtime
         telegram = bool(rt is not None and rt.state().get("label") == "On") or bool(gw is not None and gw.status.get("telegram") == "connected")
+        connected = has_login
+        try:
+            if load_config(self.config_path).provider == "claude-cli":
+                connected = provider_select.logged_in("claude-cli")
+        except OhbubaError:
+            pass
         return {"fresh": not has_config and not has_login, "mode": mode,
-                "steps": {"model": has_login, "telegram": telegram, "approval": saved}}
+                "steps": {"model": connected, "telegram": telegram, "approval": saved}}
 
     def settings_changes_for(self) -> Any:
         """설정 화면의 값 바꾸기 처리기(고정·확인 카드·되돌리기·감사). 처음 쓸 때 만든다."""
@@ -830,6 +838,13 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     op = q.pop("op", "list")  # GET은 Origin을 보지 않으므로 읽기만. 바꾸기는 POST로(2F-9)
                     status, body = fn(op if op in READ_OPS else "list", q, self._local())
                     self._json(status, body)
+            elif path == "/api/providers":  # 공급자별 로그인 상태(글자만). 이 컴퓨터에서만
+                fn = adapter.provider_fn
+                if fn is None or not self._local():
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 확인하세요")
+                else:
+                    status, body = fn("get", {}, True)
+                    self._json(status, body)
             elif path == "/api/model":
                 fn = adapter.model_fn
                 if fn is None:
@@ -917,7 +932,7 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                 elif not server.csrf_ok(self._cookie(), self.headers.get(CSRF_HEADER)):
                     self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
                 else:
-                    login = server.web_login
+                    login = server.claude_login if (query.get("provider") or [""])[0] == "claude-cli" else server.web_login
                     self._json(HTTPStatus.OK, login.status() if login is not None else {"state": "idle", "error": None})
             elif path == "/api/notice-stats":  # 알림 집계(하네스 묶음 3): 이 컴퓨터에서만, 세션과 CSRF 머리글 확인
                 if not self._local():
@@ -988,6 +1003,17 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK, {"batches": [b.to_dict() for b in MoveStore().list_recent()]})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "없는 주소입니다"})
+
+        def _claude_login(self, op: str) -> None:
+            with server._lock:
+                if server.claude_login is None:
+                    server.claude_login = claude_cli.ClaudeWebLogin()
+                login = server.claude_login
+            if op == "cancel":
+                login.cancel()
+            else:
+                login.start()
+            self._json(HTTPStatus.OK, login.status())
 
         def _web_login(self, op: str) -> None:
             from ohbuba import auth
@@ -1447,6 +1473,8 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._deny(HTTPStatus.FORBIDDEN, "로그인은 이 컴퓨터에서만 할 수 있습니다")
                 elif not self._csrf_ok(data):
                     self._deny(HTTPStatus.FORBIDDEN, "확인 값이 없거나 맞지 않습니다")
+                elif data.get("provider") == "claude-cli":
+                    self._claude_login(path.rsplit("/", 1)[1])
                 else:
                     self._web_login(path.rsplit("/", 1)[1])
             elif path == "/api/skills":  # 켜기·끄기·되돌리기·삭제·검토(이 컴퓨터에서만). 슬래시 명령으로 작업 순서에 넣는다
@@ -1488,6 +1516,15 @@ def _make_handler(server: WebServer) -> type[BaseHTTPRequestHandler]:
                     self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
                 else:
                     status, body = fn(str(data.get("op", "")), data, True)
+                    self._json(status, body)
+            elif path == "/api/provider":  # 공급자 고르기(이 컴퓨터에서만, 새 대화부터)
+                fn = adapter.provider_fn
+                if fn is None or not local:
+                    self._deny(HTTPStatus.FORBIDDEN, "이 컴퓨터에서 변경하세요")
+                elif not self._csrf_ok(data):
+                    self._deny(HTTPStatus.FORBIDDEN, "화면을 새로 고친 뒤 다시 시도하세요")
+                else:
+                    status, body = fn("set", data, True)
                     self._json(status, body)
             elif path == "/api/model":  # 모델·추론 강도(이 컴퓨터에서만, 서버가 목록 밖 값을 거부)
                 fn = adapter.model_fn

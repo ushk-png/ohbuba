@@ -448,7 +448,7 @@ class PlanCheck:
             messages=[{"role": "system", "content": _PROMPT.read_text(encoding="utf-8")}, {"role": "user", "content": body}],
             tools=[], conv_id=str(uuid.uuid4()), model=kernel._model_name, purpose=PURPOSE,
             timeout_sec=min(TIMEOUT_SEC, max(1.0, kernel._call_timeout(run))))
-        table = kernel._config.price_table()
+        table = kernel._config.price_table(kernel._model_name)
         estimate = (0.0 if table is None else
                     call_cost_usd(estimate_messages_tokens(model.messages), 0, checkpoint_rules.ESTIMATE_OUTPUT_TOKENS,
                                   table) or 0.0)
@@ -477,7 +477,7 @@ class PlanCheck:
         kernel = self._k
         model = getattr(kernel._model, "_inner", kernel._model)  # 다시 시도·일시 정지가 없는 원래 모델
         started, mono = kernel._clock.time(), kernel._clock.monotonic()
-        table = kernel._config.price_table()
+        table = kernel._config.price_table(kernel._model_name)
         try:
             response = model.complete(request)
         except Exception as exc:

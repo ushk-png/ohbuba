@@ -422,17 +422,38 @@ def _backup_cleanup_check(config: Config) -> Check:
     return Check(OK, "편집 백업", f"{days}일이 지난 백업 {len(old)}개(다음 정리 때 지움)" + (": " + ", ".join(old) if old else ""))
 
 
-def _login_check() -> Check:
+def _login_check(provider: str = "xai") -> Check:
     """xAI 로그인 토큰이 있는지, 쓸 수 있는지 본다. 토큰 값은 보이지 않는다(점검 B D5)."""
     from ohbuba import auth
     token = auth.load_token()
     if token is None:
+        if provider != "xai":
+            return Check(OK, "xAI 로그인", "쓰지 않음(다른 공급자를 씀)")
         return Check(WARN, "xAI 로그인", "로그인되어 있지 않음", auth.login_command())
     if token.is_fresh(auth.now_ms(), margin_ms=0):
         return Check(OK, "xAI 로그인", "로그인됨")
     if token.refresh:
         return Check(OK, "xAI 로그인", "로그인됨(만료된 토큰은 실행할 때 새로 받음)")
     return Check(WARN, "xAI 로그인", "로그인이 만료됨", auth.login_command())
+
+
+def _claude_check(provider: str) -> Check:
+    """Claude Code의 설치, 버전, 로그인 방식, 만료일. 계정 정보는 출력하지 않는다."""
+    from ohbuba.models import claude_cli
+
+    used = provider == "claude-cli"
+    state = claude_cli.status()
+    if not state.installed:
+        return Check(WARN if used else OK, "Claude", "claude 명령 없음" if used else "claude 명령 없음(쓰지 않음)",
+                     claude_cli.INSTALL_HINT if used else "")
+    info = f"{claude_cli.version()}, 로그인 방식 {state.method or '없음'}"
+    if state.expiry_text():
+        info += f", {state.expiry_text()}"
+    if state.disconnected:
+        info += ", 어부바에서 연결 해제됨"
+    if used and (not state.usable or state.expiry_warning()):
+        return Check(WARN, "Claude", info, claude_cli.login_command())
+    return Check(OK, "Claude", info)
 
 
 def windows_state_folder_check(os_name: str, state_dir: str, profile: str | None) -> Check | None:
@@ -469,7 +490,8 @@ def run_doctor(ctx: SetupContext) -> list[Check]:
         checks.append(Check(FAIL, "설정 검증", exc.format().splitlines()[0], "config.yaml을 고치세요"))
         return checks
     checks.append(Check(OK, "설정 검증", "형식과 범위가 맞음"))
-    checks.append(_login_check())
+    checks.append(_login_check(config.provider))
+    checks.append(_claude_check(config.provider))
     checks += [Check(WARN, "설정 경고", w) for w in config.warnings]
     checks.append(_backup_cleanup_check(config))
     for setting in SETTINGS:

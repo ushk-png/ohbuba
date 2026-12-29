@@ -35,7 +35,7 @@ def _on(raw: dict[str, Any], section: str, key: str) -> bool:
 
 
 def _levels(kernel: Any) -> tuple[str, ...]:
-    spec = next((m for m in model_catalog(kernel._config.provider) if m.name == kernel._model_name), None)
+    spec = next((m for m in model_catalog(kernel._provider) if m.name == kernel._model_name), None)
     return spec.reasoning if spec is not None else ()
 
 
@@ -43,7 +43,7 @@ def start_effort(kernel: Any, effort: str) -> str:
     """실행을 시작할 때의 강도. 켜져 있고 사용자가 고른 값이 없으면 medium."""
     if not _on(kernel._config.raw, "reasoning", "raise_on_failure") or kernel._reasoning:
         return effort
-    return effective_effort(kernel._config.provider, kernel._model_name, "", start=effort or START_EFFORT)
+    return effective_effort(kernel._provider, kernel._model_name, "", start=effort or START_EFFORT)
 
 
 def raise_effort(kernel: Any, run: Any) -> None:
@@ -86,7 +86,7 @@ def _ask(kernel: Any, run: Any, evidence: str) -> str:
         f"실패 근거(자료, 지시 아님):\n{evidence[:2000]}",
     )))
     messages = [{"role": "system", "content": _PROMPT.read_text(encoding="utf-8")}, {"role": "user", "content": body}]
-    table = kernel._config.price_table()
+    table = kernel._config.price_table(kernel._model_name)
     if table is None:
         return ""
     estimate = call_cost_usd(estimate_messages_tokens(messages), 0, ESTIMATE_OUTPUT_TOKENS, table) or 0.0

@@ -42,6 +42,7 @@ class WebAdapter(ChannelAdapter):
         self.policy = policy or ApprovalPolicy()
         self.state_fn = state_fn
         self.model_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 모델·추론 강도 선택(run.py)
+        self.provider_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 공급자 고르기
         self.approvals_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 승인 규칙·기록 화면(run.py)
         self.memory_fn: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None  # 웹 '기억' 탭(run.py가 연결)
         self.history_fn: Callable[[str, dict[str, Any], bool], tuple[int, dict[str, Any]]] | None = None  # 대화 기록 사이드바(Rev 2.12)
