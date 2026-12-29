@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,7 +18,7 @@ import flow as fl  # noqa: E402
 import flow_run as fr  # noqa: E402
 import tasks as tk  # noqa: E402
 
-from gitrepo import make_repo, use_fixture_identity  # noqa: E402
+from gitrepo import git, make_repo, use_fixture_identity  # noqa: E402
 
 
 def make_flow(**kw):
@@ -173,6 +174,17 @@ def test_edits_carry_over_between_agents_without_cards(tmp_path, monkeypatch):
     assert tk.judge("6", ws, "", expected)[0]
     flow.agent("확인해 주세요")
     assert new in json.dumps(model.requests[-1].messages, ensure_ascii=False)  # 다음 에이전트가 고친 파일을 본다
+
+
+def test_carry_back_takes_changes_the_product_did_not_commit(tmp_path, monkeypatch):
+    use_fixture_identity(monkeypatch)
+    ws = make_repo(tmp_path / "ws", {"a.txt": "old\n"})
+    path = ws / ".ohbuba" / "worktrees" / "x"
+    git(ws, "worktree", "add", "-q", "-b", "ohbuba/x", str(path), "HEAD")
+    (path / "a.txt").write_text("new\n", encoding="utf-8")
+    tree = SimpleNamespace(path=path, branch="ohbuba/x")
+    fr.carry_back(SimpleNamespace(session=SimpleNamespace(workspace=SimpleNamespace(worktree=tree))), ws)
+    assert (ws / "a.txt").read_text(encoding="utf-8") == "new\n" and not (ws / ".ohbuba").exists()
 
 
 def test_card_on_a_file_edit_is_reported():
