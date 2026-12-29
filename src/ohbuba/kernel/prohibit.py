@@ -30,7 +30,7 @@ MAX_SENTENCE = 300
 _MASK = re.compile(r"```.*?```|`[^`\n]*`|\"[^\"\n]*\"|“[^”\n]*”|‘[^’\n]*’|(?<![\w])'[^'\n]*'|「[^」\n]*」", re.S)
 # 한국어 동사 줄기 → 행동. "-지 마/말" 앞에 온다
 _KO_VERBS = (
-    (MODIFY, r"건드리|건들|고치|고쳐|수정하|수정|바꾸|바꿔|변경하|변경|덮어\s*쓰|손\s*대|손대|만지|옮기|이동하|리팩터링하|리팩토링하"),
+    (MODIFY, r"건드리|건디리|터치하|에디트\s*하|건들|고치|고쳐|수정하|수정|바꾸|바꿔|변경하|변경|덮어\s*쓰|손\s*대|손대|만지|옮기|이동하|리팩터링하|리팩토링하"),
     (DELETE, r"지우|삭제하|삭제|없애|버리"),
     (PUSH, r"푸시하|푸시|푸쉬하|푸쉬|push\s*하"),
     (COMMIT, r"커밋하|커밋|commit\s*하"),
@@ -43,6 +43,12 @@ _KO_NEG = (r"(?:지\s*(?:는|도)?\s*(?:마(?![무저지음])|말(?!고\s*싶)|�
 _KO = [(verb, re.compile(rf"(?:{stems})(?:{_KO_NEG})")) for verb, stems in _KO_VERBS]
 _KO_BAN = re.compile(r"(수정|변경|삭제|푸시|푸쉬|커밋|전송|발송|설치|생성|추가)\s*(?:은|는)?\s*(?:절대\s*)?(금지|하지\s*않기|하지\s*말)")
 _KO_KEEP = re.compile(r"(?:은|는)?\s*(?:그대로\s*(?:둬|두(?:고|세요|기|어)|놔)|냅\s*둬|놔\s*둬)")
+# "-지 마"가 아닌 말: 바람("안 건드렸으면 좋겠어"), "읽기만 해", 그리고 대상을 빼는 말(대상이 적혀 있을 때만 금지)
+_KO_WISH = re.compile(r"(?:안\s*(?:건드렸|건들었|고쳤|수정했|바꿨|만졌|변경했)으면|손\s*안\s*댔으면|손\s*대지\s*않았으면)"
+                      r"\s*(?:좋겠|해|한다|함|싶)")
+_KO_READ_ONLY = re.compile(r"읽기만\s*(?:해라?|하고|하자|하세요)(?=(?:\s*(?:줘|주세요))?\s*(?:[.!~,]|$))")
+_KO_EXCEPT = re.compile(r"(?:은|는|을|를)?\s*(?:(?:빼고|말고\s*나머지(?:만|는)?)\s+[^.!?\n]{0,20}?(?:고쳐|수정해|바꿔|변경해|정리해|손봐)"
+                        r"|제외(?:해(?:\s*(?:줘|주세요))?(?=\s*(?:[.!~,]|$))|하고\s))")
 _EN_VERBS = (
     (MODIFY, r"touch(?:ing)?|modif(?:y|ying)|edit(?:ing)?|chang(?:e|ing)|overwrit(?:e|ing)|mov(?:e|ing)|renam(?:e|ing)|refactor(?:ing)?"),
     (DELETE, r"delet(?:e|ing)|remov(?:e|ing)|drop(?:ping)?"),
@@ -171,19 +177,22 @@ def extract(text: str, exists: Any = None) -> list[Rule]:
         words = {"수정": MODIFY, "변경": MODIFY, "삭제": DELETE, "푸시": PUSH, "푸쉬": PUSH, "커밋": COMMIT,
                  "전송": SEND, "발송": SEND, "설치": INSTALL, "생성": CREATE, "추가": CREATE}
         hits += [(m.start(), m.end(), words[m.group(1)], "ko") for m in _KO_BAN.finditer(masked)]
-        hits += [(m.start(), m.end(), MODIFY, "ko") for m in _KO_KEEP.finditer(masked)]
+        hits += [(m.start(), m.end(), MODIFY, "ko") for p in (_KO_KEEP, _KO_WISH, _KO_READ_ONLY) for m in p.finditer(masked)]
+        hits += [(m.start(), m.end(), MODIFY, "except") for m in _KO_EXCEPT.finditer(masked)]
         for verb, pattern in _EN:
             hits += [(m.start(), m.end(), verb, "en") for m in pattern.finditer(masked)]
         hits += [(m.start(), m.end(), MODIFY, "keep") for m in _EN_KEEP.finditer(masked)]
         for start, end, verb, lang in sorted(set(hits)):
-            if lang == "ko":
+            if lang in ("ko", "except"):
                 clause = _clause_before(sentence, start)
             elif lang == "en":
                 clause = re.split(r"[,.]\s|\bbut\b|\band\s+then\b", sentence[end:], maxsplit=1)[0]
             else:
                 clause = sentence[start:end]
                 clause = re.sub(r"(?i)\b(leave|keep|alone|as[\s-]is|unchanged|untouched)\b", " ", clause)
-            rules.append(_rule(sentence, clause, verb, exists))
+            rule = _rule(sentence, clause, verb, exists)
+            if lang != "except" or rule.paths:  # "광고는 제외해 줘"처럼 파일이 아닌 것은 금지가 아니다
+                rules.append(rule)
     merged: list[Rule] = []
     for rule in rules:  # 한 문장에서 같은 대상이면 행동을 합친다("수정하거나 삭제하지 마")
         same = next((r for r in merged if (r.sentence, r.scope, r.paths, r.functions)

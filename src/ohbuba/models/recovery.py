@@ -144,10 +144,12 @@ class RecoveringModel:
         notice: Callable[[str], None] = lambda text: None,
         on_failed_attempt: Callable[[ModelRequest, ModelError, int], None] = lambda req, err, attempt: None,
         compact: Callable[[ModelRequest], ModelRequest | None] = lambda req: None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._inner, self._policy = inner, policy
         self._sleep, self._jitter, self._notice = sleep, jitter, notice
         self._on_failed, self._compact = on_failed_attempt, compact
+        self._monotonic = monotonic
 
     def complete(self, request: ModelRequest) -> ModelResponse:
         counts: dict[str, int] = {}
@@ -159,11 +161,13 @@ class RecoveringModel:
         spent = 0.0
         while True:
             attempt += 1
+            started = self._monotonic()
             try:
                 return self._inner.complete(request)
             except ProviderError as exc:
                 self._on_failed(request, exc, attempt)
                 kind = exc.kind
+                spent += round(self._monotonic() - started, 3)  # 실패한 호출에 실제로 든 시간(연결은 곧 끊길 수 있다)
                 if kind == QUOTA:
                     if self._policy.on_quota_exhausted == "stop":
                         raise
@@ -208,8 +212,6 @@ class RecoveringModel:
                                         f"다시 시도 대기가 {self._policy.max_retry_wait_sec:g}초를 넘어 멈춥니다. "
                                         "잠시 뒤 `/재개`를 입력하세요.", kind=kind) from exc
                 if budget is not None:
-                    if kind == TIMEOUT:
-                        spent += request.timeout_sec or 0.0
                     left = budget - spent - waited - delay
                     if left < MIN_RETRY_SEC:  # 남은 시간이 없으면 다시 보내지 않고 그대로 올린다(커널이 시간 한도로 끝낸다)
                         raise
