@@ -353,6 +353,8 @@ class Runner:
             if method == "B":
                 shutil.rmtree(self.out / "work" / f"{kind}-{stage}-A", ignore_errors=True)
             record["big_files"] = prune_big(ws)
+            # 채점 확인용 사본(커밋하지 않는다)
+            shutil.copytree(ws, self.out / "work" / "review" / key, symlinks=True, dirs_exist_ok=True)
             self.save(key, record, base)
             return record
         finally:
