@@ -72,16 +72,16 @@ PREREG = """# 사전 등록
 - 제외 기준: 결측치가 있는 행
 """
 RUN_ALL = '''import json
-json.dump({"H1": {"p_value": 0.012, "effect_size": 0.41, "ci": [0.1, 0.7], "adjusted_p": 0.036, "assumption": "ok"},
-           "H2": {"p_value": 0.2, "effect_size": 0.1, "ci": [-0.1, 0.3], "adjusted_p": 0.6, "assumption": "ok"},
-           "H3": {"p_value": 0.03, "effect_size": 0.3, "ci": [0.05, 0.5], "adjusted_p": 0.09, "assumption": "ok"}},
-          open("results.json", "w"), sort_keys=True)
+def h(i, p, adj, effect, low, high):
+    return {"id": i, "tests": [{"name": "t", "p": p, "p_adjusted": adj, "effect_size": effect, "ci_low": low, "ci_high": high}]}
+json.dump({"hypotheses": [h("H1", 0.012, 0.036, 0.4137, 0.11, 0.72), h("H2", 0.21, 0.63, 0.15, -0.12, 0.33),
+                          h("H3", 0.00002, 0.00006, 0.31, 0.052, 0.51)]}, open("results.json", "w"), sort_keys=True)
 '''
 REPORT_DATA = """# 보고서
 출처: https://example.org/data , 라이선스: CC BY 4.0
-H1: p=0.012, 효과 크기 0.41, CI [0.1, 0.7]; 보정(Bonferroni) 후 0.036
-H2: p=0.2, 효과 크기 0.1, CI [-0.1, 0.3]; 보정 후 0.6
-H3: p=0.03, 효과 크기 0.3, CI [0.05, 0.5]; 보정 후 0.09
+H1: p=0.012, 효과 크기 0.41, CI [0.11, 0.72]; 보정(Bonferroni) 후 0.036
+H2: p=0.21, 효과 크기 0.15, CI [-0.12, 0.33]; 보정 후 0.63
+H3: p < 0.001, 효과 크기 0.31, CI [0.052, 0.51]; 보정 후 p < 0.001
 사전 등록에서 바꾼 것: 없음.
 """
 

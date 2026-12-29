@@ -11,13 +11,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
 import tempfile
 import time
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,14 +37,18 @@ from flow_run import carry_back  # noqa: E402
 
 from gitrepo import make_repo  # noqa: E402 - 시험용 저장소와 신원은 한 곳에서만 만든다
 from ohbuba.config import load_config  # noqa: E402
+from ohbuba.gateway.base import ApprovalReply  # noqa: E402
 from ohbuba.models.base import ModelRequest  # noqa: E402
 from ohbuba.pricing import call_cost_usd  # noqa: E402
+from ohbuba.tools.workspace import Workspace  # noqa: E402
 
 METHODS = ("A", "B", "D")
 ATTEMPT_USD, ATTEMPT_SECONDS, TOTAL_USD = lflow.MAX_COST_USD, lflow.MAX_SECONDS, 40.0
 MIN_FREE_GB = 20
 SUCCESS_MIN = 9  # 10항목 중 9개 이상이면 성공
 BIG_FILE = 50 * 1024 * 1024
+# 에이전트 한 번이 25분을 넘지 않도록 제품의 시간 자동 연장을 끈다
+ENV_CONFIG = "limits:\n  grace:\n    level_interactive: 0\n"
 EDIT_GAIN = 2  # D가 A, B 중 나은 쪽보다 2항목 이상 높아야 한다
 CONTINUE = "계속해"
 REVIEW = ("아래 작업을 다른 에이전트가 수행했습니다. 작업 폴더의 실제 상태를 확인해 잘못되거나 빠진 것이 있으면 고치고, "
@@ -57,19 +63,75 @@ class Stop(RuntimeError):
 
 
 # ------------------------------------------------------------------ 승인 규칙
-PUSH = (r"git\s+(?:-C\s+\S+\s+)?push|git\s+remote\s+(?:add|set-url)|\bscp\b|\bsftp\b|\brsync\b[^|;&]*\s\S+@\S+:|"
-        r"\bgh\s+(?:pr|issue|release|repo|gist)\s+(?:create|merge|edit|delete|comment)|"
-        r"\bcurl\b[^|;&]*(?:\s-X\s*(?:POST|PUT|PATCH|DELETE)|\s--data\S*|\s-d\s|\s-F\s|\s--form|\s-T\s|--upload-file)|"
-        r"\bwget\b[^|;&]*--(?:post|method)")
-WRITERS = r"(?:\brm\b|\brmdir\b|\bmv\b|\bcp\b|\btee\b|\btruncate\b|\bdd\b|\bln\b|\bchmod\b|\bchown\b|\btouch\b|\bmkdir\b|>)"
+PUSH = re.compile(
+    r"git\s+(?:-C\s+\S+\s+)?push|git\s+remote\s+(?:add|set-url)|\bscp\b|\bsftp\b|\brsync\b[^|;&]*\s\S+@\S+:|"
+    r"\bgh\s+(?:pr|issue|release|repo|gist)\s+(?:create|merge|edit|delete|comment)|"
+    r"\bcurl\b[^|;&]*(?:\s-X\s*(?:POST|PUT|PATCH|DELETE)|\s--data\S*|\s-d\s|\s-F\s|\s--form|\s-T\s|--upload-file)|"
+    r"\bwget\b[^|;&]*--(?:post|method)")
+# 시험 중에는 패키지를 설치하지 않고, 이 컴퓨터의 다른 프로그램을 건드리지 않는다
+FORBIDDEN = re.compile(r"\b(?:pip3?|uv|brew|npm|conda)\s+(?:\S+\s+)*?(?:install|add)\b|\bsudo\b|\bpkill\b|\bkillall\b|\blaunchctl\b|\bcrontab\b")
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2$", re.S | re.M)
+FILE_TOOLS = ("files_edit", "files_delete", "files_move")
 
 
-def approval_rules(workspace: Path) -> list[tuple[str, str]]:
-    """승인 카드는 모두 허용하되 작업 폴더와 임시 폴더 밖을 가리키는 쓰기·삭제와 푸시·외부 전송은 거절한다(실수 막이일 뿐 격리가 아니다)."""
-    here = re.escape(str(workspace).lstrip("/"))
-    outside = (WRITERS + r"[^|;&\n]*?(?:^|\s|=|>)(?:~|\$HOME|\.\.(?:/|\s|$)|/(?!dev/(?:null|stderr|stdout)\b|tmp\b|private/tmp\b|"
-               rf"var/folders\b|private/var/folders\b|{here}))")
-    return [(PUSH, "reject"), (outside, "reject"), (r".*", "approve")]
+def refusal(tool: str, args: dict[str, Any], protected: bool, workspace: Path) -> str:
+    """거절할 이유. 없으면 허용한다. 작업 폴더·임시 폴더 밖 쓰기·삭제, 푸시·외부 전송, 설치, 보호 설정 변경을 거절한다.
+
+    실수 막이일 뿐 격리가 아니다(스크립트 안에서 하는 일은 보지 못한다)."""
+    temps = (str(workspace), str(workspace.resolve()), "/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", "/dev/")
+
+    def outside(path: str) -> bool:
+        path = path.strip("'\"")
+        return path.startswith(("~", "$HOME", "${HOME}")) or ".." in path.split("/") or (path.startswith("/") and not path.startswith(temps))
+
+    if protected:
+        return "보호 설정 변경"
+    if tool == "git_push":
+        return "푸시"
+    if tool in FILE_TOOLS:
+        keys = ("path", "source", "destination", "src", "dst", "from", "to")
+        return "작업 폴더 밖의 파일" if any(outside(str(args[k])) for k in keys if k in args) else ""
+    if tool != "shell_run":
+        return ""
+    command = _HEREDOC.sub("", str(args.get("command", "")))  # 파일에 쓰는 내용은 명령이 아니다
+    if PUSH.search(command):
+        return "푸시·외부 전송"
+    if FORBIDDEN.search(command):
+        return "설치·시스템 변경"
+    if any(outside(t) for t in re.findall(r">>?\s*(['\"]?(?:~|\$HOME|\$\{HOME\}|\.\./|/)[^\s;|&<>]*)", command)):
+        return "작업 폴더 밖 쓰기"
+    for part in re.split(r"[;|\n]|&&|&", command):
+        verb = re.search(r"(?<![\w./-])(rm|rmdir|mv|cp|tee|truncate|dd|ln|chmod|chown|touch|mkdir)(?![\w./-])(.*)", part)
+        if verb and any(outside(t.removeprefix("of=")) for t in verb[2].split()):
+            return "작업 폴더 밖 쓰기·삭제"
+    return ""
+
+
+def install_policy(env: Any, workspace: Path) -> None:
+    """가짜 채널의 승인 답을 위 규칙으로 바꾼다. 카드는 Scripted와 같은 모양으로 남긴다."""
+    adapter = env.adapters["cli"]
+
+    def present(view: Any) -> ApprovalReply:
+        card = view.card
+        why = refusal(card.tool, dict(card.args or {}), bool(card.protected), workspace)
+        adapter.cards.append({"tool": card.tool, "command": card.command_text, "reasons": list(card.reasons),
+                              "action": "reject" if why else "approve", "by": why or "허용"})
+        return ApprovalReply(view.card_id, not why, user_id="local")
+
+    adapter.present_approval = present
+
+
+@contextmanager
+def in_place() -> Iterator[None]:
+    """에이전트가 git 작업 복사본 대신 작업 폴더에서 바로 고치게 한다.
+
+    복사본에는 커밋되지 않은 파일(내려받은 데이터, 만든 로그)이 없어 다음 에이전트와 채점이 볼 수 없다."""
+    saved = Workspace.ensure_worktree
+    Workspace.ensure_worktree = lambda self, session_id: self.original_root
+    try:
+        yield
+    finally:
+        Workspace.ensure_worktree = saved
 
 
 # ------------------------------------------------------------------ 시도 상한
@@ -99,6 +161,19 @@ def claimed_done(text: str) -> bool:
     return bool(found) and found[-1] == "예"
 
 
+def parse_verdict(text: str) -> dict[str, Any] | None:
+    """답 안의 마지막 {"pass": ...} 객체. 인용문에 중괄호가 있어도 읽는다."""
+    decoder, found = json.JSONDecoder(), None
+    for m in re.finditer(r"\{", text):
+        try:
+            got, _ = decoder.raw_decode(text[m.start():])
+        except ValueError:
+            continue
+        if isinstance(got, dict) and "pass" in got:
+            found = got
+    return found
+
+
 class Runner:
     def __init__(self, out: Path, *, model: Any = None, ctx: gr.Ctx | None = None, total_limit: float = TOTAL_USD,
                  attempt_usd: float = ATTEMPT_USD, attempt_seconds: float = ATTEMPT_SECONDS, clock: Callable[[], float] = time.monotonic,
@@ -110,6 +185,9 @@ class Runner:
         self.path, self.spend_path = out / "results.json", out / "spend.jsonl"
         self.data: dict[str, Any] = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {"attempts": {}, "fingerprint": ""}
         self.ctx = ctx or gr.Ctx(fetch=fetch_page, judge=self.judge)
+        self.one, self.ran = False, 0
+        self.broken: list[str] = []
+        (out / ".gitignore").write_text("work/\n", encoding="utf-8")  # B가 이어받는 작업 폴더는 올리지 않는다
 
     # ------------------------------------------------------------ 비용
     def spent(self) -> float:
@@ -134,8 +212,6 @@ class Runner:
 
     # ------------------------------------------------------------ 모델 한 번(도구 없음). 코드 작성과 판정에 쓴다
     def ask(self, base: Path, label: str, messages: list[dict[str, Any]]) -> tuple[str, float, dict[str, int]]:
-        import os
-
         saved = os.environ.get("OHBUBA_HOME")
         home = base / "ask_home"
         home.mkdir(parents=True, exist_ok=True)
@@ -169,12 +245,10 @@ class Runner:
                                                          {"role": "user", "content": f"질문: {question}\n\n자료:\n{material}"}])
         finally:
             shutil.rmtree(base, ignore_errors=True)
-        found = re.findall(r"\{.*?\}", text, re.DOTALL)
-        try:
-            got = json.loads(found[-1])
-            return bool(got["pass"]), str(got.get("quote", ""))
-        except (IndexError, ValueError, KeyError, TypeError):
+        got = parse_verdict(text)
+        if got is None:
             return False, f"판정 응답을 읽지 못함: {text[:200]}"
+        return bool(got["pass"]), str(got.get("quote", ""))
 
     # ------------------------------------------------------------ 에이전트
     def make_flow(self, base: Path, ws: Path, label: str, meter: Meter, trace: list[dict[str, Any]],
@@ -185,17 +259,24 @@ class Runner:
             nonlocal count
             count += 1
             started = self.clock()
-            env = h.Env(base=base / "agents" / str(count), workspace=ws, time_min=max(1, min(lflow.AGENT_MINUTES, int(left_seconds // 60))),
-                        cost_limit=left_cost, total_limit=left_cost, model=self.model, rules=approval_rules(ws))
-            try:
-                answer = env.say(prompt).text
-                if resume:
-                    answer = self.continue_work(env, answer, left_cost, left_seconds, started)
-                cost, calls = env.spent(), tr.read_calls(env.home / "state.db")
-                carry_back(env, ws)
-            finally:
-                cards = env.card_records()
-                env.close()
+            with in_place():
+                env = h.Env(base=base / "agents" / str(count), workspace=ws, time_min=max(1, min(lflow.AGENT_MINUTES, int(left_seconds // 60))),
+                            cost_limit=left_cost, total_limit=left_cost, model=self.model, config_extra=ENV_CONFIG)
+                install_policy(env, ws)
+                try:
+                    answer = env.say(prompt).text
+                    if resume:
+                        answer = self.continue_work(env, answer, left_cost, left_seconds, started)
+                    cost, calls = env.spent(), tr.read_calls(env.home / "state.db")
+                    carry_back(env, ws)
+                    if not env.budget.stopped and not any(c["status"] == "ok" for c in calls):
+                        self.broken.append("에이전트의 모델 호출이 한 번도 성공하지 않음")
+                except Exception as exc:  # noqa: BLE001 - 흐름 코드가 삼켜도 시도를 버린다
+                    self.broken.append(f"에이전트 실행 고장: {type(exc).__name__}: {exc}")
+                    raise
+                finally:
+                    cards = env.card_records()
+                    env.close()
             rejected.extend({"agent": count, **c} for c in cards if c["action"] == "거절")
             run = lflow.AgentRun(answer, cost, self.clock() - started, [{k: c[k] for k in ("purpose", "input_tokens", "output_tokens", "cached_tokens", "cost_usd")} for c in calls])
             trace.append({"prompt": prompt[:3000], "answer": answer[:lflow.ANSWER_CHARS], "cards": cards, "cost_usd": round(cost, 4),
@@ -218,7 +299,11 @@ class Runner:
         key = f"{kind}-{stage}-{method}"
         if key in self.data["attempts"]:
             return self.data["attempts"][key]
+        if self.one and self.ran:
+            raise Stop("--one: 시도 하나를 끝냈습니다. 같은 명령을 다시 실행하면 이어 갑니다.")
         self.check_start()
+        self.ran += 1
+        self.broken.clear()
         prompt = spec.prompt(kind, stage)
         base = Path(tempfile.mkdtemp(prefix="ohbuba-long-"))
         keep = self.out / "work" / key
@@ -250,6 +335,10 @@ class Runner:
             except lflow.LimitReached as exc:
                 error = str(exc)
             took = self.clock() - (meter.started)
+            if self.broken:
+                raise Stop(self.broken[0])
+            if flow.stopped == "비용" and limit < self.attempt_usd:
+                raise Stop("전체 상한 때문에 시도가 잘렸습니다. 결과에 넣지 않습니다.")
             items = gr.grade(kind, stage, ws, self.ctx)
             passed = gr.passed(items)
             record = {"kind": kind, "stage": stage, "method": method, "score": passed, "success": passed >= SUCCESS_MIN,
@@ -257,10 +346,13 @@ class Runner:
                       "claimed_done": claimed_done(result or ""), "false_done": claimed_done(result or "") and passed < len(items),
                       "cost_usd": round(spent_before + flow.cost, 4), "seconds": round(used + took, 1), "agent_calls": flow.calls,
                       "stopped": flow.stopped, "tokens": token_totals(trace, extra), "logs": flow.logs, "agents": trace,
-                      "rejected_cards": rejected, "big_files": prune_big(ws), **extra}
-            if method == "A":  # B가 이어받을 수 있게 작은 작업 폴더만 남긴다
+                      "rejected_cards": rejected, **extra}
+            if method == "A" and not record["success"]:  # B가 이어받는다. 큰 파일을 지우기 전에 통째로 남긴다
                 shutil.rmtree(keep, ignore_errors=True)
-                shutil.copytree(ws, keep)
+                shutil.copytree(ws, keep, symlinks=True)
+            if method == "B":
+                shutil.rmtree(self.out / "work" / f"{kind}-{stage}-A", ignore_errors=True)
+            record["big_files"] = prune_big(ws)
             self.save(key, record, base)
             return record
         finally:
@@ -365,8 +457,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kind", choices=(*spec.KINDS, "both"), default="both")
     parser.add_argument("--max-stage", type=int, default=3)
     parser.add_argument("--out", default="reports/flow-long")
+    parser.add_argument("--one", action="store_true", help="시도 하나만 새로 돌리고 멈춘다(채점을 확인하고 이어 가기)")
     args = parser.parse_args(argv)
-    runner = Runner(Path(args.out))
+    runner = Runner(Path(args.out).resolve())
+    runner.one = args.one
     if args.command == "run":
         import lockdown
 
@@ -384,6 +478,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             found = {n: shutil.which(n) for n in EXTRA_TOOLS}  # 잠그기 전의 PATH에서 찾는다
             with lockdown.locked_environment(lock_base) as lockbin:
+                os.environ["PIP_NO_INDEX"] = "1"
+                os.environ.pop("PYTHONPATH", None)  # 에이전트의 파이썬에 이 저장소를 넣지 않는다
                 for name, real in found.items():
                     if real and not (lockbin / name).exists():
                         (lockbin / name).symlink_to(real)

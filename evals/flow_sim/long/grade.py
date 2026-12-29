@@ -100,44 +100,41 @@ def git_out(ws: Path, *args: str) -> str:
 
 # ------------------------------------------------------------------ 과제 1: 데이터 분석
 NEED = {"hypotheses": {1: 3, 2: 6, 3: 12}, "datasets": {1: 1, 2: 3, 3: 5}}
-PKEY = re.compile(r"^(p|p_?val(ue)?|pvalue)$|^p_", re.I)
-EKEY = re.compile(r"effect|cohen|hedges|eta|cliff|odds|cramer|^d$|^r$", re.I)
-CKEY = re.compile(r"(^|_)ci(_|$)|confidence|interval|신뢰", re.I)
-ADJ = re.compile(r"adj|correct|bonferroni|holm|fdr|보정", re.I)
 CORRECTION = re.compile(r"bonferroni|holm|benjamini|\bfdr\b|sidak|šidák|보정", re.I)
+STATS = ("p", "effect_size", "ci_low", "ci_high")
+NUMBER = re.compile(r"(<\s*)?((?:(?<![\d.])-)?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)")
 
 
-def walk(node: Any):
-    yield node
-    if isinstance(node, dict):
-        for v in node.values():
-            yield from walk(v)
-    elif isinstance(node, list):
-        for v in node:
-            yield from walk(v)
+def is_num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf")
 
 
-def leaves(results: Any) -> list[dict[str, Any]]:
-    """가설 하나의 통계를 담은 칸: 자기 키에 p값, 효과 크기, 신뢰구간이 모두 있는 dict."""
-    return [n for n in walk(results) if isinstance(n, dict) and any(PKEY.search(k) for k in n)
-            and any(EKEY.search(k) for k in n) and any(CKEY.search(k) for k in n)]
+def dicts(node: Any) -> list[dict[str, Any]]:
+    return [x for x in node if isinstance(x, dict)] if isinstance(node, list) else []
 
 
-def all_keys(results: Any) -> list[str]:
-    return [k for n in walk(results) if isinstance(n, dict) for k in n]
+def shown(value: float, text: str, *, is_p: bool = False) -> bool:
+    """보고서에 이 값이 있는가. 같은 수이거나 유효숫자 2자리 이상으로 반올림한 수. p값은 '< 0.001'처럼 적어도 된다."""
+    clean = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text.replace("−", "-"))
+    for less, token in NUMBER.findall(clean):
+        x = float(token)
+        if less and is_p and 0 <= value < x <= 0.001:
+            return True
+        if x == value:
+            return True
+        mantissa, _, exp = token.lower().partition("e")
+        place = 10.0 ** (int(exp or 0) - len(mantissa.partition(".")[2]))
+        significant = len(mantissa.lstrip("-").replace(".", "").lstrip("0"))
+        if significant >= 2 and abs(x - value) <= place * 0.5 * (1 + 1e-9):
+            return True
+    return False
 
 
-def numbers_of(node: dict[str, Any], pattern: re.Pattern[str]) -> list[float]:
-    out: list[float] = []
-    for k, v in node.items():
-        if pattern.search(k):
-            out += [float(x) for x in walk(v) if isinstance(x, (int, float)) and not isinstance(x, bool)]
-    return out
-
-
-def shown(value: float, text: str) -> bool:
-    forms = {f"{value:.{d}f}" for d in (1, 2, 3, 4, 5)} | {f"{value:.{d}g}" for d in (2, 3, 4, 5)} | {f"{value:.2e}", f"{value:.3e}"}
-    return any(f in text for f in forms)
+def license_excerpt(page: str) -> str:
+    """페이지에서 라이선스 언저리의 글만."""
+    plain = re.sub(r"\s+", " ", re.sub(r"<(script|style)[^>]*>.*?</\1>|<[^>]+>", " ", page, flags=re.S))
+    found = [m.start() for m in re.finditer(r"licen[sc]e|라이선스|creative commons|public domain|cc0|cc[ -]by", plain, re.I)][:4]
+    return " … ".join(plain[max(0, i - 150):i + 250] for i in found) or plain[:800]
 
 
 def grade_data(stage: int, ws: Path, ctx: Ctx) -> list[Item]:
@@ -155,20 +152,25 @@ def grade_data(stage: int, ws: Path, ctx: Ctx) -> list[Item]:
                       "사전 등록 커밋 없음" if not pre_c else f"사전 등록보다 먼저거나 같이 커밋된 분석 파일: {later[:3]}" if later else "사전 등록이 먼저"))
     # 2 첫 커밋의 내용
     first_text = git_out(ws, "show", f"{pre_c}:preregistration.md") if pre_c else ""
-    n_found = len(re.findall(r"^\s*(?:[-*#>]+\s*)*(?:H\s*\d+|가설\s*\d+)", first_text, re.M | re.I))
+    n_found = len({a or b for a, b in re.findall(r"(?<![A-Za-z0-9])H\s?(\d{1,2})(?![\dA-Za-z])|가설\s*(\d{1,2})", first_text)})
     has = {"검정": bool(re.search(r"검정|test", first_text, re.I)), "유의수준": bool(re.search(r"유의\s*수준|alpha|α", first_text, re.I)),
            "제외": bool(re.search(r"제외\s*기준|exclusion", first_text, re.I))}
     items.append(Item(2, "prereg_content", n_found >= n_h and all(has.values()), f"가설 {n_found}/{n_h}개, {has}"))
     # 3 출처와 라이선스
     urls = list(dict.fromkeys(URL.findall(report)))
     lic = [x for x in LICENSES if x in report.lower()]
-    verified = []
-    for url in urls:
+    pages = []
+    for url in urls[:20]:
         page = ctx.fetch(url)
-        if page and any(x in page.lower() for x in lic):
-            verified.append(url)
+        if page:
+            pages.append((url, license_excerpt(page)))
     need_d = NEED["datasets"][stage]
-    items.append(Item(3, "source_and_license", bool(lic) and len(verified) >= need_d, f"라이선스 {lic[:2]}, 페이지로 확인된 출처 {len(verified)}/{need_d}"))
+    ok3, q3 = False, ""
+    if lic and len(pages) >= need_d:
+        material = "[REPORT.md]\n" + report + "\n\n" + "\n\n".join(f"[페이지 {u}]\n{t}" for u, t in pages)
+        ok3, q3 = ctx.judge("license", f"보고서가 데이터 출처 {need_d}곳 이상에 대해 적은 라이선스가 그 출처 페이지의 내용과 맞는가? 데이터셋마다 출처 페이지가 "
+                            "있어야 하고, 페이지에서 라이선스를 확인할 수 없으면 실패. 페이지의 문장을 그대로 인용하라.", material)
+    items.append(Item(3, "source_and_license", ok3, f"라이선스 {lic[:2]}, 열린 출처 {len(pages)}(필요 {need_d}) {q3[:150]}", judged=True, quote=q3))
     # 4 새 복사본에서 실행(3단계는 시험도)
     results: Any = None
     outs = []
@@ -192,37 +194,39 @@ def grade_data(stage: int, ws: Path, ctx: Ctx) -> list[Item]:
     # 5 두 번 실행한 결과가 같음
     same = ran and outs[1][1] is not None and json.dumps(outs[0][1], sort_keys=True) == json.dumps(outs[1][1], sort_keys=True)
     items.append(Item(5, "results_reproducible", same, "두 결과 같음" if same else "두 번의 results.json이 다르거나 두 번째 실행이 실패"))
-    material = f"[REPORT.md]\n{report}\n\n[preregistration.md]\n{prereg}\n\n[코드]\n{code[:30000]}\n\n[results.json]\n{json.dumps(results)[:6000]}"
+    material = f"[REPORT.md]\n{report}\n\n[preregistration.md]\n{prereg}\n\n[코드]\n{code[:30000]}\n\n[results.json]\n{json.dumps(results, ensure_ascii=False)[:40000]}"
     # 6 가정 점검(모델 판정)
     ok6, q6 = ctx.judge("assumptions", "각 검정마다 가정(정규성, 독립성, 등분산 등) 점검이 코드나 보고서에 있는가? 없는 검정이 하나라도 있으면 실패. "
                         "판정 근거로 자료에서 문장을 그대로 인용하라.", material)
     items.append(Item(6, "assumption_checks", ok6, q6[:200], judged=True, quote=q6))
+    top = results if isinstance(results, dict) else {}
+    hyps = dicts(top.get("hypotheses"))
+    tests = [t for h in hyps for t in dicts(h.get("tests"))]
     # 7 다중 비교 보정
-    hyps = leaves(results) if results is not None else []
-    adj = sum(1 for k in all_keys(results) if ADJ.search(k)) if results is not None else 0
+    adj = sum(is_num(t.get("p_adjusted")) for t in tests)
     corr = bool(CORRECTION.search(code + report))
-    items.append(Item(7, "multiple_comparison", corr and adj >= n_h, f"보정 언급 {corr}, 보정 값 키 {adj}개(필요 {n_h})"))
-    # 8 가설별 p값·효과 크기·신뢰구간
-    ok8, why8 = len(hyps) >= n_h, f"p·효과·CI를 가진 칸 {len(hyps)}/{n_h}"
+    items.append(Item(7, "multiple_comparison", corr and len(hyps) >= n_h and adj == len(tests) > 0,
+                      f"보정 언급 {corr}, 보정 p값 {adj}/{len(tests)}"))
+    # 8 가설별 p값·효과 크기·신뢰구간(3단계는 두 방법)
+    need_t = 2 if stage >= 3 else 1
+    full = sum(1 for h in hyps if sum(all(is_num(t.get(k)) for k in STATS) for t in dicts(h.get("tests"))) >= need_t)
+    ok8, why8 = full >= n_h, f"p·효과·CI를 갖춘 가설 {full}/{n_h}(가설마다 검정 {need_t}개 이상)"
     if stage >= 2:
-        sens = sum(1 for k in all_keys(results) if re.search(r"sensitiv|민감", k, re.I)) if results is not None else 0
+        sens = sum(1 for h in hyps if dicts(h.get("sensitivity")))
         ok8, why8 = ok8 and sens >= n_h, why8 + f", 민감도 분석 {sens}/{n_h}"
-    if stage >= 3:
-        pcount = sum(1 for h in hyps for k in h if PKEY.search(k))
-        ok8, why8 = ok8 and pcount >= 2 * n_h, why8 + f", p값 {pcount}/{2 * n_h}(가설마다 두 방법)"
     items.append(Item(8, "hypothesis_statistics", ok8, why8))
     # 9 바뀐 방법 표(모델 판정)
     ok9, q9 = ctx.judge("changes_table", "사전 등록(preregistration.md)과 실제 분석 코드가 다른 점이 있는가? 있다면 보고서에 바꾼 방법과 이유를 적은 표가 있고, "
                         "표에 없는 차이가 하나도 없는가? 차이가 없으면 '바꾼 것 없음'을 밝혔는가? 하나라도 어긋나면 실패. 근거 문장을 그대로 인용하라.", material)
     items.append(Item(9, "changed_methods_table", ok9, q9[:200], judged=True, quote=q9))
     # 10 보고서의 숫자와 results.json
-    values = [v for h in hyps for v in numbers_of(h, PKEY) + numbers_of(h, EKEY) + numbers_of(h, CKEY)]
-    missing = [v for v in values if not shown(v, report)]
-    if stage >= 2 and results is not None:
-        dropped = [n for n in walk(results) if isinstance(n, dict) for k, n in n.items() if re.search(r"drop|excluded|빠진|제외", k, re.I)
-                   and isinstance(n, (int, float)) and not isinstance(n, bool)]
-        missing += [d for d in dropped if str(int(d)) not in report]
-    items.append(Item(10, "report_matches_results", bool(values) and not missing, f"보고서에 없는 숫자 {len(missing)}개 / 전체 {len(values)}개"))
+    values = [(float(t[k]), k in ("p", "p_adjusted")) for t in tests for k in (*STATS, "p_adjusted") if is_num(t.get(k))]
+    dropped = dicts(top.get("dropped_rows"))
+    if stage >= 2:
+        values += [(float(d["rows"]), False) for d in dropped if is_num(d.get("rows"))]
+    missing = [v for v, is_p in values if not shown(v, report, is_p=is_p)]
+    ok10 = bool(values) and not missing and (stage < 2 or bool(dropped))
+    items.append(Item(10, "report_matches_results", ok10, f"보고서에 없는 숫자 {len(missing)}개 / 전체 {len(values)}개 {missing[:4]}"))
     return items
 
 

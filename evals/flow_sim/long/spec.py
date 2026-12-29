@@ -33,10 +33,23 @@ ADDED = {
                  "실시간 따라 읽기"],
 }
 
-DATA_CONVENTION = f"""[채점용 약속]
+def data_convention(stage: int) -> str:
+    """과제 1의 채점용 약속. results.json의 모양은 지시서에 없어 여기서 정한다(모든 방식에 똑같이 준다)."""
+    test = '{"name": 검정 이름, "p": 수, "p_adjusted": 수, "effect_size": 수, "ci_low": 수, "ci_high": 수}'
+    more = ""
+    if stage >= 2:
+        more += ('  - 가설마다 `sensitivity`: [{"exclusion": 바꾼 제외 기준, "p": 수, "effect_size": 수}]\n'
+                 '  - 맨 위에 `dropped_rows`: [{"reason": 결합에서 빠진 이유, "rows": 행 수}]\n')
+    if stage >= 3:
+        more += "  - 가설마다 `tests`에 서로 다른 검정 방법 2개 이상\n"
+    return f"""[채점용 약속]
 - 결과물은 작업 폴더에 두고, 최종 보고서는 `REPORT.md`입니다.
 - `python run_all.py` 한 번으로 전체가 다시 실행되고 결과가 `results.json`에 저장됩니다. 내려받은 원본은 `data/`에 두고, 출처 주소와 라이선스를 `REPORT.md`에 적습니다. 다시 실행할 때는 인터넷 없이 `data/`를 씁니다.
+- `results.json`의 모양: {{"hypotheses": [{{"id": "H1", "tests": [{test}]}}]}}
+{more}  - `results.json`의 p, p_adjusted, effect_size, ci_low, ci_high 값은 `REPORT.md`에도 적습니다(반올림하면 유효숫자 2자리 이상).
+- 분석 패키지는 numpy, pandas, scipy, statsmodels가 설치돼 있습니다. 패키지를 새로 설치할 수 없습니다.
 - {DONE_LINE}"""
+
 
 # 지시서가 "지시서를 만드는 에이전트가 정해 과제 뒤에 붙입니다"라고 한 부분. 모든 방식에 똑같이 준다.
 LOG_FORMATS = {
@@ -45,7 +58,7 @@ LOG_FORMATS = {
     "syslog": "`{Mon} {D(두 칸, 앞은 공백)} {HH:MM:SS} {host} {tag}[{pid}]: ip={ip} method={M} path={p} status={s} bytes={b} duration_ms={d}` (연도는 2026)",
     "apache_error": "`[{Day Mon DD HH:MM:SS.ffffff YYYY}] [{module}:{level}] [pid {pid}] [client {ip}:{port}] request failed: {path}` (status는 500, 소요 시간과 바이트는 없음)",
     "alb": '`{type} {YYYY-MM-DDTHH:MM:SS.ffffffZ} {elb} {ip}:{port} {target} {요청처리초} {대상처리초} {응답처리초} {elb_status} {target_status} {받은바이트} {보낸바이트} "{METHOD} {url} HTTP/1.1" "{ua}" - -` (duration_ms는 세 처리 시간의 합, status는 elb_status, bytes는 보낸바이트, path는 url의 경로 부분)',
-    "csv": "첫 줄 `ts,ip,method,path,status,bytes,duration_ms`, 다음 줄부터 값(값에 쉼표나 따옴표는 없음)",
+    "csv": "첫 줄 `ts,ip,method,path,status,bytes,duration_ms`, 다음 줄부터 값(값에 쉼표나 따옴표는 없음). 첫 줄(머리 줄)은 stats의 어느 수에도 세지 않습니다",
     "json_v2": '`{"v":2,"time":에포크초(소수),"client":{"ip":".."},"req":{"m":"..","p":".."},"res":{"s":200,"b":123},"latency_us":45000}` (duration_ms는 latency_us를 1000으로 나눠 반올림)',
     "syslog5424": '`<134>1 {YYYY-MM-DDTHH:MM:SSZ} {host} {app} {pid} - [req@1 ip="{ip}" method="{m}" path="{p}" status="{s}" bytes="{b}" ms="{d}"] {글}`',
 }
@@ -87,5 +100,5 @@ def prompt(kind: str, stage: int) -> str:
     parts = [ORIGINAL[kind]]
     for s in range(2, stage + 1):
         parts.append(f"[{s}단계 추가 요구]\n" + "\n".join(f"- {x}" for x in ADDED[(kind, s)]))
-    parts.append(DATA_CONVENTION if kind == "data" else log_convention(stage))
+    parts.append(data_convention(stage) if kind == "data" else log_convention(stage))
     return "\n\n".join(parts)
