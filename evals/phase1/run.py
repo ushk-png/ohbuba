@@ -82,6 +82,29 @@ def recovered_measure(base: Path) -> dict[str, Any]:
     return {**merged, "cost_complete": False} if merged else {"cost_usd": 0.0, "cost_complete": False}
 
 
+def recorded_types(base: Path) -> list[str] | str:
+    """임시 폴더를 지우기 전에, 남은 상태 DB의 이해 기록 항목에서 모델이 적은 유형을 읽는다. 없으면 "기록 없음"."""
+    import sqlite3  # noqa: PLC0415
+
+    names = ("미정", "바로 답", "조사·비교", "판단·검토", "원인 찾기", "글 가공", "만들기", "고치기", "실행·정리")
+    found: list[str] = []
+    for db in sorted(base.rglob("state.db")):
+        try:
+            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+            try:
+                rows = conn.execute("SELECT type, user_type FROM intent_items ORDER BY run_id, no, id").fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            continue
+        for type_no, user_type in rows:
+            chosen = user_type if user_type is not None else type_no
+            label = names[chosen] if isinstance(chosen, int) and 0 <= chosen < len(names) else "미정"
+            where = db.parent.parent.relative_to(base).as_posix() if db.parent.parent != base else ""
+            found.append(f"{where}: {label}" if where and where != "." else label)
+    return found or "기록 없음"
+
+
 def run_trial(case_id: str, spec: dict[str, Any], total_limit: float, spent: list[float], keep: bool) -> dict[str, Any]:
     """한 번 실행해 가린 기록 하나를 돌려준다. 시도마다 새 임시 폴더를 쓴다."""
     import cases  # noqa: PLC0415
@@ -106,6 +129,8 @@ def run_trial(case_id: str, spec: dict[str, Any], total_limit: float, spent: lis
         spent.append(float(outcome.measure.get("cost_usd", 0.0) or 0.0))
         record = {**asdict(outcome), "pass": outcome.passed(), "title": spec["title"]}
         record["reason"] = tr.classify(record["checks"], record["measure"], record["error"]) if record["pass"] is False else None
+        record["recorded_types"] = recorded_types(base)  # 임시 폴더를 지우기 전에 읽는다
+        record["case_version"] = spec.get("case_version", 1)
         return tr.scrub(record, tr.replacements_for(base, REPO, Path.home()))
     finally:
         if not keep:
