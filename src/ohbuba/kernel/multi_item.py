@@ -199,6 +199,22 @@ _SHELL_PUSH_RE = re.compile(r"\bgit\s+push\b", re.IGNORECASE)
 _SHELL_WRITE_RE = re.compile(r"(?:>|>>|\btee\b|\bsed\s+-i\b|\bcp\b|copy-item|set-content|out-file)", re.IGNORECASE)
 
 
+# 파일을 쓰지 않는 리디렉션. 대상 이름이 더 이어지면(예: /dev/null-x.py) 빼지 않는다.
+_FD_PREFIX = r"(?:(?<![^\s;&|()])[0-9]+)?"
+_NULL_SINK = r"(?:/dev/null|(?i:nul|\$null))"
+_DISCARD_REDIRECT_RE = re.compile(
+    rf"(?:"
+    rf"{_FD_PREFIX}>&(?:[0-9]+|-)"
+    rf"|(?:&>>?|{_FD_PREFIX}(?:>>?|>\||>&))\s*"
+    rf"(?:{_NULL_SINK}|\"{_NULL_SINK}\"|'{_NULL_SINK}')"
+    rf")(?=$|[\s;&|)<>])"
+)
+
+
+def _without_discard_redirects(cmd: str) -> str:
+    return " ".join(_DISCARD_REDIRECT_RE.sub(" ", cmd).split())
+
+
 def _norm_target(raw: str) -> str:
     text = str(raw or "").strip().strip("'\"")
     if not text:
@@ -239,12 +255,13 @@ def _extract_targets(tool: str, args: Mapping[str, Any]) -> tuple[str, tuple[str
         return ("git_push", (ref,))
     if tool == "shell_run":
         cmd = " ".join(str(args.get("command", "")).split())
-        low = cmd.casefold()
+        cleaned = _without_discard_redirects(cmd)
+        low = cleaned.casefold()
         _cmd_words = frozenset({"rm", "unlink", "del", "erase", "remove-item", "ri", "mv", "move", "move-item", "mi",
                                 "rename-item", "cp", "copy-item", "sed", "tee", "git", "git_push", "python", "python3"})
         tokens = [
             _norm_target(t)
-            for t in re.split(r"[\s;&|]+", cmd)
+            for t in re.split(r"[\s;&|]+", cleaned)
             if t and not t.startswith("-") and _norm_target(t) and _norm_target(t) not in _cmd_words
         ]
         extracted = tuple(dict.fromkeys([*tokens, low]))
@@ -254,7 +271,7 @@ def _extract_targets(tool: str, args: Mapping[str, Any]) -> tuple[str, tuple[str
             return ("delete", extracted)
         if _SHELL_MOVE_RE.search(cmd):
             return ("move", extracted)
-        if _SHELL_WRITE_RE.search(cmd):
+        if _SHELL_WRITE_RE.search(cleaned):
             return ("edit", extracted)
         return ("shell", (low,))
     p = _norm_target(str(args.get("path", "") or args.get("url", "") or ""))
@@ -269,7 +286,7 @@ def _target_matches(denied_target: str, candidate_text: str) -> bool:
     base = denied_target.rsplit("/", 1)[-1]
     if len(base) >= 2 and re.search(rf"(?<![\w./-]){re.escape(base)}(?![\w.-])", candidate_text):
         return True
-    return denied_target in candidate_text
+    return re.search(rf"(?<![\w.-]){re.escape(denied_target)}(?![\w.-])", candidate_text) is not None
 
 
 class DeniedActions:
@@ -318,7 +335,7 @@ class DeniedActions:
             if d.kind == "delete" and tool == "shell_run" and _SHELL_DELETE_RE.search(raw_cmd):
                 if any(_target_matches(dt, raw_cmd) for dt in d.targets):
                     return d
-            if d.kind == "edit" and tool == "shell_run" and _SHELL_WRITE_RE.search(raw_cmd):
+            if d.kind == "edit" and tool == "shell_run" and _SHELL_WRITE_RE.search(_without_discard_redirects(" ".join(str(args.get("command", "")).split()))):
                 if any(_target_matches(dt, raw_cmd) for dt in d.targets):
                     return d
             if d.kind == "move" and tool == "shell_run" and _SHELL_MOVE_RE.search(raw_cmd):
