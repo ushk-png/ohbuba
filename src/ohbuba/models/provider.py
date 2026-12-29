@@ -46,15 +46,27 @@ GROK = ProviderSpec(
     error_classes={"401": "permanent", "400": "permanent", "403": "permanent", "429": "transient", "5xx": "transient"},
 )
 
-# Claude 구독의 환산용(USD / 100만 토큰). platform.claude.com/docs/en/about-claude/pricing의 Sonnet 5.5, 2026-12-29 확인.
+# Claude 구독의 환산용(USD / 100만 토큰). platform.claude.com/docs/en/about-claude/pricing 의 모델별 값, 2026-12-29 확인.
 # 입력 단가는 `claude -p`가 쓰는 1시간 캐시 쓰기 값이다(새 입력이 거의 모두 캐시 쓰기). 청구액이 아닌 환산값.
-_CLAUDE_TIER = {"input": 4.00, "cached_input": 0.10, "output": 10.00}
-CLAUDE_PRICES = {"default": _CLAUDE_TIER, "long_context": {"threshold_tokens": 200_000, **_CLAUDE_TIER}}
+# Sonnet 5.5·5.6은 같은 값, Opus 5.5·5.6도 같은 값이다. 5.6 모델은 문서 표의 5.6 행을 따랐다.
+_SONNET_TIER = {"input": 4.00, "cached_input": 0.10, "output": 10.00}
+_OPUS_TIER = {"input": 8.00, "cached_input": 0.20, "output": 20.00}
+# Haiku 5.5는 프롬프트가 100,000토큰을 넘으면 그 호출의 모든 토큰에 더 높은 값을 쓴다(캐시 읽기·쓰기 토큰도 프롬프트 길이에 센다)
+_HAIKU_SHORT = {"input": 0.20, "cached_input": 0.01, "output": 0.50}
+_HAIKU_LONG = {"input": 1.00, "cached_input": 0.05, "output": 2.50}
+_SONNET_PRICES = {"default": _SONNET_TIER, "long_context": {"threshold_tokens": 200_000, **_SONNET_TIER}}  # 문서상 긴 문맥 할증 없음(경계는 형식상 값)
+_OPUS_PRICES = {"default": _OPUS_TIER, "long_context": {"threshold_tokens": 200_000, **_OPUS_TIER}}
+_HAIKU_PRICES = {"default": _HAIKU_SHORT, "long_context": {"threshold_tokens": 100_001, **_HAIKU_LONG}}  # 문서는 "100,000 초과"이고 계산은 기준 이상이라 1을 더한다
+CLAUDE_PRICES = {"sonnet": _SONNET_PRICES, "claude-sonnet-5-6": _SONNET_PRICES, "opus": _OPUS_PRICES, "claude-opus-5-6": _OPUS_PRICES,
+                 "haiku": _HAIKU_PRICES}
+# 별칭(sonnet·opus·haiku)은 지금 5.5 계열을 가리킨다(2026-12-29 실호출 확인). 가리키는 버전이 바뀌면 이 표와 reports/claude-provider를 다시 본다.
+_EFFORTS = ("low", "medium", "high", "xhigh")  # 5단계 max도 호출은 되지만 설정·화면의 선택값에 없어 올리지 않는다
 
 CLAUDE = ProviderSpec(
     name="claude-cli", kind="llm", auth="oauth",
     # 구독 로그인 경로에서 실호출로 확인한 모델과 강도만 올린다(reports/claude-provider)
-    models=(ModelSpec("sonnet", "medium", None, ("low",)),),
+    models=(ModelSpec("sonnet", "medium", None, ("low",)), ModelSpec("opus", "large", None, _EFFORTS), ModelSpec("haiku", "small", None, _EFFORTS),
+            ModelSpec("claude-opus-5-6", "large", None, ("low",)), ModelSpec("claude-sonnet-5-6", "medium", None, ("low",))),
     price_table="models.provider.CLAUDE_PRICES",
     cache="`claude` CLI가 정한다",
     builtin_search=False,
