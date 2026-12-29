@@ -187,7 +187,7 @@ class Config:
 
         configured = str((self.raw.get("model") or {}).get("provider", "xai"))
         if (provider_of(model, configured) if model else configured) == "claude-cli":
-            return parse_price_table(CLAUDE_PRICES)
+            return parse_price_table(CLAUDE_PRICES.get(model or self.model_name))  # 모델별 단가. 선언 시험이 모든 Claude 모델에 단가가 있음을 지킨다
         budget = self.raw.get("budget")
         if not isinstance(budget, dict):
             return None

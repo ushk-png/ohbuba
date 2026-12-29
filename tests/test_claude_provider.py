@@ -193,6 +193,40 @@ def test_declarations_and_price_table(ohbuba_home):
     assert config.price_table("grok-4.7").default.output == 6.0
 
 
+CLAUDE_MODELS = {"sonnet": ("low",), "opus": ("low", "medium", "high", "xhigh"), "haiku": ("low", "medium", "high", "xhigh"),
+                 "claude-opus-5-6": ("low",), "claude-sonnet-5-6": ("low",)}  # 2026-12-29 실호출로 확인한 모델과 강도(reports/claude-provider)
+
+
+def test_claude_models_and_efforts_are_the_verified_ones(ohbuba_home):
+    from ohbuba.models.provider import model_catalog
+
+    assert {m.name: m.reasoning for m in model_catalog("claude-cli")} == CLAUDE_MODELS
+    assert model_catalog("claude-cli")[0].name == "sonnet"  # provider만 바꾼 설정은 첫 모델(sonnet)을 쓴다
+    for name, efforts in CLAUDE_MODELS.items():
+        assert provider_of(name) == "claude-cli"
+        assert all(check_model_choice("claude-cli", name, e) is None for e in efforts)
+        assert check_model_choice("claude-cli", name, "max")  # 호출은 되지만 선택값에 없어 올리지 않았다
+
+
+def test_every_claude_model_has_its_own_price_from_the_pricing_doc(ohbuba_home):
+    from ohbuba.pricing import call_cost_usd
+
+    config = Config()
+    expected = {"sonnet": (4.0, 0.10, 10.0), "claude-sonnet-5-6": (4.0, 0.10, 10.0), "opus": (8.0, 0.20, 20.0),
+                "claude-opus-5-6": (8.0, 0.20, 20.0), "haiku": (0.20, 0.01, 0.50)}
+    assert set(expected) == set(CLAUDE_MODELS)
+    for name, (inp, cached, out) in expected.items():
+        tier = config.price_table(name).default
+        assert (tier.input, tier.cached_input, tier.output) == (inp, cached, out), name
+    config.raw["model"].update({"provider": "claude-cli", "name": "opus"})
+    assert config.price_table().default.output == 20.0  # 모델을 안 줘도 설정한 모델의 단가
+    # Haiku 5.5는 프롬프트가 100,000토큰을 넘으면 그 호출의 모든 토큰이 비싸다(캐시 토큰도 길이에 센다)
+    haiku = config.price_table("haiku")
+    assert call_cost_usd(100_000, 0, 1_000_000, haiku) == pytest.approx(0.1 * 0.2 + 0.5)
+    over = call_cost_usd(100_001, 100_000, 1_000_000, haiku)
+    assert over == pytest.approx((1 * 1.00 + 100_000 * 0.05) / 1_000_000 + 2.5)
+
+
 def test_selecting_saves_both_keys_and_needs_login(ohbuba_home, monkeypatch):
     monkeypatch.setattr(claude_cli, "run_claude", FakeRunner())
     config = Config()
