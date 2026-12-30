@@ -1,7 +1,8 @@
 """금지 사항(작업 설계서 3단계): 사용자가 직접 한 말에서 금지 문장을 찾고, 해제를 가리고, 대상을 대조한다.
 
 여기에는 글 판정, 경로 대조, 셸 명령이 바꾸는 대상 읽기, 저장만 둔다. 커널과 잇는 일은 prohibit_hooks.py가 한다.
-글자 판정이라 놓치는 것과 잘못 잡는 것이 있다(보고서에 적는다). 모르겠으면 "불분명"으로 두어 묻는 쪽에 둔다.
+글자 판정이라 놓치는 것과 잘못 잡는 것이 있다(보고서에 적는다). 대상이 분명한 금지(파일·경로·함수·전체)만 코드가 막는다.
+모르겠으면 "불분명"으로 두고 적어 두기만 한다(묻지도 막지도 않는다. 2026-12-30 사용자 결정).
 """
 
 from __future__ import annotations
@@ -64,7 +65,7 @@ _QUESTION = re.compile(r"(안\s*(?:되나|될까|돼\s*\?|됨\s*\?|되는|되지
 _REQUEST = re.compile(r"(줄래|주라|주세요|줘|주겠|주면|please|can you|could you|would you)", re.I)
 _PATHLIKE = re.compile(r"(?:[A-Za-z]:[\\/]|~[\\/]|\.{0,2}[\\/])?(?:[\w.\-]+[\\/])+[\w.\-*]*|[A-Za-z]:[\\/][\w.\-]*|"
                        r"(?<![\w.])[\w\-]*(?:\.[\w\-]+)*\.[A-Za-z][A-Za-z0-9]{0,7}(?![A-Za-z0-9_])|(?<![\w])\.[A-Za-z][\w\-]*(?:\.[\w\-]+)*")
-_PARTICLE = re.compile(r"(?:(?<=[A-Za-z0-9_])(?:은|는|을|를|도|만|이|가|에|의|에서|로|으로|랑|과|와))$")
+_PARTICLE = re.compile(r"(?:(?<=[A-Za-z0-9_/\\])(?:은|는|을|를|도|만|이|가|에|의|에서|로|으로|랑|과|와))$")
 _END = r"(?![A-Za-z0-9_\-])"  # 뒤에 조사가 붙어도 낱말의 끝이다(\w는 한글도 글자로 본다)
 _FUNC = (re.compile(r"`?([A-Za-z_][\w]*)\s*(?:\(\))?`?\s*(?:함수|메서드|메소드)"),
          re.compile(r"(?:함수|메서드|메소드)\s+`?([A-Za-z_][\w]*)"),
@@ -75,12 +76,13 @@ _FUNC_WORD = re.compile(r"함수|메서드|메소드|\bfunction\b|\bmethod\b", r
 _GENERIC = frozenset("아무것도 아무 어떤 어느 것도 파일 파일도 파일은 파일을 코드 코드는 코드를 절대 아직 그리고 단 다만 대신 직접 "
                      "함부로 마음대로 전혀 일단 지금 당장 여기 여기서 임의로 더 새로 새 git 깃 원격에 원격으로 anything any file "
                      "files code the a an it them this that yet please but and also just so to".split())
+_UNIVERSAL = re.compile(r"아무\s*(?:것|파일)|\banything\b|\bany\s+files?\b", re.I)
 _SKIP_NOUN = re.compile(r"^(?:은|는|을|를|도|이|가|에|의|로|으로|좀|건|거|것|나|만)$")
 
 
 @dataclass
 class Rule:
-    """금지 하나. paths·functions가 대상이고, released는 그 가운데 사용자가 푼 것이다."""
+    """금지 하나. paths·functions가 대상이고, released는 그 가운데 사용자가 푼 것이다. allowed는 '전체' 금지에서 사용자가 만들거나 쓰라고 한 파일이다."""
 
     sentence: str
     verbs: tuple[str, ...]
@@ -89,14 +91,16 @@ class Rule:
     functions: list[str] = field(default_factory=list)
     released: list[str] = field(default_factory=list)
     active: bool = True
-    asked: bool = False  # 모델에게 대상을 한 번 적게 했다
+    allowed: list[str] = field(default_factory=list)
     row_id: int = 0
 
     def label(self) -> str:
         kept_paths = [p for p in self.paths if p not in self.released]
         kept_functions = [f for f in self.functions if f not in self.released]
         targets = ", ".join(kept_paths + [f"{f}()" for f in kept_functions])
-        what = targets or ("모든 대상" if self.scope == ALL else "대상 불분명")
+        what = targets or ("모든 대상" if self.scope == ALL else "대상 불분명, 코드가 막지 않음")
+        if self.allowed:
+            what += f", 요청한 파일은 제외: {', '.join(self.allowed)}"
         freed = ""
         if self.released:  # 일부만 푼 금지: 남은 대상만 금지로 적고, 푼 대상은 따로 적는다
             freed = " · 해제: " + ", ".join(f"{t}()" if t in self.functions else t for t in self.released)
@@ -150,7 +154,7 @@ def _nouns(clause: str) -> list[str]:
     """금지 동사 앞에서 대상을 가리키는 낱말. 흔한 부사·총칭과 조사는 뺀다."""
     out = []
     for word in re.split(r"[\s,]+", clause):
-        word = word.strip("`'\"()[]:·-")
+        word = word.strip("`'\"()[]:·-.!?~")
         bare = re.sub(r"(?:은|는|을|를|도|이|가|에서|에게|에|로|으로|들)$", "", word) if re.search(r"[가-힣]$", word) else word
         if bare and bare.lower() not in _GENERIC and word.lower() not in _GENERIC and not _SKIP_NOUN.match(bare):
             out.append(bare)
@@ -169,6 +173,7 @@ def _clause_before(sentence: str, at: int) -> str:
 def extract(text: str, exists: Any = None) -> list[Rule]:
     """사용자가 직접 쓴 글에서 금지를 찾는다. 외부 글을 넘기면 안 된다."""
     rules: list[Rule] = []
+    wanted = requested_files(text)
     for sentence in sentences(text):
         masked = _masked(sentence)
         if _is_question(masked):
@@ -206,7 +211,56 @@ def extract(text: str, exists: Any = None) -> list[Rule]:
             merged.append(rule)
         elif rule.verbs[0] not in same.verbs:
             same.verbs += rule.verbs
+    for rule in merged:
+        if rule.scope == ALL:
+            rule.allowed = list(wanted)
     return merged
+
+
+# 쓰거나 만들라고 한 파일: "원인만 cause.txt에 적어 줘". 읽을 파일이나 참고할 파일은 넣지 않는다
+_WRITE_KO = re.compile(r"(?:적어|써|저장해|남겨|남기|기록해|정리해|담아|출력해|작성해|만들|생성해|고쳐|수정해|추가해|넣어)"
+                       r"(?!\s*지|지|\s*면\s*안)")
+_TO_KO = re.compile(r"`?\s*(?:파일)?\s*(?:에다가?|에|으로|로|을|를)(?![가-힣])")
+_AND = re.compile(r"`?\s*(?:와|과|랑|,|및|and)\s*`?")
+_NOT_TARGET = re.compile(r"참고|보고|보며|읽|분석|확인|처럼|같이|따라|맞춰|복사|바탕|말고|말라|마라|마세요|않")
+_WRITE_EN = re.compile(r"(?:^|[.;,]\s*|\b(?:please|then|but|and|just|only)\s+)(?:write|save|put|record|create|make|log|output)\b"
+                       r"(?P<rest>[^;\n]*)", re.I)
+
+
+def requested_files(text: str) -> list[str]:
+    """사용자가 직접 만들거나 쓰라고 가리킨 파일. 물음은 보지 않는다."""
+    found: list[str] = []
+    for sentence in sentences(text):
+        for path in find_paths(sentence):  # 이름만 감싼 따옴표·백틱은 벗긴다
+            sentence = re.sub(rf"[`\"'“‘「]{re.escape(path)}[`\"'”’」]", lambda _m, p=path: p, sentence)
+        masked = _masked(sentence)
+        if _is_question(masked):
+            continue
+        paths = find_paths(masked)
+        picked: list[str] = []
+        for path in paths:
+            for hit in re.finditer(rf"(?<![A-Za-z0-9_\-\\/.]){re.escape(path)}", masked):
+                rest = masked[hit.end():]
+                particle = _TO_KO.match(rest)
+                if not particle:
+                    continue
+                verb = _WRITE_KO.search(rest, particle.end())
+                if verb and verb.start() - particle.end() <= 30:
+                    between = rest[particle.end():verb.start()]
+                    if not _NOT_TARGET.search(between) and not find_paths(between):
+                        picked.append(path)
+        for match in _WRITE_EN.finditer(masked):
+            rest = match["rest"]
+            for path in find_paths(rest):
+                head = rest[:rest.index(path)]
+                if (re.search(r"\b(?:to|into|in|as|called|named)\s+`?$", head, re.I)
+                        or re.fullmatch(r"\s*(?:(?:a|the|new|file)\s+)*`?", head, re.I)):
+                    picked.append(path)
+        for path in reversed(paths):  # "a.txt와 b.txt를 만들어": 이어 적은 앞 파일도 같은 요청이다
+            if any(re.search(rf"{re.escape(path)}{_AND.pattern}{re.escape(later)}", masked) for later in picked):
+                picked.append(path)
+        found += [p for p in picked if p not in found]
+    return found
 
 
 def _rule(sentence: str, clause: str, verb: str, exists: Any) -> Rule:
@@ -219,6 +273,8 @@ def _rule(sentence: str, clause: str, verb: str, exists: Any) -> Rule:
         return Rule(shown, (verb,), TARGET, paths, functions)
     if _FUNC_WORD.search(clause):
         return Rule(shown, (verb,), UNCLEAR)
+    if verb not in (CREATE, INSTALL, SEND) and _UNIVERSAL.search(clause):  # "저장소에서 아무것도 수정하지 마"
+        return Rule(shown, (verb,), ALL)
     nouns = _nouns(clause)
     if verb == CREATE:
         return Rule(shown, (verb,), ALL if re.search(r"(새\s*파일|new\s+files?)", clause, re.I) else UNCLEAR)
@@ -464,8 +520,8 @@ class Store:
         db.executescript(SCHEMA)
 
     def save(self, conversation_id: str, rule: Rule, ts: float) -> None:
-        targets = redact(json.dumps({"paths": rule.paths, "functions": rule.functions, "released": rule.released},
-                                    ensure_ascii=False))
+        targets = redact(json.dumps({"paths": rule.paths, "functions": rule.functions, "released": rule.released,
+                                     "allowed": rule.allowed}, ensure_ascii=False))
         values = (redact(rule.sentence), json.dumps(list(rule.verbs), ensure_ascii=False), rule.scope, targets, int(rule.active))
         with self._db:
             if rule.row_id:
@@ -482,5 +538,6 @@ class Store:
         for row in rows:
             targets = json.loads(row["targets"])
             out.append(Rule(row["sentence"], tuple(json.loads(row["verbs"])), row["scope"], targets.get("paths", []),
-                            targets.get("functions", []), targets.get("released", []), bool(row["active"]), row_id=row["id"]))
+                            targets.get("functions", []), targets.get("released", []), bool(row["active"]),
+                            targets.get("allowed", []), row_id=row["id"]))
         return out

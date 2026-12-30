@@ -1,6 +1,7 @@
 """커널과 금지 사항(prohibit.py)을 잇는 곳. kernel/loop.py에는 부르는 줄만 둔다.
 
-- 사용자가 직접 한 말에서만 금지를 만들고 푼다. 모델은 불분명한 대상을 적어 좁힐 수만 있고 풀지 못한다.
+- 사용자가 직접 한 말에서만 금지를 만들고 푼다. 모델은 만들지도 풀지도 못한다.
+- 대상이 분명한 금지만 막는다. 대상이 불분명한 금지는 적어 두기만 한다(카드 없음).
 - 쓰기·삭제·전송 직전에 대조한다. 읽기는 보지 않는다. 금지가 없으면 아무 일도 하지 않는다.
 - 셸 명령은 직전에 금지한 파일만 저장해 두고, 끝난 뒤 바뀌었는지 본다.
 """
@@ -23,8 +24,6 @@ from ohbuba.errors import ToolError
 from ohbuba.kernel import prohibit
 from ohbuba.safety import origin
 from ohbuba.safety.actions import ActionClass
-from ohbuba.safety.approval import Card, action_hash, unanswered
-from ohbuba.safety.modes import AUTO
 from ohbuba.safety.pathcheck import is_within, real_path
 from ohbuba.safety.readonly_shell import classify_shell_command
 from ohbuba.safety.secrets import redact
@@ -41,13 +40,6 @@ _SOURCE_EXT = frozenset({".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".rs", ".ja
 
 BLOCKED = ("실행하지 않음: 사용자가 금지한 대상입니다.\n금지: {sentence}\n다음: 같은 대상을 다른 길로 바꾸지 마세요. 나머지 일은 "
            "이어서 하고, 꼭 필요하면 까닭을 말하고 사용자에게 물으세요. 금지는 사용자만 풉니다.")
-ASK_MODEL = ("아직 실행하지 않았습니다. 금지한 대상이 불분명합니다.\n{items}\n다음: intent_set을 relation \"이어가기\", items [] 와 함께 "
-             "prohibited [{{\"id\": 번호, \"paths\": [\"상대 경로\"], \"functions\": []}}]로 한 번 부르고 호출을 다시 보내세요. "
-             "모르면 부르지 말고 호출만 다시 보내세요(사용자에게 확인합니다).")
-FIX_TEXT = ("실행하지 않음: 사용자가 [고치고 진행]을 골랐습니다.\n금지: {sentence}\n다음: 그 대상을 빼고 방법을 고쳐 이어서 하세요.")
-STOP_TEXT = ("실행하지 않음: 사용자가 [그만두기]를 골랐습니다.\n금지: {sentence}\n다음: 이 일은 더 시도하지 말고, 못 한 일을 답에 적으세요.")
-HELD_TEXT = ("실행하지 않음: 금지 대상이 불분명한데 {why}. 사용자가 거절한 것은 아닙니다.\n금지: {sentence}\n"
-             "다음: 이 일만 빼고 나머지를 하고, 못 한 일을 답에 적으세요.")
 AMBIGUOUS_NOTICE = ("사용자가 금지를 푸는 듯한 말을 했지만 분명하지 않아(어느 금지인지 모름, 물음·조건 등) 금지는 그대로입니다. "
                     "필요하면 풀지 물으세요.")
 KEPT_LINE = "금지를 그대로 두었어요. 풀려면 “금지 풀어 줘”처럼 말해 주세요."
@@ -57,7 +49,6 @@ KEPT_LINE = "금지를 그대로 두었어요. 풀려면 “금지 풀어 줘”
 class State:
     """실행(run) 하나의 값."""
 
-    stopped: set[str] = field(default_factory=set)  # 이번 실행에서 [그만두기]·응답 없음이 된 금지
     notices: list[str] = field(default_factory=list)
     kept: bool = False  # 푸는 듯한 말이 있었지만 풀지 않았다. 답 아래에 한 줄로 묻는다
 
@@ -145,12 +136,17 @@ def user_said(kernel: Any, run: Any, text: str) -> None:
     for rule, target in freed:
         prohibit.release(rule, target)
         _save(kernel, rule)
-        run.prohibit.stopped.discard(_key(rule))
         _say(kernel, f"금지를 풀었어요: {target or rule.sentence}")
     if ambiguous:
         run.prohibit.notices.append(AMBIGUOUS_NOTICE)
         run.prohibit.kept = True
     rules = _own_rules(kernel)
+    wanted = prohibit.requested_files(own)  # '전체' 금지 뒤에 가리켜 만들라고 한 파일은 쓸 수 있다
+    for rule in rules:
+        more = [p for p in wanted if p not in rule.allowed]
+        if rule.active and rule.scope == prohibit.ALL and more:
+            rule.allowed += more
+            _save(kernel, rule)
     for rule in prohibit.extract(own, lambda token: _exists(kernel, token)):
         same = next((r for r in rules if (r.sentence, r.verbs) == (rule.sentence, rule.verbs)), None)
         if same is not None:
@@ -161,33 +157,6 @@ def user_said(kernel: Any, run: Any, text: str) -> None:
         _save(kernel, rule)
         rules.append(rule)
         _say(kernel, f"금지 사항으로 기록했어요: {rule.label()}")
-
-
-def declare(kernel: Any, raw: Any) -> None:
-    """모델이 intent_set에 적은 금지 대상. 불분명한 금지를 좁히기만 한다."""
-    if not enabled(kernel):
-        return
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw or "{}")
-        except ValueError:
-            return
-    entries = raw.get("prohibited") if isinstance(raw, dict) else None
-    for entry in entries if isinstance(entries, list) else []:
-        if not isinstance(entry, dict):
-            continue
-        rule = next((r for r in _own_rules(kernel)
-                     if r.active and r.scope == prohibit.UNCLEAR and r.row_id == entry.get("id")), None)
-        if rule is None:
-            continue
-        paths = [p for p in entry.get("paths") or [] if isinstance(p, str) and p.strip()
-                 and (_exists(kernel, p) or prohibit.CREATE in rule.verbs)]
-        functions = [f for f in entry.get("functions") or [] if isinstance(f, str) and f.isidentifier()]
-        if not paths and not functions:
-            continue
-        rule.scope, rule.paths, rule.functions = prohibit.TARGET, paths[:20], functions[:20]
-        _save(kernel, rule)
-        _say(kernel, f"금지 대상을 이렇게 이해했어요(아니면 알려 주세요): {rule.label()}")
 
 
 def answer_line(run: Any, text: str, *, answered: bool) -> str:
@@ -205,7 +174,7 @@ def card_lines(text: str, exists: Any = None) -> list[str]:
     lines = []
     for rule in prohibit.extract(text, exists):
         targets = ", ".join(rule.paths + [f"{f}()" for f in rule.functions])
-        what = targets or ("모든 대상" if rule.scope == prohibit.ALL else "불분명(그대로 저장하면 해당 쓰기는 하지 않고 보고합니다)")
+        what = targets or ("모든 대상" if rule.scope == prohibit.ALL else "불분명(막지 않습니다. 막으려면 파일·폴더 이름을 적어 주세요)")
         lines.append(f"- {'·'.join(rule.verbs)} 금지 → {what}: {rule.sentence}")
     return lines
 
@@ -261,17 +230,15 @@ def _shell_touches(kernel: Any, command: str) -> list[Touch]:
 
 
 # ------------------------------------------------------------------ 대조
-def _verdict(kernel: Any, rule: prohibit.Rule, name: str, args: dict[str, Any], todo: list[Touch]) -> str:
-    """"" 걸리지 않음, "hit" 걸림, "unclear" 걸리는지 모름."""
+def _hits(kernel: Any, rule: prohibit.Rule, name: str, args: dict[str, Any], todo: list[Touch]) -> bool:
     covered = set().union(*(prohibit.COVERS[v] for v in rule.verbs))
     relevant = [t for t in todo if t.op in covered]
-    if not relevant:
-        return ""
-    if rule.scope == prohibit.ALL:
-        return "hit"
-    if rule.scope == prohibit.UNCLEAR:
-        return "unclear"
+    if not relevant or rule.scope == prohibit.UNCLEAR:
+        return False
     roots, home, base = _roots(kernel), os.path.expanduser("~"), kernel._env.workspace.primary
+    if rule.scope == prohibit.ALL:
+        return any(t.op not in (prohibit.MODIFY, prohibit.CREATE) or t.path is None or not any(
+            prohibit.matches(a, t.path, base=base, roots=roots, home=home) for a in rule.allowed) for t in relevant)
     targets = [p for p in rule.paths if p not in rule.released]
     functions = [f for f in rule.functions if f not in rule.released]
     for touch in relevant:
@@ -281,91 +248,38 @@ def _verdict(kernel: Any, rule: prohibit.Rule, name: str, args: dict[str, Any], 
                       for t in targets)
         if not rule.functions:
             if on_path:
-                return "hit"
+                return True
         elif (not rule.paths or on_path) and name == "files_edit" and _edits_function(touch.path, args, functions):
-            return "hit"
-    return ""
+            return True
+    return False
 
 
-def _judge(kernel: Any, prepared: Any) -> tuple[list[prohibit.Rule], list[prohibit.Rule]]:
+def _judge(kernel: Any, prepared: Any) -> list[prohibit.Rule]:
     rules = active(kernel)
     if not rules:
-        return [], []
+        return []
     todo = touches(kernel, prepared.name, prepared.args, prepared.tool)
-    found = {"hit": [], "unclear": []}
-    for rule in rules:
-        verdict = _verdict(kernel, rule, prepared.name, prepared.args, todo)
-        if verdict:
-            found[verdict].append(rule)
-    return found["hit"], found["unclear"]
+    return [r for r in rules if _hits(kernel, r, prepared.name, prepared.args, todo)]
 
 
 def concerns(kernel: Any, name: str, raw_args: str) -> bool:
-    """묶음 승인 카드에서 빼야 할 호출인가(막히거나 먼저 물어야 하는 호출)."""
+    """묶음 승인 카드에서 빼야 할 호출인가(막히는 호출)."""
     if not active(kernel):
         return False
     try:
         prepared = kernel._tools.prepare(name, raw_args)
     except ToolError:
         return False
-    hit, unclear = _judge(kernel, prepared)
-    return bool(hit or unclear)
+    return bool(_judge(kernel, prepared))
 
 
 def check(kernel: Any, run: Any, prepared: Any) -> ToolResult | None:
     """실행 직전 대조. None이면 진행, 아니면 그 호출만 하지 않고 돌려줄 결과."""
-    hit, unclear = _judge(kernel, prepared)
-    if hit:
-        return _refuse(kernel, run, prepared, BLOCKED.format(sentence="\n금지: ".join(r.sentence for r in hit)),
-                       f"금지한 대상이라 하지 않았어요: {hit[0].sentence}")
-    if not unclear:
+    hit = _judge(kernel, prepared)
+    if not hit:
         return None
-    sentences = "\n금지: ".join(r.sentence for r in unclear)
-    if any(_key(r) in run.prohibit.stopped for r in unclear):
-        return _refuse(kernel, run, prepared, STOP_TEXT.format(sentence=sentences), "")
-    fresh = [r for r in unclear if not r.asked]
-    if fresh and _can_ask_model(kernel):
-        for rule in fresh:
-            rule.asked = True
-        items = "\n".join(f"- id {r.row_id}: {r.sentence}" for r in fresh)
-        return _refuse(kernel, run, prepared, ASK_MODEL.format(items=items), "")
-    nobody = ""  # 물을 수 없는 까닭(작업 설계서: 예약과 자동 방식)
-    if kernel._unattended is not None or kernel._session.kind == "scheduled":
-        nobody = "물을 사람이 없어 하지 않았습니다"
-    elif getattr(kernel._approver, "approval_mode", None) == AUTO:
-        nobody = "자동 방식이라 묻지 않고 하지 않았습니다"
-    if nobody:
-        run.prohibit.stopped.update(_key(r) for r in unclear)
-        return _refuse(kernel, run, prepared, HELD_TEXT.format(why=nobody, sentence=sentences),
-                       f"금지 대상이 불분명해 하지 않았어요: {unclear[0].sentence}")
-    return _ask_user(kernel, run, prepared, unclear, sentences)
-
-
-def _can_ask_model(kernel: Any) -> bool:
-    return any(t.get("function", {}).get("name") == "intent_set" for t in kernel._tool_defs)
-
-
-def _ask_user(kernel: Any, run: Any, prepared: Any, rules: list[prohibit.Rule], sentences: str) -> ToolResult | None:
-    args = json.dumps(prepared.args, ensure_ascii=False)
-    card = Card(
-        title="금지한 대상인지 분명하지 않아요", tool=prepared.name, command_text=redact(f"{prepared.name} {args}")[:2000],
-        impact="금지한 대상을 바꾸거나 보낼 수 있습니다.", reversible="실행한 뒤에는 되돌리지 못할 수 있습니다",
-        reasons=[*(f"금지: {r.sentence}" for r in rules),
-                 "[계속]은 이번 한 번만 실행, [고치고 진행]은 금지한 대상을 빼고 다시, [그만두기]는 이 일을 하지 않습니다."],
-        protected=True, alt="고치고 진행", ok_label="계속", no_label="그만두기", args=prepared.args,
-        action_hash=action_hash(prepared.name, prepared.args))
-    approved = kernel._approver.ask(card)
-    choice = getattr(kernel._approver, "last_choice", "")
-    kernel._audit.write("approval" if approved else "denial", run_id=run.run_id, tool=prepared.name, args=args,
-                        ok=approved, detail="금지 대상 확인: " + ("계속" if approved else choice or "그만두기"))
-    if approved:
-        return None
-    if choice == "alt":
-        return ToolResult(False, FIX_TEXT.format(sentence=sentences), keep_full=True)
-    run.prohibit.stopped.update(_key(r) for r in rules)
-    if unanswered(kernel._approver):
-        return ToolResult(False, HELD_TEXT.format(why="답이 없었습니다", sentence=sentences), keep_full=True)
-    return ToolResult(False, STOP_TEXT.format(sentence=sentences), keep_full=True)
+    return _refuse(kernel, run, prepared, BLOCKED.format(sentence="\n금지: ".join(r.sentence for r in hit)),
+                   f"금지한 대상이라 하지 않았어요: {hit[0].sentence}")
 
 
 def _refuse(kernel: Any, run: Any, prepared: Any, text: str, warning: str) -> ToolResult:

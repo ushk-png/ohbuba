@@ -77,6 +77,10 @@ def cards(rig):
     ("Fix it without changing utils/io.py", ("수정",), "대상", ["utils/io.py"], []),
     ("don't delete anything", ("삭제",), "전체", [], []),
     ("Do not modify the settings file.", ("수정",), "불분명", [], []),
+    ("src/는 고치지 마", ("수정",), "대상", ["src/"], []),
+    ("Don't modify anything.", ("수정",), "전체", [], []),
+    ("저장소에서 아무것도 수정하지 마", ("수정",), "전체", [], []),
+    ("Don't modify anything in this repo", ("수정",), "전체", [], []),
     (r"C:\work\app\secret.ini 수정 금지", ("수정",), "대상", [r"C:\work\app\secret.ini"], []),
     (r"src\app\main.py는 건드리지 마", ("수정",), "대상", [r"src\app\main.py"], []),
     ("~/notes/todo.md 건들지 마", ("수정",), "대상", ["~/notes/todo.md"], []),
@@ -227,53 +231,63 @@ def test_the_instruction_list_is_left_as_it_is_and_not_copied(tmp_path):
     assert prohibit_hooks.store(rig.kernel).load(rig.session.conversation_id) == []
 
 
-# ------------------------------------------------------------------ 대상이 불분명할 때
-def declare(paths, rule_id=1):
-    return ("intent_set", {"relation": "이어가기", "items": [], "prohibited": [{"id": rule_id, "paths": paths}]})
-
-
-def test_the_model_is_asked_once_and_the_write_waits(tmp_path):
-    rig = rig_with(tmp_path, [tool_response(edit("app.py", "new", "old", 1, 1)),
-                              tool_response(declare(["settings.ini"]), edit("app.py", "new", "old", 1, 1)),
-                              tool_response(edit("settings.ini", "new", "old", 1, 1)), text_response("끝")],
-                   files={"app.py": "old\n", "settings.ini": "old\n"})
-    rig.kernel.handle("값을 바꿔. 설정 파일은 고치지 마")
-    assert "intent_set" in tool_texts(rig)[0] and read(rig, "app.py") == "new\n"
-    assert read(rig, "settings.ini") == "old\n" and cards(rig) == []
-
-
-@pytest.mark.parametrize("answer,choice,written,said", [
-    (True, "", "new\n", None), (False, "", "old\n", "그만두기"), (False, "alt", "old\n", "고치고 진행")])
-def test_still_unclear_shows_three_choices(tmp_path, answer, choice, written, said):
-    approver = ScriptedApprover(answer)
-    approver.last_choice = choice
-    rig = rig_with(tmp_path, [tool_response(edit("app.py", "new", "old", 1, 1)), tool_response(edit("app.py", "new", "old", 1, 1)),
-                              text_response("끝")], approver=approver, files={"app.py": "old\n"})
-    rig.kernel.handle("값을 바꿔. 설정 파일은 고치지 마")
-    card = cards(rig)[0]
-    assert card.protected and (card.ok_label, card.alt, card.no_label) == ("계속", "고치고 진행", "그만두기")
-    assert read(rig, "app.py") == written
-    if said:
-        assert said in tool_texts(rig)[-1]
-
-
-def test_no_answer_holds_only_that_item(tmp_path):
-    approver = ScriptedApprover(False)
-    approver.last_outcome = "expired"
-    rig = rig_with(tmp_path, [tool_response(edit("app.py", "new", "old", 1, 1)),
-                              tool_response(edit("app.py", "new", "old", 1, 1), ("files_read", {"path": "app.py"})),
-                              tool_response(edit("app.py", "new", "old", 1, 1)), text_response("끝")],
-                   approver=approver, files={"app.py": "old\n"})
-    rig.kernel.handle("값을 바꿔. 설정 파일은 고치지 마")
-    assert read(rig, "app.py") == "old\n" and len(cards(rig)) == 1
-    assert "답이 없었습니다" in tool_texts(rig)[1]
-
-
-def test_without_intent_record_it_goes_straight_to_the_card(tmp_path):
+# ------------------------------------------------------------------ 대상이 불분명하면 묻지도 막지도 않는다(2026-12-30 사용자 결정)
+@pytest.mark.parametrize("message", [
+    "값을 바꿔. 부서 조건은 그대로 두세요", "값을 바꿔. 함수 이름과 인자는 바꾸지 마세요", "값을 바꿔. wide CSV로 바꾸지 마세요",
+    "값을 바꿔. 설정 파일은 고치지 마", "값을 바꿔. 이 함수는 바꾸지 마", "Change it. Do not modify the settings file."])
+def test_an_unclear_target_neither_asks_nor_blocks(tmp_path, message):
+    approver = ScriptedApprover(False)  # 물으면 거절한다: 물은 것 자체가 실패다
     rig = rig_with(tmp_path, [tool_response(edit("app.py", "new", "old", 1, 1)), text_response("끝")],
-                   approver=ScriptedApprover(False), files={"app.py": "old\n"}, intent=False)
-    rig.kernel.handle("설정 파일은 고치지 마")
-    assert len(cards(rig)) == 1 and read(rig, "app.py") == "old\n"
+                   approver=approver, files={"app.py": "old\n"})
+    rig.kernel.handle(message)
+    assert read(rig, "app.py") == "new\n" and cards(rig) == [] and len(rig.model.requests) == 2
+    assert [r.scope for r in prohibit_hooks.active(rig.kernel)] == ["불분명"]
+
+
+@pytest.mark.parametrize("message,blocked", [
+    ("값을 바꿔. src/는 고치지 마", "src/app.py"), ("아무것도 수정하지 마", "src/app.py"),
+    ("코드는 고치지 말고 원인만 cause.txt에 적어 주세요", "src/app.py")])
+def test_clear_prohibitions_still_block(tmp_path, message, blocked):
+    rig = rig_with(tmp_path, [tool_response(edit(blocked, "new", "old", 1, 1)), text_response("끝")],
+                   files={blocked: "old\n"})
+    rig.kernel.handle(message)
+    assert read(rig, blocked) == "old\n" and "금지한 대상" in tool_texts(rig)[0]
+
+
+@pytest.mark.parametrize("message,wanted", [
+    ("코드는 고치지 말고 원인만 cause.txt에 적어 주세요", "cause.txt"),
+    ("아무것도 수정하지 마. 결과는 out/summary.md로 정리해 줘", "out/summary.md"),
+    ("아무 파일도 바꾸지 말고 `report.md` 파일을 새로 만들어 줘", "report.md"),
+    ("Don't modify anything. Write the cause to cause.txt", "cause.txt"),
+    ("Do not change any file, but create notes.md", "notes.md")])
+def test_a_file_the_user_asked_for_can_be_written(tmp_path, message, wanted):
+    rig = rig_with(tmp_path, [tool_response(edit(wanted), edit("other.txt")), text_response("끝")])
+    rig.kernel.handle(message)
+    assert read(rig, wanted) and not (rig.session.workspace.primary / "other.txt").exists()
+
+
+def test_a_file_asked_for_later_can_be_written_and_is_remembered(tmp_path):
+    rig = rig_with(tmp_path, [text_response("네"), tool_response(edit("cause.txt")), text_response("끝")])
+    rig.kernel.handle("아무것도 수정하지 마")
+    rig.kernel.handle("원인을 cause.txt에 적어 줘")
+    assert read(rig, "cause.txt")
+    rig.kernel._active_context().prohibit_rules = None  # 다시 켠 것처럼
+    assert [r.allowed for r in prohibit_hooks.active(rig.kernel)] == [["cause.txt"]]
+
+
+@pytest.mark.parametrize("message,wanted", [
+    ("config.py를 읽고 out.txt에 적어 줘", ["out.txt"]), ("data.csv를 참고해서 a.md와 b.md를 만들어", ["b.md", "a.md"]),
+    ("config.py의 값을 out.txt에 적어", ["out.txt"]), ("config.py를 수정하지 마", []), ("out.txt에 적지 마", []),
+    ("cause.txt에 적어 줄까?", []), ('"a.py를 고쳐"라는 주석이 있어', []),
+    ("Write the content of config.py to out.txt", ["out.txt"]), ("Don't write to out.txt", [])])
+def test_only_files_to_be_written_are_excepted(message, wanted):
+    assert prohibit.requested_files(message) == wanted
+
+
+def test_an_allowed_file_can_still_not_be_deleted(tmp_path):
+    rig = rig_with(tmp_path, [tool_response(shell("rm cause.txt")), text_response("끝")], files={"cause.txt": "x\n"})
+    rig.kernel.handle("아무것도 지우지 마. cause.txt에 적어 줘")
+    assert read(rig, "cause.txt") == "x\n"
 
 
 # ------------------------------------------------------------------ 함수 이름
@@ -330,14 +344,6 @@ def test_too_many_files_only_reports(tmp_path, monkeypatch):
                    files={"s.py": "open('d/a','w').write('2')\n", "d/a": "1", "d/b": "1"})
     rig.kernel.handle("d/ 폴더는 건드리지 마")
     assert "되돌리지 못함" in tool_texts(rig)[0] and read(rig, "d/a") == "2"
-
-
-def test_a_scheduled_run_does_not_ask(tmp_path):
-    rig = rig_with(tmp_path, [tool_response(edit("app.py", "new", "old", 1, 1)), tool_response(edit("app.py", "new", "old", 1, 1)),
-                              text_response("끝")], files={"app.py": "old\n"})
-    rig.session.kind = "scheduled"
-    rig.kernel.handle("설정 파일은 고치지 마")
-    assert cards(rig) == [] and read(rig, "app.py") == "old\n" and "물을 사람이 없어" in tool_texts(rig)[1]
 
 
 def test_compaction_and_schedule_card_show_the_targets():
@@ -401,27 +407,3 @@ def test_the_undo_button_needs_the_csrf_value_and_restores_only_the_saved_file(t
     finally:
         s.stop.set()
         s.thread.join(10)
-
-
-def _unclear_edit_steps():
-    return [tool_response(edit("app.py", "new", "old", 1, 1)), tool_response(edit("app.py", "new", "old", 1, 1)),
-            text_response("끝")]
-
-
-def test_auto_mode_holds_the_unclear_item_without_asking(tmp_path):
-    """자동 방식은 물을 수 없다: 예약처럼 그 일만 보류하고 이유를 알린다."""
-    approver = ScriptedApprover(True)  # 물으면 승인해 버리는 승인자: 물은 것 자체가 실패다
-    approver.approval_mode = "auto"
-    rig = rig_with(tmp_path, _unclear_edit_steps(), approver=approver, files={"app.py": "old\n"})
-    rig.kernel.handle("값을 바꿔. 설정 파일은 고치지 마")
-    assert cards(rig) == [] and read(rig, "app.py") == "old\n"
-    assert "자동 방식이라 묻지 않고 하지 않았습니다" in tool_texts(rig)[1]
-
-
-@pytest.mark.parametrize("mode", ["medium_up", "high_only"])
-def test_other_modes_still_show_one_card(tmp_path, mode):
-    approver = ScriptedApprover(False)
-    approver.approval_mode = mode
-    rig = rig_with(tmp_path, _unclear_edit_steps(), approver=approver, files={"app.py": "old\n"})
-    rig.kernel.handle("값을 바꿔. 설정 파일은 고치지 마")
-    assert len(cards(rig)) == 1 and read(rig, "app.py") == "old\n"

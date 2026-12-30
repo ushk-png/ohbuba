@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ohbuba import workbench
-from ohbuba.kernel import intent, methods, prohibit_hooks
+from ohbuba.kernel import intent, methods
 from ohbuba.kernel.work_contract import NOTICE_HEAD, Requirement
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.readonly_shell import classify_shell_command
@@ -103,7 +103,6 @@ def strip(kernel: Any, run: Any, response: Any) -> Any:
 
 def record(kernel: Any, raw: Any, *, path: str = "tool") -> str:
     """기록 하나를 항목에 반영하고 저장한다. 돌려주는 글은 intent_set의 도구 결과다."""
-    prohibit_hooks.declare(kernel, raw)  # 불분명한 금지의 대상(이해 기록을 꺼 두었어도 받는다)
     if not enabled(kernel):
         return "이해 기록이 꺼져 있습니다. 그대로 진행하세요."
     parsed = intent.parse(raw)

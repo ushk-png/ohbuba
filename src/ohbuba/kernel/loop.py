@@ -2826,9 +2826,6 @@ class Kernel:
                     continue
                 wait0 = self._approval_wait()
                 stall_batch_approvals = stall_notice.approvals_mark(self)
-                for call in response.tool_calls:  # 같은 응답에 적은 금지 대상은 쓰기 전에 먼저 반영한다
-                    if call.name == intent_hooks.TOOL_NAME:
-                        prohibit_hooks.declare(self, call.arguments)
                 held = intent_hooks.hold_writes(self, run, response.tool_calls)  # 기록 없는 첫 쓰기는 한 번만 되돌린다
                 batched = self._batch_verdicts(run, [
                     c for c in response.tool_calls

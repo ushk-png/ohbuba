@@ -9,6 +9,7 @@ import threading
 import pytest
 
 from ohbuba.compare import method_lines, runner
+from ohbuba.compare import web as compare_web
 from ohbuba.compare.store import Store
 from ohbuba.config import ohbuba_home
 from ohbuba.kernel import intent_hooks
@@ -200,3 +201,28 @@ def test_suspect_knowhow_is_compared_with_and_without(web):
     assert (first["before"], first["after"]) == (3, 0), run  # 뺀 쪽에서 새로 실패
     assert ((ohbuba_home() / "safety" / "knowhow.jsonl").read_bytes(), links.load_meta(ohbuba_home())) == before
     assert view(web)["suspects"] == [{"ref": item.id, "text": line}]
+
+
+def test_view_keeps_the_result_when_the_run_ends_while_it_reads(web, monkeypatch):
+    """기록을 읽은 직후 비교가 끝나도 끝난 판정을 '꺼짐'으로 덮지 않는다."""
+    turn_on(web)
+    store = Store(ohbuba_home())
+    record = {"id": 1, "kind": "version", "ref": "v", "type_id": FIX, "state": "running"}
+    store.put(store.runs_path, record)
+    alive = [True]
+    rows = Store.rows
+
+    def rows_then_finish(self, path):
+        found = rows(self, path)
+        if path == self.runs_path and alive[0]:
+            alive[0] = False
+            self.put(path, {**record, "state": "done"})
+        return found
+
+    class Job:
+        def running(self):
+            return alive[0]
+
+    monkeypatch.setattr(Store, "rows", rows_then_finish)
+    compare_web.view(web.kernel, Job())
+    assert rows(store, store.runs_path)[0]["state"] == "done"
