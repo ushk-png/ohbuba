@@ -413,6 +413,37 @@ def test_resend_baseline_grows_by_the_searches_done(ohbuba_home):
     ClaudeCliModel(runner, log=log.append).complete(request(web_search=True))
     assert len(runner.calls) == 1 and log == []
     stuck = stream_out(num_turns=5)  # 검색 1번인데 5턴: 도구를 직접 부르려다 막힌 것
-    runner = FakeRunner(stuck, stream_out(num_turns=3, calls=[CALL]))
+    runner = FakeRunner(stuck, answer("", [CALL], num_turns=2))
     response = ClaudeCliModel(runner, log=log.append).complete(request(web_search=True))
-    assert len(runner.calls) == 2 and [c.name for c in response.tool_calls] == ["files_read"] and len(response.searches) == 2
+    assert len(runner.calls) == 2 and [c.name for c in response.tool_calls] == ["files_read"] and len(response.searches) == 1
+
+
+class SearchingRunner(FakeRunner):
+    """첫 호출은 검색에 성공한 뒤 도구를 직접 부르려다 막힌다. 그 뒤에도 WebSearch가 열려 있으면 모델은 다시 검색한다."""
+
+    def __call__(self, args, *, stdin="", cwd=None, timeout=60.0):
+        if "auth" not in args:
+            if not self.calls:
+                self.results = [stream_out(num_turns=5)]
+            elif "WebSearch" in args:
+                self.results = [stream_out(num_turns=3, calls=[CALL])]
+            else:
+                self.results = [answer("읽을게요", [CALL], num_turns=2)]
+        return super().__call__(args, stdin=stdin, cwd=cwd, timeout=timeout)
+
+
+def test_a_resend_does_not_search_again_and_keeps_the_results(ohbuba_home):
+    runner = SearchingRunner()
+    response = ClaudeCliModel(runner, log=lambda line: None).complete(request(web_search=True))
+    assert len(runner.calls) == 2 and [s.query for s in response.searches] == ["서울 날씨"]
+    assert "WebSearch" not in runner.calls[1]["args"]
+    assert "Web search results" in runner.calls[1]["stdin"] and "서울 날씨" in runner.calls[1]["stdin"]
+
+
+def test_a_resend_after_a_failed_search_may_search_again(ohbuba_home):
+    events = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "q", "name": "WebSearch", "input": {"query": "x"}}]}},
+              {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "q", "is_error": True, "content": "실패"}]}},
+              {"type": "result", "is_error": False, "num_turns": 5, "structured_output": {"text": "t", "tool_calls": []}, "usage": {}}]
+    runner = FakeRunner(Completed(0, "\n".join(json.dumps(e) for e in events), ""), stream_out(num_turns=3, calls=[CALL]))
+    ClaudeCliModel(runner, log=lambda line: None).complete(request(web_search=True))
+    assert "WebSearch" in runner.calls[1]["args"] and "직전 시도의 웹 검색 결과" not in runner.calls[1]["stdin"]
