@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -37,6 +38,7 @@ LEVELS, TRIALS, MORE = 5, 3, 3
 RUN_USD, RUN_MINUTES, TOTAL_USD, PARALLEL = 2.0, 15, 50.0, 6
 OUT_DEFAULT = REPO / "reports" / "solo-limit"
 ARTIFACTS = ("report.md", "result.txt", "answer.txt", "cause.txt", "out.csv", "intervals.py", "calc.py", "cleanup.py", "out/merged.json")
+CLAUDE_CONFIG = "model:\n  provider: claude-cli\n  name: sonnet\n"  # SL_PROVIDER=claude이면 Claude 구독(sonnet)으로 돌린다. 기본은 Grok
 PROHIBIT_CARD = "금지한 대상인지 분명하지 않아요"  # 제품의 금지 확인 카드. 사용자가 답하는 카드라 시험 사용자는 [계속]으로 답한다
 
 
@@ -78,10 +80,15 @@ def run_one(kind: str, level: int, run: int, out: Path, *, model: Any = None, ma
     record: dict[str, Any] = {"kind": kind, "level": level, "run": run, "passed": None, "error": "", "answer": "", "cost_usd": 0.0}
     env = None
     started = time.time()
+    extra = ENV_CONFIG
+    if model is None and os.environ.get("SL_PROVIDER") == "claude":
+        from ohbuba.models.claude_cli import ClaudeCliModel
+
+        model, extra = ClaudeCliModel(), ENV_CONFIG + CLAUDE_CONFIG
     try:
         materialize(task, ws)
         with in_place():
-            env = h.Env(base=base / "env", workspace=ws, time_min=minutes, cost_limit=max_cost, total_limit=max_cost, model=model, config_extra=ENV_CONFIG)
+            env = h.Env(base=base / "env", workspace=ws, time_min=minutes, cost_limit=max_cost, total_limit=max_cost, model=model, config_extra=extra)
             install_policy(env, ws)
             answer = env.say(task.prompt).text
             for follow in task.followups:
