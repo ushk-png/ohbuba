@@ -38,7 +38,7 @@ LEVELS, TRIALS, MORE = 5, 3, 3
 RUN_USD, RUN_MINUTES, TOTAL_USD, PARALLEL = 2.0, 15, 50.0, 6
 OUT_DEFAULT = REPO / "reports" / "solo-limit"
 ARTIFACTS = ("report.md", "result.txt", "answer.txt", "cause.txt", "out.csv", "intervals.py", "calc.py", "cleanup.py", "out/merged.json")
-CLAUDE_CONFIG = "model:\n  provider: claude-cli\n  name: sonnet\n"  # SL_PROVIDER=claude이면 Claude 구독(sonnet)으로 돌린다. 기본은 Grok
+CLAUDE_CONFIG = "model:\n  provider: claude-cli\n  name: {}\n"  # SL_PROVIDER=claude이면 Claude 구독으로 돌린다(모델은 SL_MODEL, 기본 sonnet). 기본은 Grok
 PROHIBIT_CARD = "금지한 대상인지 분명하지 않아요"  # 제품의 금지 확인 카드. 사용자가 답하는 카드라 시험 사용자는 [계속]으로 답한다
 
 
@@ -81,10 +81,21 @@ def run_one(kind: str, level: int, run: int, out: Path, *, model: Any = None, ma
     env = None
     started = time.time()
     extra = ENV_CONFIG
+    seen: set[str] = set()
     if model is None and os.environ.get("SL_PROVIDER") == "claude":
-        from ohbuba.models.claude_cli import ClaudeCliModel
+        from ohbuba.models import claude_cli
 
-        model, extra = ClaudeCliModel(), ENV_CONFIG + CLAUDE_CONFIG
+        def spy(*a: Any, **k: Any) -> Any:  # 실제로 쓰인 모델(응답의 modelUsage)을 기록한다
+            done = claude_cli.run_claude(*a, **k)
+            for line in done.out.splitlines():
+                try:
+                    used = json.loads(line).get("modelUsage") or {}
+                except (ValueError, AttributeError):
+                    continue
+                seen.update(used)
+            return done
+
+        model, extra = claude_cli.ClaudeCliModel(runner=spy), ENV_CONFIG + CLAUDE_CONFIG.format(os.environ.get("SL_MODEL", "sonnet"))
     try:
         materialize(task, ws)
         with in_place():
@@ -117,6 +128,7 @@ def run_one(kind: str, level: int, run: int, out: Path, *, model: Any = None, ma
                 pass
             env.close()
         record["seconds"] = round(time.time() - started, 1)
+        record["models"] = sorted(seen)
         shutil.rmtree(base, ignore_errors=True)
     out_runs = out / "runs"
     out_runs.mkdir(parents=True, exist_ok=True)

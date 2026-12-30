@@ -94,6 +94,13 @@ def test_tool_output_cannot_forge_a_message_boundary(ohbuba_home):
     assert not prompt.startswith("/")
 
 
+def test_system_prompt_ends_with_the_response_rule(ohbuba_home):
+    """말을 일반 글로 쓰고 구조화 출력은 비우는 일을 줄이는 문장이 도구가 있든 없든 시스템 글 끝에 들어간다."""
+    for tools in (TOOLS, []):
+        system, _ = claude_cli.serialize(request(tools=tools))
+        assert system.endswith(claude_cli.RESPONSE_RULE) and "StructuredOutput의 text" in system
+
+
 @pytest.mark.parametrize("name", sorted(claude_cli.DROP_ENV))
 def test_child_env_drops_variables_that_change_billing_or_server(monkeypatch, name):
     monkeypatch.setenv(name, "x")
