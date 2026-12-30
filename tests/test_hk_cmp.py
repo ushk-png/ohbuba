@@ -255,3 +255,44 @@ def test_a_log_fixed_refuses_unfixed_compact_code(monkeypatch):
     monkeypatch.setattr(compact, "SUMMARY_ASK", "지금까지의 대화를 요약하세요")
     with pytest.raises(lrun.Stop, match="고친 압축 코드가 아닙니다"):
         hk.cmd_a_log_fixed(())
+
+
+def test_variant_h_turns_on_only_plan_enforce_steps(tmp_path, monkeypatch):
+    from ohbuba.config import load_config
+
+    def parsed(variant):
+        runner = hk.HkRunner(tmp_path / f"o{variant or 'A'}", agent=object(), agent_spy=None, judge=object(), judge_spy=None, variant=variant)
+        home = tmp_path / f"home{variant or 'A'}"
+        home.mkdir()
+        (home / "config.yaml").write_text("config_version: 1\n" + runner.env_config, encoding="utf-8")
+        monkeypatch.setenv("OHBUBA_HOME", str(home))
+        return load_config()
+
+    base, h = parsed(""), parsed("H")
+    assert base.raw["plan"]["enforce_steps"] is False and h.raw["plan"]["enforce_steps"] is True
+    assert (h.provider, h.model_name) == (base.provider, base.model_name) == ("claude-cli", "haiku")
+    assert h.raw["limits"] == base.raw["limits"]  # 다른 설정은 그대로
+
+
+def test_agent_stats_counts_compactions_and_continuation(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "state.db"
+    conn = sqlite3.connect(db)
+    conn.executescript("CREATE TABLE events(id INTEGER PRIMARY KEY, kind TEXT); CREATE TABLE tool_calls(id INTEGER PRIMARY KEY, name TEXT);")
+    conn.executemany("INSERT INTO events(kind) VALUES (?)", [("plan_steps_nudge",), ("auto_compact",)])
+    conn.executemany("INSERT INTO tool_calls(name) VALUES (?)", [("plan_set",), ("shell_run",)])
+    conn.commit()
+    conn.close()
+
+    def rows(spec):
+        return [{"purpose": p, "tool_calls": n} for p, n in spec]
+
+    cont = hk.agent_stats(db, rows([("chat", 1), ("compact", 0), ("chat", 2), ("chat", 0)]))
+    assert cont["compactions"] == 1 and cont["first_call_after_compact_used_tools"] == [True] and cont["tool_calls_after_last_compact"] == 2
+    assert cont["events"] == {"plan_steps_nudge": 1, "auto_compact": 1} and cont["tools"] == {"plan_set": 1, "shell_run": 1}
+    cut = hk.agent_stats(db, rows([("chat", 1), ("compact", 0), ("chat", 0)]))  # 압축 뒤 도구 없이 끝남
+    assert cut["first_call_after_compact_used_tools"] == [False] and cut["tool_calls_after_last_compact"] == 0
+    none = hk.agent_stats(db, rows([("chat", 1), ("compact", 0)]))  # 압축 뒤 호출이 없음
+    assert none["first_call_after_compact_used_tools"] == [None]
+    assert hk.agent_stats(db, rows([("chat", 1)]))["compactions"] == 0

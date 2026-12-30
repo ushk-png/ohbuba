@@ -7,6 +7,7 @@
   a-toolfail     후보 가: toolfail 5단계 A를 같은 문제(번호 0, 1, 2)로 한 번씩(r1~r3)
   a-log [--more] 후보 나: log 1단계부터 A 한 번(r1). 9점 미만이면 멈춘다. --more는 그 단계 A를 r2, r3에 더한다
   d --kind toolfail|log   실패한 문제의 D를 r1~r3에 한 번씩
+  h-log, d-log [--rep N]  로그 1단계를 H(solo + plan.enforce_steps만 켬) 또는 D로 한 번씩(폴더 h1~h3, d1~d3)
   status         모델 호출 없이 지금까지의 시도와 누적 비용
 
 에이전트, 흐름 코드 작성, 하위 에이전트는 모두 claude-haiku-5-5이고 채점 판정 호출만 Sonnet이다. 설정이 안 읽히거나
@@ -22,8 +23,10 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -130,18 +133,41 @@ def diff_usage(now: dict[str, dict[str, int]], before: dict[str, dict[str, int]]
     return out
 
 
+def agent_stats(db: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """에이전트 하나의 기록(state.db): 압축 횟수, 압축 뒤 이어서 일했는지, 계획 도구, 재촉 이벤트."""
+    conn = sqlite3.connect(db, timeout=10)
+    try:
+        events = [k for (k,) in conn.execute("SELECT kind FROM events ORDER BY id")]
+        tools = [n for (n,) in conn.execute("SELECT name FROM tool_calls ORDER BY id")]
+    finally:
+        conn.close()
+    purposes, used = [r["purpose"] for r in rows], [r["tool_calls"] or 0 for r in rows]
+    compacts = [i for i, p in enumerate(purposes) if p == "compact"]
+    first_after = []  # 압축마다: 바로 다음 일반 호출이 도구를 불렀는가(다음 호출이 없으면 None)
+    for i in compacts:
+        nxt = next((used[j] for j in range(i + 1, len(rows)) if purposes[j] != "compact"), None)
+        first_after.append(None if nxt is None else nxt > 0)
+    return {"calls": len(rows), "compactions": len(compacts), "first_call_after_compact_used_tools": first_after,
+            "tool_calls_after_last_compact": sum(used[compacts[-1] + 1:]) if compacts else None,
+            "tools": dict(Counter(tools)), "events": dict(Counter(events))}
+
+
 class HkRunner(lrun.Runner):
     """flow-long의 Runner를 Claude Haiku로 돌린다. 시도 상한 $1.5, 전체 상한은 모든 폴더(r1~r3, 확인)의 합이다."""
 
     def __init__(self, out: Path, *, agent: Any, agent_spy: ModelSpy | None, judge: Any, judge_spy: ModelSpy | None,
                  run_index: int = 0, root: Path | None = None, total_limit: float = TOTAL_USD, attempt_usd: float = ATTEMPT_USD,
-                 **kw: Any) -> None:
+                 variant: str = "", **kw: Any) -> None:
         if agent is None or judge is None:
             raise Stop("에이전트 모델이나 판정 모델이 없어 시작하지 않습니다(기본 모델로 넘어가지 않습니다).")
         super().__init__(out, model=agent, total_limit=total_limit, attempt_usd=attempt_usd, **kw)
         self.spy, self.judge_spy, self.judge_model = agent_spy, judge_spy, judge
         self.run_index, self.root = run_index, root or out.parent
         self.env_config = lrun.ENV_CONFIG + CLAUDE_CONFIG.format(HAIKU_ALIAS)
+        self.variant = variant  # "H"는 solo에 plan.enforce_steps만 켠다. 다른 설정은 그대로
+        if variant == "H":
+            self.env_config += "plan:\n  enforce_steps: true\n"
+        self.stats: list[dict[str, Any]] = []
         self.ask_config, self.judge_config = CLAUDE_CONFIG.format(HAIKU_ALIAS), CLAUDE_CONFIG.format(JUDGE_ALIAS)
         old = f"환산 ${lflow.MAX_COST_USD:g}"
         assert old in lflow.WRITER_SYSTEM
@@ -210,7 +236,19 @@ class HkRunner(lrun.Runner):
     def attempt(self, kind: str, stage: int, method: str) -> dict[str, Any]:
         self._mark = (copy.deepcopy(self.spy.usage) if self.spy else {}, copy.deepcopy(self.judge_spy.usage) if self.judge_spy else {},
                       len(self.judge_lines()))
-        return super().attempt(kind, stage, method)
+        self.stats = []
+        original = lrun.tr.read_calls
+
+        def read_and_note(db: Path) -> list[dict[str, Any]]:
+            rows = original(db)
+            self.stats.append(agent_stats(db, rows))
+            return rows
+
+        lrun.tr.read_calls = read_and_note
+        try:
+            return super().attempt(kind, stage, method)
+        finally:
+            lrun.tr.read_calls = original
 
     def extra_record(self) -> dict[str, Any]:
         self.guard()
@@ -220,7 +258,15 @@ class HkRunner(lrun.Runner):
         judged = self.judge_lines()[self._mark[2]:]
         judge = {"calls": len(judged), "cost_usd": round(sum(r["usd"] for r in judged), 6),
                  "models": diff_usage(self.judge_spy.usage, self._mark[1]) if self.judge_spy else {}}
-        return {"problem_run": self.run_index, "models": models, "judge": judge}
+        events = Counter()
+        tools = Counter()
+        for st in self.stats:
+            events.update(st["events"])
+            tools.update(st["tools"])
+        return {"problem_run": self.run_index, "models": models, "judge": judge, "variant": self.variant or "A",
+                "stats": {"agents": self.stats, "compactions": sum(st["compactions"] for st in self.stats),
+                          "plan_set_calls": tools.get("plan_set", 0), "plan_steps_nudge": events.get("plan_steps_nudge", 0),
+                          "promise_nudge": events.get("promise_nudge", 0), "events": dict(events)}}
 
 
 # ------------------------------------------------------------------ 잠근 시험 환경
@@ -247,10 +293,10 @@ def folder(rep: int) -> Path:
     return ROOT / f"r{rep}"
 
 
-def new_runner(rep: int, models: tuple[Any, ...], *, root: Path | None = None, out: Path | None = None) -> HkRunner:
+def new_runner(rep: int, models: tuple[Any, ...], *, root: Path | None = None, out: Path | None = None, variant: str = "") -> HkRunner:
     agent, agent_spy, judge, judge_spy = models
     return HkRunner(out or folder(rep), agent=agent, agent_spy=agent_spy, judge=judge, judge_spy=judge_spy, run_index=max(rep - 1, 0),
-                    root=root or ROOT)
+                    root=root or ROOT, variant=variant)
 
 
 def line(rec: dict[str, Any], rep: int) -> str:
@@ -259,8 +305,9 @@ def line(rec: dict[str, Any], rep: int) -> str:
             f"${rec['cost_usd']:.3f} {rec['seconds']:.0f}초 모델 {models} 판정호출 {rec.get('judge', {}).get('calls')} 오류 {rec['error'][:80]!r}")
 
 
-def run_attempt(rep: int, kind: str, stage: int, method: str, models: tuple[Any, ...]) -> dict[str, Any]:
-    runner = new_runner(rep, models)
+def run_attempt(rep: int, kind: str, stage: int, method: str, models: tuple[Any, ...], *, variant: str = "",
+                out: Path | None = None) -> dict[str, Any]:
+    runner = new_runner(rep, models, out=out, variant=variant)
     key = f"{kind}-{stage}-{method}"
     had = key in runner.data["attempts"]
     now = lrun.fingerprint()
@@ -310,6 +357,12 @@ def cmd_a_log_fixed(models: tuple[Any, ...]) -> None:
         raise Stop("고친 압축 코드가 아닙니다(PYTHONPATH가 고친 브랜치의 src를 가리켜야 합니다)")
     for rep in (4, 5, 6):
         run_attempt(rep, "log", 1, "A", models)
+
+
+def cmd_hd_log(models: tuple[Any, ...], arm: str, reps: tuple[int, ...]) -> None:
+    """로그 1단계를 H(solo + plan.enforce_steps) 또는 D(다이나믹 흐름)로 한 번씩. 폴더는 h1~h3, d1~d3."""
+    for rep in reps:
+        run_attempt(rep, "log", 1, "A" if arm == "H" else "D", models, variant=arm, out=ROOT / f"{arm.lower()}{rep}")
 
 
 def cmd_d(models: tuple[Any, ...], kind: str) -> None:
@@ -376,8 +429,9 @@ def cmd_check_flow(models: tuple[Any, ...]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("check-env", "check-flow", "a-toolfail", "a-log", "a-log-fixed", "d", "status"))
+    parser.add_argument("command", choices=("check-env", "check-flow", "a-toolfail", "a-log", "a-log-fixed", "h-log", "d-log", "d", "status"))
     parser.add_argument("--more", action="store_true")
+    parser.add_argument("--rep", type=int, choices=(1, 2, 3), help="h-log, d-log: 이 번호 하나만 돈다(없으면 1~3)")
     parser.add_argument("--kind", choices=("toolfail", "log"))
     args = parser.parse_args(argv)
     if args.command == "status":
@@ -396,6 +450,8 @@ def main(argv: list[str] | None = None) -> int:
                 cmd_a_log(models, args.more)
             elif args.command == "a-log-fixed":
                 cmd_a_log_fixed(models)
+            elif args.command in ("h-log", "d-log"):
+                cmd_hd_log(models, "H" if args.command == "h-log" else "D", (args.rep,) if args.rep else (1, 2, 3))
             else:
                 if not args.kind:
                     raise Stop("--kind toolfail|log가 필요합니다")
