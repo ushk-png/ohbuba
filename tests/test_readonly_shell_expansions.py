@@ -19,10 +19,14 @@ from ohbuba.tools.shell_run import shell_argv
 
 NL = "\n"
 
+# 스크립트 뒤에 오는 -i는 GNU sed만 옵션으로 읽는다. BSD sed(macOS)는 파일 이름으로 읽어 아무것도 고치지 않는다.
+GNU_ONLY_SED = "sed s/x/y/ -{i,n} a.txt"
+
 BYPASSES = [
     "find . -name a.txt -delet{e,e}",
     "sort -{o,o}out a.txt",
-    "sed s/x/y/ -{i,n} a.txt",
+    GNU_ONLY_SED,
+    "sed -{i,n} s/x/y/ a.txt",  # BSD sed에서도 파일이 바뀐다
     "awk $'BEGIN{system(\"touch m\")}'",
     "awk 'BEGIN{system\\" + NL + "(\"touch m\")}'",
 ]
@@ -139,6 +143,8 @@ def test_plain_reads_and_quoted_expansions_stay_read_only(tmp_path: Path, cmd: s
 def test_bypass_commands_really_change_files_when_run(tmp_path: Path, cmd: str, shell: str, monkeypatch: pytest.MonkeyPatch) -> None:
     if shutil.which(Path(shell).name) is None:
         pytest.skip(f"{shell} 없음")
+    if cmd == GNU_ONLY_SED and subprocess.run(["sed", "--version"], capture_output=True).returncode != 0:
+        pytest.skip("GNU sed가 아니면 이 형태는 파일을 고치지 않는다")
     ws = _make_ws(tmp_path)
     before = _snapshot(ws)
     _run(cmd, ws, shell, monkeypatch)
