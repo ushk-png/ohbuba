@@ -248,3 +248,10 @@ def test_diff_usage_and_flow_runs_with_the_writer_prompt_cap(tmp_path):
     assert hk.diff_usage({"m": {"calls": 3, "input": 30}}, {"m": {"calls": 1, "input": 10}}) == {"m": {"calls": 2, "input": 20}}
     assert hk.diff_usage({"m": {"calls": 1, "input": 5}}, {"m": {"calls": 1, "input": 5}}) == {}
     assert lflow.WRITER_SYSTEM != runner(tmp_path).writer_system
+
+
+def test_a_log_fixed_refuses_unfixed_compact_code(monkeypatch):
+    from ohbuba.kernel import compact
+    monkeypatch.setattr(compact, "SUMMARY_ASK", "지금까지의 대화를 요약하세요")
+    with pytest.raises(lrun.Stop, match="고친 압축 코드가 아닙니다"):
+        hk.cmd_a_log_fixed(())

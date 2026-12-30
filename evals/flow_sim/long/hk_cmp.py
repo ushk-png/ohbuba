@@ -303,6 +303,15 @@ def cmd_a_log(models: tuple[Any, ...], more: bool) -> None:
     print("로그 1~3단계 A가 모두 9점 이상입니다. 이 후보는 끝입니다.", flush=True)
 
 
+def cmd_a_log_fixed(models: tuple[Any, ...]) -> None:
+    """압축 요약 지시문을 고친 코드(SUMMARY_ASK가 코드 안내로 표시됨)로 로그 1단계 A를 r4~r6에서 다시 돈다."""
+    from ohbuba.kernel.compact import SUMMARY_ASK
+    if not SUMMARY_ASK.startswith("[코드 안내"):
+        raise Stop("고친 압축 코드가 아닙니다(PYTHONPATH가 고친 브랜치의 src를 가리켜야 합니다)")
+    for rep in (4, 5, 6):
+        run_attempt(rep, "log", 1, "A", models)
+
+
 def cmd_d(models: tuple[Any, ...], kind: str) -> None:
     stage = TOOLFAIL_LEVEL if kind == "toolfail" else first_failing_stage()
     if stage is None:
@@ -367,7 +376,7 @@ def cmd_check_flow(models: tuple[Any, ...]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("check-env", "check-flow", "a-toolfail", "a-log", "d", "status"))
+    parser.add_argument("command", choices=("check-env", "check-flow", "a-toolfail", "a-log", "a-log-fixed", "d", "status"))
     parser.add_argument("--more", action="store_true")
     parser.add_argument("--kind", choices=("toolfail", "log"))
     args = parser.parse_args(argv)
@@ -385,6 +394,8 @@ def main(argv: list[str] | None = None) -> int:
                 cmd_a_toolfail(models)
             elif args.command == "a-log":
                 cmd_a_log(models, args.more)
+            elif args.command == "a-log-fixed":
+                cmd_a_log_fixed(models)
             else:
                 if not args.kind:
                     raise Stop("--kind toolfail|log가 필요합니다")
