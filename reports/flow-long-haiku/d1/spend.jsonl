@@ -1,0 +1,7 @@
+{"label": "log-1-D:write1", "usd": 0.018641, "input_tokens": 30297, "output_tokens": 27068, "cached_tokens": 5013}
+{"label": "log-1-D:agent1", "usd": 0.018264, "input_tokens": 202049, "output_tokens": 15971, "cached_tokens": 158587}
+{"label": "log-1-D:agent2", "usd": 0.020416, "input_tokens": 159134, "output_tokens": 23852, "cached_tokens": 122824}
+{"label": "log-1-D:agent3", "usd": 0.008839, "input_tokens": 119535, "output_tokens": 4869, "cached_tokens": 92118}
+{"label": "log-1-D:agent4", "usd": 0.00962, "input_tokens": 154605, "output_tokens": 5950, "cached_tokens": 127769}
+{"label": "log-1-D:agent5", "usd": 0.052662, "input_tokens": 280781, "output_tokens": 16949, "cached_tokens": 223161}
+{"label": "log-1-D:agent6", "usd": 0.008075, "input_tokens": 115998, "output_tokens": 4756, "cached_tokens": 92118}
