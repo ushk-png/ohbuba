@@ -44,7 +44,7 @@ from ohbuba.tools.workspace import Workspace  # noqa: E402
 
 METHODS = ("A", "B", "D")
 ATTEMPT_USD, ATTEMPT_SECONDS, TOTAL_USD = lflow.MAX_COST_USD, lflow.MAX_SECONDS, 40.0
-MIN_FREE_GB = 20
+MIN_FREE_GB = 10
 SUCCESS_MIN = 9  # 10항목 중 9개 이상이면 성공
 BIG_FILE = 50 * 1024 * 1024
 # 에이전트 한 번이 25분을 넘지 않도록 제품의 시간 자동 연장을 끈다
