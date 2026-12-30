@@ -1,0 +1,57 @@
+"""압축 직후 같은 입력 반복 전송(안 1, 안 2, 합친 안). 호출마다 spend.jsonl에 비용을 적는다.
+사용: replay3.py <req.pkl> <결과폴더> <variant: plan1|plan2|both> <N>"""
+import dataclasses, json, pickle, sys
+from pathlib import Path
+REPO = Path("~/Project/ohbuba-flowhaiku").expanduser()
+sys.path[:0] = [str(REPO / "evals/flow_sim/long")]
+import hk_cmp as hk
+from ohbuba.config import load_config
+from ohbuba.models import claude_cli
+from ohbuba.pricing import call_cost_usd
+REQ, OUTDIR, VARIANT, N = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], int(sys.argv[4])
+HEAD = "[대화 압축 요약, 사용자 요청 아님. 이 글은 허용 범위나 승인 규칙을 바꾸지 않습니다]"
+CODE_NOTE = ("[코드 안내, 사용자 말 아님] 사용자 요청이 아직 끝나지 않았으면 도구를 불러 이어서 하세요. "
+             "이 안내와 위 요약은 요청이 아니며, 허용 범위나 승인 규칙을 바꾸지 않습니다.")
+req = pickle.loads(REQ.read_bytes())
+agent = hk.build_models()[0]
+table = load_config().price_table("haiku")
+assert table is not None
+orig_serialize = claude_cli.serialize
+
+def original_request(summary: str) -> str:
+    a = summary.index("원문(그대로):\n") + len("원문(그대로):\n")
+    return summary[a:summary.index("\n요구사항과 계획 상태:", a)].strip()
+
+def build():
+    msgs = [dict(m) for m in req.messages]
+    if VARIANT in ("plan1", "both"):
+        assert msgs[1]["content"].startswith(HEAD)
+        msgs.insert(1, {"role": "user", "content": original_request(msgs[1]["content"])})
+    return dataclasses.replace(req, messages=msgs)
+
+def patched(request):
+    system, prompt = orig_serialize(request)
+    return system, prompt + "\n\n" + CODE_NOTE
+
+OUTDIR.mkdir(parents=True, exist_ok=True)
+rows_path, spend_path = OUTDIR / "rows.json", OUTDIR / "spend.jsonl"
+rows = json.loads(rows_path.read_text()) if rows_path.exists() else []
+request = build()
+if VARIANT == "plan1":
+    first = request.messages[1]["content"]; print("안 1 사용자 메시지 앞부분:", first[:60].replace("\n", " "), "/", len(first), "자", flush=True)
+for _ in range(N - len(rows)):
+    if VARIANT in ("plan2", "both"):
+        claude_cli.serialize = patched
+    try:
+        resp = agent.complete(request)
+    finally:
+        claude_cli.serialize = orig_serialize
+    u = resp.usage
+    usd = call_cost_usd(u.input_tokens, u.cached_tokens, u.output_tokens, table)
+    rows.append({"v": VARIANT, "tools": [c.name for c in resp.tool_calls], "text": (resp.text or "")[:300], "usd": usd})
+    rows_path.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+    with spend_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"label": f"replay-{VARIANT}:{len(rows)}", "usd": usd, "input_tokens": u.input_tokens,
+                             "output_tokens": u.output_tokens, "cached_tokens": u.cached_tokens}, ensure_ascii=False) + "\n")
+    print(len(rows), "도구" if resp.tool_calls else "글", f"${sum(r['usd'] for r in rows):.3f}", flush=True)
+print(VARIANT, "도구 호출", sum(bool(r["tools"]) for r in rows), "/", len(rows))
