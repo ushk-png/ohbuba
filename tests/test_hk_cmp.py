@@ -296,3 +296,20 @@ def test_agent_stats_counts_compactions_and_continuation(tmp_path):
     none = hk.agent_stats(db, rows([("chat", 1), ("compact", 0)]))  # 압축 뒤 호출이 없음
     assert none["first_call_after_compact_used_tools"] == [None]
     assert hk.agent_stats(db, rows([("chat", 1)]))["compactions"] == 0
+
+
+def test_attempt_counts_each_agent_db_once(tmp_path):
+    """같은 에이전트의 state.db를 여러 번 읽어도 압축·계획 횟수가 부풀지 않는다."""
+    import sqlite3
+
+    db = tmp_path / "state.db"
+    conn = sqlite3.connect(db)
+    conn.executescript("CREATE TABLE events(id INTEGER PRIMARY KEY, kind TEXT); CREATE TABLE tool_calls(id INTEGER PRIMARY KEY, name TEXT);")
+    conn.execute("INSERT INTO tool_calls(name) VALUES ('plan_set')")
+    conn.commit()
+    conn.close()
+    runner = hk.HkRunner(tmp_path / "o", agent=object(), agent_spy=None, judge=object(), judge_spy=None)
+    for _ in range(3):  # run_agent가 같은 db를 세 번 읽는 경우
+        runner.note_calls(db, [{"purpose": "chat", "tool_calls": 1}, {"purpose": "compact", "tool_calls": 0}])
+    rec = runner.extra_record()
+    assert rec["stats"]["compactions"] == 1 and rec["stats"]["plan_set_calls"] == 1 and len(rec["stats"]["agents"]) == 1

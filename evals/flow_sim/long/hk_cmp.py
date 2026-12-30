@@ -167,7 +167,7 @@ class HkRunner(lrun.Runner):
         self.variant = variant  # "H"는 solo에 plan.enforce_steps만 켠다. 다른 설정은 그대로
         if variant == "H":
             self.env_config += "plan:\n  enforce_steps: true\n"
-        self.stats: list[dict[str, Any]] = []
+        self.stats: dict[str, dict[str, Any]] = {}  # state.db 경로별 마지막으로 읽은 기록(같은 에이전트를 여러 번 읽어도 한 번만 센다)
         self.ask_config, self.judge_config = CLAUDE_CONFIG.format(HAIKU_ALIAS), CLAUDE_CONFIG.format(JUDGE_ALIAS)
         old = f"환산 ${lflow.MAX_COST_USD:g}"
         assert old in lflow.WRITER_SYSTEM
@@ -236,12 +236,12 @@ class HkRunner(lrun.Runner):
     def attempt(self, kind: str, stage: int, method: str) -> dict[str, Any]:
         self._mark = (copy.deepcopy(self.spy.usage) if self.spy else {}, copy.deepcopy(self.judge_spy.usage) if self.judge_spy else {},
                       len(self.judge_lines()))
-        self.stats = []
+        self.stats = {}
         original = lrun.tr.read_calls
 
         def read_and_note(db: Path) -> list[dict[str, Any]]:
             rows = original(db)
-            self.stats.append(agent_stats(db, rows))
+            self.note_calls(db, rows)
             return rows
 
         lrun.tr.read_calls = read_and_note
@@ -249,6 +249,9 @@ class HkRunner(lrun.Runner):
             return super().attempt(kind, stage, method)
         finally:
             lrun.tr.read_calls = original
+
+    def note_calls(self, db: Path, rows: list[dict[str, Any]]) -> None:
+        self.stats[str(db)] = agent_stats(db, rows)
 
     def extra_record(self) -> dict[str, Any]:
         self.guard()
@@ -260,11 +263,12 @@ class HkRunner(lrun.Runner):
                  "models": diff_usage(self.judge_spy.usage, self._mark[1]) if self.judge_spy else {}}
         events = Counter()
         tools = Counter()
-        for st in self.stats:
+        agents = list(self.stats.values())
+        for st in agents:
             events.update(st["events"])
             tools.update(st["tools"])
         return {"problem_run": self.run_index, "models": models, "judge": judge, "variant": self.variant or "A",
-                "stats": {"agents": self.stats, "compactions": sum(st["compactions"] for st in self.stats),
+                "stats": {"agents": agents, "compactions": sum(st["compactions"] for st in agents),
                           "plan_set_calls": tools.get("plan_set", 0), "plan_steps_nudge": events.get("plan_steps_nudge", 0),
                           "promise_nudge": events.get("promise_nudge", 0), "events": dict(events)}}
 
