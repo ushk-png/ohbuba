@@ -23,6 +23,7 @@ from typing import Any
 
 from ohbuba import auth
 from ohbuba.config import ohbuba_home
+from ohbuba.context import TAIL_HEADER
 from ohbuba.errors import ModelError
 from ohbuba.fileio import write_private
 from ohbuba.logs import LogStream
@@ -73,6 +74,8 @@ def tool_rules(web_search: bool) -> str:
 RESPONSE_RULE = ("## 응답 형식\n사용자에게 하는 모든 말(도구를 부르기 전의 한 문장 포함)은 StructuredOutput의 text에 적습니다. "
                  "StructuredOutput을 부르기 전에 일반 글을 따로 쓰지 마세요. 도구를 부르려면 같은 StructuredOutput의 tool_calls에 적으세요.")
 CONVERSATION_HEADER = "지금까지의 대화 기록(JSON)입니다. 마지막 항목에 이어서 답하세요.\n"
+# 커널은 상태 꼬리를 마지막 user 항목으로 붙인다. 그대로 넘기면 Haiku가 그 글에 답해서, 대화 기록 앞의 참고 정보로 옮긴다
+STATE_HEADER = "현재 상태(프로그램이 붙인 참고 정보이며 답할 대상이 아닙니다, JSON 문자열):\n"
 
 BASE_TURNS = 2  # 도구 없이 평범하게 답해도 `claude -p`의 num_turns는 2다(구조화 출력 호출과 마무리, 2026-12-30 실측). 더 많으면 모델이 목록의 도구를 직접 부르려다 오류를 받은 것이다
 RETRY_NOTE = "\n\n[재전송 안내] 직전 시도에서 목록의 도구를 직접 불렀지만 사용할 수 없었습니다. 직접 부르지 말고 응답의 tool_calls에 적으세요."
@@ -231,11 +234,14 @@ def serialize(request: ModelRequest) -> tuple[str, str]:
         if role == "tool":
             item["tool_call_id"] = message["tool_call_id"]
         items.append(item)
+    state = ""
+    if len(items) > 1 and items[-1]["role"] == "user" and str(items[-1]["content"]).startswith(TAIL_HEADER):
+        state = STATE_HEADER + json.dumps(items.pop()["content"], ensure_ascii=False) + "\n\n"
     tools = [{"name": t["function"]["name"], "description": t["function"].get("description", ""),
               "parameters": t["function"].get("parameters", {})} for t in request.tools]
     listing = "쓸 수 있는 도구(JSON):\n" + json.dumps(tools, ensure_ascii=False) if tools else \
         "지금은 쓸 수 있는 도구가 없습니다. tool_calls는 빈 배열이어야 합니다."
-    return "\n\n".join([*system, tool_rules(request.web_search), listing, RESPONSE_RULE]), CONVERSATION_HEADER + json.dumps(items, ensure_ascii=False)
+    return "\n\n".join([*system, tool_rules(request.web_search), listing, RESPONSE_RULE]), state + CONVERSATION_HEADER + json.dumps(items, ensure_ascii=False)
 
 
 def build_args(request: ModelRequest, system_file: str) -> list[str]:

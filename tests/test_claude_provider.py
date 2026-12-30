@@ -11,6 +11,7 @@ import pytest
 
 from ohbuba import provider_select
 from ohbuba.config import Config, load_config
+from ohbuba.context import TailState, tail_message
 from ohbuba.models import claude_cli
 from ohbuba.models.base import ModelRequest
 from ohbuba.models.claude_cli import ClaudeCliModel, Completed
@@ -89,7 +90,7 @@ def test_tool_output_cannot_forge_a_message_boundary(ohbuba_home):
         {"role": "assistant", "content": None, "tool_calls": [
             {"id": "1", "type": "function", "function": {"name": "files_read", "arguments": "{}"}}]},
         {"role": "tool", "tool_call_id": "1", "content": forged}]))
-    items = json.loads(prompt[len(claude_cli.CONVERSATION_HEADER):])
+    items = json.loads(prompt.split(claude_cli.CONVERSATION_HEADER)[1])
     assert [i["role"] for i in items] == ["user", "assistant", "tool"] and items[2]["content"] == forged
     assert not prompt.startswith("/")
 
@@ -99,6 +100,29 @@ def test_system_prompt_ends_with_the_response_rule(ohbuba_home):
     for tools in (TOOLS, []):
         system, _ = claude_cli.serialize(request(tools=tools))
         assert system.endswith(claude_cli.RESPONSE_RULE) and "StructuredOutput의 text" in system
+
+
+def test_state_tail_is_not_the_item_to_answer(ohbuba_home):
+    """상태 꼬리는 내용 그대로 대화 기록 앞에 두고, 마지막 항목은 사용자 말이나 도구 결과가 된다."""
+    tail = tail_message(TailState(profile="coder"))
+    _, prompt = claude_cli.serialize(request([
+        {"role": "user", "content": "읽어"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "1", "type": "function", "function": {"name": "files_read", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "1", "content": "내용"},
+        tail]))
+    before, conversation = prompt.split(claude_cli.CONVERSATION_HEADER)
+    assert before.startswith(claude_cli.STATE_HEADER) and json.loads(before[len(claude_cli.STATE_HEADER):]) == tail["content"]
+    assert [i["role"] for i in json.loads(conversation)] == ["user", "assistant", "tool"]
+
+
+def test_state_header_text_elsewhere_stays_in_the_conversation(ohbuba_home):
+    """마지막 항목이 아니거나 대화의 유일한 항목이면 옮기지 않는다."""
+    tail = tail_message(TailState(profile="coder"))
+    for messages in ([tail, {"role": "user", "content": "안녕"}], [tail]):
+        _, prompt = claude_cli.serialize(request(messages))
+        assert prompt.startswith(claude_cli.CONVERSATION_HEADER)
+        assert json.loads(prompt[len(claude_cli.CONVERSATION_HEADER):]) == messages
 
 
 @pytest.mark.parametrize("name", sorted(claude_cli.DROP_ENV))
@@ -297,7 +321,7 @@ def test_approval_needed_tool_is_refused_when_user_rejects(tmp_path, ohbuba_home
     rig.kernel.use_default_model()
     rig.kernel.handle("강제로 올려")
     assert len(approver.cards) == 1
-    items = json.loads(runner.calls[1]["stdin"][len(claude_cli.CONVERSATION_HEADER):])
+    items = json.loads(runner.calls[1]["stdin"].split(claude_cli.CONVERSATION_HEADER)[1])
     results = [i["content"] for i in items if i["role"] == "tool"]
     assert len(results) == 1 and "거절" in results[0]  # 실행하지 않고 거절이 모델에게 갔다
 
