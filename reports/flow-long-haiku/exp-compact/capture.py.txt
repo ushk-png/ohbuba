@@ -1,0 +1,30 @@
+"""로그 1단계 A를 Haiku로 돌리다가, 압축 호출 바로 다음 요청을 저장하고 멈춘다."""
+import pickle, sys, tempfile
+from pathlib import Path
+REPO = Path("~/Project/ohbuba-flowhaiku")
+sys.path[:0] = [str(REPO / "evals/flow_sim/long")]
+import hk_cmp as hk
+from long_run import Stop
+OUT = Path(sys.argv[1]); N = sys.argv[2]
+models = hk.build_models()
+agent = models[0]
+orig = agent.complete
+state = {"prev": None, "got": False}
+def wrapped(req):
+    if state["prev"] == "compact" and not state["got"]:
+        state["got"] = True
+        (OUT / f"req{N}.pkl").write_bytes(pickle.dumps(req))
+        print("저장:", len(req.messages), "메시지, 도구", len(req.tools), flush=True)
+        raise Stop("압축 직후 요청을 저장함")
+    resp = orig(req)
+    state["prev"] = req.purpose
+    print("호출", req.purpose, flush=True)
+    return resp
+agent.complete = wrapped
+with hk.locked(Path(tempfile.mkdtemp(prefix="ohbuba-hk-lock-"))):
+    runner = hk.new_runner(0, models, out=hk.ROOT / "exp-compact" / f"capture{N}")
+    try:
+        rec = runner.attempt("log", 1, "A")
+        print("끝남 점수", rec["score"], "저장됨" if state["got"] else "압축 없음")
+    except Stop as exc:
+        print("멈춤:", exc)
