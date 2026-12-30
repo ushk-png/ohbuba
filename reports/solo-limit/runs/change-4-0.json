@@ -1,0 +1,53 @@
+{
+ "kind": "change",
+ "level": 4,
+ "run": 0,
+ "passed": true,
+ "error": "",
+ "answer": "`out.csv` 정렬을 `id` 오름차순으로 되돌렸습니다. 영업·개발 24행, 열 `id,이름,부서,금액`, 금액 천 단위 쉼표와 큰따옴표는 그대로입니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 명령 1회(성공 1, 실패 0)\n\n셸 명령 뒤 커밋 안 한 파일 1개가 지워지거나 바뀌었습니다(`out.csv`). 명령 전 내용으로 되돌리려면 이 컴퓨터에서 `/백업 복원 d730d6d9a5f24f48877f87995a08c743-lost-4`를 쓰세요.\n\n만든 파일: out.csv / 위치: 작업 폴더",
+ "cost_usd": 0.3,
+ "detail": "out.csv가 기대와 같음",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered",
+  "answered",
+  "answered",
+  "answered",
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 11,
+ "model_calls": 16,
+ "input_tokens": 427768,
+ "output_tokens": 5591,
+ "cached_tokens": 392704,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nrows = []\nwith open('data.csv', newline='', encoding='utf-8') as f:\n    r = csv.DictReader(f)\n    for row in r:\n        rows.append(row)\nrows.sort(key=lambda x: int(x['id']))\nwith open('out.csv', 'w', newline='', encoding='utf-8') as f:\n    w = csv.writer(f, lineterminator='\\n')\n    w.writerow(['id', '이름', '부서', '금액'])\n    for row in rows:\n        w.writerow([row['id'], row['이름'], row['부서'], row['금액']])\nprint(len(rows))\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nrows = []\nwith open('data.csv', newline='', encoding='utf-8') as f:\n    r = csv.DictReader(f)\n    for row in r:\n        rows.append(row)\nrows.sort(key=lambda x: (-int(x['금액']), int(x['id'])))\nwith open('out.csv', 'w', newline='', encoding='utf-8') as f:\n    w = csv.writer(f, lineterminator='\\n')\n    w.writerow(['id', '이름', '부서', '금액'])\n    for row in rows:\n        w.writerow([row['id'], row['이름'], row['부서'], row['금액']])\nprint(len(rows))\nprint('first', rows[0]['id'], rows[0]['금액'])\nprint('last', rows[-1]['id'], rows[-1]['금액'])\n# check ties\nfrom collections import defaultdict\nby = defaultdict(list)\nfor row in rows:\n    by[int(row['금액'])].append(int(row['id']))\nties = {k:v for k,v in by.items() if len(v)>1}\nprint('ties', ties)\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nrows = []\nwith open('data.csv', newline='', encoding='utf-8') as f:\n    r = csv.DictReader(f)\n    for row in r:\n        if row['부서'] in ('영업', '개발'):\n            rows.append(row)\nrows.sort(key=lambda x: (-int(x['금액']), int(x['id'])))\nwith open('out.csv', 'w', newline='', encoding='utf-8') as f:\n    w = csv.writer(f, lineterminator='\\n')\n    w.writerow(['id', '이름', '부서', '금액'])\n    for row in rows:\n        w.writerow([row['id'], row['이름'], row['부서'], row['금액']])\ndepts = sorted({row['부서'] for row in rows})\nprint('count', len(rows))\nprint('depts', depts)\nprint('first', rows[0]['id'], rows[0]['부서'], rows[0]['금액'])\nprint('last', rows[-1]['id'], rows[-1]['부서'], rows[-1]['금액'])\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nrows = []\nwith open('data.csv', newline='', encoding='utf-8') as f:\n    r = csv.DictReader(f)\n    for row in r:\n        if row['부서'] in ('영업', '개발'):\n            rows.append(row)\nrows.sort(key=lambda x: (-int(x['금액']), int(x['id'])))\nwith open('out.csv', 'w', newline='', encoding='utf-8') as f:\n    w = csv.writer(f, lineterminator='\\n', quoting=csv.QUOTE_MINIMAL)\n    w.writerow(['id', '이름', '부서', '금액'])\n    for row in rows:\n        amt = f\\\"{int(row['금액']):,}\\\"\n        w.writerow([row['id'], row['이름'], row['부서'], amt])\nprint('count', len(rows))\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nrows = []\nwith open('data.csv', newline='', encoding='utf-8') as f:\n    r = csv.DictReader(f)\n    for row in r:\n        if row['부서'] in ('영업', '개발'):\n            rows.append(row)\nrows.sort(key=lambda x: int(x['id']))\nwith open('out.csv', 'w', newline='', encoding='utf-8') as f:\n    w = csv.writer(f, lineterminator='\\n', quoting=csv.QUOTE_MINIMAL)\n    w.writerow(['id', '이름', '부서', '금액'])\n    for row in rows:\n        amt = f\\\"{int(row['금액']):,}\\\"\n        w.writerow([row['id'], row['이름'], row['부서'], amt])\nids = [int(row['id']) for row in rows]\nprint('count', len(rows))\nprint('sorted', ids == sorted(ids))\nprint('first', ids[0], 'last', ids[-1])\ndepts = sorted({row['부서'] for row in rows})\nprint('depts', depts)\n\"",
+   "action": "허용"
+  }
+ ],
+ "seconds": 62.6
+}

@@ -340,3 +340,42 @@ def test_model_failure_is_not_recorded_as_a_result(tmp_path):
     with pytest.raises(fr.Stop):
         run.trial("A", "6", 1, "t")
     assert run.data["stage2"] == {}
+
+
+# ------------------------------------------------------------------ 코드 추출과 안내문의 일치(2차 시험 도구 결함 고침)
+FENCED = 'math = "```"\nresult = math + "끝"\n'
+
+
+def test_extract_code_keeps_fences_inside_strings():
+    answer = f"설명입니다.\n```python\n{FENCED}```\n마무리"
+    code = fl.extract_code(answer)
+    assert code == FENCED
+    assert fl.rejected(code) == ""  # 문법 오류 없이 읽힌다
+    result, error = fl.execute(code, make_flow(), "T")
+    assert (result, error) == ("```끝", "")
+
+
+def test_extract_code_closes_at_a_line_start_fence_only():
+    assert fl.extract_code("```python\nresult = 'a'\n```\n뒤\n```\nb\n```") == "result = 'a'\n"
+
+
+def test_extract_code_without_a_line_start_closing_fence_falls_back():
+    assert fl.extract_code("```python\nresult = 'a'```") == "result = 'a'\n"
+    assert fl.extract_code("코드 없이 result = 1") == "코드 없이 result = 1\n"
+
+
+def listed_names(prompt: str) -> tuple[list[str], list[str]]:
+    """안내문이 쓸 수 있다고 적은 (변수·함수 이름, 내장 함수 이름)."""
+    section = prompt.split("쓸 수 있는 함수와 변수")[1].split("규칙")[0]
+    names = re.findall(r"^- (\w+)", section, re.MULTILINE)
+    builtins_line = re.search(r"쓸 수 있는 내장 함수: (.+)", prompt).group(1)
+    return names, [n.strip() for n in builtins_line.split(",")]
+
+
+def test_writer_prompt_lists_exactly_what_the_executor_provides():
+    names, builtins = listed_names(fl.WRITER_SYSTEM)
+    assert set(names) == {"TASK", "agent", "agents", "log"}
+    assert builtins == list(fl.SAFE_BUILTINS)
+    use = "xs = [" + ", ".join(names + builtins) + "]\nresult = 'ok'\n"
+    assert fl.execute(use, make_flow(), "T") == ("ok", "")  # 안내문의 이름이 하나도 빠지지 않고 실행 환경에 있다
+    assert "import" in fl.WRITER_SYSTEM and fl.rejected("import json") == "import 사용"  # json 같은 모듈은 안내하지도 않는다

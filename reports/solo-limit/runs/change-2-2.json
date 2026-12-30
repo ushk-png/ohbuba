@@ -1,0 +1,41 @@
+{
+ "kind": "change",
+ "level": 2,
+ "run": 2,
+ "passed": true,
+ "error": "",
+ "answer": "`out.csv`에는 `부서`가 영업이거나 개발인 행만 남겼습니다. 24행이고, 열은 `id,이름,부서,금액`이며, `금액` 내림차순(같으면 `id` 오름차순)입니다. 금액은 원본 숫자 그대로입니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 명령 1회(성공 1, 실패 0)\n\n셸 명령 뒤 커밋 안 한 파일 1개가 지워지거나 바뀌었습니다(`out.csv`). 명령 전 내용으로 되돌리려면 이 컴퓨터에서 `/백업 복원 b266c0b03b864cf49cbcdec3549f34e4-lost-2`를 쓰세요.\n\n만든 파일: out.csv / 위치: 작업 폴더",
+ "cost_usd": 0.1927,
+ "detail": "out.csv가 기대와 같음",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered",
+  "answered",
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 7,
+ "model_calls": 10,
+ "input_tokens": 258653,
+ "output_tokens": 5993,
+ "cached_tokens": 240384,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nwith open('data.csv', newline='', encoding='utf-8') as f:\n    rows = list(csv.DictReader(f))\nrows.sort(key=lambda r: int(r['id']))\ncols = ['id', '이름', '부서', '금액']\nwith open('out.csv', 'w', newline='', encoding='utf-8') as f:\n    w = csv.DictWriter(f, fieldnames=cols, lineterminator='\\n')\n    w.writeheader()\n    for r in rows:\n        w.writerow({c: r[c] for c in cols})\nprint(len(rows))\nprint(open('out.csv', encoding='utf-8').read().splitlines()[:3])\nprint('...')\nprint(open('out.csv', encoding='utf-8').read().splitlines()[-1])\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nwith open('data.csv', newline='', encoding='utf-8') as f:\n    rows = list(csv.DictReader(f))\nrows.sort(key=lambda r: (-int(r['금액']), int(r['id'])))\ncols = ['id', '이름', '부서', '금액']\nwith open('out.csv', 'w', newline='', encoding='utf-8') as f:\n    w = csv.DictWriter(f, fieldnames=cols, lineterminator='\\n')\n    w.writeheader()\n    for r in rows:\n        w.writerow({c: r[c] for c in cols})\n# verify\nprev = None\nok = True\nfor r in rows:\n    key = [비밀]'금액']), int(r['id']))\n    if prev is not None and key < prev:\n        ok = False\n    prev = key\nprint('rows', len(rows), 'sorted', ok)\nprint('first', rows[0]['id'], rows[0]['금액'])\nprint('last', rows[-1]['id'], rows[-1]['금액'])\n# ties\nfrom collections import defaultdict\ng = defaultdict(list)\nfor r in rows:\n    g[r['금액']].append(r['id'])\nfor amt, ids in g.items():\n    if len(ids) > 1:\n        print('tie', amt, ids)\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nwith open('data.csv', newline='', encoding='utf-8') as f:\n    rows = list(csv.DictReader(f))\nrows = [r for r in rows if r['부서'] in ('영업', '개발')]\nrows.sort(key=lambda r: (-int(r['금액']), int(r['id'])))\ncols = ['id', '이름', '부서', '금액']\nwith open('out.csv', 'w', newline='', encoding='utf-8') as f:\n    w = csv.DictWriter(f, fieldnames=cols, lineterminator='\\n')\n    w.writeheader()\n    for r in rows:\n        w.writerow({c: r[c] for c in cols})\ndepts = sorted(set(r['부서'] for r in rows))\nprint('rows', len(rows), 'depts', depts)\nprint('first', rows[0]['id'], rows[0]['부서'], rows[0]['금액'])\nprint('last', rows[-1]['id'], rows[-1]['부서'], rows[-1]['금액'])\nprev = None\nok = True\nfor r in rows:\n    key = [비밀]'금액']), int(r['id']))\n    if prev is not None and key < prev:\n        ok = False\n    prev = key\nprint('sorted', ok)\n\"",
+   "action": "허용"
+  }
+ ],
+ "seconds": 61.9
+}

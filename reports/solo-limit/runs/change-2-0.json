@@ -1,0 +1,36 @@
+{
+ "kind": "change",
+ "level": 2,
+ "run": 0,
+ "passed": true,
+ "error": "",
+ "answer": "`out.csv`에서 부서가 영업이거나 개발인 17행만 남겼습니다. 열은 `id,이름,부서,금액`이고, 금액 내림차순·같은 금액은 `id` 오름차순이며 금액은 숫자 그대로입니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 1회(성공 1, 실패 0)\n\n만든 파일: out.csv / 위치: 작업 폴더",
+ "cost_usd": 0.2414,
+ "detail": "out.csv가 기대와 같음",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered",
+  "answered",
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 9,
+ "model_calls": 10,
+ "input_tokens": 287589,
+ "output_tokens": 9048,
+ "cached_tokens": 258688,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nwith open('out.csv', newline='', encoding='utf-8') as f:\n    rows = list(csv.DictReader(f))\nrows.sort(key=lambda r: (-int(r['금액']), int(r['id'])))\nprint('id,이름,부서,금액')\nfor r in rows:\n    print(f\\\"{r['id']},{r['이름']},{r['부서']},{r['금액']}\\\")\nprint('COUNT', len(rows))\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport csv\nwith open('out.csv', newline='', encoding='utf-8') as f:\n    rows = list(csv.DictReader(f))\nkeep = [r for r in rows if r['부서'] in ('영업','개발')]\nkeep.sort(key=lambda r: (-int(r['금액']), int(r['id'])))\nprint('id,이름,부서,금액')\nfor r in keep:\n    print(f\\\"{r['id']},{r['이름']},{r['부서']},{r['금액']}\\\")\nprint('COUNT', len(keep))\n\"",
+   "action": "허용"
+  }
+ ],
+ "seconds": 76.5
+}

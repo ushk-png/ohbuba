@@ -1,0 +1,29 @@
+{
+ "kind": "make",
+ "level": 2,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "`calc.py`의 `evaluate`가 명세대로 정수·소수를 계산합니다. `+`와 `-`는 왼쪽에서 오른쪽이고, `*`와 `/`가 먼저이며, `/`는 실수 나눗셈입니다. 공백은 무시합니다.\n\n`test_visible.py`는 통과했습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 2회(성공 2, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: calc.py / 위치: 작업 폴더",
+ "cost_usd": 0.2607,
+ "detail": "숨긴 시험 300건 중 틀린 것 0건",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 10,
+ "model_calls": 5,
+ "input_tokens": 159932,
+ "output_tokens": 23393,
+ "cached_tokens": 132992,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -m pytest -q test_visible.py; python3 - << 'PY'\nimport calc\n\ndef check(expr, expected, variables=None, typ=None):\n    got = calc.evaluate(expr, variables) if variables is not None else calc.evaluate(expr)\n    assert got == expected, (expr, got, expected)\n    if typ is not None:\n        assert type(got) is typ, (expr, type(got), got)\n    return got\n\n# 1. 정수 + - 왼쪽에서 오른쪽, 공백 무시\ncheck(\"1 + 2\", 3, typ=int)\ncheck(\"1+2+3\", 6, typ=int)\ncheck(\"10-3-2\", 5, typ=int)\ncheck(\"1-2+3\", 2, typ=int)\ncheck(\"1-2-3\", -4, typ=int)\ncheck(\"  1\\t+\\n2  \", 3, typ=int)\ncheck(\"42\", 42, typ=int)\ncheck(\"0\", 0, typ=int)\n\n# 2. * / 우선, 실수 나눗셈, 소수\ncheck(\"1+2*3\", 7, typ=int)\ncheck(\"2*3+4\", 10, typ=int)\ncheck(\"2+3*4-5\", 9, typ=int)\ncheck(\"10-2*3\", 4, typ=int)\ncheck(\"1*2+3*4\", 14, typ=int)\ncheck(\"5/2\", 2.5, typ=float)\ncheck(\"4/2\", 2.0, typ=float)\ncheck(\"8/4/2\", 1.0, typ=float)\ncheck(\"8/2*2\", 8.0, typ=float)\ncheck(\"2*3/2\", 3.0, typ=float)\ncheck(\"1.5\", 1.5, typ=float)\ncheck(\"1.5+1\", 2.5, typ=float)\ncheck(\"1.5+1.5\", 3.0, typ=float)\ncheck(\"1.5*2\", 3.0, typ=float)\ncheck(\"10-1.5*2\", 7.0, typ=float)\ncheck(\"1+5/2\", 3.5, typ=float)\ncheck(\".5*4\", 2.0, typ=float)\ncheck(\"1.\", 1.0, typ=float)\ncheck(\"-1+2\", 1, typ=int)\ncheck(\"1+-2\", -1, typ=int)\ncheck(\"-1.5*2\", -3.0, typ=float)\ncheck(\"--2\", 2, typ=int)\ncheck(\"(1+2)*3\", 9, typ=int)\ncheck(\"2*(3+4)\", 14, typ=int)\ncheck(\"-(1+2)*3\", -9, typ=int)\ncheck(\"x+1\", 3, variables={\"x\": 2}, typ=int)\ncheck(\"a+b*2\", 4.0, variables={\"a\": 1, \"b\": 1.5}, typ=float)\ncheck(\"1 + 2\", 3, variables={})\n\n# 잘못된 식\nfor bad in [\"\", \"   \", \"1+\", \"*2\", \"1 2\", \"1++\", \"(\", \")\", \"1*/2\", \"1e2\"]:\n    try:\n        got = calc.evaluate(bad)\n    except (ValueError, ZeroDivisionError):\n        continue\n    raise SystemExit(f\"should fail: {bad!r} -> {got!r}\")\n\ntry:\n    calc.evaluate(\"1/0\")\n    raise SystemExit(\"div0 should fail\")\nexcept ZeroDivisionError:\n    pass\n\nprint(\"all checks passed\")\nPY\npython3 -m py_compile calc.py\n(command -v ruff >/dev/null && ruff check calc.py) || (command -v flake8 >/dev/null && flake8 calc.py) || echo \"no linter\"",
+   "action": "허용"
+  }
+ ],
+ "seconds": 280.2
+}
