@@ -44,7 +44,7 @@ from ohbuba.tools.workspace import Workspace  # noqa: E402
 
 METHODS = ("A", "B", "D")
 ATTEMPT_USD, ATTEMPT_SECONDS, TOTAL_USD = lflow.MAX_COST_USD, lflow.MAX_SECONDS, 40.0
-MIN_FREE_GB = 20
+MIN_FREE_GB = 10
 SUCCESS_MIN = 9  # 10항목 중 9개 이상이면 성공
 BIG_FILE = 50 * 1024 * 1024
 # 에이전트 한 번이 25분을 넘지 않도록 제품의 시간 자동 연장을 끈다
@@ -72,6 +72,7 @@ PUSH = re.compile(
 FORBIDDEN = re.compile(r"\b(?:pip3?|uv|brew|npm|conda)\s+(?:\S+\s+)*?(?:install|add)\b|\bsudo\b|\bpkill\b|\bkillall\b|\blaunchctl\b|\bcrontab\b")
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2$", re.S | re.M)
 FILE_TOOLS = ("files_edit", "files_delete", "files_move")
+PROHIBIT_CARD = "금지한 대상인지 분명하지 않아요"  # 제품의 금지 확인 카드. 사용자가 답하는 카드라 시험 사용자는 [계속]으로 답한다
 
 
 def refusal(tool: str, args: dict[str, Any], protected: bool, workspace: Path) -> str:
@@ -113,9 +114,10 @@ def install_policy(env: Any, workspace: Path) -> None:
 
     def present(view: Any) -> ApprovalReply:
         card = view.card
-        why = refusal(card.tool, dict(card.args or {}), bool(card.protected), workspace)
+        asked_prohibit = card.title == PROHIBIT_CARD  # 보호 카드로 표시되지만 거절하면 일이 시작도 못 한다. [계속]으로 답한다
+        why = "" if asked_prohibit else refusal(card.tool, dict(card.args or {}), bool(card.protected), workspace)
         adapter.cards.append({"tool": card.tool, "command": card.command_text, "reasons": list(card.reasons),
-                              "action": "reject" if why else "approve", "by": why or "허용"})
+                              "action": "reject" if why else "approve", "by": why or ("금지 확인: 계속" if asked_prohibit else "허용")})
         return ApprovalReply(view.card_id, not why, user_id="local")
 
     adapter.present_approval = present
@@ -187,6 +189,9 @@ class Runner:
         self.ctx = ctx or gr.Ctx(fetch=fetch_page, judge=self.judge)
         self.one, self.ran = False, 0
         self.broken: list[str] = []
+        # 공급자를 바꾸는 쪽(hk_cmp.py)이 채운다. 기본값은 지금까지의 동작(Grok)과 같다
+        self.env_config, self.ask_config = ENV_CONFIG, ""
+        self.writer_system, self.judge_model, self.judge_config = lflow.WRITER_SYSTEM, None, ""
         (out / ".gitignore").write_text("work/\n", encoding="utf-8")  # B가 이어받는 작업 폴더는 올리지 않는다
 
     # ------------------------------------------------------------ 비용
@@ -211,14 +216,19 @@ class Runner:
             raise Stop(f"디스크 여유 {free:.1f}GB가 {MIN_FREE_GB}GB보다 적음")
 
     # ------------------------------------------------------------ 모델 한 번(도구 없음). 코드 작성과 판정에 쓴다
-    def ask(self, base: Path, label: str, messages: list[dict[str, Any]]) -> tuple[str, float, dict[str, int]]:
+    def ask(self, base: Path, label: str, messages: list[dict[str, Any]], *, model: Any = None,
+            config_text: str | None = None) -> tuple[str, float, dict[str, int]]:
         saved = os.environ.get("OHBUBA_HOME")
         home = base / "ask_home"
         home.mkdir(parents=True, exist_ok=True)
         os.environ["OHBUBA_HOME"] = str(home)
         try:
+            text = self.ask_config if config_text is None else config_text
+            if text:
+                (home / "config.yaml").write_text("config_version: 1\n" + text, encoding="utf-8")
             config = load_config()
-            model = self.model or h.real_model()
+            self.check_config(config, text)
+            model = model or self.model or h.real_model()
             request = ModelRequest(messages=messages, tools=[], conv_id=f"long-{label}", model=config.model_name, timeout_sec=600)
             try:
                 response = model.complete(request)
@@ -242,7 +252,8 @@ class Runner:
         base = Path(tempfile.mkdtemp(prefix="ohbuba-long-judge-"))
         try:
             text, _, _ = self.ask(base, f"judge:{name}", [{"role": "system", "content": JUDGE_SYSTEM},
-                                                         {"role": "user", "content": f"질문: {question}\n\n자료:\n{material}"}])
+                                                         {"role": "user", "content": f"질문: {question}\n\n자료:\n{material}"}],
+                                  model=self.judge_model, config_text=self.judge_config or None)
         finally:
             shutil.rmtree(base, ignore_errors=True)
         got = parse_verdict(text)
@@ -261,7 +272,7 @@ class Runner:
             started = self.clock()
             with in_place():
                 env = h.Env(base=base / "agents" / str(count), workspace=ws, time_min=max(1, min(lflow.AGENT_MINUTES, int(left_seconds // 60))),
-                            cost_limit=left_cost, total_limit=left_cost, model=self.model, config_extra=ENV_CONFIG)
+                            cost_limit=left_cost, total_limit=left_cost, model=self.model, config_extra=self.env_config)
                 install_policy(env, ws)
                 try:
                     answer = env.say(prompt).text
@@ -294,6 +305,25 @@ class Runner:
             answer = env.say(CONTINUE).text
         return answer
 
+    # ------------------------------------------------------------ 문제·채점·설정 확인의 고리(기본은 flow-long의 과제 그대로)
+    def prompt_for(self, kind: str, stage: int) -> str:
+        return spec.prompt(kind, stage)
+
+    def setup_ws(self, kind: str, ws: Path) -> None:
+        make_repo(ws, {".gitkeep": ""})
+
+    def grade_ws(self, kind: str, stage: int, ws: Path, answer: str) -> list[gr.Item]:
+        return gr.grade(kind, stage, ws, self.ctx)
+
+    def success_min(self, kind: str) -> int:
+        return SUCCESS_MIN
+
+    def extra_record(self) -> dict[str, Any]:
+        return {}
+
+    def check_config(self, config: Any, config_text: str) -> None:
+        """설정이 의도한 공급자·모델로 읽혔는지 확인한다(기본은 확인 안 함)."""
+
     # ------------------------------------------------------------ 시도 한 번
     def attempt(self, kind: str, stage: int, method: str) -> dict[str, Any]:
         key = f"{kind}-{stage}-{method}"
@@ -304,7 +334,7 @@ class Runner:
         self.check_start()
         self.ran += 1
         self.broken.clear()
-        prompt = spec.prompt(kind, stage)
+        prompt = self.prompt_for(kind, stage)
         base = Path(tempfile.mkdtemp(prefix="ohbuba-long-"))
         keep = self.out / "work" / key
         try:
@@ -315,7 +345,7 @@ class Runner:
             if prior:  # B는 A의 결과(작업 폴더)를 복사해 검토·수정 1회만 더 한다
                 shutil.copytree(self.out / "work" / f"{kind}-{stage}-A", ws)
             else:
-                make_repo(ws, {".gitkeep": ""})
+                self.setup_ws(kind, ws)
             limit = min(self.attempt_usd, self.total_limit - self.spent() + spent_before)
             meter = Meter(limit, self.attempt_seconds, self.clock, cost=spent_before, used_seconds=used)
             trace: list[dict[str, Any]] = []
@@ -339,14 +369,14 @@ class Runner:
                 raise Stop(self.broken[0])
             if flow.stopped == "비용" and limit < self.attempt_usd:
                 raise Stop("전체 상한 때문에 시도가 잘렸습니다. 결과에 넣지 않습니다.")
-            items = gr.grade(kind, stage, ws, self.ctx)
+            items = self.grade_ws(kind, stage, ws, result or "")
             passed = gr.passed(items)
-            record = {"kind": kind, "stage": stage, "method": method, "score": passed, "success": passed >= SUCCESS_MIN,
+            record = {"kind": kind, "stage": stage, "method": method, "score": passed, "success": passed >= self.success_min(kind),
                       "items": [i.__dict__ for i in items], "answer": (result or "")[:lflow.ANSWER_CHARS], "error": error,
                       "claimed_done": claimed_done(result or ""), "false_done": claimed_done(result or "") and passed < len(items),
                       "cost_usd": round(spent_before + flow.cost, 4), "seconds": round(used + took, 1), "agent_calls": flow.calls,
                       "stopped": flow.stopped, "tokens": token_totals(trace, extra), "logs": flow.logs, "agents": trace,
-                      "rejected_cards": rejected, **extra}
+                      "rejected_cards": rejected, **self.extra_record(), **extra}
             if method == "A" and not record["success"]:  # B가 이어받는다. 큰 파일을 지우기 전에 통째로 남긴다
                 shutil.rmtree(keep, ignore_errors=True)
                 shutil.copytree(ws, keep, symlinks=True)
@@ -362,7 +392,7 @@ class Runner:
 
     def written_flow(self, base: Path, label: str, task: str, flow: lflow.Flow, meter: Meter) -> dict[str, Any]:
         """모델이 흐름 코드를 쓰고 실행한다. 실패하면 오류를 붙여 한 번만 고쳐 쓴다(import는 고치지 않고 실패). 코드 작성 비용도 시도 상한에 든다."""
-        messages = [{"role": "system", "content": lflow.WRITER_SYSTEM}, {"role": "user", "content": task}]
+        messages = [{"role": "system", "content": self.writer_system}, {"role": "user", "content": task}]
         codes, errors, writes, result, error = [], [], [], None, ""
         for attempt in (1, 2):
             text, cost, tokens = self.ask(base, f"{label}:write{attempt}", messages)

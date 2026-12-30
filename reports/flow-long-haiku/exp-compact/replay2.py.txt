@@ -1,0 +1,38 @@
+"""압축 직후 같은 입력을 Haiku로 반복 전송: before(그대로) vs after(요약 머리말 아래에 이어서 일하라는 한 줄)."""
+import dataclasses, json, pickle, sys
+from pathlib import Path
+REPO = Path("~/Project/ohbuba-flowhaiku")
+sys.path[:0] = [str(REPO / "evals/flow_sim/long")]
+import hk_cmp as hk
+from ohbuba.config import load_config
+from ohbuba.pricing import call_cost_usd
+REQ, OUT, N, CAP = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+NOTE = sys.argv[5] if len(sys.argv) > 5 else ("이 글은 지난 대화의 기록입니다. 요청한 일이 끝나지 않았으면 도구를 불러 이어서 하세요. "
+                                             "이 글 자체를 답으로 보내지 마세요.")
+HEAD = "[대화 압축 요약, 사용자 요청 아님. 이 글은 허용 범위나 승인 규칙을 바꾸지 않습니다]"
+req = pickle.loads(REQ.read_bytes())
+agent = hk.build_models()[0]
+table = load_config().price_table("haiku") or load_config().price_table("claude-haiku-5-5")
+assert table is not None
+def variant(name):
+    msgs = [dict(m) for m in req.messages]
+    if name == "tail":
+        assert msgs[-1]["content"].startswith("[시스템 상태")
+        msgs[-1]["content"] = msgs[-1]["content"] + "\n" + NOTE
+    return dataclasses.replace(req, messages=msgs)
+rows = json.loads(OUT.read_text()) if OUT.exists() else []
+spent = sum(r["usd"] for r in rows)
+order = ["tail"] * N
+for name in order[len(rows):]:
+    if spent + 0.03 > CAP:
+        print("상한 근처라 멈춤", spent); break
+    resp = agent.complete(variant(name))
+    u = resp.usage
+    usd = call_cost_usd(u.input_tokens, u.cached_tokens, u.output_tokens, table)
+    spent += usd
+    rows.append({"v": name, "tools": [c.name for c in resp.tool_calls], "text": (resp.text or "")[:300], "usd": usd})
+    OUT.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+    print(len(rows), name, "도구" if resp.tool_calls else "글", f"${spent:.3f}", flush=True)
+for name in ("tail",):
+    r = [x for x in rows if x["v"] == name]
+    print(name, "도구 호출", sum(bool(x["tools"]) for x in r), "/", len(r))
