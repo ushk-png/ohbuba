@@ -38,7 +38,7 @@
                     button("다음", "", function () { hooks.go(2); })]);
       var claudeNote = UI.node("p", "hint", "");
       box.appendChild(UI.optionCard({ title: "Claude 로그인(Pro 구독)",
-        desc: "[브라우저에서 로그인]을 누르면 Claude 로그인 창이 열립니다. 웹 검색과 이미지 입력은 아직 안 됩니다. 브라우저가 코드를 보여 주면 이 화면에 넣지 말고 터미널에서 ohbuba login claude를 실행하세요." }));
+        desc: "[브라우저에서 로그인]을 누르면 Claude 로그인 창이 열립니다. 웹 검색은 설정이 켜져 있으면 되고, 이미지 입력은 아직 안 됩니다. 브라우저가 코드를 보여 주면 이 화면에 넣지 말고 터미널에서 ohbuba login claude를 실행하세요." }));
       box.appendChild(claudeNote);
       var claudeBtn = button("브라우저에서 로그인", "", function () { hooks.login(claudeNote, claudeBtn, "claude-cli"); });
       actions(box, [claudeBtn]);

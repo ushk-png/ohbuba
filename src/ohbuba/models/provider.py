@@ -28,8 +28,8 @@ class ProviderSpec:
     models: tuple[ModelSpec, ...]
     price_table: str  # 가격표(구간별 단가, 검색 단가)가 있는 곳(설정 경로나 코드). 공급자별로 두고 하루 상한은 합계에 적용
     cache: str  # 캐시 방식(키, 유지 시간)
-    builtin_search: bool
-    input_kinds: tuple[str, ...]  # text / image / audio
+    builtin_search: bool  # 공급자가 실행하는 내장 웹 검색. 요청의 web_search와 지시문(검색 안내)이 이 선언을 따른다
+    input_kinds: tuple[str, ...]  # text / image / audio. 첨부 이미지를 모델에 보낼지는 이 선언을 따른다
     data_destination: str  # 내용이 나가는 곳(운영 주체와 보관·학습 정책을 확인할 곳)
     error_classes: dict[str, str]  # 오류 → transient(일시적) / permanent(영구)
 
@@ -69,7 +69,7 @@ CLAUDE = ProviderSpec(
             ModelSpec("claude-opus-5-6", "large", None, ("low",)), ModelSpec("claude-sonnet-5-6", "medium", None, ("low",))),
     price_table="models.provider.CLAUDE_PRICES",
     cache="`claude` CLI가 정한다",
-    builtin_search=False,
+    builtin_search=True,  # `claude -p`의 내장 WebSearch 하나만 직접 호출을 허용한다(설정 tools.web.search_enabled가 켜져 있을 때)
     input_kinds=("text",),
     data_destination="Anthropic(대화와 파일이 Anthropic 서버로 전송됨). 보관·학습 정책은 Anthropic의 약관과 개인정보 처리방침에서 확인",
     error_classes={"401": "permanent", "400": "permanent", "403": "permanent", "429": "transient", "5xx": "transient"},
@@ -84,6 +84,22 @@ def provider_of(model: str | None, default: str = "xai") -> str:
         if any(m.name == model for m in entry.obj.models):
             return entry.name
     return default
+
+
+def declared(provider: str) -> ProviderSpec | None:
+    entry = PROVIDERS.get(provider)
+    return entry.obj if entry is not None else None
+
+
+def has_builtin_search(provider: str) -> bool:
+    spec = declared(provider)
+    return bool(spec and spec.builtin_search)
+
+
+def accepts_image(provider: str) -> bool:
+    """이미지 입력을 확인한 공급자인가(선언의 input_kinds)."""
+    spec = declared(provider)
+    return bool(spec and "image" in spec.input_kinds)
 
 
 def model_catalog(provider: str) -> list[ModelSpec]:

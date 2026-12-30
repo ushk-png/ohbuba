@@ -315,3 +315,104 @@ def test_web_login_success_and_reconnect_without_browser(ohbuba_home):
     claude_cli.set_disconnected(True)
     login.start()
     assert login.status()["state"] == "done" and spawned == [1] and not claude_cli.status(FakeRunner()).disconnected
+
+
+# ---------------------------------------------------------------- 도구 호출 안정화
+
+CALL = {"name": "files_read", "arguments": {"path": "a.txt"}}
+
+
+def test_system_prompt_says_listed_tools_cannot_be_called_directly(ohbuba_home):
+    runner = FakeRunner(answer("ok"))
+    ClaudeCliModel(runner).complete(request())
+    system = runner.calls[0]["system"]
+    assert "직접 부를 수 없" in system and "tool_calls에 name과 arguments를 적으세요" in system
+
+
+def test_resends_once_when_inner_turns_exceed_baseline_and_no_tool_call(ohbuba_home):
+    runner = FakeRunner(answer("도구를 쓸 수 없어요", num_turns=4), answer("읽을게요", [CALL], num_turns=2))
+    log: list[str] = []
+    response = ClaudeCliModel(runner, log=log.append).complete(request())
+    assert [c.name for c in response.tool_calls] == ["files_read"] and len(runner.calls) == 2
+    assert claude_cli.RETRY_NOTE.strip() in runner.calls[1]["stdin"] and claude_cli.RETRY_NOTE.strip() not in runner.calls[0]["stdin"]
+    assert response.usage.input_tokens == 2 * (2 + 100 + 50) and response.usage.output_tokens == 14  # 두 번 보낸 값을 합친다
+    assert len(log) == 1 and "num_turns=4" in log[0] and "tool_calls=[]" in log[0]
+    assert "도구를 쓸 수 없어요" not in log[0] and "a.txt" not in log[0]  # 답과 대화 글은 로그에 없다
+
+
+def test_resends_at_most_once(ohbuba_home):
+    runner = FakeRunner(answer("못 씀", num_turns=4), answer("또 못 씀", num_turns=5))
+    log: list[str] = []
+    response = ClaudeCliModel(runner, log=log.append).complete(request())
+    assert response.text == "또 못 씀" and not response.tool_calls and len(runner.calls) == 2 and len(log) == 2
+
+
+@pytest.mark.parametrize("extra,calls,tools", [({"num_turns": 2}, [], TOOLS), ({}, [], TOOLS), ({"num_turns": 4}, [CALL], TOOLS),
+                                               ({"num_turns": 4}, [], [])])
+def test_no_resend_for_normal_answers(ohbuba_home, extra, calls, tools):
+    runner = FakeRunner(answer("답", calls, **extra))
+    log: list[str] = []
+    ClaudeCliModel(runner, log=log.append).complete(request(tools=tools))
+    assert len(runner.calls) == 1 and log == []
+
+
+def test_default_log_goes_to_the_service_log_folder_and_masks_secrets(ohbuba_home):
+    claude_cli._log("재전송 num_turns=4 key=sk-ant-api03-" + "a" * 40)
+    text = (ohbuba_home / "logs" / claude_cli.LOG_FILE).read_text(encoding="utf-8")
+    assert "num_turns=4" in text and "sk-ant-api03-" + "a" * 40 not in text
+
+
+# ---------------------------------------------------------------- 내장 WebSearch(검색이 켜진 때만)
+
+def stream_out(*, num_turns=3, calls=(), text="날씨는 맑음", queries=(("q1", "서울 날씨", ["https://example.org/a", "https://example.org/b"]),)):
+    events = [{"type": "system", "subtype": "init", "tools": ["StructuredOutput", "WebSearch"]}]
+    for tid, query, urls in queries:
+        events.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": "WebSearch",
+                                                                     "input": {"query": query, "mode": "standard"}}]}})
+        events.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": "Web search results ..."}]},
+                       "tool_use_result": {"query": query, "results": [{"tool_use_id": "srv", "content": [{"title": "t", "url": u} for u in urls]}]}})
+    events.append({"type": "result", "subtype": "success", "is_error": False, "num_turns": num_turns, "stop_reason": "tool_use",
+                   "structured_output": {"text": text, "tool_calls": list(calls)}, "permission_denials": [],
+                   "usage": {"input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 50, "output_tokens": 7}})
+    return Completed(0, "\n".join(json.dumps(e) for e in events) + "\n", "")
+
+
+def test_search_on_allows_only_websearch_and_reads_queries_and_result_urls(ohbuba_home):
+    runner = FakeRunner(stream_out())
+    response = ClaudeCliModel(runner).complete(request(web_search=True))
+    args = runner.calls[0]["args"]
+    assert args[args.index("--tools") + 1] == "WebSearch" and args[args.index("--allowedTools") + 1] == "WebSearch"
+    assert args[args.index("--output-format") + 1] == "stream-json" and "mcp__*" in args
+    assert "WebFetch" not in args and "Bash" not in args
+    assert [(s.kind, s.query, s.sources) for s in response.searches] == [("search", "서울 날씨", ("https://example.org/a", "https://example.org/b"))]
+    assert response.text == "날씨는 맑음" and response.usage.input_tokens == 152
+    assert "직접 부를 수 있는 도구는 내장 WebSearch 하나뿐" in runner.calls[0]["system"]
+
+
+def test_search_off_keeps_every_builtin_tool_off(ohbuba_home):
+    runner = FakeRunner(answer("답"))
+    response = ClaudeCliModel(runner).complete(request(web_search=False))
+    args = runner.calls[0]["args"]
+    assert args[args.index("--tools") + 1] == "" and "--allowedTools" not in args and args[args.index("--output-format") + 1] == "json"
+    assert response.searches == () and "직접 부를 수 있는 도구는 없습니다" in runner.calls[0]["system"]
+
+
+def test_search_urls_fall_back_to_the_links_line_and_unanswered_searches_are_kept(ohbuba_home):
+    events = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "WebSearch", "input": {"query": "가"}},
+                                                            {"type": "tool_use", "id": "b", "name": "WebSearch", "input": {"query": "나"}}]}},
+              {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a",
+                                                        "content": 'results\n\nLinks: [{"title":"t","url":"https://example.org/x"}]\n\nend'}]}}]
+    found = claude_cli.search_calls(Completed(0, "\n".join(json.dumps(e) for e in events), ""))
+    assert [(s.query, s.sources) for s in found] == [("가", ("https://example.org/x",)), ("나", ())]
+
+
+def test_resend_baseline_grows_by_the_searches_done(ohbuba_home):
+    one_search = stream_out(num_turns=3)  # 검색 1번 + 평범한 답: 정상
+    runner = FakeRunner(one_search)
+    log: list[str] = []
+    ClaudeCliModel(runner, log=log.append).complete(request(web_search=True))
+    assert len(runner.calls) == 1 and log == []
+    stuck = stream_out(num_turns=5)  # 검색 1번인데 5턴: 도구를 직접 부르려다 막힌 것
+    runner = FakeRunner(stuck, stream_out(num_turns=3, calls=[CALL]))
+    response = ClaudeCliModel(runner, log=log.append).complete(request(web_search=True))
+    assert len(runner.calls) == 2 and [c.name for c in response.tool_calls] == ["files_read"] and len(response.searches) == 2
