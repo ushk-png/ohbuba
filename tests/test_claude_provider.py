@@ -101,6 +101,14 @@ def test_system_prompt_ends_with_the_response_rule(ohbuba_home):
         assert system.endswith(claude_cli.RESPONSE_RULE) and "StructuredOutput의 text" in system
 
 
+def test_system_prompt_says_the_account_email_is_not_the_users_address(ohbuba_home):
+    """CLI가 덧붙이는 계정 이메일을 보내는·받는 주소로 쓰지 말라는 안내가 도구가 있든 없든 시스템 글에 들어간다."""
+    for tools in (TOOLS, []):
+        system, _ = claude_cli.serialize(request(tools=tools))
+        assert claude_cli.ACCOUNT_NOTE in system
+    assert "보내는 주소나 받는 주소로 가정하지 마세요" in claude_cli.ACCOUNT_NOTE and "@" not in claude_cli.ACCOUNT_NOTE
+
+
 @pytest.mark.parametrize("name", sorted(claude_cli.DROP_ENV))
 def test_child_env_drops_variables_that_change_billing_or_server(monkeypatch, name):
     monkeypatch.setenv(name, "x")
