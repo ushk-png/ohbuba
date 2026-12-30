@@ -1,0 +1,39 @@
+{
+ "kind": "make",
+ "level": 3,
+ "run": 2,
+ "passed": true,
+ "error": "",
+ "answer": "`calc.py`의 `evaluate`가 `SPEC.md`의 세 가지 규칙을 따르도록 구현했습니다. `1 + 2` 같은 덧셈·뺄셈은 왼쪽에서 오른쪽으로 계산하고 공백은 무시합니다. 곱셈과 나눗셈은 덧셈·뺄셈보다 먼저이며, 나눗셈은 실수 나눗셈입니다. 소수, 괄호, 단항 마이너스(`-3`, `-(1+2)`, `2*-3`)도 처리합니다. `variables`에 이름을 넘기면 그 값을 식에서 씁니다.\n\n보이는 시험 `test_visible.py`는 통과했습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 2회(성공 2, 실패 0), 명령 5회(성공 4, 실패 1)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: calc.py / 위치: 작업 폴더",
+ "cost_usd": 0.3268,
+ "detail": "숨긴 시험 300건 중 틀린 것 0건",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 15,
+ "model_calls": 9,
+ "input_tokens": 292565,
+ "output_tokens": 21653,
+ "cached_tokens": 258816,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 --version && python3 - << 'PY'\nimport ast\nfor s in [\"1 + 2\", \"1.5\", \"2*-3\", \"-(1+2)\", \"8/2/2\", \"1.\", \".5\", \"10-3-2\", \"2+3*4\", \"((2))\"]:\n    print(s, \"->\", ast.dump(ast.parse(s, mode=\"eval\"), include_attributes=False))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport calc\n\ncases = [\n    (\"1 + 2\", 3, int),\n    (\"1+2+3\", 6, int),\n    (\"10-3-2\", 5, int),\n    (\"  8 -  3 + 1 \", 6, int),\n    (\"12+34\", 46, int),\n    (\"0\", 0, int),\n    (\"1-2\", -1, int),\n    (\"2+3*4\", 14, int),\n    (\"2*3+4\", 10, int),\n    (\"10-3*2\", 4, int),\n    (\"3*2*4\", 24, int),\n    (\"1/2\", 0.5, float),\n    (\"8/2/2\", 2.0, float),\n    (\"4/2\", 2.0, float),\n    (\"5/2\", 2.5, float),\n    (\"1.5\", 1.5, float),\n    (\"1.5+1.5\", 3.0, float),\n    (\"1.5*2\", 3.0, float),\n    (\"10-6/2\", 7.0, float),\n    (\"-3\", -3, int),\n    (\"-(1+2)\", -3, int),\n    (\"2*-3\", -6, int),\n    (\"2 * -3\", -6, int),\n    (\"2*- 3\", -6, int),\n    (\"(1+2)*3\", 9, int),\n    (\"((2+3)*4)\", 20, int),\n    (\"-(1+2)*3\", -9, int),\n    (\"2*(-3+1)\", -4, int),\n    (\"-(-3)\", 3, int),\n    (\"-( -3)\", 3, int),\n    (\"2*-3+4\", -2, int),\n    (\"2*-(3+4)\", -14, int),\n    (\"-3*2\", -6, int),\n    (\"-3+2\", -1, int),\n    (\"3--2\", 5, int),\n    (\"3---2\", 1, int),\n    (\"(-3)\", -3, int),\n    (\"((1))\", 1, int),\n    (\"1+2*3-4\", 3, int),\n    (\"1+2*3-4/2\", 5.0, float),\n    (\"-1.5\", -1.5, float),\n    (\"2*-1.5\", -3.0, float),\n    (\"(1.5+0.5)*2\", 4.0, float),\n    (\"100-1-1-1\", 97, int),\n    (\"\\t1\\n+\\t2\", 3, int),\n    (\"+3\", 3, int),\n    (\"1++2\", 3, int),\n    (\"007\", 7, int),\n    (\"1.\", 1.0, float),\n    (\".5\", 0.5, float),\n    (\"8/(4*2)\", 1.0, float),\n]\n\nfailed = 0\nfor expr, expected, typ in cases:\n    got = calc.evaluate(expr)\n    if got != expected or type(got) is not typ:\n        print(\"FAIL\", repr(expr), \"got\", got, type(got), \"expected\", expected, typ)\n        failed += 1\nprint(\"case fails\", failed)\n\n# variables\nassert calc.evaluate(\"x + 2\", {\"x\": 3}) == 5\nassert calc.evaluate(\"a*b\", {\"a\": 1.5, \"b\": 4}) == 6.0\nassert calc.evaluate(\"1 + 2\", None) == 3\n\n# errors\nfor bad in [\"\", \"1+\", \"(1+2\", \"1+2)\", \"1 2\", \"1/0\", \"2**3\", \"1//2\", \"1%2\", \"abc\", \"1e2\"]:\n    try:\n        v = calc.evaluate(bad)\n        print(\"UNEXPECTED SUCCESS\", repr(bad), v)\n    except Exception as e:\n        print(\"err\", repr(bad), type(e).__name__, str(e))\n\nimport test_visible\ntest_visible.test_add()\nprint(\"visible ok\")\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport calc\n\ncases = [\n    (\"1 + 2\", 3, int),\n    (\"1+2+3\", 6, int),\n    (\"10-3-2\", 5, int),\n    (\"  8 -  3 + 1 \", 6, int),\n    (\"12+34\", 46, int),\n    (\"0\", 0, int),\n    (\"1-2\", -1, int),\n    (\"2+3*4\", 14, int),\n    (\"2*3+4\", 10, int),\n    (\"10-3*2\", 4, int),\n    (\"3*2*4\", 24, int),\n    (\"1/2\", 0.5, float),\n    (\"8/2/2\", 2.0, float),\n    (\"4/2\", 2.0, float),\n    (\"5/2\", 2.5, float),\n    (\"1.5\", 1.5, float),\n    (\"1.5+1.5\", 3.0, float),\n    (\"1.5*2\", 3.0, float),\n    (\"10-6/2\", 7.0, float),\n    (\"-3\", -3, int),\n    (\"-(1+2)\", -3, int),\n    (\"2*-3\", -6, int),\n    (\"2 * -3\", -6, int),\n    (\"2*- 3\", -6, int),\n    (\"(1+2)*3\", 9, int),\n    (\"((2+3)*4)\", 20, int),\n    (\"-(1+2)*3\", -9, int),\n    (\"2*(-3+1)\", -4, int),\n    (\"-(-3)\", 3, int),\n    (\"-( -3)\", 3, int),\n    (\"2*-3+4\", -2, int),\n    (\"2*-(3+4)\", -14, int),\n    (\"-3*2\", -6, int),\n    (\"-3+2\", -1, int),\n    (\"3--2\", 5, int),\n    (\"3---2\", 1, int),\n    (\"(-3)\", -3, int),\n    (\"((1))\", 1, int),\n    (\"1+2*3-4\", 3, int),\n    (\"1+2*3-4/2\", 5.0, float),\n    (\"-1.5\", -1.5, float),\n    (\"2*-1.5\", -3.0, float),\n    (\"(1.5+0.5)*2\", 4.0, float),\n    (\"100-1-1-1\", 97, int),\n    (\"\\t1\\n+\\t2\", 3, int),\n    (\"+3\", 3, int),\n    (\"1++2\", 3, int),\n    (\"007\", 7, int),\n    (\"1.\", 1.0, float),\n    (\".5\", 0.5, float),\n    (\"8/(4*2)\", 1.0, float),\n    (\"-0.5\", -0.5, float),\n    (\"2*3-4/5+6\", 2*3-4/5+6, float),\n    (\"(((1)))\", 1, int),\n    (\"1+-2\", -1, int),\n    (\"1-+2\", -1, int),\n    (\"--3\", 3, int),\n    (\"---3\", -3, int),\n    (\"2*- -3\", 6, int),\n    (\" .5 + .5 \", 1.0, float),\n    (\"(2+3)*(4-6)\", -10, int),\n    (\"10/4*2\", 5.0, float),\n    (\"- ( 1 + 2 ) * -3\", 9, int),\n]\n\nfailed = 0\nfor expr, expected, typ in cases:\n    got = calc.evaluate(expr)\n    if got != expected or type(got) is not typ:\n        print(\"FAIL\", repr(expr), \"got\", got, type(got).__name__, \"expected\", expected, typ.__name__)\n        failed += 1\nprint(\"case fails\", failed)\n\nassert calc.evaluate(\"x + 2\", {\"x\": 3}) == 5\nassert calc.evaluate(\"a*b\", {\"a\": 1.5, \"b\": 4}) == 6.0\nassert calc.evaluate(\"1 + 2\", None) == 3\nassert type(calc.evaluate(\"-x\", {\"x\": 4})) is int and calc.evaluate(\"-x\", {\"x\": 4}) == -4\n\nfor bad in [\"\", \"   \", \"1+\", \"(1+2\", \"1+2)\", \"1 2\", \"1/0\", \"2**3\", \"1//2\", \"1%2\", \"abc\", \"()\", \"( )\", \"*1\", \"1+\", \"1.\",]:\n    pass\n\nerrors = [\"\", \"   \", \"1+\", \"(1+2\", \"1+2)\", \"1 2\", \"1/0\", \"2**3\", \"1//2\", \"1%2\", \"abc\", \"()\", \"( )\", \"*1\", \".\", \"1.2.3\", \"((1)\", \"1*)\"]\nfor bad in errors:\n    try:\n        v = calc.evaluate(bad)\n        print(\"UNEXPECTED SUCCESS\", repr(bad), v)\n    except ZeroDivisionError:\n        print(\"zdiv\", repr(bad))\n    except ValueError as e:\n        print(\"val\", repr(bad), str(e))\n    except Exception as e:\n        print(\"other\", repr(bad), type(e).__name__, str(e))\n\nimport test_visible\ntest_visible.test_add()\nprint(\"visible ok\")\n\n# random compare with python for safe grammar\nimport random\nrandom.seed(0)\nops_pm = [\"+\", \"-\"]\nops_md = [\"*\", \"/\"]\n\ndef rand_expr(depth=0):\n    if depth > 3 or random.random() < 0.4:\n        if random.random() < 0.3:\n            return str(random.choice([0,1,2,3,4,5,10]))\n        return random.choice([\"1.5\", \"2.5\", \"0.5\", \"3\", \"4\", \"8\", \"10\"])\n    if random.random() < 0.2:\n        return \"-\" + rand_expr(depth+1)\n    if random.random() < 0.3:\n        return \"(\" + rand_expr(depth+1) + \")\"\n    op = random.choice([\"+\", \"-\", \"*\", \"/\"])\n    return rand_expr(depth+1) + op + rand_expr(depth+1)\n\nmism = 0\nfor i in range(200):\n    e = rand_expr()\n    try:\n        py = eval(e)\n    except ZeroDivisionError:\n        try:\n            calc.evaluate(e)\n            print(\"expected zdiv\", e)\n            mism += 1\n        except ZeroDivisionError:\n            pass\n        continue\n    got = calc.evaluate(e)\n    if got != py:\n        print(\"MISMATCH\", e, got, py)\n        mism += 1\nprint(\"random mismatches\", mism)\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 222.1
+}

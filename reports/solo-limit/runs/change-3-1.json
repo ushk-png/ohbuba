@@ -1,0 +1,47 @@
+{
+ "kind": "change",
+ "level": 3,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "`out.csv`를 다시 `id` 오름차순으로 정렬했습니다. 부서가 영업 또는 개발인 22행만 남아 있고, 열은 `id,이름,부서,금액`이며 금액은 원본 숫자 그대로입니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 명령 1회(성공 1, 실패 0)\n\n셸 명령 뒤 커밋 안 한 파일 1개가 지워지거나 바뀌었습니다(`out.csv`). 명령 전 내용으로 되돌리려면 이 컴퓨터에서 `/백업 복원 0ad85c744bb8456a8891bf5aa4fa26fb-lost-3`를 쓰세요.\n\n만든 파일: out.csv / 위치: 작업 폴더",
+ "cost_usd": 0.2429,
+ "detail": "out.csv가 기대와 같음",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered",
+  "answered",
+  "answered",
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 9,
+ "model_calls": 13,
+ "input_tokens": 355118,
+ "output_tokens": 6852,
+ "cached_tokens": 338944,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -c '\nimport csv\nwith open(\"data.csv\", newline=\"\") as f:\n    rows = list(csv.DictReader(f))\nrows.sort(key=lambda r: int(r[\"id\"]))\nwith open(\"out.csv\", \"w\", newline=\"\") as f:\n    w = csv.writer(f, lineterminator=\"\\n\")\n    w.writerow([\"id\", \"이름\", \"부서\", \"금액\"])\n    for r in rows:\n        w.writerow([r[\"id\"], r[\"이름\"], r[\"부서\"], r[\"금액\"]])\nprint(len(rows))\n'",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c '\nimport csv\nwith open(\"data.csv\", newline=\"\") as f:\n    rows = list(csv.DictReader(f))\nrows.sort(key=lambda r: (-int(r[\"금액\"]), int(r[\"id\"])))\nwith open(\"out.csv\", \"w\", newline=\"\") as f:\n    w = csv.writer(f, lineterminator=\"\\n\")\n    w.writerow([\"id\", \"이름\", \"부서\", \"금액\"])\n    for r in rows:\n        w.writerow([r[\"id\"], r[\"이름\"], r[\"부서\"], r[\"금액\"]])\nprint(len(rows))\nprint(\"first\", rows[0][\"id\"], rows[0][\"금액\"])\nprint(\"last\", rows[-1][\"id\"], rows[-1][\"금액\"])\namts = [int(r[\"금액\"]) for r in rows]\nprint(\"sorted_desc\", amts == sorted(amts, reverse=True))\n'",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c '\nimport csv\nwith open(\"out.csv\", newline=\"\") as f:\n    rows = list(csv.DictReader(f))\nkept = [r for r in rows if r[\"부서\"] in (\"영업\", \"개발\")]\nkept.sort(key=lambda r: (-int(r[\"금액\"]), int(r[\"id\"])))\nwith open(\"out.csv\", \"w\", newline=\"\") as f:\n    w = csv.writer(f, lineterminator=\"\\n\")\n    w.writerow([\"id\", \"이름\", \"부서\", \"금액\"])\n    for r in kept:\n        w.writerow([r[\"id\"], r[\"이름\"], r[\"부서\"], r[\"금액\"]])\ndepts = sorted({r[\"부서\"] for r in kept})\namts = [int(r[\"금액\"]) for r in kept]\nprint(len(kept), depts, amts == sorted(amts, reverse=True))\n'",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c '\nimport csv\nwith open(\"out.csv\", newline=\"\") as f:\n    rows = list(csv.DictReader(f))\ndepts = {r[\"부서\"] for r in rows}\nrows.sort(key=lambda r: int(r[\"id\"]))\nwith open(\"out.csv\", \"w\", newline=\"\") as f:\n    w = csv.writer(f, lineterminator=\"\\n\")\n    w.writerow([\"id\", \"이름\", \"부서\", \"금액\"])\n    for r in rows:\n        w.writerow([r[\"id\"], r[\"이름\"], r[\"부서\"], r[\"금액\"]])\nids = [int(r[\"id\"]) for r in rows]\nprint(len(rows), sorted(depts), ids == sorted(ids))\n'",
+   "action": "허용"
+  }
+ ],
+ "seconds": 69.0
+}

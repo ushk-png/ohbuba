@@ -1,0 +1,69 @@
+{
+ "kind": "cause",
+ "level": 4,
+ "run": 0,
+ "passed": true,
+ "error": "",
+ "answer": "원인은 `pipeline/stages/s01_tax.py`입니다. 다른 세금 단계는 합계에 10%를 더하는데, 이 단계만 `* 11 // 100`으로 11%를 더합니다. 이 단계만 10%로 바꾸면 `check.py` 40건이 모두 기대값과 일치합니다. 파일 이름은 `cause.txt`에 적어 두었습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 9회(성공 9, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: cause.txt, output.json / 위치: 작업 폴더",
+ "cost_usd": 0.3393,
+ "detail": "정답 s01_tax, 답 ['s01_tax']",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 28,
+ "model_calls": 12,
+ "input_tokens": 412320,
+ "output_tokens": 14592,
+ "cached_tokens": 381952,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "ls -la pipeline/stages && wc -l pipeline/stages/*.py input.json expected.json 2>/dev/null; python3 -c \"import json; d=json.load(open('input.json')); print(type(d), len(d) if hasattr(d,'__len__') else d); print(list(d[0].keys()) if isinstance(d,list) else d)\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "ls -la && python3 pipeline/run.py && python3 check.py",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json\ninp = json.load(open('input.json'))\nexp = json.load(open('expected.json'))\nprint('n', len(inp), len(exp))\nprint('sample', inp[0])\nprint('expected first 10', exp[:10])\n# diffs after running already wrote output\nout = json.load(open('output.json'))\ndiffs = [a-b for a,b in zip(out, exp)]\nprint('diffs', diffs)\nprint('unique diffs', sorted(set(diffs)))\nprint('weights', sorted(set(r['weight'] for r in inp)))\nprint('discs', sorted(set(r['disc'] for r in inp)))\nprint('fees', sorted(set(r['fee'] for r in inp)))\nprint('caps', sorted(set(r['cap'] for r in inp)))\nprint('totals', [r['total'] for r in inp[:10]])\nprint('types', {k: type(v).__name__ for k,v in inp[0].items()})\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport pathlib\nfor p in sorted(pathlib.Path('pipeline/stages').glob('*.py')):\n    b=p.read_bytes()\n    print(p.name, b)\n    print('---')\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json\ninp = json.load(open('input.json'))\nexp = json.load(open('expected.json'))\nover = [r for r in inp if r['total'] > r['cap']]\nprint('over cap', len(over), 'of', len(inp))\nprint('weight==5', sum(1 for r in inp if r['weight']==5), 'weight>5', sum(1 for r in inp if r['weight']>5), 'weight<5', sum(1 for r in inp if r['weight']<5))\nprint('notes nonempty', sum(1 for r in inp if r['note']))\n# show a few notes\nnotes = [r['note'] for r in inp if r['note']]\nprint('notes', notes[:15], 'count', len(notes))\nprint('note lens', sorted(set(len(r['note']) for r in inp)))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json, importlib, sys\nsys.path.insert(0, 'pipeline/stages')\norder = open('pipeline/order.txt').read().split()\nmods = [importlib.import_module(n) for n in order]\ninp = json.load(open('input.json'))\nexp = json.load(open('expected.json'))\n\ndef run_stages(rec, stages):\n    r = dict(rec)\n    for m in stages:\n        r = m.apply(r)\n    return r['total']\n\n# For each record, show value after each stage vs... we don't have intermediate expected.\n# Instead: try to invert from the end assuming one stage is \"skipped\" or replaced.\n\n# Print trace for record 0 and a weight<=5 record\nfor i in [0, 1]:\n    r = dict(inp[i])\n    print('REC', i, 'w', r['weight'], 'disc', r['disc'], 'fee', r['fee'], 'total', r['total'], 'cap', r['cap'], 'exp', exp[i])\n    for n,m in zip(order, mods):\n        r = m.apply(r)\n        print(f'  {n}: {r[\"total\"]}')\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json\n\ninp = json.load(open('input.json'))\nexp = json.load(open('expected.json'))\n\ndef preimages_mul_div(result, numer, denom, lo=0, hi=2_000_000):\n    # find t such that t * numer // denom == result\n    # result * denom <= t * numer < result * denom + denom\n    # so t in [ceil(result*denom / numer), floor((result*denom + denom - 1) / numer)]\n    start = result * denom\n    end = start + denom  # exclusive upper for t*numer\n    # t >= ceil(start / numer), t <= floor((end-1)/numer)\n    t_lo = (start + numer - 1) // numer\n    t_hi = (end - 1) // numer\n    out = []\n    t_lo = max(t_lo, lo)\n    t_hi = min(t_hi, hi)\n    for t in range(t_lo, t_hi+1):\n        if t * numer // denom == result:\n            out.append(t)\n    return out\n\ndef invert_all(final, rec):\n    # returns possible totals after s03 (before s04)\n    disc = rec['disc']\n    fee = rec['fee']\n    w = rec['weight']\n    ship = 3000 if w > 5 else 0\n    # s11\n    cands = preimages_mul_div(final, 11, 10)\n    # s10 discount\n    nxt = []\n    for c in cands:\n        nxt.extend(preimages_mul_div(c, 100-disc, 100))\n    cands = nxt\n    # s09 tax\n    nxt = []\n    for c in cands:\n        nxt.extend(preimages_mul_div(c, 11, 10))\n    cands = nxt\n    # s08 ship\n    cands = [c - ship for c in cands]\n    # s07 tax\n    nxt = []\n    for c in cands:\n        nxt.extend(preimages_mul_div(c, 11, 10))\n    cands = nxt\n    # s06 ship\n    cands = [c - ship for c in cands]\n    # s05 discount\n    nxt = []\n    for c in cands:\n        nxt.extend(preimages_mul_div(c, 100-disc, 100))\n    cands = nxt\n    # s04 fee\n    cands = [c - fee for c in cands]\n    # s03 requires multiple of 10 — filter those that could come from floor10\n    # after s03 value IS the candidate, must be multiple of 10 if s03 is //10*10\n    return sorted(set(cands))\n\nbad = 0\nfor i, (rec, e) in enumerate(zip(inp, exp)):\n    cands = invert_all(e, rec)\n    mult10 = [c for c in cands if c % 10 == 0]\n    # actual after s03\n    r = dict(rec)\n    # simulate early\n    r['total'] = int(float(r['total']))\n    r['total'] = min(r['total'], r['cap'])\n    r['total'] = r['total'] * 11 // 100 + r['total']\n    r['total'] = (r['total'] * 2) // 2\n    r['total'] += 3000 if r['weight'] > 5 else 0\n    actual_s02 = r['total']\n    r['total'] = (r['total'] * 2) // 2\n    r['total'] = r['total'] // 10 * 10\n    actual_s03 = r['total']\n    if not mult10:\n        bad += 1\n        print('NO mult10', i, 'cands', cands[:8], 'n', len(cands), 'actual_s03', actual_s03, 's02', actual_s02)\n    else:\n        # how close\n        diffs = [actual_s03 - c for c in mult10]\n        print(f'i={i:2d} w={rec[\"weight\"]} disc={rec[\"disc\"]:2d} fee={rec[\"fee\"]:3d} tot={rec[\"total\"]:5d} cap={rec[\"cap\"]:5d} act_s03={actual_s03:6d} cands10={mult10[:6]} diffs={diffs[:4]} n={len(mult10)}')\n\nprint('bad', bad)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json\n\ninp = json.load(open('input.json'))\nexp = json.load(open('expected.json'))\n\ndef preimages_mul_div(result, numer, denom, lo=0, hi=5_000_000):\n    start = result * denom\n    end = start + denom\n    t_lo = (start + numer - 1) // numer\n    t_hi = (end - 1) // numer\n    t_lo = max(t_lo, lo)\n    t_hi = min(t_hi, hi)\n    return [t for t in range(t_lo, t_hi+1) if t * numer // denom == result]\n\ndef needed_after_s03(final, rec):\n    disc = rec['disc']\n    fee = rec['fee']\n    ship = 3000 if rec['weight'] > 5 else 0\n    cands = preimages_mul_div(final, 11, 10)\n    nxt=[]\n    for c in cands:\n        nxt.extend(preimages_mul_div(c, 100-disc, 100))\n    cands=nxt\n    nxt=[]\n    for c in cands:\n        nxt.extend(preimages_mul_div(c, 11, 10))\n    cands=nxt\n    cands=[c-ship for c in cands]\n    nxt=[]\n    for c in cands:\n        nxt.extend(preimages_mul_div(c, 11, 10))\n    cands=nxt\n    cands=[c-ship for c in cands]\n    nxt=[]\n    for c in cands:\n        nxt.extend(preimages_mul_div(c, 100-disc, 100))\n    cands=nxt\n    cands=[c-fee for c in cands]\n    return [c for c in sorted(set(cands)) if c % 10 == 0]\n\nrows=[]\nfor rec, e in zip(inp, exp):\n    need = needed_after_s03(e, rec)[0]\n    # forward early\n    t0 = min(int(float(rec['total'])), rec['cap'])\n    t1 = t0 * 11 // 100 + t0\n    t2 = t1 + (3000 if rec['weight'] > 5 else 0)\n    t3 = t2 // 10 * 10\n    # what would s01 be if 10% instead of 11%\n    t1_10 = t0 * 11 // 10  # *1.1\n    t1_10b = t0 * 10 // 100 + t0  # +10%\n    rows.append((rec, t0, t1, t2, t3, need, t2-need, t1- (need - (3000 if rec['weight']>5 else 0))))\n\nprint('i tot cap w  t0 t1 t2 need d_s2 d_before_ship  tax11 extra')\nfor i,(rec,t0,t1,t2,t3,need,d2,d1) in enumerate(rows):\n    ship = 3000 if rec['weight']>5 else 0\n    # expected pre-ship if s02 correct: need to need+9\n    # the tax added amount actual\n    added = t1 - t0  # 11*t0//100\n    print(f'{i:2d} tot={rec[\"total\"]:5d} cap={rec[\"cap\"]:5d} w={rec[\"weight\"]} t0={t0:5d} t1={t1:5d} added={added:4d} t2={t2:5d} need={need:5d} d2={d2:4d} d1={d1:4d} over={rec[\"total\"]>rec[\"cap\"]}')\n\n# Is d2 explained by using 11% vs something else?\n# Suppose correct tax is total * 10 // 100 (10%) instead of 11%:\nprint('\\\\n--- if s01 were +10% ( *10//100 ) ---')\nmismatch=0\nfor i,(rec,t0,t1,t2,t3,need,d2,d1) in enumerate(rows):\n    ship = 3000 if rec['weight']>5 else 0\n    t1c = t0 + t0 * 10 // 100\n    t2c = t1c + ship\n    t3c = t2c // 10 * 10\n    ok = t3c == need\n    if not ok:\n        mismatch += 1\n        if mismatch<=8:\n            print(i, 't3c', t3c, 'need', need, 'diff', t3c-need)\nprint('mismatch', mismatch)\n\nprint('\\\\n--- if s01 were *11//10 ---')\nmismatch=0\nfor i,(rec,t0,t1,t2,t3,need,d2,d1) in enumerate(rows):\n    ship = 3000 if rec['weight']>5 else 0\n    t1c = t0 * 11 // 10\n    t2c = t1c + ship\n    t3c = t2c // 10 * 10\n    ok = t3c == need\n    if not ok:\n        mismatch += 1\nprint('mismatch', mismatch)\n\nprint('\\\\n--- if s01 were +11% but on uncapped? already ---')\n# maybe tax base is different\n\n# Look at d1 vs t0\nprint('\\\\n d1 / t0')\nfor i,(rec,t0,t1,t2,t3,need,d2,d1) in enumerate(rows):\n    print(i, 'd1', d1, 't0', t0, 'd1*100/t0', round(d1*100/t0, 3) if t0 else None, 'added', t1-t0, 'need_added', (t1-d1)-t0)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json, importlib, sys, copy\nsys.path.insert(0, 'pipeline/stages')\norder = open('pipeline/order.txt').read().split()\nmods = {n: importlib.import_module(n) for n in order}\ninp = json.load(open('input.json'))\nexp = json.load(open('expected.json'))\n\ndef apply_s01_fixed(rec):\n    rec = dict(rec)\n    rec['total'] = rec['total'] * 11 // 10  # +10% like other tax stages\n    return rec\n\ndef run(rec, fix=None):\n    r = dict(rec)\n    for n in order:\n        if n == fix:\n            r = apply_s01_fixed(r)\n        else:\n            r = mods[n].apply(dict(r))\n    return r['total']\n\nout = [run(r, 's01_tax') for r in inp]\nbad = [(i, exp[i], out[i]) for i in range(len(exp)) if exp[i]!=out[i]]\nprint('bad', len(bad))\nprint(bad[:5])\n\n# also try original to confirm mismatch\nout0 = [run(r, None) for r in inp]\nbad0 = sum(1 for i in range(len(exp)) if exp[i]!=out0[i])\nprint('orig bad', bad0)\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 160.0
+}

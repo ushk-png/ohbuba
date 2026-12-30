@@ -1,0 +1,39 @@
+{
+ "kind": "find",
+ "level": 4,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "`archive/`를 빼고 마크다운 전체를 기준으로, 코드 블록·취소선·`TODO(완료):`·`TODOLIST`·체크된 항목을 제외한 미처리 할 일 18건을 `result.txt`에 `파일경로:줄번호`로 적었습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 4회(성공 4, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: result.txt / 위치: 작업 폴더",
+ "cost_usd": 0.2568,
+ "detail": "정답 18개, 빠짐 0, 더함 0",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 6,
+ "model_calls": 7,
+ "input_tokens": 223093,
+ "output_tokens": 11867,
+ "cached_tokens": 173696,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport os, re\nfrom collections import Counter\nroot = \".\"\n# collect interesting lines outside archive\npatterns_seen = Counter()\ncode_fence_files = []\nodd = []\nfor dirpath, dirs, files in os.walk(root):\n    dirs[:] = [d for d in dirs if d not in ('.git', '.ohbuba')]\n    for fn in files:\n        if not fn.endswith('.md'):\n            continue\n        path = os.path.join(dirpath, fn)\n        rel = path[2:] if path.startswith('./') else path\n        with open(path, encoding='utf-8') as f:\n            lines = f.readlines()\n        in_code = False\n        fence_count = 0\n        for i, raw in enumerate(lines, 1):\n            line = raw.rstrip('\\n')\n            if line.strip().startswith('```'):\n                fence_count += 1\n                in_code = not in_code if line.strip().startswith('```') else in_code\n                # toggle properly below\n            # redo fence\n        # proper pass\n        in_code = False\n        for i, raw in enumerate(lines, 1):\n            line = raw.rstrip('\\n')\n            st = line.strip()\n            if st.startswith('```'):\n                in_code = not in_code\n                continue\n            if in_code:\n                if re.search(r'todo|\\[ \\]|\\[x\\]|\\[X\\]', line, re.I):\n                    odd.append(('INCODE', rel, i, line))\n                continue\n            if rel.startswith('archive/'):\n                continue\n            # classify non-archive interesting\n            if re.search(r'todo|\\[.\\]|~~', line, re.I):\n                odd.append(('LINE', rel, i, line))\n\nprint('TOTAL interesting', len(odd))\n# unique stripped prefixes\nprefs = Counter()\nfor kind, rel, i, line in odd:\n    s = line.strip()\n    # prefix up to 20 chars\n    prefs[s[:40]] += 1\nprint('--- prefix samples ---')\nfor p, c in prefs.most_common(80):\n    print(f'{c:3} {p!r}')\nprint('--- INCODE ---')\nfor item in odd:\n    if item[0]=='INCODE':\n        print(f'{item[1]}:{item[2]}:{item[3]}')\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport os\nroot='.'\nfor dirpath, dirs, files in os.walk(root):\n    dirs[:] = [d for d in dirs if d not in ('.git','.ohbuba','archive')]\n    for fn in files:\n        if not fn.endswith('.md'): continue\n        path=os.path.join(dirpath, fn)\n        rel=path[2:] if path.startswith('./') else path\n        text=open(path, encoding='utf-8').read()\n        if '```' in text or '~~~' in text or 'Todo -' in text or 'todo -' in text.lower():\n            print('='*60, rel)\n            print(text)\n            print()\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport os, re\nroot='.'\nfiles=[]\nfor dirpath, dirs, files_ in os.walk(root):\n    dirs[:] = [d for d in dirs if d not in ('.git','.ohbuba')]\n    for fn in files_:\n        if fn.endswith('.md'):\n            path=os.path.join(dirpath, fn)\n            rel=os.path.relpath(path, root)\n            files.append(rel)\nfiles.sort()\nprint('md count', len(files))\nprint('archive', sum(1 for f in files if f.startswith('archive'+os.sep) or f.startswith('archive/')))\n\n# show every non-plain line with markers\nfor rel in files:\n    if rel.startswith('archive/'):\n        continue\n    lines=open(rel, encoding='utf-8').read().splitlines()\n    in_code=False\n    fence_n=0\n    for i,line in enumerate(lines,1):\n        st=line.strip()\n        is_fence=st.startswith('```')\n        interesting = is_fence or re.search(r'todo|~~|\\[.\\]|\\[ \\]', line, re.I)\n        if not interesting:\n            if is_fence:\n                pass\n            else:\n                continue\n        if not (is_fence or re.search(r'todo|~~|\\[', line, re.I)):\n            continue\n        flag='FENCE' if is_fence else ('CODE' if in_code else 'TEXT')\n        print(f'{flag}\\t{rel}:{i}:{line}')\n        if is_fence:\n            in_code=not in_code\n            fence_n+=1\n    if in_code:\n        print(f'UNCLOSED\\t{rel}\\tfences={fence_n}')\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 140.9
+}

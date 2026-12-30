@@ -1,0 +1,44 @@
+{
+ "kind": "cause",
+ "level": 4,
+ "run": 2,
+ "passed": true,
+ "error": "",
+ "answer": "원인은 `pipeline/stages/s06_round.py`입니다. 이 단계가 `round(total, -1)`로 10원 단위 반올림을 하는데, 기대값은 다른 내림 단계와 같이 10원 미만을 버리는 값입니다. 그 파일만 내림으로 바꾸면 40건이 모두 기대와 일치하고, 나머지 단계를 빼거나 바꿔도 맞지 않습니다. `cause.txt`에는 `s06_round.py`만 적었습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 4회(성공 4, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: cause.txt / 위치: 작업 폴더",
+ "cost_usd": 0.1807,
+ "detail": "정답 s06_round, 답 ['s06_round']",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 24,
+ "model_calls": 8,
+ "input_tokens": 224070,
+ "output_tokens": 7427,
+ "cached_tokens": 208000,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport json\ninp=json.load(open('input.json'))\nexp=json.load(open('expected.json'))\nprint(len(inp), len(exp))\nprint(inp[0])\nprint(exp[:5])\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json, importlib, sys\nfrom pathlib import Path\nROOT = Path('pipeline')\nsys.path.insert(0, str(ROOT / 'stages'))\nORDER = (ROOT / 'order.txt').read_text().split()\nrecs = json.loads((ROOT.parent / 'input.json').read_text())\nexp = json.loads((ROOT.parent / 'expected.json').read_text())\n\ndef run(mods):\n    out = []\n    for rec0 in recs:\n        rec = dict(rec0)\n        for m in mods:\n            rec = m.apply(rec)\n        out.append(rec['total'])\n    return out\n\nmods = [importlib.import_module(n) for n in ORDER]\nout = run(mods)\nbad = [(i, exp[i], out[i], out[i]-exp[i]) for i in range(len(exp)) if out[i]!=exp[i]]\nprint('bad', len(bad))\nprint('first 15', bad[:15])\nprint('diffs', sorted(set(d for *_, d in bad))[:30], 'nunique', len(set(d for *_,d in bad)))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json, importlib, sys, copy\nfrom pathlib import Path\nROOT = Path('pipeline')\nsys.path.insert(0, str(ROOT / 'stages'))\nORDER = (ROOT / 'order.txt').read_text().split()\nrecs = json.loads(Path('input.json').read_text())\nexp = json.loads(Path('expected.json').read_text())\nmods = [importlib.import_module(n) for n in ORDER]\n\ndef trace(rec0):\n    rec = dict(rec0)\n    vals = [('in', rec['total'])]\n    for n,m in zip(ORDER, mods):\n        rec = m.apply(rec)\n        vals.append((n, rec['total']))\n    return vals\n\n# show a few bad and good\nbad_idx = []\ngood_idx = []\nouts = []\nfor i, rec0 in enumerate(recs):\n    t = trace(rec0)\n    outs.append(t)\n    if t[-1][1] != exp[i]:\n        bad_idx.append(i)\n    else:\n        good_idx.append(i)\nprint('bad', bad_idx)\nprint('good', good_idx)\nfor i in bad_idx[:3] + good_idx[:2]:\n    print('---', i, 'exp', exp[i], 'in', recs[i])\n    print(outs[i])\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport json, importlib, sys, copy\nfrom pathlib import Path\nsys.path.insert(0, 'pipeline/stages')\nORDER = Path('pipeline/order.txt').read_text().split()\nrecs = json.loads(Path('input.json').read_text())\nexp = json.loads(Path('expected.json').read_text())\nmods = {n: importlib.import_module(n) for n in ORDER}\n\ndef run(transform=None):\n    out=[]\n    for rec0 in recs:\n        rec=dict(rec0)\n        for n in ORDER:\n            if transform and n==transform[0]:\n                rec=transform[1](rec)\n            else:\n                rec=mods[n].apply(rec)\n        out.append(rec['total'])\n    bad=sum(a!=b for a,b in zip(out,exp))\n    return bad, out\n\ndef floor_round(rec):\n    rec=dict(rec)\n    rec['total']=rec['total']//10*10\n    return rec\n\ndef half_up(rec):\n    rec=dict(rec)\n    t=rec['total']\n    # positive half up to nearest 10\n    rec['total']=((t+5)//10)*10\n    return rec\n\ndef half_even_fix_only_if(rec):\n    return mods['s06_round'].apply(dict(rec))\n\nprint('floor', run(('s06_round', floor_round))[0])\nprint('half_up', run(('s06_round', half_up))[0])\nprint('identity skip round', run(('s06_round', lambda r: r))[0])\n\n# also try removing each ship add by replacing stage\ndef no_ship_add(base):\n    def f(rec):\n        rec=dict(rec)\n        # keep note trim if any but no +3000 — call original? just identity-ish\n        return rec\n    return f\n\n# brute: for each stage, try a few plausible fixes and see if bad hits 0\ncandidates=[]\n\n# s00 variants\ndef s00_noop(rec):\n    rec=dict(rec); return rec\ndef s00_only_half(rec):\n    rec=dict(rec); rec['total']=(rec['total']*2)//2; return rec\nprint('s00 noop', run(('s00_round', s00_noop))[0])\n\n# s06 already\n\n# maybe round uses decimal ROUND_HALF_UP but values aren't x5 so same as half up — already tested\n\n# What if bug is s04 tax should be round(total*1.1) or *110//100\ndef tax_round(rec):\n    rec=dict(rec); rec['total']=round(rec['total']*1.1); return rec\ndef tax_110(rec):\n    rec=dict(rec); rec['total']=rec['total']*110//100; return rec\ndef tax_float(rec):\n    rec=dict(rec); rec['total']=int(rec['total']*1.1); return rec\nprint('tax round', run(('s04_tax', tax_round))[0])\nprint('tax 110', run(('s04_tax', tax_110))[0])\nprint('tax int*1.1', run(('s04_tax', tax_float))[0])\n\n# discount variants\ndef disc_round(rec):\n    rec=dict(rec); rec['total']=round(rec['total']*(100-rec['disc'])/100); return rec\ndef disc_float(rec):\n    rec=dict(rec); rec['total']=int(rec['total']*(100-rec['disc'])/100); return rec\nprint('disc round', run(('s03_discount', disc_round))[0])\nprint('disc int', run(('s03_discount', disc_float))[0])\n\n# ship threshold >= \ndef ship_ge(rec, also_note=False, also_id=False):\n    rec=dict(rec)\n    if also_note:\n        rec['note']=str(rec.get('note',''))[:20]\n    rec['total'] += 3000 if rec['weight']>=5 else 0\n    return rec\n\nfor name in ['s01_ship','s02_ship','s11_ship']:\n    print(name, 'ge', run((name, lambda r, n=name: ship_ge(r, also_note=(n=='s01_ship'))))[0])\n\n# remove one ship stage effect (identity)\nfor name in ORDER:\n    print('skip', name, run((name, lambda r: dict(r)))[0])\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 78.8
+}
