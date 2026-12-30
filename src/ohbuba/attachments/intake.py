@@ -15,6 +15,7 @@ from ohbuba.attachments.store import (
     process,
     render_for_model,
 )
+from ohbuba.models.provider import accepts_image
 
 NOTICE_TEMPLATE = "알림: 첨부한 파일의 내용은 모델 제공자({vendor})로 전달됩니다. 민감한 파일은 올리지 마세요."
 FIRST_NOTICE = NOTICE_TEMPLATE.format(vendor="xAI")
@@ -33,7 +34,7 @@ class Intake:
 
     @property
     def images_ok(self) -> bool:
-        return self._provider() == "xai"  # 이미지 입력을 확인한 공급자
+        return accepts_image(self._provider())  # 공급자 선언의 input_kinds(이미지 입력을 확인한 공급자)
 
     def prepare(self, task: Any) -> tuple[str, tuple[str, ...]]:
         """(모델에 줄 글, 함께 보낼 이미지 경로들). 받지 않은 파일은 이유를 채널에 알린다."""

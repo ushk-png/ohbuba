@@ -104,6 +104,7 @@ from ohbuba.kernel.exit import (
     receipt_line,
 )
 from ohbuba.kernel.limitctl import LimitControl
+from ohbuba.kernel.search_note import search_app_tools, search_note
 from ohbuba.kernel.session import Session
 from ohbuba.kernel.supervision import Supervision
 from ohbuba.kernel.work_contract import NOTICE_HEAD, ends_with_question
@@ -114,7 +115,7 @@ from ohbuba.memory import commands as memory_commands
 from ohbuba.memory.manager import MemorySettings, manager_for
 from ohbuba.memory.prefix import build_block
 from ohbuba.models.base import Model, ModelRequest, SearchCall, Usage
-from ohbuba.models.provider import provider_of
+from ohbuba.models.provider import has_builtin_search, provider_of
 from ohbuba.models.recovery import (
     BILLED_KINDS,
     ProviderPause,
@@ -1198,7 +1199,8 @@ class Kernel:
         self._hidden_tools = frozenset(hidden)
         self._tool_defs = self._visible_defs()
         self._session.tools_hash = definitions_hash(self._tool_defs)
-        self._app_block = build_app_block(self._apps)  # 도구 목록과 같은 때에만 다시 만든다
+        search = search_note(self._provider, self._config.web_search_enabled, search_app_tools(self._apps))  # 공급자 선언에 맞춘 검색 안내
+        self._app_block = "\n\n".join(x for x in (build_app_block(self._apps), search) if x)  # 도구 목록과 같은 때에만 다시 만든다
         self._compose_prompt()
 
     def _visible_defs(self) -> list[dict[str, Any]]:
@@ -2724,7 +2726,7 @@ class Kernel:
                 reasoning_effort=run.effort,
                 purpose="retry" if run.retry_next else ("nudge" if run.nudge_next else "chat"),
                 timeout_sec=self._call_timeout(run),
-                web_search=self._config.web_search_enabled,
+                web_search=self._config.web_search_enabled and has_builtin_search(self._provider),  # 공급자 선언에 내장 검색이 있을 때만
             )
             run.retry_next = run.nudge_next = False
             wall_start = self._clock.time()

@@ -727,3 +727,17 @@ def test_a_long_id_the_user_typed_needs_no_card(tmp_path):
     rig, seen = make(tmp_path, [tool_response(fetch(url)), text_response("끝")], approver=approver, general=False)
     rig.kernel.handle(f"{url} 읽어줘")
     assert approver.cards == [] and len(seen) == 1
+
+
+# ---- 공급자 선언에 맞춘 검색 요청과 안내
+def test_claude_asks_for_search_only_when_on_and_otherwise_is_told_it_cannot(tmp_path):
+    claude = {"model__provider": "claude-cli", "model__name": "sonnet"}
+    on, _ = make(tmp_path, [text_response("답")], config=cfg(**claude), general=False)
+    on.kernel.handle("x")
+    assert on.model.requests[0].web_search is True and "## 웹 검색" not in on.session.system_prompt  # Grok처럼 안내가 필요 없다
+    off_dir = tmp_path / "off"
+    off_dir.mkdir()
+    off, _ = make(off_dir, [text_response("답")], config=cfg(tools__web={"search_enabled": False}, **claude), general=False)
+    off.kernel.handle("x")
+    assert off.model.requests[0].web_search is False
+    assert "지금은 웹 검색을 쓸 수 없습니다" in off.session.system_prompt and "검색할 수 없다고 말" in off.session.system_prompt
