@@ -47,9 +47,11 @@ def view(kernel: Any, job: runner.Runner) -> dict[str, Any]:
         return {"enabled": False}
     home = ohbuba_home()
     store = Store(home)
+    alive = job.running()  # 읽는 사이에 끝난 비교를 꺼진 것으로 덮지 않게 먼저 본다
     records = store.rows(store.runs_path)
+    alive = job.running() or alive
     for record in records:  # 서버가 꺼져 끝나지 못한 비교는 판정하지 않는다
-        if record.get("state") == "running" and not job.running():
+        if record.get("state") == "running" and not alive:
             record.update(state="stopped", note="끝나기 전에 꺼졌어요. 판정하지 않아요.")
             store.put(store.runs_path, record)
     problems = store.problems()
@@ -57,7 +59,7 @@ def view(kernel: Any, job: runner.Runner) -> dict[str, Any]:
     lines = signals.runs(kernel)
     _, run_limit, month_limit = runner.settings(kernel._config.raw)
     return {
-        "enabled": True, "blocked": runner.supported(), "running": job.running(),
+        "enabled": True, "blocked": runner.supported(), "running": alive,
         "limits": {"run_usd": run_limit, "month_usd": month_limit,
                    "month_spent_usd": round(runner.month_spent(kernel), 4)},
         "types": [{"type_id": i, "name": intent.TYPES[i], "cells": active.get(i, method_lines.base_cells(i)),
