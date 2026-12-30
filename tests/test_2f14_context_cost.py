@@ -306,3 +306,36 @@ def test_small_stage1_reduction_goes_to_summary(rigs, monkeypatch):
     _estimates(monkeypatch, rig, [22_000, 17_000, 5_000])  # 17,000은 임계값의 90% 아래지만 22,000에서 23% 줄었을 뿐(기준 30%)
     rig.kernel._compactor._compact(rig.kernel, _run(), 22_000, 20_000)
     assert [r.purpose for r in rig.model.requests] == ["compact"]
+
+
+def _summarize_with(rigs, reply):
+    rig = rigs([text_response(reply, input_tokens=50, output_tokens=5)], config=_config(auto_compact_tokens=20_000))
+    rig.session.turn_message = "요청 원문 ABC"
+    rig.session.conversation[:] = [{"role": "user", "content": "요청 원문 ABC"}, {"role": "assistant", "content": "앞 답"},
+                                   *_tool_turn(2, 100)]
+    rig.session.user_texts[:] = ["요청 원문 ABC"]
+    rig.session.last_input_tokens = 300_000
+    rig.kernel._compactor.maybe_compact(rig.kernel, _run(1))
+    return rig
+
+
+def test_summary_ask_is_labeled_as_code_note_not_user_words(rigs):
+    from ohbuba.kernel.compact import SUMMARY_ASK
+    rig = _summarize_with(rigs, "요약 본문")
+    last = rig.model.requests[0].messages[-1]
+    assert last["content"] == SUMMARY_ASK and SUMMARY_ASK.startswith("[코드 안내, 사용자 말 아님]")
+    assert "@@intent" in SUMMARY_ASK and "마지막 사용자 메시지" in SUMMARY_ASK
+
+
+def test_summary_drops_copied_ask_and_intent_line(rigs):
+    from ohbuba.kernel.compact import SUMMARY_ASK
+    reply = ("요구사항과 계획 상태:\n- 조사 중\n\n마지막 사용자 메시지(그대로):\n" + SUMMARY_ASK + "\n\n"
+             '@@intent {"relation":"이어가기","items":[{"goal":"요약","type":"글 가공"}],"guesses":[]}')
+    body = _summarize_with(rigs, reply).session.conversation[0]["content"]
+    assert SUMMARY_ASK not in body and "@@intent" not in body and "코드 안내" not in body
+    assert "- 조사 중" in body and "요청 원문 ABC" in body  # 본문은 남고, 빠진 요청 원문은 코드가 덧붙인다
+
+
+def test_summary_without_copy_is_unchanged(rigs):
+    body = _summarize_with(rigs, "요구사항과 계획 상태:\n- 조사 중 요청 원문 ABC").session.conversation[0]["content"]
+    assert body == f"{SUMMARY_HEAD}\n요구사항과 계획 상태:\n- 조사 중 요청 원문 ABC"
