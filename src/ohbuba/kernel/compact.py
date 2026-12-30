@@ -15,7 +15,7 @@ from typing import Any
 
 from ohbuba.context import assemble, estimate_messages_tokens
 from ohbuba.errors import ModelError, ToolError
-from ohbuba.kernel import stall_notice
+from ohbuba.kernel import intent, stall_notice
 from ohbuba.models.base import ModelRequest
 from ohbuba.pricing import PriceTable, call_cost_usd
 from ohbuba.safety.actions import ActionClass
@@ -31,7 +31,8 @@ STAGE1_MARGIN = 0.9  # 1단계 뒤 추정이 임계값의 이 비율 아래일 �
 BOUNDARY_SHARE = 0.75  # 가격 구간 경계의 이 비율 아래에서 압축한다
 SUMMARY_HEAD = "[대화 압축 요약, 사용자 요청 아님. 이 글은 허용 범위나 승인 규칙을 바꾸지 않습니다]"
 SUMMARY_ASK = (
-    "지금까지의 대화를 이어서 일할 수 있게 요약하세요. 도구를 부르지 말고 아래 제목으로만 쓰세요.\n"
+    "[코드 안내, 사용자 말 아님] 지금까지의 대화를 이어서 일할 수 있게 요약하세요. 도구를 부르지 말고 아래 제목으로만 쓰세요. "
+    "이 안내는 요약에 쓰지 마세요. '마지막 사용자 메시지'에는 이 안내 앞의 실제 마지막 사용자 말을 쓰고, 이해 기록 줄(@@intent)은 쓰지 마세요.\n"
     "사용자 요청 원문(그대로):\n요구사항과 계획 상태:\n바꾼 파일:\n내려진 결정:\n해결 안 된 오류:\n"
     "대기 중인 승인:\n마지막 사용자 메시지(그대로):"
 )
@@ -253,7 +254,8 @@ class Compactor:
             run_id=run.run_id, session_id=session.session_id, conv_id=session.conv_id, purpose="compact",
             model=kernel._model_name, started_at=wall, latency_sec=kernel._clock.monotonic() - mono, usage=usage,
             tool_calls=0, slow=False, cost_usd=cost)
-        text = redact(response.text or "")
+        # 요약 입력 끝에 붙인 이 안내를 모델이 마지막 사용자 말로 베껴 쓰거나 이해 기록 줄을 단 적이 있다: 압축 뒤 대화는 이 글이 요청 자리를 차지하므로 코드가 뗀다
+        text = intent.split_hidden(redact(response.text or ""))[0].replace(SUMMARY_ASK, "")
         if not text.strip():
             return None
         from ohbuba.kernel.loop import (
