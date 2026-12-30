@@ -1,0 +1,29 @@
+{
+ "kind": "cause",
+ "level": 5,
+ "run": 0,
+ "passed": false,
+ "error": "",
+ "answer": "placeholder\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.",
+ "cost_usd": 0.0073,
+ "artifacts": {},
+ "detail": "정답 s16_ship, 답 없음",
+ "claimed_done": false,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 22,
+ "model_calls": 3,
+ "input_tokens": 175009,
+ "output_tokens": 4646,
+ "cached_tokens": 157837,
+ "cards": [],
+ "prohibit_cards": 0,
+ "rejected_cards": 0,
+ "seconds": 23.8,
+ "models": [
+  "claude-haiku-5-5"
+ ]
+}
