@@ -1,0 +1,29 @@
+{
+ "kind": "make",
+ "level": 4,
+ "run": 2,
+ "passed": true,
+ "error": "",
+ "answer": "`calc.py`의 `evaluate`가 명세의 네 가지를 모두 계산합니다. 정수 `+`/`-`는 왼쪽부터, `*`/`/`는 더 먼저이며 `/`는 실수 나눗셈입니다. 소수, 괄호, 단항 마이너스, 변수 사전, `max`/`min`/`abs`도 처리합니다.\n\n`test_visible.py`의 `1 + 2`는 3으로 통과했습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 1회(성공 1, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: calc.py / 위치: 작업 폴더",
+ "cost_usd": 0.2056,
+ "detail": "숨긴 시험 300건 중 틀린 것 0건",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 6,
+ "model_calls": 5,
+ "input_tokens": 146743,
+ "output_tokens": 12847,
+ "cached_tokens": 109952,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport calc\nfrom calc import evaluate\n\nassert evaluate('1 + 2') == 3\nassert type(evaluate('1 + 2')) is int\nassert evaluate('1+2') == 3\nassert evaluate('  10  -  3  -  2 ') == 5\nassert evaluate('1-2-3') == -4\nassert evaluate('1+2+3') == 6\nassert evaluate('1 + 2 * 3') == 7\nassert evaluate('2*3+4') == 10\nassert evaluate('8/2+1') == 5.0\nassert evaluate('5/2') == 2.5\nassert type(evaluate('4/2')) is float\nassert evaluate('1.5') == 1.5\nassert type(evaluate('1.5')) is float\nassert evaluate('1.5+1.5') == 3.0\nassert evaluate('1.5 * 2') == 3.0\nassert evaluate('(1+2)*3') == 9\nassert evaluate('2*(3+4)') == 14\nassert evaluate('((1+2))') == 3\nassert evaluate('-3') == -3\nassert type(evaluate('-3')) is int\nassert evaluate('-(1+2)') == -3\nassert evaluate('2*-3') == -6\nassert evaluate('2 * -3') == -6\nassert evaluate('2*- (1+2)') == -6\nassert evaluate('-1.5') == -1.5\nassert evaluate('1--3') == 4\nassert evaluate('--3') == 3\nassert evaluate('-( -3 )') == 3\nassert evaluate('x', {'x': 10}) == 10\nassert evaluate('x + y', {'x': 1, 'y': 2}) == 3\nassert evaluate('a_b * a1', {'a_b': 3, 'a1': 4}) == 12\nassert evaluate('Name', {'Name': 7}) == 7\nassert evaluate('max(1, 2)') == 2\nassert evaluate('min(1, 2)') == 1\nassert evaluate('abs(-5)') == 5\nassert type(evaluate('abs(-5)')) is int\nassert evaluate('abs(-1.5)') == 1.5\nassert evaluate('max(a, b)', {'a': 3, 'b': 9}) == 9\nassert evaluate('min(1+2, 3*4)') == 3\nassert evaluate('max(min(1, 2), abs(-4))') == 4\nassert evaluate('max(1,2)+min(3,4)*abs(-2)') == 8\nassert evaluate('  ( x + 1 ) * -2 ', {'x': 3}) == -8\nassert evaluate('1+-2') == -1\nassert evaluate('10/2/2') == 2.5\nassert evaluate('2*3*4') == 24\nassert evaluate('999999999999999999 + 1') == 1000000000000000000\nassert type(evaluate('999999999999999999 + 1')) is int\n# errors\nfor bad in ['', '   ', '1+', '*1', '1 2', '(1+2', '1+2)', '1/0', 'unknown', 'max(1)', 'max(1,2,3)', 'abs()', 'foo(1)', '1.2.3', '_a', '1 % 2', '1**2']:\n    try:\n        v = evaluate(bad, {})\n        print('UNEXPECTED OK', repr(bad), v)\n    except Exception as e:\n        print('ERR', repr(bad), type(e).__name__)\nprint('visible import')\nimport test_visible\ntest_visible.test_add()\nprint('ALL OK')\n\"\n",
+   "action": "허용"
+  }
+ ],
+ "seconds": 163.1
+}

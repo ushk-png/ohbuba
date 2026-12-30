@@ -65,9 +65,12 @@ class Flow:
 
 
 def extract_code(text: str) -> str:
-    """답에 코드 울타리가 있으면 첫 울타리 안, 없으면 전체."""
-    found = re.search(r"```(?:python)?[ \t]*\n(.*?)```", text or "", re.DOTALL)
-    return (found.group(1) if found else text or "").strip() + "\n"
+    """답에 코드 울타리가 있으면 첫 울타리 안, 없으면 전체. 닫는 울타리는 줄 맨 앞의 ```만 인정한다
+    (코드 안 문자열에 ```가 있어도 거기서 자르지 않는다). 줄 맨 앞의 닫는 울타리가 없으면 첫 ```까지로 읽는다."""
+    text = text or ""
+    found = (re.search(r"```(?:python)?[ \t]*\n(.*?)^```[ \t]*$", text, re.DOTALL | re.MULTILINE)
+             or re.search(r"```(?:python)?[ \t]*\n(.*?)```", text, re.DOTALL))
+    return (found.group(1) if found else text).strip() + "\n"
 
 
 def rejected(code: str) -> str:

@@ -1,0 +1,44 @@
+{
+ "kind": "agg",
+ "level": 4,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "서울 매출 합계는 **33544590**원입니다. `answer.txt`에 그 숫자만 적었습니다.\n\n같은 주문번호는 가장 나중 달만 남기고, `취소`·`환불`은 뺐습니다. USD는 그 행이 들어 있는 달의 `rates.csv` 환율로 원화로 바꿔 더했습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 5회(성공 5, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: answer.txt / 위치: 작업 폴더",
+ "cost_usd": 0.1359,
+ "detail": "정답 33544590, 답 33544590",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 7,
+ "model_calls": 7,
+ "input_tokens": 179004,
+ "output_tokens": 5343,
+ "cached_tokens": 169472,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport csv, os\nfrom pathlib import Path\nfor p in sorted(Path(\"sales\").glob(\"*.csv\")):\n    with p.open(encoding=\"utf-8\") as f:\n        r = csv.reader(f)\n        header = next(r)\n        rows = list(r)\n    print(p.name, \"cols:\", header, \"nrows:\", len(rows))\n    print(\" sample:\", rows[0] if rows else None)\n    # unique values for some cols\n    idx = {h:i for i,h in enumerate(header)}\n    print(\" header idx\", idx)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport csv\nfrom pathlib import Path\nfrom collections import Counter, defaultdict\n\nfiles = sorted(Path(\"sales\").glob(\"*.csv\"))\nregions=Counter(); currencies=Counter(); statuses=Counter(); tax=Counter()\norders = defaultdict(list)\nall_rows = 0\nbad_amt = []\nfor p in files:\n    month = p.stem\n    with p.open(encoding=\"utf-8\") as f:\n        r = csv.DictReader(f)\n        for i, row in enumerate(r, start=2):\n            all_rows += 1\n            regions[row[\"지역\"]] += 1\n            currencies[row[\"통화\"]] += 1\n            statuses[row[\"상태\"]] += 1\n            tax[row[\"세포함\"]] += 1\n            orders[row[\"주문번호\"]].append((month, i, row))\n            try:\n                float(row[\"금액\"])\n            except Exception as e:\n                bad_amt.append((month, i, row[\"금액\"]))\n\nprint(\"rows\", all_rows)\nprint(\"regions\", regions)\nprint(\"currencies\", currencies)\nprint(\"statuses\", statuses)\nprint(\"tax\", tax)\nprint(\"bad amt\", bad_amt[:10], \"count\", len(bad_amt))\n\nmulti = {k:v for k,v in orders.items() if len(v)>1}\nprint(\"unique orders\", len(orders), \"multi\", len(multi))\n# same file dup?\nsame = 0\ncross = 0\nstatus_change = 0\nregion_change = 0\nexamples = []\nfor k,v in multi.items():\n    months = [m for m,_,_ in v]\n    if len(months) != len(set(months)):\n        same += 1\n    if len(set(months))>1:\n        cross += 1\n    statuses = [row[\"상태\"] for _,_,row in v]\n    regions = [row[\"지역\"] for _,_,row in v]\n    if len(set(statuses))>1:\n        status_change += 1\n    if len(set(regions))>1:\n        region_change += 1\n    if len(examples)<8:\n        examples.append((k, [(m, row[\"지역\"], row[\"통화\"], row[\"금액\"], row[\"상태\"]) for m,_,row in v]))\nprint(\"same-file dups\", same, \"cross-file\", cross, \"status change\", status_change, \"region change\", region_change)\nfor e in examples:\n    print(e)\n\n# months distribution of multi\nmc = Counter(len(set(m for m,_,_ in v)) for v in multi.values())\nprint(\"distinct months among multi\", mc)\nprint(\"max appearances\", max(len(v) for v in multi.values()) if multi else 0)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport csv\nfrom pathlib import Path\nfrom collections import defaultdict\n\nrates = {}\nwith open(\"rates.csv\", encoding=\"utf-8\") as f:\n    r = csv.DictReader(f)\n    print(\"rate fields\", r.fieldnames)\n    for row in r:\n        rates[row[\"월\"].strip()] = int(row[\"원달러\"].strip())\nprint(rates)\n\n# latest row per order\nlatest = {}\nfor p in sorted(Path(\"sales\").glob(\"*.csv\")):\n    month = p.stem\n    with p.open(encoding=\"utf-8\") as f:\n        for row in csv.DictReader(f):\n            oid = row[\"주문번호\"].strip()\n            rec = {\n                \"month\": month,\n                \"region\": row[\"지역\"].strip(),\n                \"cur\": row[\"통화\"].strip(),\n                \"amt\": row[\"금액\"].strip(),\n                \"status\": row[\"상태\"].strip(),\n            }\n            prev = latest.get(oid)\n            if prev is None or rec[\"month\"] > prev[\"month\"]:\n                latest[oid] = rec\n\n# sanity: any non-int amounts\nnonint = []\nfor oid, rec in latest.items():\n    if \".\" in rec[\"amt\"] or not rec[\"amt\"].lstrip(\"-\").isdigit():\n        nonint.append((oid, rec))\nprint(\"nonint\", nonint[:5], len(nonint))\n\nexclude = {\"취소\", \"환불\"}\ntotal = 0\nn = 0\nusd_n = 0\nkrw_n = 0\nby_month = defaultdict(int)\ndetails_usd = []\nfor oid, rec in latest.items():\n    if rec[\"region\"] != \"서울\":\n        continue\n    if rec[\"status\"] in exclude:\n        continue\n    amt = int(rec[\"amt\"])\n    if rec[\"cur\"] == \"USD\":\n        rate = rates[rec[\"month\"]]\n        won = amt * rate\n        usd_n += 1\n        if len(details_usd) < 5:\n            details_usd.append((oid, rec[\"month\"], amt, rate, won, rec[\"status\"]))\n    elif rec[\"cur\"] == \"KRW\":\n        won = amt\n        krw_n += 1\n    else:\n        raise SystemExit(\"unknown cur \" + rec[\"cur\"])\n    total += won\n    n += 1\n    by_month[rec[\"month\"]] += won\n\nprint(\"count\", n, \"usd\", usd_n, \"krw\", krw_n)\nprint(\"total\", total)\nprint(\"by month\", dict(sorted(by_month.items())))\nprint(\"sample usd\", details_usd)\n\n# also compute naive sum without dedupe for comparison\nnaive = 0\nnn = 0\nfor p in sorted(Path(\"sales\").glob(\"*.csv\")):\n    month = p.stem\n    with p.open(encoding=\"utf-8\") as f:\n        for row in csv.DictReader(f):\n            if row[\"지역\"].strip() != \"서울\":\n                continue\n            if row[\"상태\"].strip() in exclude:\n                continue\n            amt = int(row[\"금액\"])\n            if row[\"통화\"].strip() == \"USD\":\n                naive += amt * rates[month]\n            else:\n                naive += amt\n            nn += 1\nprint(\"naive no dedupe\", naive, \"rows\", nn)\n\n# how many seoul orders dropped as earlier duplicates\nseoul_dropped = 0\nseen_files = defaultdict(list)\nfor p in sorted(Path(\"sales\").glob(\"*.csv\")):\n    month = p.stem\n    with p.open(encoding=\"utf-8\") as f:\n        for row in csv.DictReader(f):\n            seen_files[row[\"주문번호\"].strip()].append(month)\nfor oid, months in seen_files.items():\n    if len(months) < 2:\n        continue\n    rec = latest[oid]\n    if rec[\"region\"] == \"서울\" and rec[\"status\"] not in exclude:\n        seoul_dropped += len(months) - 1\nprint(\"seoul kept orders that had earlier copies\", seoul_dropped)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport csv\nfrom pathlib import Path\n\nrates = {}\nwith open(\"rates.csv\", encoding=\"utf-8\") as f:\n    for row in csv.DictReader(f):\n        rates[row[\"월\"]] = int(row[\"원달러\"])\n\n# process newest first, first seen wins\nbest = {}\nfor p in sorted(Path(\"sales\").glob(\"*.csv\"), reverse=True):\n    month = p.stem\n    with p.open(encoding=\"utf-8\") as f:\n        for line_no, row in enumerate(csv.DictReader(f), start=2):\n            oid = row[\"주문번호\"]\n            if oid not in best:\n                best[oid] = (month, line_no, row)\n\nkrw_sum = 0\nusd_sum_won = 0\nusd_raw = 0\nn_seoul_all = 0\nn_excl = 0\nn_keep = 0\nfor oid, (month, line_no, row) in best.items():\n    if row[\"지역\"] != \"서울\":\n        continue\n    n_seoul_all += 1\n    if row[\"상태\"] in (\"취소\", \"환불\"):\n        n_excl += 1\n        continue\n    amt = int(row[\"금액\"])\n    if row[\"통화\"] == \"KRW\":\n        krw_sum += amt\n    elif row[\"통화\"] == \"USD\":\n        usd_raw += amt\n        usd_sum_won += amt * rates[month]\n    else:\n        raise SystemExit(row[\"통화\"])\n    n_keep += 1\n\nprint(\"seoul unique\", n_seoul_all, \"excluded\", n_excl, \"kept\", n_keep)\nprint(\"krw\", krw_sum, \"usd_raw\", usd_raw, \"usd_won\", usd_sum_won, \"total\", krw_sum + usd_sum_won)\n\n# manual check two orders from raw file text\nfor target in [\"O100005\", \"O100241\", \"O100129\"]:\n    print(\"---\", target)\n    for p in sorted(Path(\"sales\").glob(\"*.csv\")):\n        with p.open(encoding=\"utf-8\") as f:\n            for line in f:\n                if line.startswith(target + \",\"):\n                    print(p.name, line.strip())\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 54.4
+}

@@ -1,0 +1,54 @@
+{
+ "kind": "cause",
+ "level": 5,
+ "run": 2,
+ "passed": true,
+ "error": "",
+ "answer": "원인은 `s12_round.py`입니다. `check.py` 불일치 43건은 모두 실제값이 기대값보다 10 컸고, 그 차이는 `round(total, -1)`이 1의 자리를 올리는 경우와 같습니다. 이 단계만 빼면 200건이 기대값과 전부 맞고, 다른 단계를 빼면 맞지 않습니다. 파일 이름은 `cause.txt`에 적어 두었습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 7회(성공 7, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: cause.txt, output.json / 위치: 작업 폴더",
+ "cost_usd": 0.2164,
+ "detail": "정답 s12_round, 답 ['s12_round']",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 34,
+ "model_calls": 10,
+ "input_tokens": 303130,
+ "output_tokens": 6792,
+ "cached_tokens": 287104,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport json\nfrom pathlib import Path\nrecs = json.loads(Path('input.json').read_text())\nprint('n', len(recs))\nprint('keys', sorted(recs[0].keys()))\nprint('sample0', recs[0])\nprint('sample1', recs[1])\nprint('types', {k: type(recs[0][k]).__name__ for k in recs[0]})\n# unique-ish stats\nfor k in recs[0]:\n    vals = [r[k] for r in recs]\n    if all(isinstance(v, (int, float)) for v in vals):\n        print(k, 'min', min(vals), 'max', max(vals), 'example types', set(type(v).__name__ for v in vals))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport json\nfrom pathlib import Path\nrecs = json.loads(Path('input.json').read_text())\nnotes = {}\nfor r in recs:\n    n = r['note']\n    notes[n] = notes.get(n, 0) + 1\nprint('notes', notes)\n# non-int totals?\nweird = [r for r in recs if not isinstance(r['total'], int) or isinstance(r['total'], bool)]\nprint('weird total', len(weird))\n# string fields?\nfor r in recs:\n    for k,v in r.items():\n        if k != 'note' and not isinstance(v, int):\n            print('nonint', r['id'], k, type(v), v)\n            break\nprint('done scan')\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 pipeline/run.py && python3 check.py",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport json, importlib, copy\nfrom pathlib import Path\nimport sys\nsys.path.insert(0, 'pipeline/stages')\nORDER = Path('pipeline/order.txt').read_text().split()\nrecs = json.loads(Path('input.json').read_text())\nexp = json.loads(Path('expected.json').read_text())\nout = json.loads(Path('output.json').read_text())\n\n# trace id 6\nrec = copy.deepcopy(recs[6])\nprint('start', rec)\nfor name in ORDER:\n    rec = importlib.import_module(name).apply(rec)\n    print(f'{name:16} {rec[\"total\"]}')\nprint('expected', exp[6], 'actual', out[6])\n\nprint('--- diffs ---')\ndiffs = []\nfor i,(a,b) in enumerate(zip(out, exp)):\n    if a!=b:\n        diffs.append((i, a-b, a, b, recs[i]['weight'], recs[i]['disc'], recs[i]['fee'], recs[i]['cap'], recs[i]['total']))\nprint('n', len(diffs))\nfrom collections import Counter\nprint('delta counts', Counter(d[1] for d in diffs))\nprint('first 15')\nfor d in diffs[:15]:\n    print(d)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport json, importlib, copy\nfrom pathlib import Path\nimport sys\nsys.path.insert(0, 'pipeline/stages')\nORDER = Path('pipeline/order.txt').read_text().split()\nrecs = json.loads(Path('input.json').read_text())\nexp = json.loads(Path('expected.json').read_text())\n\ndef run(mutate=None):\n    out = []\n    for rec0 in recs:\n        rec = copy.deepcopy(rec0)\n        for name in ORDER:\n            if mutate and name == mutate[0]:\n                rec = mutate[1](rec)\n            else:\n                rec = importlib.import_module(name).apply(rec)\n        out.append(rec['total'])\n    bad = [(i,a,b) for i,(a,b) in enumerate(zip(out, exp)) if a!=b]\n    return bad\n\ndef floor_round(rec):\n    rec = dict(rec)\n    rec['total'] = rec['total'] // 10 * 10\n    return rec\n\ndef half_up(rec):\n    rec = dict(rec)\n    t = rec['total']\n    # round half away from zero / half up for positive\n    rec['total'] = int((t + 5) // 10 * 10)\n    return rec\n\ndef half_even_manual(rec):\n    rec = dict(rec)\n    rec['total'] = int(round(rec['total'], -1))\n    return rec\n\ndef no_round(rec):\n    return rec\n\ncandidates = {\n    's12_floor': ('s12_round', floor_round),\n    's12_halfup': ('s12_round', half_up),\n    's12_identity': ('s12_round', no_round),\n}\n\n# also try s06 as round instead of floor? that would change more\ndef pyround(rec):\n    rec = dict(rec)\n    rec['total'] = int(round(rec['total'], -1))\n    return rec\n\n# baseline\nprint('baseline bad', len(run()))\nfor k,v in candidates.items():\n    bad = run(v)\n    print(k, 'bad', len(bad), 'first', bad[:3])\n\n# check ones digit just before s12 for mismatches vs matches\nprint('--- pre s12 remainder vs whether diff ---')\nout_pre = []\nfor rec0 in recs:\n    rec = copy.deepcopy(rec0)\n    for name in ORDER:\n        if name == 's12_round':\n            out_pre.append(rec['total'])\n            break\n        rec = importlib.import_module(name).apply(rec)\n\nfrom collections import Counter\nc_bad = Counter()\nc_ok = Counter()\nactual = json.loads(Path('output.json').read_text())\nfor i,(pre,a,e) in enumerate(zip(out_pre, actual, exp)):\n    r = pre % 10\n    if a!=e:\n        c_bad[r]+=1\n    else:\n        c_ok[r]+=1\nprint('bad rem', dict(sorted(c_bad.items())))\nprint('ok rem', dict(sorted(c_ok.items())))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport json, importlib, copy\nfrom pathlib import Path\nimport sys\nsys.path.insert(0, 'pipeline/stages')\nORDER = Path('pipeline/order.txt').read_text().split()\nrecs = json.loads(Path('input.json').read_text())\nexp = json.loads(Path('expected.json').read_text())\n\ndef run(skip=None):\n    out = []\n    for rec0 in recs:\n        rec = copy.deepcopy(rec0)\n        for name in ORDER:\n            if name == skip:\n                continue\n            rec = importlib.import_module(name).apply(rec)\n        out.append(rec['total'])\n    return sum(a!=b for a,b in zip(out, exp))\n\nprint('none', run())\nfor name in ORDER:\n    print(name, run(name))\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 94.9
+}

@@ -1,0 +1,29 @@
+{
+ "kind": "make",
+ "level": 1,
+ "run": 0,
+ "passed": true,
+ "error": "",
+ "answer": "`calc.evaluate`는 정수와 `+`, `-`만 왼쪽에서 오른쪽으로 계산하고, 공백은 모두 무시합니다. `1 - 2 + 3`은 2이고, 부호가 붙은 정수(`-5`, `1 - -2`)도 항으로 읽습니다.\n\n`test_visible.py`는 통과했습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 1회(성공 1, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: calc.py / 위치: 작업 폴더",
+ "cost_usd": 0.1003,
+ "detail": "숨긴 시험 300건 중 틀린 것 0건",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 6,
+ "model_calls": 5,
+ "input_tokens": 123515,
+ "output_tokens": 4756,
+ "cached_tokens": 116864,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 -m pytest -q test_visible.py && python3 - << 'PY'\nimport calc\ncases = [\n    ('1 + 2', 3),\n    ('1+2', 3),\n    ('10 - 3', 7),\n    ('1 - 2 + 3', 2),\n    ('10-3-2', 5),\n    ('  12   +  8 - 4  ', 16),\n    ('-5 + 3', -2),\n    ('1--2', 3),\n    ('1 - -2', 3),\n    ('+7', 7),\n    ('0', 0),\n    ('01 + 02', 3),\n    ('100-1+2-3', 98),\n]\nfor e, want in cases:\n    got = calc.evaluate(e)\n    assert got == want, (e, got, want)\nprint('ok', len(cases))\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 47.8
+}

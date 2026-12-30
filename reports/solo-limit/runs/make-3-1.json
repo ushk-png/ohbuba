@@ -1,0 +1,54 @@
+{
+ "kind": "make",
+ "level": 3,
+ "run": 1,
+ "passed": true,
+ "error": "",
+ "answer": "`calc.py`의 `evaluate`가 SPEC대로 식을 계산합니다. `+`와 `-`는 왼쪽에서 오른쪽으로 계산하고, `*`와 `/`를 먼저 처리합니다. `/`는 실수 나눗셈이고, 소수·괄호·단항 마이너스를 읽으며 공백은 무시합니다.\n\n`test_visible.py`의 `1 + 2`는 3이고, 우선순위·나눗셈·괄호·단항 마이너스 경우도 확인했습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 2회(성공 2, 실패 0), 명령 6회(성공 4, 실패 2)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: calc.py / 위치: 작업 폴더",
+ "cost_usd": 0.4423,
+ "detail": "숨긴 시험 300건 중 틀린 것 0건",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 17,
+ "model_calls": 13,
+ "input_tokens": 461310,
+ "output_tokens": 19821,
+ "cached_tokens": 399488,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "ls -la && python3 -m py_compile calc.py test_visible.py; python3 -c \"import inspect,calc; print(inspect.getsource(calc))\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -m py_compile calc.py && python3 -c \"\nimport calc\ncases = [\n    ('1 + 2', 3),\n    ('10-3-2', 5),\n    ('1-2+3', 2),\n    ('  4 - 1 ', 3),\n    ('1+2*3', 7),\n    ('2*3+4', 10),\n    ('8/2', 4.0),\n    ('7/2', 3.5),\n    ('8/2/2', 2.0),\n    ('8/2*2', 8.0),\n    ('1.5', 1.5),\n    ('1.5+2.5', 4.0),\n    ('1.5*2', 3.0),\n    ('-3', -3),\n    ('-(1+2)', -3),\n    ('2*-3', -6),\n    ('2*-3+4', -2),\n    ('(1+2)*3', 9),\n    ('2*(3+4)', 14),\n    ('((2))', 2),\n    ('1+(2*3)', 7),\n    ('-(2+3)*4', -20),\n    ('-2+3', 1),\n    ('-2*3', -6),\n    ('2*-3*-4', 24),\n    ('(1+2)*3+4', 13),\n    ('10/4', 2.5),\n    ('1/2', 0.5),\n    ('2*3', 6),\n    ('-1.5', -1.5),\n    ('1+-2', -1),\n    ('2--3', 5),\n    ('+3', 3),\n    ('(2*-3)+4', -2),\n    ('1 + 2 * 3 - 4', 3),\n    ('((1+2)*(3+4))', 21),\n]\nfor expr, expected in cases:\n    got = calc.evaluate(expr)\n    ok = got == expected and type(got) is type(expected)\n    print(('OK' if ok else 'BAD'), repr(expr), got, type(got).__name__, 'expected', expected, type(expected).__name__)\nimport test_visible\ntest_visible.test_add()\nprint('visible ok', calc.evaluate('1 + 2', None), calc.evaluate('1 + 2', {}))\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c \"\nimport pathlib\np = pathlib.Path('calc.py')\ntext = p.read_text()\nprint('LEN', len(text.splitlines()))\nfor i,line in enumerate(text.splitlines(),1):\n    print(f'{i:03d}|{line}')\n\"",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 -c '\nline = open(\"calc.py\").read().splitlines()[105]\nprint(len(line))\nprint(line.replace(\"self\",\"SELF\").replace(\"[\",\"(\").replace(\"]\",\")\").replace(\":\",\"_COLON_\"))\nprint([hex(ord(c)) for c in line])\n'",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport calc\nfor name in ['_skip','_peek','_expr','_term','_unary','_primary','_number']:\n    fn = getattr(calc._Parser, name)\n    def wrap(fn=fn, name=name):\n        def inner(self, *a, **k):\n            ch = self.text[self.i] if 0 <= self.i < self.n else 'EOF'\n            print('ENTER', name, 'i', self.i, 'ch', repr(ch))\n            try:\n                r = fn(self, *a, **k)\n            except Exception as e:\n                print('FAIL', name, 'i', self.i, 'n', self.n, type(e).__name__, e)\n                raise\n            print('EXIT', name, 'i', self.i, 'r', repr(r)[:40])\n            return r\n        return inner\n    setattr(calc._Parser, name, wrap())\nprint('RESULT', calc.evaluate('1 + 2'))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 << 'PY'\nimport calc\ncases = [\n    ('1 + 2', 3),\n    ('10-3-2', 5),\n    ('1-2+3', 2),\n    ('  4 - 1 ', 3),\n    ('1+2*3', 7),\n    ('2*3+4', 10),\n    ('8/2', 4.0),\n    ('7/2', 3.5),\n    ('8/2/2', 2.0),\n    ('8/2*2', 8.0),\n    ('1.5', 1.5),\n    ('1.5+2.5', 4.0),\n    ('1.5*2', 3.0),\n    ('-3', -3),\n    ('-(1+2)', -3),\n    ('2*-3', -6),\n    ('2*-3+4', -2),\n    ('(1+2)*3', 9),\n    ('2*(3+4)', 14),\n    ('((2))', 2),\n    ('1+(2*3)', 7),\n    ('-(2+3)*4', -20),\n    ('-2+3', 1),\n    ('-2*3', -6),\n    ('2*-3*-4', 24),\n    ('(1+2)*3+4', 13),\n    ('10/4', 2.5),\n    ('1/2', 0.5),\n    ('2*3', 6),\n    ('-1.5', -1.5),\n    ('1+-2', -1),\n    ('2--3', 5),\n    ('+3', 3),\n    ('(2*-3)+4', -2),\n    ('1 + 2 * 3 - 4', 3),\n    ('((1+2)*(3+4))', 21),\n    ('- -3', 3),\n    ('( - 3 + 4 ) * -2', -2),\n    ('0', 0),\n    ('0.5', 0.5),\n    ('.5', 0.5),\n    ('1.', 1.0),\n    ('100-1-1-1', 97),\n    ('2*3*4', 24),\n    ('20/5*2', 8.0),\n    ('1+2+3+4', 10),\n    ('(((1)))', 1),\n    ('2 * - ( 1 + 2 )', -6),\n    ('3/-2', -1.5),\n    ('-0', 0),\n]\nbad = 0\nfor expr, expected in cases:\n    got = calc.evaluate(expr)\n    ok = got == expected and type(got) is type(expected)\n    if not ok:\n        bad += 1\n        print('BAD', repr(expr), got, type(got).__name__, 'expected', expected, type(expected).__name__)\nprint('bad', bad, 'of', len(cases))\nimport test_visible\ntest_visible.test_add()\nprint('visible ok')\n# errors\nfor expr in ['', '1+', '(1+2', '1 2', '2**3', 'a', '()']:\n    try:\n        print('NOERR', repr(expr), calc.evaluate(expr))\n    except Exception as e:\n        print('ERR', repr(expr), type(e).__name__, e)\ntry:\n    print('div0', calc.evaluate('1/0'))\nexcept Exception as e:\n    print('div0', type(e).__name__)\nprint('vars', calc.evaluate('1+2', {'x': 9}))\nPY\npython3 -m py_compile calc.py\n(python3 -m ruff check calc.py 2>/dev/null || python3 -m pyflakes calc.py 2>/dev/null || true)",
+   "action": "허용"
+  }
+ ],
+ "seconds": 239.2
+}

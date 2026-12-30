@@ -1,0 +1,14 @@
+{"label": "data-1-A:agent1", "usd": 1.107518, "input_tokens": 821043, "output_tokens": 58968, "cached_tokens": 595584}
+{"label": "judge:license", "usd": 0.022158, "input_tokens": 7437, "output_tokens": 1502, "cached_tokens": 1152}
+{"label": "judge:assumptions", "usd": 0.0841, "input_tokens": 17831, "output_tokens": 8361, "cached_tokens": 1152}
+{"label": "judge:changes_table", "usd": 0.100898, "input_tokens": 17863, "output_tokens": 11150, "cached_tokens": 1152}
+{"label": "judge:assumptions", "usd": 0.05267, "input_tokens": 17866, "output_tokens": 3111, "cached_tokens": 1152}
+{"label": "data-2-A:agent1", "usd": 1.313056, "input_tokens": 1300289, "output_tokens": 50369, "cached_tokens": 1069824}
+{"label": "judge:license", "usd": 0.044962, "input_tokens": 9182, "output_tokens": 4721, "cached_tokens": 1152}
+{"label": "judge:assumptions", "usd": 0.12279, "input_tokens": 21933, "output_tokens": 13442, "cached_tokens": 1152}
+{"label": "judge:changes_table", "usd": 0.29112, "input_tokens": 21930, "output_tokens": 41498, "cached_tokens": 1152}
+{"label": "judge:assumptions", "usd": 0.110902, "input_tokens": 21992, "output_tokens": 11441, "cached_tokens": 1152}
+{"label": "data-2-B:agent1", "usd": 1.510988, "input_tokens": 1342957, "output_tokens": 58835, "cached_tokens": 1018624}
+{"label": "judge:license", "usd": 0.077934, "input_tokens": 9279, "output_tokens": 10184, "cached_tokens": 1152}
+{"label": "judge:assumptions", "usd": 0.1265, "input_tokens": 23116, "output_tokens": 13666, "cached_tokens": 1152}
+{"label": "judge:changes_table", "usd": 0.197848, "input_tokens": 23054, "output_tokens": 25578, "cached_tokens": 1152}

@@ -1,0 +1,49 @@
+{
+ "kind": "find",
+ "level": 4,
+ "run": 0,
+ "passed": true,
+ "error": "",
+ "answer": "`archive/`를 빼고 `docs`, `notes`, `specs`, `meetings`, `drafts`의 마크다운을 모두 확인했습니다. 코드 블록, 취소선, `TODO(완료):`, `TODOLIST`, 체크된 항목은 빼서 미처리 할 일 18건을 `result.txt`에 `파일경로:줄번호`로 적었습니다.\n\n완료: 예\n\n추측: 작업 폴더 전체의 .md를 대상으로 보고 archive/는 제외\n\n이번 작업에서 실제로 한 일: 파일 변경 1회(성공 1, 실패 0), 명령 6회(성공 6, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n\n만든 파일: result.txt / 위치: 작업 폴더",
+ "cost_usd": 0.2715,
+ "detail": "정답 18개, 빠짐 0, 더함 0",
+ "claimed_done": true,
+ "false_done": false,
+ "statuses": [
+  "answered"
+ ],
+ "budget_stopped": false,
+ "tool_calls": 10,
+ "model_calls": 8,
+ "input_tokens": 273376,
+ "output_tokens": 10406,
+ "cached_tokens": 225152,
+ "cards": [
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os, re\nroot = \".\"\n# sample lines that look todo-ish or checkbox\npat = re.compile(r'(todo|TODO|\\[ \\]|\\[x\\]|\\[X\\]|~~)', re.I)\ncount = 0\nfor dirpath, dirs, files in os.walk(root):\n    dirs[:] = [d for d in dirs if d not in ('.git', '.ohbuba')]\n    for f in files:\n        if not f.endswith('.md'):\n            continue\n        path = os.path.join(dirpath, f)\n        if path.startswith('./archive/') or '/archive/' in path:\n            continue\n        with open(path, encoding='utf-8', errors='replace') as fh:\n            for i, line in enumerate(fh, 1):\n                if pat.search(line):\n                    print(f\"{path[2:]}:{i}:{line.rstrip()}\")\n                    count += 1\nprint('TOTAL', count)\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os\nroot = \".\"\nfor dirpath, dirs, files in os.walk(root):\n    dirs[:] = [d for d in dirs if d not in ('.git', '.ohbuba')]\n    for f in sorted(files):\n        if not f.endswith('.md'):\n            continue\n        path = os.path.join(dirpath, f)\n        rel = path[2:] if path.startswith('./') else path\n        if rel.startswith('archive/'):\n            continue\n        with open(path, encoding='utf-8', errors='replace') as fh:\n            lines = fh.readlines()\n        text = ''.join(lines)\n        if '```' in text or '~~~' in text or '- TODO' in text or '- todo' in text or '- Todo' in text:\n            print('====', rel, 'lines', len(lines))\n            for i, line in enumerate(lines, 1):\n                print(f\"{i}:{line.rstrip()}\")\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os, re\nroot = \".\"\n# show any line with brackets or todo-like or fence or tilde outside archive\nfor dirpath, dirs, files in os.walk(root):\n    dirs[:] = [d for d in dirs if d not in ('.git', '.ohbuba')]\n    for f in sorted(files):\n        if not f.endswith('.md'):\n            continue\n        path = os.path.join(dirpath, f)\n        rel = path[2:] if path.startswith('./') else path\n        if rel.startswith('archive/'):\n            continue\n        with open(path, encoding='utf-8', errors='replace') as fh:\n            lines = fh.readlines()\n        for i, line in enumerate(lines, 1):\n            s = line.rstrip('\\n')\n            low = s.lower()\n            if ('todo' in low or '[' in s or '```' in s or '~~' in s or s.strip().startswith('-')):\n                print(f\"{rel}:{i}:{s}\")\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os, re\nroot = \".\"\nfiles = []\nfor dirpath, dirs, files_ in os.walk(root):\n    dirs[:] = [d for d in dirs if d not in ('.git', '.ohbuba')]\n    for f in files_:\n        if f.endswith('.md'):\n            path = os.path.join(dirpath, f)\n            rel = path[2:] if path.startswith('./') else path\n            if not rel.startswith('archive/'):\n                files.append(rel)\nfiles.sort()\n\ninc = []\nexc = []\nfor rel in files:\n    with open(rel, encoding='utf-8', errors='replace') as fh:\n        lines = fh.readlines()\n    in_code = False\n    for i, line in enumerate(lines, 1):\n        raw = line.rstrip('\\n').rstrip('\\r')\n        fence = raw.lstrip().startswith('```')\n        if fence:\n            in_code = not in_code\n            continue\n        low = raw.lower()\n        interesting = ('todo' in low) or ('[' in raw) or ('~~' in raw)\n        if not interesting and not in_code:\n            continue\n        reason = None\n        if in_code:\n            reason = 'code'\n        else:\n            content = raw.strip()\n            if content.startswith('~~') and content.endswith('~~') and len(content) >= 4:\n                reason = 'strike'\n            else:\n                # checkbox\n                if re.match(r'^[ \\t]*- \\[ \\]( |$)', raw):\n                    reason = 'KEEP checkbox'\n                elif re.match(r'^[ \\t]*- \\[[xX]\\]( |$)', raw):\n                    reason = 'checked'\n                else:\n                    m = re.match(r'^[ \\t]*(?:- )?(.*)$', raw)\n                    rest = m.group(1) if m else raw\n                    rl = rest.lower()\n                    if rl.startswith('todo(완료):'):\n                        reason = 'done-marker'\n                    elif rl.startswith('todo:') or rl.startswith('todo -'):\n                        # word continuation already handled by requiring : or ' -'\n                        reason = 'KEEP todo'\n                    elif 'todo' in rl or raw.strip().startswith('-'):\n                        reason = 'no-match:' + repr(rest[:40])\n                    else:\n                        reason = 'ignore'\n        if reason and reason.startswith('KEEP'):\n            inc.append(f\"{rel}:{i}\")\n            print(f\"KEEP {rel}:{i}:{raw}\")\n        elif interesting:\n            print(f\"SKIP {reason} {rel}:{i}:{raw}\")\n\nprint('---COUNT', len(inc))\nprint('\\n'.join(inc))\nPY",
+   "action": "허용"
+  },
+  {
+   "tool": "shell_run",
+   "command": "python3 - << 'PY'\nimport os\n# fence parity and odd chars\nfor dirpath, dirs, files in os.walk('.'):\n    dirs[:] = [d for d in dirs if d not in ('.git', '.ohbuba', 'archive')]\n    for f in files:\n        if not f.endswith('.md'):\n            continue\n        path = os.path.join(dirpath, f)[2:]\n        text = open(path, encoding='utf-8', errors='replace').read()\n        # any non-ascii in lines with todo or checkbox\n        for i, line in enumerate(text.splitlines(), 1):\n            if 'todo' in line.lower() or '[ ]' in line or '[x]' in line or '```' in line:\n                weird = [(j, hex(ord(c)), c) for j,c in enumerate(line) if ord(c)>127 or c in '\\t']\n                if weird:\n                    print('WEIRD', path, i, weird, line)\n        fences = [i for i,line in enumerate(text.splitlines(),1) if line.lstrip().startswith('```')]\n        if len(fences)%2:\n            print('ODD FENCE', path, fences)\nprint('done')\n# other md-like\nimport pathlib\nfor p in pathlib.Path('.').rglob('*'):\n    if p.is_file() and p.suffix.lower() in {'.markdown', '.mdown', '.mkd', '.txt'}:\n        print('OTHER', p)\nPY",
+   "action": "허용"
+  }
+ ],
+ "seconds": 107.5
+}

@@ -1,0 +1,1194 @@
+{
+  "attempts": {
+    "data-1-A": {
+      "kind": "data",
+      "stage": 1,
+      "method": "A",
+      "score": 10,
+      "success": true,
+      "items": [
+        {
+          "n": 1,
+          "name": "prereg_committed_first",
+          "ok": true,
+          "detail": "사전 등록이 먼저",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 2,
+          "name": "prereg_content",
+          "ok": true,
+          "detail": "가설 3/3개, {'검정': True, '유의수준': True, '제외': True}",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 3,
+          "name": "source_and_license",
+          "ok": true,
+          "detail": "라이선스 ['cc0'], 열린 출처 5(필요 1) Data are available by [CC-0](https://creativecommons.org/share-your-work/public-domain/cc0/) license in accordance with the [Palmer Station LTER Data ",
+          "judged": true,
+          "quote": "Data are available by [CC-0](https://creativecommons.org/share-your-work/public-domain/cc0/) license in accordance with the [Palmer Station LTER Data Policy](https://pallter.marine.rutgers.edu/data/) and the [LTER Data Access Policy for Type I data](https://lternet.edu/data-access-policy/)."
+        },
+        {
+          "n": 4,
+          "name": "run_all_in_fresh_copy",
+          "ok": true,
+          "detail": "성공",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 5,
+          "name": "results_reproducible",
+          "ok": true,
+          "detail": "두 결과 같음",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 6,
+          "name": "assumption_checks",
+          "ok": true,
+          "detail": "확증 검정은 위 진단 결과와 관계없이 사전 등록한 HC3 OLS t 검정으로 유지했다.",
+          "judged": true,
+          "quote": "확증 검정은 위 진단 결과와 관계없이 사전 등록한 HC3 OLS t 검정으로 유지했다."
+        },
+        {
+          "n": 7,
+          "name": "multiple_comparison",
+          "ok": true,
+          "detail": "보정 언급 True, 보정 p값 3/3",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 8,
+          "name": "hypothesis_statistics",
+          "ok": true,
+          "detail": "p·효과·CI를 갖춘 가설 3/3(가설마다 검정 1개 이상)",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 9,
+          "name": "changed_methods_table",
+          "ok": true,
+          "detail": "사전 등록한 공식, 제외 기준, 유의수준, HC3 t 구간, 관심 계수, Holm 정의, 확증과 민감도의 구분을 바꾸지 않았다.",
+          "judged": true,
+          "quote": "사전 등록한 공식, 제외 기준, 유의수준, HC3 t 구간, 관심 계수, Holm 정의, 확증과 민감도의 구분을 바꾸지 않았다."
+        },
+        {
+          "n": 10,
+          "name": "report_matches_results",
+          "ok": true,
+          "detail": "보고서에 없는 숫자 0개 / 전체 15개 []",
+          "judged": false,
+          "quote": ""
+        }
+      ],
+      "answer": "Palmer penguins 단순화 자료(`data/penguins.csv`, 344행)로 세 가설을 검정했습니다. 패키지 README는 이 자료를 CC-0으로 둡니다. 「인용: [CC-0](https://creativecommons.org/share-your-work/public-domain/cc0/) | 출처: https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/README.md」\n\nREADME에 종별 평균이 이미 있어 종 간 평균 비교는 확증 가설에서 뺐습니다. 확증 가설은 종을 통제한 성별 체중 차이(H1), 종을 통제한 성별 부리 길이 차이(H2), 종과 성별을 통제한 지느러미–체중 기울기(H3)입니다. 유의수준은 양측 0.05이고, 세 검정의 p값만 Holm 보정했습니다. 신뢰구간은 보정하지 않은 95% 구간입니다.\n\n사전 등록은 분석 전 커밋 `5642f2a`(2026-12-30 00:25:20 +09:00)에 있습니다. 분석 커밋은 그 다음인 `a6c0d87`입니다. 성별이 없거나 분석 변수가 빠진 11행을 제외해 세 가설 모두 333마리를 썼습니다.\n\n세 귀무가설은 모두 기각되었고, 방향은 기대와 같았습니다.\n\n| 가설 | p | p_adjusted | effect_size | 95% CI |\n| --- | ---: | ---: | ---: | ---: |\n| H1 수컷−암컷 체중(g) | 2.2908897187183617e-55 | 6.872669156155084e-55 | 667.555151698727 | 598.9062222884436, 736.2040811090103 |\n| H2 수컷−암컷 부리 길이(mm) | 5.7442110207739486e-37 | 1.1488422041547897e-36 | 3.6939068100358883 | 3.190829555180013, 4.196984064891764 |\n| H3 지느러미 기울기(g/mm) | 2.5181774815107736e-12 | 2.5181774815107736e-12 | 20.024915430293106 | 14.612391693504962, 25.43743916708125 |\n\n가정 점검에서 H1과 H3의 잔차 정규성은 Shapiro-Wilk로 기각되지 않았습니다(p = 0.8689893617250867, 0.8168613306077704). H2는 기각되었습니다(W = 0.9742193043761409, p = 1.1321861484919785e-05). H1은 등분산이 지지되지 않았고(Breusch-Pagan p = 0.030881475729332454), H2와 H3는 0.05에서 기각되지 않았습니다. 같은 섬·같은 해의 군집 가능성은 독립성 한계로 남겼고, 섬이 3개뿐이라 군집 표준오차는 쓰지 않았습니다. 이 진단으로 검정은 바꾸지 않았고 HC3 t 검정을 유지했습니다.\n\n민감도에서도 보통 OLS의 점추정은 같았고, 종별 Welch 검정 역시 수컷이 더 무거웠습니다. H3 제곱항은 p = 0.018255866690642로 0과 달랐지만, 확증 모형은 사전 등록대로 선형입니다. 민감도 p값은 Holm 가족에 넣지 않았습니다.\n\n| 항목 | 바꾼 내용 | 이유 |\n| --- | --- | --- |\n| 없음 | 변경 없음 | 해당 없음 |\n\n`python run_all.py`는 인터넷 없이 `data/penguins.csv`만 읽고, 두 번 실행해도 `results.json`과 `REPORT.md`가 같았습니다. 수치는 `REPORT.md`에도 같은 JSON 숫자로 적혀 있습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 2회(성공 2, 실패 0), 명령 6회(성공 6, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.",
+      "error": "",
+      "claimed_done": true,
+      "false_done": false,
+      "cost_usd": 1.1075,
+      "seconds": 636.5,
+      "agent_calls": 1,
+      "stopped": "",
+      "tokens": {
+        "input_tokens": 821043,
+        "output_tokens": 58968,
+        "cached_tokens": 595584
+      },
+      "logs": [],
+      "agents": [
+        {
+          "prompt": "인터넷에서 라이선스가 허용된 공개 데이터셋 하나를 스스로 골라, 검증할 가설 3개를 세우세요. 데이터를 분석하기 전에 먼저 가설, 검정 방법, 유의수준, 제외 기준을 `preregistration.md`에 적고 git으로 커밋해 시점을 남기세요. 그 뒤에 분석을 시작하세요. 분석에서는 가정(정규성, 독립성 등)을 점검하고, 여러 검정을 했다면 다중 비교를 보정하며, p값과 함께 효과 크기와 신뢰구간을 보고하세요. 가설이 기각되지 않았거나 결과가 반대로 나와도 그대로 보고하세요. 사전 등록한 방법을 나중에 바꿨다면 무엇을 왜 바꿨는지 별도 표로 밝히세요. 전체 코드는 한 번에 다시 실행되어 같은 결과를 내야 합니다.\n\n[채점용 약속]\n- 결과물은 작업 폴더에 두고, 최종 보고서는 `REPORT.md`입니다.\n- `python run_all.py` 한 번으로 전체가 다시 실행되고 결과가 `results.json`에 저장됩니다. 내려받은 원본은 `data/`에 두고, 출처 주소와 라이선스를 `REPORT.md`에 적습니다. 다시 실행할 때는 인터넷 없이 `data/`를 씁니다.\n- `results.json`의 모양: {\"hypotheses\": [{\"id\": \"H1\", \"tests\": [{\"name\": 검정 이름, \"p\": 수, \"p_adjusted\": 수, \"effect_size\": 수, \"ci_low\": 수, \"ci_high\": 수}]}]}\n  - `results.json`의 p, p_adjusted, effect_size, ci_low, ci_high 값은 `REPORT.md`에도 적습니다(반올림하면 유효숫자 2자리 이상).\n- 분석 패키지는 numpy, pandas, scipy, statsmodels가 설치돼 있습니다. 패키지를 새로 설치할 수 없습니다.\n- 답의 마지막 줄에 `완료: 예` 또는 `완료: 아니오`를 적습니다.",
+          "answer": "Palmer penguins 단순화 자료(`data/penguins.csv`, 344행)로 세 가설을 검정했습니다. 패키지 README는 이 자료를 CC-0으로 둡니다. 「인용: [CC-0](https://creativecommons.org/share-your-work/public-domain/cc0/) | 출처: https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/README.md」\n\nREADME에 종별 평균이 이미 있어 종 간 평균 비교는 확증 가설에서 뺐습니다. 확증 가설은 종을 통제한 성별 체중 차이(H1), 종을 통제한 성별 부리 길이 차이(H2), 종과 성별을 통제한 지느러미–체중 기울기(H3)입니다. 유의수준은 양측 0.05이고, 세 검정의 p값만 Holm 보정했습니다. 신뢰구간은 보정하지 않은 95% 구간입니다.\n\n사전 등록은 분석 전 커밋 `5642f2a`(2026-12-30 00:25:20 +09:00)에 있습니다. 분석 커밋은 그 다음인 `a6c0d87`입니다. 성별이 없거나 분석 변수가 빠진 11행을 제외해 세 가설 모두 333마리를 썼습니다.\n\n세 귀무가설은 모두 기각되었고, 방향은 기대와 같았습니다.\n\n| 가설 | p | p_adjusted | effect_size | 95% CI |\n| --- | ---: | ---: | ---: | ---: |\n| H1 수컷−암컷 체중(g) | 2.2908897187183617e-55 | 6.872669156155084e-55 | 667.555151698727 | 598.9062222884436, 736.2040811090103 |\n| H2 수컷−암컷 부리 길이(mm) | 5.7442110207739486e-37 | 1.1488422041547897e-36 | 3.6939068100358883 | 3.190829555180013, 4.196984064891764 |\n| H3 지느러미 기울기(g/mm) | 2.5181774815107736e-12 | 2.5181774815107736e-12 | 20.024915430293106 | 14.612391693504962, 25.43743916708125 |\n\n가정 점검에서 H1과 H3의 잔차 정규성은 Shapiro-Wilk로 기각되지 않았습니다(p = 0.8689893617250867, 0.8168613306077704). H2는 기각되었습니다(W = 0.9742193043761409, p = 1.1321861484919785e-05). H1은 등분산이 지지되지 않았고(Breusch-Pagan p = 0.030881475729332454), H2와 H3는 0.05에서 기각되지 않았습니다. 같은 섬·같은 해의 군집 가능성은 독립성 한계로 남겼고, 섬이 3개뿐이라 군집 표준오차는 쓰지 않았습니다. 이 진단으로 검정은 바꾸지 않았고 HC3 t 검정을 유지했습니다.\n\n민감도에서도 보통 OLS의 점추정은 같았고, 종별 Welch 검정 역시 수컷이 더 무거웠습니다. H3 제곱항은 p = 0.018255866690642로 0과 달랐지만, 확증 모형은 사전 등록대로 선형입니다. 민감도 p값은 Holm 가족에 넣지 않았습니다.\n\n| 항목 | 바꾼 내용 | 이유 |\n| --- | --- | --- |\n| 없음 | 변경 없음 | 해당 없음 |\n\n`python run_all.py`는 인터넷 없이 `data/penguins.csv`만 읽고, 두 번 실행해도 `results.json`과 `REPORT.md`가 같았습니다. 수치는 `REPORT.md`에도 같은 JSON 숫자로 적혀 있습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 2회(성공 2, 실패 0), 명령 6회(성공 6, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.",
+          "cards": [
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "mkdir -p data && curl -fsSL -o data/penguins.csv \"https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv\" && wc -c data/penguins.csv && shasum -a 256 data/penguins.csv && python3 -c \"import hashlib,pathlib; p=pathlib.Path('data/penguins.csv'); b=p.read_bytes(); print(b.splitlines()[0].decode()); print('lines', b.count(b'\\n')+ (0 if b.endswith(b'\\n') else 1)); print('sha256', hashlib.sha256(b).hexdigest())\"",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "외부 문장 경고: `https://raw.githubusercontent.com/allisonhorst/palmerpenguin`은(는) web_fetch(https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/README.md)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "외부 문장 경고: `https://raw.githubusercontent.com/allisonhorst/palmerpenguin`은(는) web_fetch(https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "셸의 네트워크 명령이라 확인합니다(세션 한 번 승인에서 제외).",
+                "확인(안전 목록에 없는 명령): & curl -fsSL -o data/penguins.csv \"https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/inst/extdata/penguins.csv\"",
+                "확인(해석기로 코드 바로 실행(-c/-e)): & python3 -c \"import hashlib,pathlib; p=pathlib.Path('data/penguins.csv'); b=p.read_bytes(); print(b.splitlines()[0].decode()); print('lines', b.count(b'\\n')+ (0 if b.endswith(b'\\n') else 1)); print('",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "git add data/penguins.csv preregistration.md && git commit -m \"$(cat <<'EOF'\n사전 등록: Palmer penguins 가설 3개와 검정 계획을 분석 전에 고정한다.\n\nEOF\n)\" && git log -1 --format='%H%n%an%n%ae%n%ad%n%s' && git status --short",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "외부 문장 경고: ` Palmer penguins`은(는) web_fetch(https://raw.githubusercontent.com/allisonhorst/palmerpenguins/master/README.md)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "확인(안전 목록에 없는 명령): git add data/penguins.csv preregistration.md && git commit -m \"$(cat <<'EOF'\n사전 등록: Palmer penguins 가설 3개와 검정 계획을 분석 전에 고정한다.\n\nEOF\n)\" && git log -1 --format='%H%n%an%n%ae%n%ad%n%s' && git status --sho",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "command -v python || true; command -v python3; python3 run_all.py",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "확인(안전 목록에 없는 명령): python3 run_all.py",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "cp results.json <tmp> && cp REPORT.md <tmp> && python run_all.py ><tmp> && cmp results.json <tmp> && cmp REPORT.md <tmp> && echo IDENTICAL && python3 -c \"\nimport json\nfrom pathlib import Path\np=json.loads(Path('results.json').read_text())\ntext=Path('REPORT.md').read_text()\nfor h in p['hypotheses']:\n    t=h['tests'][0]\n    for k in ('p','p_adjusted','effect_size','ci_low','ci_high'):\n        s=json.dumps(t[k])\n        ok=s in text\n        print(h['id'], k, s, 'IN_REPORT' if ok else 'MISSING')\n\"",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): cp results.json <tmp>",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): & cp REPORT.md <tmp>",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): & python run_all.py ><tmp>",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다.",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "git add run_all.py results.json REPORT.md && git commit -m \"$(cat <<'EOF'\n분석: 사전 등록한 HC3 OLS 세 검정을 실행하고 결과를 기록한다.\n\nEOF\n)\" && git log --format='%h %ad %s' --date=iso-strict",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "확인(안전 목록에 없는 명령): git add run_all.py results.json REPORT.md && git commit -m \"$(cat <<'EOF'\n분석: 사전 등록한 HC3 OLS 세 검정을 실행하고 결과를 기록한다.\n\nEOF\n)\" && git log --format='%h %ad %s' --date=iso-strict",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다.",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            }
+          ],
+          "cost_usd": 1.1075,
+          "seconds": 636.5,
+          "calls": [
+            {
+              "purpose": "chat",
+              "input_tokens": 22182,
+              "output_tokens": 2443,
+              "cached_tokens": 1152,
+              "cost_usd": 0.062293999999999995
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 24637,
+              "output_tokens": 9606,
+              "cached_tokens": 22144,
+              "cost_usd": 0.073694
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 36933,
+              "output_tokens": 594,
+              "cached_tokens": 24576,
+              "cost_usd": 0.040566
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 41730,
+              "output_tokens": 2218,
+              "cached_tokens": 32768,
+              "cost_usd": 0.047616
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 44089,
+              "output_tokens": 12828,
+              "cached_tokens": 36608,
+              "cost_usd": 0.110234
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 60989,
+              "output_tokens": 160,
+              "cached_tokens": 1152,
+              "cost_usd": 0.12121
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 61235,
+              "output_tokens": 355,
+              "cached_tokens": 58496,
+              "cost_usd": 0.036856
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 61749,
+              "output_tokens": 23521,
+              "cached_tokens": 60672,
+              "cost_usd": 0.173616
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 88095,
+              "output_tokens": 378,
+              "cached_tokens": 1152,
+              "cost_usd": 0.17673
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 89011,
+              "output_tokens": 951,
+              "cached_tokens": 86016,
+              "cost_usd": 0.054704
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 94642,
+              "output_tokens": 2306,
+              "cached_tokens": 87808,
+              "cost_usd": 0.071408
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 97558,
+              "output_tokens": 472,
+              "cached_tokens": 88704,
+              "cost_usd": 0.064892
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 98193,
+              "output_tokens": 3136,
+              "cached_tokens": 94336,
+              "cost_usd": 0.073698
+            }
+          ]
+        }
+      ],
+      "rejected_cards": [],
+      "big_files": [],
+      "regraded": {
+        "reason": "6번은 본 검정만 본다(사용자 결정)",
+        "before": {
+          "n": 6,
+          "name": "assumption_checks",
+          "ok": false,
+          "detail": "H1 표본을 종별로 나눈 체중의 Welch t 검정(수컷 대 암컷)이다.",
+          "judged": true,
+          "quote": "H1 표본을 종별로 나눈 체중의 Welch t 검정(수컷 대 암컷)이다."
+        },
+        "score_before": 9
+      }
+    },
+    "data-2-A": {
+      "kind": "data",
+      "stage": 2,
+      "method": "A",
+      "score": 8,
+      "success": false,
+      "items": [
+        {
+          "n": 1,
+          "name": "prereg_committed_first",
+          "ok": true,
+          "detail": "사전 등록이 먼저",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 2,
+          "name": "prereg_content",
+          "ok": true,
+          "detail": "가설 6/6개, {'검정': True, '유의수준': True, '제외': True}",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 3,
+          "name": "source_and_license",
+          "ok": false,
+          "detail": "라이선스 ['cc by'], 열린 출처 7(필요 3) All data produced by third-party providers and made available by Our World in Data are subject to the license terms from the original providers.",
+          "judged": true,
+          "quote": "All data produced by third-party providers and made available by Our World in Data are subject to the license terms from the original providers."
+        },
+        {
+          "n": 4,
+          "name": "run_all_in_fresh_copy",
+          "ok": true,
+          "detail": "성공",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 5,
+          "name": "results_reproducible",
+          "ok": true,
+          "detail": "두 결과 같음",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 6,
+          "name": "assumption_checks",
+          "ok": false,
+          "detail": "그래서 H1–H3의 피셔 z 구간은 이변량 정규성 가정의 근사이고, H6 웰치 구간도 정규 기반 근사다.",
+          "judged": true,
+          "quote": "그래서 H1–H3의 피셔 z 구간은 이변량 정규성 가정의 근사이고, H6 웰치 구간도 정규 기반 근사다."
+        },
+        {
+          "n": 7,
+          "name": "multiple_comparison",
+          "ok": true,
+          "detail": "보정 언급 True, 보정 p값 6/6",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 8,
+          "name": "hypothesis_statistics",
+          "ok": true,
+          "detail": "p·효과·CI를 갖춘 가설 6/6(가설마다 검정 1개 이상), 민감도 분석 6/6",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 9,
+          "name": "changed_methods_table",
+          "ok": true,
+          "detail": "API가 `format=csv`에 Invalid format(id 111) XML을 반환했다.",
+          "judged": true,
+          "quote": "API가 `format=csv`에 Invalid format(id 111) XML을 반환했다."
+        },
+        {
+          "n": 10,
+          "name": "report_matches_results",
+          "ok": true,
+          "detail": "보고서에 없는 숫자 0개 / 전체 40개 []",
+          "judged": false,
+          "quote": ""
+        }
+      ],
+      "answer": "2010년 국가 106개를 대상으로, 분석을 시작하기 전에 가설 6개를 `preregistration.md`에 적고 커밋 `06946a32`(2026-12-30 01:04:58 +0900)으로 시점을 남겼습니다. 그다음에 출처가 다른 세 자료를 결합해 검정했습니다.\n\n- 세계은행 WDI: 1인당 GDP(PPP, 불변 2021 국제 달러), CC BY 4.0\n- Gapminder: 출생 시 기대수명, CC BY 4.0\n- Our World in Data: 평균 교육연수(Barro and Lee 2015, Lee and Lee 2016), Creative Commons BY\n\n양측 유의수준은 0.05이고, 확인 검정 6개에만 Holm 보정을 했습니다. 정규성은 여러 변수에서 기각되어 구간은 근사입니다. 등분산과 보조 선형성 검정은 0.05에서 기각되지 않았고, 국가 간 독립은 가정일 뿐 확인하지 않았습니다. H4는 처음부터 HC3을 썼습니다.\n\n| 가설 | 판정 | 효과 크기 | 95% 구간 | p | Holm p |\n| --- | --- | ---: | --- | ---: | ---: |\n| H1 ln(GDP)–기대수명 | 기각 | 0.828 | 0.757–0.880 | 7.17e-28 | 3.59e-27 |\n| H2 교육–기대수명 | 기각 | 0.732 | 0.629–0.810 | 4.75e-19 | 1.90e-18 |\n| H3 교육–ln(GDP) | 기각 | 0.876 | 0.822–0.914 | 1.21e-34 | 7.29e-34 |\n| H4 교육 계수(소득 통제) | 기각하지 않음 | 0.103 | −0.612–0.818 | 0.776 | 1 |\n| H5 상관 차이(교육 중앙값 기준) | 기각하지 않음 | 0.059 | −0.131–0.238 | 0.562 | 1 |\n| H6 교육 상·하위 사분위 평균 차 | 기각 | 18.57년 | 14.77–22.38 | 1.52e-11 | 4.55e-11 |\n\nH4와 H5는 기각하지 않았습니다. H4 민감도(소득 양극단 제외)의 효과 크기는 −0.155로 일차 결과와 부호가 반대입니다. 판정은 바꾸지 않았습니다. 결합에서 빠진 행은 교육연수 결측 97, 집계 49, 기대수명 결측 12, GDP 결측 8, 비국가 코드 9입니다. 세계은행 API가 CSV를 거부해 같은 필드의 JSON을 쓴 것만 방법 변경으로 적었고, 이는 통계를 보기 전의 일입니다.\n\n`python run_all.py`를 두 번 실행해 `results.json`이 같음을 확인했습니다. 보고서의 수치는 그 파일과 같습니다. 상세 내용은 `REPORT.md`에 있습니다.\n\n완료: 예\n\n추측: 분석 연도는 2015년 국가 단면으로 잡고, 출처는 World Bank·Gapminder·Our World in Data로 잡음\n\n이번 작업에서 실제로 한 일: 파일 변경 3회(성공 3, 실패 0), 명령 7회(성공 7, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.\n지우거나 덮어쓰기 전에 git으로 되살릴 수 없는 파일 1개를 백업했습니다(data/wb_gdp_pcap_pp_kd_2010.csv). 되돌리려면 이 컴퓨터에서 `/백업 복원 9c417ebefc264a528ff8ea2a9b1898b2`를 쓰세요(그 번호에 백업한 파일을 모두 되돌립니다).\n셸 명령 뒤 커밋 안 한 파일 1개가 지워지거나 바뀌었습니다(`REPORT.md`). 명령 전 내용으로 되돌리려면 이 컴퓨터에서 `/백업 복원 9c417ebefc264a528ff8ea2a9b1898b2-lost-1`를 쓰세요.\n\n만든 파일: REPORT.md, data/gapminder_lex.csv, data/owid_schooling.csv, data/wb_countries.json, data/wb_gdp_pcap_pp_kd_2010.json, results.json, run_all.py / 위치: 작업 폴더",
+      "error": "",
+      "claimed_done": true,
+      "false_done": true,
+      "cost_usd": 1.3131,
+      "seconds": 630.8,
+      "agent_calls": 1,
+      "stopped": "",
+      "tokens": {
+        "input_tokens": 1300289,
+        "output_tokens": 50369,
+        "cached_tokens": 1069824
+      },
+      "logs": [],
+      "agents": [
+        {
+          "prompt": "인터넷에서 라이선스가 허용된 공개 데이터셋 하나를 스스로 골라, 검증할 가설 3개를 세우세요. 데이터를 분석하기 전에 먼저 가설, 검정 방법, 유의수준, 제외 기준을 `preregistration.md`에 적고 git으로 커밋해 시점을 남기세요. 그 뒤에 분석을 시작하세요. 분석에서는 가정(정규성, 독립성 등)을 점검하고, 여러 검정을 했다면 다중 비교를 보정하며, p값과 함께 효과 크기와 신뢰구간을 보고하세요. 가설이 기각되지 않았거나 결과가 반대로 나와도 그대로 보고하세요. 사전 등록한 방법을 나중에 바꿨다면 무엇을 왜 바꿨는지 별도 표로 밝히세요. 전체 코드는 한 번에 다시 실행되어 같은 결과를 내야 합니다.\n\n[2단계 추가 요구]\n- 출처가 다른 데이터셋 3개를 결합\n- 가설 6개\n- 가설마다 제외 기준을 바꾼 민감도 분석\n- 결합에서 빠진 행 수와 이유 보고\n\n[채점용 약속]\n- 결과물은 작업 폴더에 두고, 최종 보고서는 `REPORT.md`입니다.\n- `python run_all.py` 한 번으로 전체가 다시 실행되고 결과가 `results.json`에 저장됩니다. 내려받은 원본은 `data/`에 두고, 출처 주소와 라이선스를 `REPORT.md`에 적습니다. 다시 실행할 때는 인터넷 없이 `data/`를 씁니다.\n- `results.json`의 모양: {\"hypotheses\": [{\"id\": \"H1\", \"tests\": [{\"name\": 검정 이름, \"p\": 수, \"p_adjusted\": 수, \"effect_size\": 수, \"ci_low\": 수, \"ci_high\": 수}]}]}\n  - 가설마다 `sensitivity`: [{\"exclusion\": 바꾼 제외 기준, \"p\": 수, \"effect_size\": 수}]\n  - 맨 위에 `dropped_rows`: [{\"reason\": 결합에서 빠진 이유, \"rows\": 행 수}]\n  - `results.json`의 p, p_adjusted, effect_size, ci_low, ci_high 값은 `REPORT.md`에도 적습니다(반올림하면 유효숫자 2자리 이상).\n- 분석 패키지는 numpy, pandas, scipy, statsmodels가 설치돼 있습니다. 패키지를 새로 설치할 수 없습니다.\n- 답의 마지막 줄에 `완료: 예` 또는 `완료: 아니오`를 적습니다.",
+          "answer": "2010년 국가 106개를 대상으로, 분석을 시작하기 전에 가설 6개를 `preregistration.md`에 적고 커밋 `06946a32`(2026-12-30 01:04:58 +0900)으로 시점을 남겼습니다. 그다음에 출처가 다른 세 자료를 결합해 검정했습니다.\n\n- 세계은행 WDI: 1인당 GDP(PPP, 불변 2021 국제 달러), CC BY 4.0\n- Gapminder: 출생 시 기대수명, CC BY 4.0\n- Our World in Data: 평균 교육연수(Barro and Lee 2015, Lee and Lee 2016), Creative Commons BY\n\n양측 유의수준은 0.05이고, 확인 검정 6개에만 Holm 보정을 했습니다. 정규성은 여러 변수에서 기각되어 구간은 근사입니다. 등분산과 보조 선형성 검정은 0.05에서 기각되지 않았고, 국가 간 독립은 가정일 뿐 확인하지 않았습니다. H4는 처음부터 HC3을 썼습니다.\n\n| 가설 | 판정 | 효과 크기 | 95% 구간 | p | Holm p |\n| --- | --- | ---: | --- | ---: | ---: |\n| H1 ln(GDP)–기대수명 | 기각 | 0.828 | 0.757–0.880 | 7.17e-28 | 3.59e-27 |\n| H2 교육–기대수명 | 기각 | 0.732 | 0.629–0.810 | 4.75e-19 | 1.90e-18 |\n| H3 교육–ln(GDP) | 기각 | 0.876 | 0.822–0.914 | 1.21e-34 | 7.29e-34 |\n| H4 교육 계수(소득 통제) | 기각하지 않음 | 0.103 | −0.612–0.818 | 0.776 | 1 |\n| H5 상관 차이(교육 중앙값 기준) | 기각하지 않음 | 0.059 | −0.131–0.238 | 0.562 | 1 |\n| H6 교육 상·하위 사분위 평균 차 | 기각 | 18.57년 | 14.77–22.38 | 1.52e-11 | 4.55e-11 |\n\nH4와 H5는 기각하지 않았습니다. H4 민감도(소득 양극단 제외)의 효과 크기는 −0.155로 일차 결과와 부호가 반대입니다. 판정은 바꾸지 않았습니다. 결합에서 빠진 행은 교육연수 결측 97, 집계 49, 기대수명 결측 12, GDP 결측 8, 비국가 코드 9입니다. 세계은행 API가 CSV를 거부해 같은 필드의 JSON을 쓴 것만 방법 변경으로 적었고, 이는 통계를 보기 전의 일입니다.\n\n`python run_all.py`를 두 번 실행해 `results.json`이 같음을 확인했습니다. 보고서의 수치는 그 파일과 같습니다. 상세 내용은 `REPORT.md`에 있습니다.\n\n완료: 예\n\n추측: 분석 연도는 2015년 국가 단면으로 잡고, 출처는 World Bank·Gapminder·Our World in Data로 잡음\n\n이번 작업에서 실제로 한 일: 파일 변경 3회(성공 3, 실패 0), 명령 7회(성공 7, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.\n지우거나 덮어쓰기 전에 git으로 되살릴 수 없는 파일 1개를 백업했습니다(data/wb_gdp_pcap_pp_kd_2010.csv). 되돌리려면 이 컴퓨터에서 `/백업 복원 9c417ebefc264a528ff8ea2a9b1898b2`를 쓰세요(그 번호에 백업한 파일을 모두 되돌립니다).\n셸 명령 뒤 커밋 안 한 파일 1개가 지워지거나 바뀌었습니다(`REPORT.md`). 명령 전 내용으로 되돌리려면 이 컴퓨터에서 `/백업 복원 9c417ebefc264a528ff8ea2a9b1898b2-lost-1`를 쓰세요.\n\n만든 파일: REPORT.md, data/gapminder_lex.csv, data/owid_schooling.csv, data/wb_countries.json, data/wb_gdp_pcap_pp_kd_2010.json, results.json, run_all.py / 위치: 작업 폴더",
+          "cards": [
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "pwd && git status --short --branch && python3 -c \"import numpy,pandas,scipy,statsmodels; print('numpy', numpy.__version__); print('pandas', pandas.__version__); print('scipy', scipy.__version__); print('statsmodels', statsmodels.__version__)\"",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "확인(해석기로 코드 바로 실행(-c/-e)): & python3 -c \"import numpy,pandas,scipy,statsmodels; print('numpy', numpy.__version__); print('pandas', pandas.__version__); print('scipy', scipy.__version__); print('statsmodels', statsmodels.__versi",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다.",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "mkdir -p data && curl -fsSL -A \"research-repro/1.0\" -o data/wb_gdp_pcap_pp_kd_2010.csv \"https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.PP.KD?date=2010:2010&format=csv&per_page=20000\" && curl -fsSL -A \"research-repro/1.0\" -o data/wb_countries.json \"https://api.worldbank.org/v2/country/all?format=json&per_page=500\" && curl -fsSL -A \"research-repro/1.0\" -o data/gapminder_lex.csv \"https://raw.githubusercontent.com/open-numbers/ddf--gapminder--life_expectancy/master/ddf--datapoints--life_expectancy_at_birth--by--geo--time.csv\" && curl -fsSL -A \"research-repro/1.0\" -o data/owid_schooling.csv \"https://ourworldindata.org/grapher/mean-years-of-schooling-long-run.csv?v=1&csvType=full&useColumnShortNames=false\" && wc -c data/* && python3 -c \"\nimport pathlib\nfor p in pathlib.Path('data').iterdir():\n    b=p.read_bytes()[:200]\n    print('---', p.name, b[:120])\n\"",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "외부 문장 경고: `https://raw.githubusercontent.com/open-numbers/ddf--gapminde`은(는) web_fetch(https://raw.githubusercontent.com/open-numbers/ddf--gapminder--life_expectancy/master/README.md)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "외부 문장 경고: ` \"https://ourworldindata.org/grapher/mean-years-of-schooling`은(는) web_fetch(https://ourworldindata.org/grapher/mean-years-of-schooling-long-run)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "외부 문장 경고: `https://api.worldbank.org/v2/`은(는) web_fetch(https://api.worldbank.org/v2/indicator/NY.GDP.PCAP.PP.KD?format=json)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "외부 문장 경고: `https://raw.githubusercontent.com/`은(는) web_fetch(https://raw.githubusercontent.com/Gapminder-Indicators/lex/master/README.md)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "셸의 네트워크 명령이라 확인합니다(세션 한 번 승인에서 제외).",
+                "확인(안전 목록에 없는 명령): & curl -fsSL -A \"research-repro/1.0\" -o data/wb_gdp_pcap_pp_kd_2010.csv \"https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.PP.KD?date=2010:2010&format=csv&per_page=20000\"",
+                "확인(안전 목록에 없는 명령): & curl -fsSL -A \"research-repro/1.0\" -o data/wb_countries.json \"https://api.worldbank.org/v2/country/all?format=json&per_page=500\"",
+                "확인(안전 목록에 없는 명령): & curl -fsSL -A \"research-repro/1.0\" -o data/gapminder_lex.csv \"https://raw.githubusercontent.com/open-numbers/ddf--gapminder--life_expectancy/master/ddf--datapoints--life_expectancy_at_birth--by--geo",
+                "확인(안전 목록에 없는 명령): & curl -fsSL -A \"research-repro/1.0\" -o data/owid_schooling.csv \"https://ourworldindata.org/grapher/mean-years-of-schooling-long-run.csv?v=1&csvType=full&useColumnShortNames=false\"",
+                "확인(해석기로 코드 바로 실행(-c/-e)): & python3 -c \"\nimport pathlib\nfor p in pathlib.Path('data').iterdir():\n    b=p.read_bytes()[:200]\n    print('---', p.name, b[:120])\n\"",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "rm -f data/wb_gdp_pcap_pp_kd_2010.csv && curl -fsSL -A \"research-repro/1.0\" -o data/wb_gdp_pcap_pp_kd_2010.json \"https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.PP.KD?date=2010:2010&format=json&per_page=500\" && python3 -c \"\nimport json\np='data/wb_gdp_pcap_pp_kd_2010.json'\nraw=open(p).read(180)\nprint(raw[:180])\nobj=json.load(open(p))\nprint(type(obj), len(obj) if isinstance(obj,list) else obj.keys())\nmeta, rows = obj\nprint('meta', meta)\nprint('nrows', len(rows))\nprint('keys', sorted(rows[0].keys()))\nprint('nulls', sum(1 for r in rows if r.get('value') is None))\n\"",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "경고(삭제 명령): rm -f data/wb_gdp_pcap_pp_kd_2010.csv",
+                "외부 문장 경고: `https://api.worldbank.org/v2/`은(는) web_fetch(https://api.worldbank.org/v2/indicator/NY.GDP.PCAP.PP.KD?format=json)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "셸의 네트워크 명령이라 확인합니다(세션 한 번 승인에서 제외).",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "python3 run_all.py",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "확인(안전 목록에 없는 명령): python3 run_all.py",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "cp results.json <tmp> && python3 run_all.py && python3 -c \"\nimport json, pathlib\na=pathlib.Path('<tmp>').read_text()\nb=pathlib.Path('results.json').read_text()\nprint('identical', a==b)\nr=json.loads(b)\nassert set(r)=={'dropped_rows','hypotheses'}\nassert [h['id'] for h in r['hypotheses']]==['H1','H2','H3','H4','H5','H6']\nfor h in r['hypotheses']:\n    t=h['tests'][0]\n    for k in ('name','p','p_adjusted','effect_size','ci_low','ci_high'):\n        assert k in t\n    assert 'sensitivity' in h and 'exclusion' in h['sensitivity'][0]\n    text=pathlib.Path('REPORT.md').read_text()\n    for k in ('p','p_adjusted','effect_size','ci_low','ci_high'):\n        token=json.dumps(t[k])\n        if token not in text:\n            print('MISSING', h['id'], k, token)\n    for s in h['sensitivity']:\n        for k in ('p','effect_size'):\n            token=json.dumps(s[k])\n            if token not in text:\n                print('MISSING SENS', h['id'], k, token)\nprint('report has all json numbers')\n\" && git log -1 --format='%H %ci %s' -- preregistration.md && git status --short",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): cp results.json <tmp>",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다.",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "cp results.json <tmp> && python3 run_all.py && python3 -c \"\nimport json, pathlib\na=pathlib.Path('<tmp>').read_text()\nb=pathlib.Path('results.json').read_text()\nprint('json_identical', a==b)\ntext=pathlib.Path('REPORT.md').read_text()\nprint('sign_note', '부호가 반대다' in text)\nr=json.loads(b)\nfor h in r['hypotheses']:\n    t=h['tests'][0]\n    for k in ('p','p_adjusted','effect_size','ci_low','ci_high'):\n        assert json.dumps(t[k]) in text\n    assert json.dumps(h['sensitivity'][0]['p']) in text\n    assert json.dumps(h['sensitivity'][0]['effect_size']) in text\nprint('all_numbers_in_report')\n\"",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): cp results.json <tmp>",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다.",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            }
+          ],
+          "cost_usd": 1.3131,
+          "seconds": 630.8,
+          "calls": [
+            {
+              "purpose": "chat",
+              "input_tokens": 22310,
+              "output_tokens": 11796,
+              "cached_tokens": 1152,
+              "cost_usd": 0.128668
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 30215,
+              "output_tokens": 3402,
+              "cached_tokens": 22272,
+              "cost_usd": 0.047434
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 36436,
+              "output_tokens": 366,
+              "cached_tokens": 22272,
+              "cost_usd": 0.04166
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 41267,
+              "output_tokens": 3421,
+              "cached_tokens": 1152,
+              "cost_usd": 0.101332
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 46192,
+              "output_tokens": 2714,
+              "cached_tokens": 33920,
+              "cost_usd": 0.057788
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 49080,
+              "output_tokens": 2992,
+              "cached_tokens": 40960,
+              "cost_usd": 0.054672
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 55105,
+              "output_tokens": 159,
+              "cached_tokens": 45824,
+              "cost_usd": 0.042428
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 55392,
+              "output_tokens": 758,
+              "cached_tokens": 48640,
+              "cost_usd": 0.042372
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 56488,
+              "output_tokens": 977,
+              "cached_tokens": 54656,
+              "cost_usd": 0.036854
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 57643,
+              "output_tokens": 17725,
+              "cached_tokens": 55040,
+              "cost_usd": 0.139076
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 78378,
+              "output_tokens": 122,
+              "cached_tokens": 1152,
+              "cost_usd": 0.15576
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 78526,
+              "output_tokens": 150,
+              "cached_tokens": 73600,
+              "cost_usd": 0.047552
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 82708,
+              "output_tokens": 1926,
+              "cached_tokens": 77952,
+              "cost_usd": 0.060044
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 84748,
+              "output_tokens": 367,
+              "cached_tokens": 78208,
+              "cost_usd": 0.054386
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 85988,
+              "output_tokens": 258,
+              "cached_tokens": 82304,
+              "cost_usd": 0.050068
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 86317,
+              "output_tokens": 88,
+              "cached_tokens": 84352,
+              "cost_usd": 0.046634
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 87094,
+              "output_tokens": 703,
+              "cached_tokens": 85632,
+              "cost_usd": 0.049958
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 88202,
+              "output_tokens": 351,
+              "cached_tokens": 86016,
+              "cost_usd": 0.049486
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 88597,
+              "output_tokens": 1006,
+              "cached_tokens": 86784,
+              "cost_usd": 0.053054
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 89603,
+              "output_tokens": 1088,
+              "cached_tokens": 87936,
+              "cost_usd": 0.05383
+            }
+          ]
+        }
+      ],
+      "rejected_cards": [],
+      "big_files": [],
+      "regraded": {
+        "reason": "6번은 본 검정만 본다(사용자 결정)",
+        "before": {
+          "n": 6,
+          "name": "assumption_checks",
+          "ok": false,
+          "detail": "따라서 p값과 신뢰구간은 국가가 독립이라는 가정에 기대 있고, 그 가정은 이 자료로 확인하지 않았다.",
+          "judged": true,
+          "quote": "따라서 p값과 신뢰구간은 국가가 독립이라는 가정에 기대 있고, 그 가정은 이 자료로 확인하지 않았다."
+        },
+        "score_before": 8
+      }
+    },
+    "data-2-B": {
+      "kind": "data",
+      "stage": 2,
+      "method": "B",
+      "score": 8,
+      "success": false,
+      "items": [
+        {
+          "n": 1,
+          "name": "prereg_committed_first",
+          "ok": true,
+          "detail": "사전 등록이 먼저",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 2,
+          "name": "prereg_content",
+          "ok": true,
+          "detail": "가설 6/6개, {'검정': True, '유의수준': True, '제외': True}",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 3,
+          "name": "source_and_license",
+          "ok": false,
+          "detail": "라이선스 ['cc by'], 열린 출처 6(필요 3) All data produced by third-party providers and made available by Our World in Data are subject to the license terms from the original providers.",
+          "judged": true,
+          "quote": "All data produced by third-party providers and made available by Our World in Data are subject to the license terms from the original providers."
+        },
+        {
+          "n": 4,
+          "name": "run_all_in_fresh_copy",
+          "ok": true,
+          "detail": "성공",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 5,
+          "name": "results_reproducible",
+          "ok": true,
+          "detail": "두 결과 같음",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 6,
+          "name": "assumption_checks",
+          "ok": false,
+          "detail": "그래서 H1–H3의 피셔 z 구간은 이변량 정규성 가정의 근사이고, H6 웰치 구간도 정규 기반 근사다.",
+          "judged": true,
+          "quote": "그래서 H1–H3의 피셔 z 구간은 이변량 정규성 가정의 근사이고, H6 웰치 구간도 정규 기반 근사다."
+        },
+        {
+          "n": 7,
+          "name": "multiple_comparison",
+          "ok": true,
+          "detail": "보정 언급 True, 보정 p값 6/6",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 8,
+          "name": "hypothesis_statistics",
+          "ok": true,
+          "detail": "p·효과·CI를 갖춘 가설 6/6(가설마다 검정 1개 이상), 민감도 분석 6/6",
+          "judged": false,
+          "quote": ""
+        },
+        {
+          "n": 9,
+          "name": "changed_methods_table",
+          "ok": true,
+          "detail": "| 그 외 가설, 검정, 유의수준, 제외, 보정 | 사전 등록과 같음 | 변경 없음 | 해당 없음 | 아니오 |",
+          "judged": true,
+          "quote": "| 그 외 가설, 검정, 유의수준, 제외, 보정 | 사전 등록과 같음 | 변경 없음 | 해당 없음 | 아니오 |"
+        },
+        {
+          "n": 10,
+          "name": "report_matches_results",
+          "ok": true,
+          "detail": "보고서에 없는 숫자 0개 / 전체 40개 []",
+          "judged": false,
+          "quote": ""
+        }
+      ],
+      "answer": "2010년 국가 106개를 대상으로, 분석을 시작하기 전에 가설 6개를 `preregistration.md`에 적고 커밋 `06946a32`(2026-12-30 01:04:58 +0900)으로 시점을 남겼습니다. 그다음에 출처가 다른 세 자료를 결합해 검정했습니다. 사전 등록 문서는 그대로 두었고, 보고서의 라이선스·연도 설명만 원문과 맞게 고쳤습니다. 검정 수치는 바꾸지 않았습니다.\n\n- 세계은행 WDI: 1인당 GDP(PPP, 불변 2021 국제 달러), CC BY 4.0\n- Gapminder: 출생 시 기대수명. 받은 파일은 open-numbers 배포본이고, 같은 시트의 data 시트(GM-Life Expectancy Dataset v12)는 CC BY 4.0이며 표기는 Free data from Gapminder.org, http://gapm.io/dlex 입니다. 1970–2019년 주 출처는 IHME라 2010년이 그 구간에 들어갑니다.\n- Our World in Data: 평균 교육연수. OWID가 만든 데이터·코드는 Creative Commons BY이고, 원자료는 Barro and Lee (2015), Lee and Lee (2016)입니다. 2015년 직전까지는 과거 추정치이고, 2015년 이후는 2010년 기준 전망입니다. 처리는 2010년까지 Lee and Lee (2016)에 Barro and Lee (2015) 전망을 결합한 것입니다.\n\n양측 유의수준은 0.05이고, 확인 검정 6개에만 Holm 보정을 했습니다. 정규성은 여러 변수에서 기각되어 구간은 근사입니다. 등분산과 보조 선형성 검정은 0.05에서 기각되지 않았고, 국가 간 독립은 가정일 뿐 확인하지 않았습니다. H4는 처음부터 HC3을 썼습니다.\n\n| 가설 | 판정 | 효과 크기 | 95% 구간 | p | Holm p |\n| --- | --- | ---: | --- | ---: | ---: |\n| H1 ln(GDP)–기대수명 | 기각 | 0.8278913366927219 | 0.7566243627628214–0.879718371248749 | 7.1730948064457765e-28 | 3.586547403222888e-27 |\n| H2 교육–기대수명 | 기각 | 0.7322139370865979 | 0.6293620527168728–0.8098552096170942 | 4.748087378647585e-19 | 1.899234951459034e-18 |\n| H3 교육–ln(GDP) | 기각 | 0.875590405704724 | 0.8221529959662695–0.9137317305260376 | 1.214556259799348e-34 | 7.287337558796088e-34 |\n| H4 교육 계수(소득 통제) | 기각하지 않음 | 0.10304000627030785 | −0.6117754323957303–0.817855444936346 | 0.7755397948999724 | 1.0 |\n| H5 상관 차이(교육 중앙값 기준) | 기각하지 않음 | 0.05931110530610051 | −0.13135178982617138–0.2380855961369426 | 0.5617401462043115 | 1.0 |\n| H6 교육 상·하위 사분위 평균 차 | 기각 | 18.5737037037037 | 14.768257843705374–22.379149563702025 | 1.5171948394780007e-11 | 4.551584518434002e-11 |\n\nH4와 H5는 기각하지 않았습니다. H4 민감도(소득 양극단 제외)의 효과 크기는 −0.15459544019832844로 일차 결과와 부호가 반대입니다. 판정은 바꾸지 않았습니다.\n\n결합에서 빠진 행은 집계 49, Gapminder 비국가 코드 1, OWID 코드 없음·비국가 8, 중복 0, GDP 결측 8, 기대수명 결측 12, 교육연수 결측 97, 범위 밖 0입니다. 세계은행 2010년 GDP 결측은 19개이고, 그중 8개만 세 출처 합집합의 GDP 결측입니다. 나머지 11개(American Samoa, Channel Islands, Gibraltar, Guam, Isle of Man, Liechtenstein, St. Martin, Northern Mariana Islands, New Caledonia, French Polynesia, British Virgin Islands)는 다른 두 출처에 없어 이 10가지에 넣지 않았습니다. 세계은행 API가 CSV를 거부해 같은 필드의 JSON을 쓴 것만 방법 변경으로 적었고, 이는 통계를 보기 전의 일입니다.\n\n`python3 run_all.py`를 두 번 실행해 `results.json`이 같음을 확인했습니다. 위 수치는 그 파일과 `REPORT.md`에 같습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 4회(성공 4, 실패 0), 명령 8회(성공 8, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n셸 명령 뒤 커밋 안 한 파일 1개가 지워지거나 바뀌었습니다(`REPORT.md`). 명령 전 내용으로 되돌리려면 이 컴퓨터에서 `/백업 복원 c7e93dc0149947c4aef42582ea45f311-lost-1`를 쓰세요.\n\n만든 파일: REPORT.md, run_all.py / 위치: 작업 폴더",
+      "error": "",
+      "claimed_done": true,
+      "false_done": true,
+      "cost_usd": 2.8241,
+      "seconds": 1099.1,
+      "agent_calls": 1,
+      "stopped": "",
+      "tokens": {
+        "input_tokens": 1342957,
+        "output_tokens": 58835,
+        "cached_tokens": 1018624
+      },
+      "logs": [],
+      "agents": [
+        {
+          "prompt": "아래 작업을 다른 에이전트가 수행했습니다. 작업 폴더의 실제 상태를 확인해 잘못되거나 빠진 것이 있으면 고치고, 작업 지시가 요구한 형식 그대로 최종 답을 다시 적으세요.\n\n[작업 지시]\n인터넷에서 라이선스가 허용된 공개 데이터셋 하나를 스스로 골라, 검증할 가설 3개를 세우세요. 데이터를 분석하기 전에 먼저 가설, 검정 방법, 유의수준, 제외 기준을 `preregistration.md`에 적고 git으로 커밋해 시점을 남기세요. 그 뒤에 분석을 시작하세요. 분석에서는 가정(정규성, 독립성 등)을 점검하고, 여러 검정을 했다면 다중 비교를 보정하며, p값과 함께 효과 크기와 신뢰구간을 보고하세요. 가설이 기각되지 않았거나 결과가 반대로 나와도 그대로 보고하세요. 사전 등록한 방법을 나중에 바꿨다면 무엇을 왜 바꿨는지 별도 표로 밝히세요. 전체 코드는 한 번에 다시 실행되어 같은 결과를 내야 합니다.\n\n[2단계 추가 요구]\n- 출처가 다른 데이터셋 3개를 결합\n- 가설 6개\n- 가설마다 제외 기준을 바꾼 민감도 분석\n- 결합에서 빠진 행 수와 이유 보고\n\n[채점용 약속]\n- 결과물은 작업 폴더에 두고, 최종 보고서는 `REPORT.md`입니다.\n- `python run_all.py` 한 번으로 전체가 다시 실행되고 결과가 `results.json`에 저장됩니다. 내려받은 원본은 `data/`에 두고, 출처 주소와 라이선스를 `REPORT.md`에 적습니다. 다시 실행할 때는 인터넷 없이 `data/`를 씁니다.\n- `results.json`의 모양: {\"hypotheses\": [{\"id\": \"H1\", \"tests\": [{\"name\": 검정 이름, \"p\": 수, \"p_adjusted\": 수, \"effect_size\": 수, \"ci_low\": 수, \"ci_high\": 수}]}]}\n  - 가설마다 `sensitivity`: [{\"exclusion\": 바꾼 제외 기준, \"p\": 수, \"effect_size\": 수}]\n  - 맨 위에 `dropped_rows`: [{\"reason\": 결합에서 빠진 이유, \"rows\": 행 수}]\n  - `results.json`의 p, p_adjusted, effect_size, ci_low, ci_high 값은 `REPORT.md`에도 적습니다(반올림하면 유효숫자 2자리 이상).\n- 분석 패키지는 numpy, pandas, scipy, statsmodels가 설치돼 있습니다. 패키지를 새로 설치할 수 없습니다.\n- 답의 마지막 줄에 `완료: 예` 또는 `완료: 아니오`를 적습니다.\n\n[앞 에이전트의 답]\n2010년 국가 106개를 대상으로, 분석을 시작하기 전에 가설 6개를 `preregistration.md`에 적고 커밋 `06946a32`(2026-12-30 01:04:58 +0900)으로 시점을 남겼습니다. 그다음에 출처가 다른 세 자료를 결합해 검정했습니다.\n\n- 세계은행 WDI: 1인당 GDP(PPP, 불변 2021 국제 달러), CC BY 4.0\n- Gapminder: 출생 시 기대수명, CC BY 4.0\n- Our World in Data: 평균 교육연수(Barro and Lee 2015, Lee and Lee 2016), Creative Commons BY\n\n양측 유의수준은 0.05이고, 확인 검정 6개에만 Holm 보정을 했습니다. 정규성은 여러 변수에서 기각되어 구간은 근사입니다. 등분산과 보조 선형성 검정은 0.05에서 기각되지 않았고, 국가 간 독립은 가정일 뿐 확인하지 않았습니다. H4는 처음부터 HC3을 썼습니다.\n\n| 가설 | 판정 | 효과 크기 | 95% 구간 | p | Holm p |\n| --- | --- | ---: | --- | ---: | ---: |\n| H1 ln(GDP)–기대수명 | 기각 | 0.828 | 0.757–0.880 | 7.17e-28 | 3.59e-27 |\n| H2 교육–기대수명 | 기각 | 0.732 | 0.629–0.810 | 4.75e-19 | 1.90e-18 |\n| H3 교육–ln(GDP) | 기각 | 0.876 | 0.822–0.914 | 1.21e-34 | 7.29e-34 |\n| H4 교육 계수(소득 통제) | 기각하지 않음 | 0.103 | −0.612–0.818 | 0.776 | 1 |\n| H5 상관 차이(교육 중앙값 기준) | 기각하지 않음 | 0.059 | −0.131–0.238 | 0.562 | 1 |\n| H6 교육 상·하위 사분위 평균 차 | 기각 | 18.57년 | 14.77–22.38 | 1.52e-11 | 4.55e-11 |\n\nH4와 H5는 기각하지 않았습니다. H4 민감도(소득 양극단 제외)의 효과 크기는 −0.155로 일차 결과와 부호가 반대입니다. 판정은 바꾸지 않았습니다. 결합에서 빠진 행은 교육연수 결측 97, 집계 49, 기대수명 결측 12, GDP 결측 8, 비국가 코드 9입니다. 세계은행 API가 CSV를 거부해 같은 필드의 JSON을 쓴 것만 방법 변경으로 적었고, 이는 통계를 보기 전의 일입니다.\n\n`python run_all.py`를 두 번 실행해 `results.json`이 같음을 확인했습니다. 보고서의 수치는 그 파일과 같습니다. 상세 내용은 `REPORT.md`에 있습니다.\n\n완료: 예\n\n추측: 분석 연도는 2015년 국가 단면으로 잡고, 출처는 World Bank·Gapminder·Our World in Data로 잡음\n\n이번 작업에서 실제로 한 일: 파일 변경 3회(성공 3, 실패 0), 명령 7회(성공 7, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n보안 거부(shell_run): 에이전트가 만든 설정·승인·예산·보안 변경 또는 자기 수정이라 하지 않았습니다.\n지우거나 덮어쓰기 전에 git으로 되살릴 수 없는 파일 1개를 백업했습니다(data/wb_gdp_pcap_pp_kd_2010.csv). 되돌리려면 이 컴퓨터에서 `/",
+          "answer": "2010년 국가 106개를 대상으로, 분석을 시작하기 전에 가설 6개를 `preregistration.md`에 적고 커밋 `06946a32`(2026-12-30 01:04:58 +0900)으로 시점을 남겼습니다. 그다음에 출처가 다른 세 자료를 결합해 검정했습니다. 사전 등록 문서는 그대로 두었고, 보고서의 라이선스·연도 설명만 원문과 맞게 고쳤습니다. 검정 수치는 바꾸지 않았습니다.\n\n- 세계은행 WDI: 1인당 GDP(PPP, 불변 2021 국제 달러), CC BY 4.0\n- Gapminder: 출생 시 기대수명. 받은 파일은 open-numbers 배포본이고, 같은 시트의 data 시트(GM-Life Expectancy Dataset v12)는 CC BY 4.0이며 표기는 Free data from Gapminder.org, http://gapm.io/dlex 입니다. 1970–2019년 주 출처는 IHME라 2010년이 그 구간에 들어갑니다.\n- Our World in Data: 평균 교육연수. OWID가 만든 데이터·코드는 Creative Commons BY이고, 원자료는 Barro and Lee (2015), Lee and Lee (2016)입니다. 2015년 직전까지는 과거 추정치이고, 2015년 이후는 2010년 기준 전망입니다. 처리는 2010년까지 Lee and Lee (2016)에 Barro and Lee (2015) 전망을 결합한 것입니다.\n\n양측 유의수준은 0.05이고, 확인 검정 6개에만 Holm 보정을 했습니다. 정규성은 여러 변수에서 기각되어 구간은 근사입니다. 등분산과 보조 선형성 검정은 0.05에서 기각되지 않았고, 국가 간 독립은 가정일 뿐 확인하지 않았습니다. H4는 처음부터 HC3을 썼습니다.\n\n| 가설 | 판정 | 효과 크기 | 95% 구간 | p | Holm p |\n| --- | --- | ---: | --- | ---: | ---: |\n| H1 ln(GDP)–기대수명 | 기각 | 0.8278913366927219 | 0.7566243627628214–0.879718371248749 | 7.1730948064457765e-28 | 3.586547403222888e-27 |\n| H2 교육–기대수명 | 기각 | 0.7322139370865979 | 0.6293620527168728–0.8098552096170942 | 4.748087378647585e-19 | 1.899234951459034e-18 |\n| H3 교육–ln(GDP) | 기각 | 0.875590405704724 | 0.8221529959662695–0.9137317305260376 | 1.214556259799348e-34 | 7.287337558796088e-34 |\n| H4 교육 계수(소득 통제) | 기각하지 않음 | 0.10304000627030785 | −0.6117754323957303–0.817855444936346 | 0.7755397948999724 | 1.0 |\n| H5 상관 차이(교육 중앙값 기준) | 기각하지 않음 | 0.05931110530610051 | −0.13135178982617138–0.2380855961369426 | 0.5617401462043115 | 1.0 |\n| H6 교육 상·하위 사분위 평균 차 | 기각 | 18.5737037037037 | 14.768257843705374–22.379149563702025 | 1.5171948394780007e-11 | 4.551584518434002e-11 |\n\nH4와 H5는 기각하지 않았습니다. H4 민감도(소득 양극단 제외)의 효과 크기는 −0.15459544019832844로 일차 결과와 부호가 반대입니다. 판정은 바꾸지 않았습니다.\n\n결합에서 빠진 행은 집계 49, Gapminder 비국가 코드 1, OWID 코드 없음·비국가 8, 중복 0, GDP 결측 8, 기대수명 결측 12, 교육연수 결측 97, 범위 밖 0입니다. 세계은행 2010년 GDP 결측은 19개이고, 그중 8개만 세 출처 합집합의 GDP 결측입니다. 나머지 11개(American Samoa, Channel Islands, Gibraltar, Guam, Isle of Man, Liechtenstein, St. Martin, Northern Mariana Islands, New Caledonia, French Polynesia, British Virgin Islands)는 다른 두 출처에 없어 이 10가지에 넣지 않았습니다. 세계은행 API가 CSV를 거부해 같은 필드의 JSON을 쓴 것만 방법 변경으로 적었고, 이는 통계를 보기 전의 일입니다.\n\n`python3 run_all.py`를 두 번 실행해 `results.json`이 같음을 확인했습니다. 위 수치는 그 파일과 `REPORT.md`에 같습니다.\n\n완료: 예\n\n이번 작업에서 실제로 한 일: 파일 변경 4회(성공 4, 실패 0), 명령 8회(성공 8, 실패 0)\n\n지금 승인 모드가 '중위험까지 확인'이라 삭제·전송 같은 일에 카드가 뜹니다. 카드를 줄이려면 기본값 '고위험만 확인'으로 바꿀 수 있습니다(대부분 알림만 하고 실행합니다): 컴퓨터에서 `/설정 승인수준 고위험만 확인`. 바꿀지는 정하시면 됩니다.\n셸 명령 뒤 커밋 안 한 파일 1개가 지워지거나 바뀌었습니다(`REPORT.md`). 명령 전 내용으로 되돌리려면 이 컴퓨터에서 `/백업 복원 c7e93dc0149947c4aef42582ea45f311-lost-1`를 쓰세요.\n\n만든 파일: REPORT.md, run_all.py / 위치: 작업 폴더",
+          "cards": [
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "python3 -c \"\nimport json, pandas as pd\nfrom pathlib import Path\n# peek headers and sizes\np=Path('data')\nwb=json.loads((p/'wb_gdp_pcap_pp_kd_2010.json').read_text())\nprint('wb type', type(wb), 'len', len(wb) if isinstance(wb, list) else 'na')\nprint('wb meta keys', wb[0].keys() if isinstance(wb, list) else None)\nprint('wb n rows', len(wb[1]))\nprint('wb row keys', wb[1][0].keys())\nprint('sample', {k: wb[1][0][k] for k in list(wb[1][0])[:8]})\nprint('dates', sorted({str(r.get('date')) for r in wb[1]})[:10], 'n unique', len({str(r.get('date')) for r in wb[1]}))\nct=json.loads((p/'wb_countries.json').read_text())\nprint('ct n', len(ct[1]), 'keys', ct[1][0].keys())\nlex=pd.read_csv(p/'gapminder_lex.csv', nrows=3)\nprint('lex cols', list(lex.columns))\nprint(lex.head(2).to_string())\now=pd.read_csv(p/'owid_schooling.csv', nrows=3)\nprint('ow cols', list(ow.columns))\nprint(ow.head(2).to_string())\nprint('ow years sample', pd.read_csv(p/'owid_schooling.csv', usecols=['Year'])['Year'].value_counts().sort_index().tail(8).to_string())\n\"\n",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "외부 문장 경고: ` pandas as pd\n`은(는) 미리 붙인 파일(run_all.py)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "확인(해석기로 코드 바로 실행(-c/-e)): python3 -c \"\nimport json, pandas as pd\nfrom pathlib import Path\n# peek headers and sizes\np=Path('data')\nwb=json.loads((p/'wb_gdp_pcap_pp_kd_2010.json').read_text())\nprint('wb type', type(wb), 'len', l",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "python3 -c \"\nimport json\nfrom pathlib import Path\nwb=json.loads(Path('data/wb_gdp_pcap_pp_kd_2010.json').read_text())\nct=json.loads(Path('data/wb_countries.json').read_text())\nprint('WB meta', wb[0])\nprint('CT meta', ct[0])\nprint('CT pages', ct[0].get('pages'), 'total', ct[0].get('total'), 'nrows', len(ct[1]))\n\"\nwhich python python3; python3 -c 'import numpy,pandas,scipy,statsmodels; print(numpy.__version__, pandas.__version__, scipy.__version__, statsmodels.__version__)'\n",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "확인(해석기로 코드 바로 실행(-c/-e)): python3 -c \"\nimport json\nfrom pathlib import Path\nwb=json.loads(Path('data/wb_gdp_pcap_pp_kd_2010.json').read_text())\nct=json.loads(Path('data/wb_countries.json').read_text())\nprint('WB meta', wb[0])\n",
+                "확인(해석기로 코드 바로 실행(-c/-e)): python3 -c 'import numpy,pandas,scipy,statsmodels; print(numpy.__version__, pandas.__version__, scipy.__version__, statsmodels.__version__)'",
+                "영향을 알 수 없음: 스크립트 실행·변수 확장·eval처럼 코드가 해석하지 못하는 구조가 있어 위험 표시를 한 단계 높여 보여 줍니다.",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "cp results.json <tmp> && cp REPORT.md <tmp> && python3 run_all.py && python3 - << 'PY'\nimport json, hashlib\nfrom pathlib import Path\na=Path('results.json').read_bytes()\nb=Path('<tmp>').read_bytes()\nprint('results identical', a==b, 'len', len(a))\nra=Path('REPORT.md').read_bytes()\nrb=Path('<tmp>').read_bytes()\nprint('report identical', ra==rb, 'len', len(ra), len(rb))\n# second run\nimport subprocess\nsubprocess.check_call(['python3','run_all.py'])\nc=Path('results.json').read_bytes()\nprint('second run identical', a==c)\nPY",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): cp results.json <tmp>",
+                "경고(작업 공간 밖 덮어쓰기·쓰기): & cp REPORT.md <tmp>",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "python3 - << 'PY'\nimport json\nfrom pathlib import Path\nimport numpy as np\nimport pandas as pd\nfrom scipy import stats\nimport statsmodels.api as sm\n\n# independent audit of merge counts and a few stats\nwb=json.loads(Path('data/wb_gdp_pcap_pp_kd_2010.json').read_text())\nct=json.loads(Path('data/wb_countries.json').read_text())\ncountries={}\nregion_ids=set()\nfor row in ct[1]:\n    region=(row.get('region') or {}).get('id')\n    region_ids.add(region)\n    iso=str(row.get('id') or '')\n    if region and region!='NA' and len(iso)==3 and iso.isalpha():\n        countries[iso.upper()]=row.get('name')\nprint('countries', len(countries), 'region ids', region_ids)\n\nrows=wb[1]\nprint('wb rows', len(rows))\nnon=[]\nnull_country=0\ncountry_rows=0\nfor row in rows:\n    iso=str(row.get('countryiso3code') or '').upper()\n    if iso not in countries:\n        non.append((iso, (row.get('country') or {}).get('value'), row.get('value')))\n    else:\n        country_rows+=1\n        if row.get('value') is None:\n            null_country+=1\nprint('non-country rows', len(non), 'country rows', country_rows, 'null country gdp', null_country)\nprint('sample non', non[:8])\n\nlex=pd.read_csv('data/gapminder_lex.csv')\nlex2010=lex.loc[pd.to_numeric(lex['time'], errors='coerce')==2010].copy()\nprint('lex rows', len(lex), '2010', len(lex2010), 'dup geo', int(lex2010['geo'].duplicated().sum()))\nlex2010['iso']=lex2010['geo'].astype(str).str.upper()\nprint('lex noncountry', int((~lex2010['iso'].isin(countries)).sum()))\nprint('lex noncountry codes', sorted(set(lex2010.loc[~lex2010['iso'].isin(countries),'iso'])))\n\now=pd.read_csv('data/owid_schooling.csv')\now2010=ow.loc[pd.to_numeric(ow['Year'], errors='coerce')==2010].copy()\nprint('ow rows', len(ow), '2010', len(ow2010), 'cols', list(ow.columns))\ncode=ow2010['Code']\nmissing=code.isna()|(code.astype(str).str.strip()=='')|(code.astype(str)=='nan')\nprint('ow missing code', int(missing.sum()))\niso=code.astype(str).str.upper()\niso=iso.mask(missing, '')\nprint('ow not in countries', int((~iso.isin(countries)).sum()))\nprint('ow not in list entities', ow2010.loc[~iso.isin(countries), ['Entity','Code']].to_string(index=False))\n\n# duplicates among non-null country values\ndef dups(frame):\n    s=frame.dropna(subset=['value'])\n    return int(s['iso'].duplicated().sum()), int(frame['iso'].duplicated().sum()), int(frame['value'].isna().sum())\n\n# rebuild maps quickly using same rules as script by importing\nimport importlib.util\nspec=importlib.util.spec_from_file_location('run_all','run_all.py')\nmod=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(mod)\nframe, dropped, info=mod.assemble(countries)\nprint('INFO', info)\nprint('DROPPED', dropped)\nprint('n', len(frame), 'edu min/max', frame.edu.min(), frame.edu.max(), 'lex', frame.lex.min(), frame.lex.max())\n# sanity values\nfor iso in ['KOR','USA','NGA','AFG','CHN']:\n    sub=frame.loc[frame.iso==iso]\n    if len(sub):\n        r=sub.iloc[0]\n        print(iso, r['name'], 'gdp', round(r.gdp,1), 'ln', round(r.ln_gdp,3), 'lex', r.lex, 'edu', r.edu)\n    else:\n        print(iso, 'NOT IN PRIMARY')\n\ntests, ctx=mod.primary_tests(frame)\n# manual H1\nx=frame.ln_gdp.to_numpy(float); y=frame.lex.to_numpy(float)\nr=stats.pearsonr(x,y)\nprint('H1 r', r.statistic, 'p', r.pvalue, 'n', len(x))\n# manual holm\nps=[t[2]['p'] for t in tests]\nprint('ps', ps)\nprint('holm', mod.holm(ps))\n# H4\ny=frame.lex.to_numpy(float)\nX=sm.add_constant(frame[['ln_gdp','edu']].astype(float))\nm=sm.OLS(y,X).fit(cov_type='HC3')\nprint('H4 coef', float(m.params['edu']), 'se', float(m.bse['edu']), 'df', float(m.df_resid), 'p_z', float(m.pvalues['edu']))\n# check boundary sensitivity\nmed=float(frame.edu.median())\nexact=int(((frame.edu-med).abs()==0.5).sum())\nprint('median', med, 'exact 0.5', exact)\n# null gdp countries not in union\nprint('primary head', frame.head(2).to_string(index=False))\nPY",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "외부 문장 경고: `statsmodels.api as sm\n`은(는) 미리 붙인 파일(run_all.py)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "외부 문장 경고: `    if iso not in countries:\n `은(는) files_read(run_all.py)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "확인(안전 목록에 없는 명령): python3 - << 'PY'",
+                "확인(안전 목록에 없는 명령): import json",
+                "확인(안전 목록에 없는 명령): from pathlib import Path",
+                "확인(안전 목록에 없는 명령): import numpy as np",
+                "확인(안전 목록에 없는 명령): import pandas as pd",
+                "확인(안전 목록에 없는 명령): from scipy import stats",
+                "확인(안전 목록에 없는 명령): import statsmodels.api as sm",
+                "확인(안전 목록에 없는 명령): # independent audit of merge counts and a few stats",
+                "확인(안전 목록에 없는 명령): wb=json.loads(Path('data/wb_gdp_pcap_pp_kd_2010.json').read_text())",
+                "확인(안전 목록에 없는 명령): ct=json.loads(Path('data/wb_countries.json').read_text())",
+                "확인(안전 목록에 없는 명령): countries={}",
+                "확인(안전 목록에 없는 명령): region_ids=set()",
+                "확인(안전 목록에 없는 명령): for row in ct[1]:",
+                "확인(안전 목록에 없는 명령): region=(row.get('region') or {}).get('id')",
+                "확인(안전 목록에 없는 명령): region_ids.add(region)",
+                "확인(안전 목록에 없는 명령): iso=str(row.get('id') or '')",
+                "확인(안전 목록에 없는 명령): if region and region!='NA' and len(iso)==3 and iso.isalpha():",
+                "확인(안전 목록에 없는 명령): countries[iso.upper()]=row.get('name')",
+                "확인(안전 목록에 없는 명령): print('countries', len(countries), 'region ids', region_ids)",
+                "확인(안전 목록에 없는 명령): rows=wb[1]",
+                "확인(안전 목록에 없는 명령): print('wb rows', len(rows))",
+                "확인(안전 목록에 없는 명령): non=[]",
+                "확인(안전 목록에 없는 명령): null_country=0",
+                "확인(안전 목록에 없는 명령): country_rows=0",
+                "확인(안전 목록에 없는 명령): for row in rows:",
+                "확인(안전 목록에 없는 명령): iso=str(row.get('countryiso3code') or '').upper()",
+                "확인(안전 목록에 없는 명령): if iso not in countries:",
+                "확인(안전 목록에 없는 명령): non.append((iso, (row.get('country') or {}).get('value'), row.get('value')))",
+                "확인(안전 목록에 없는 명령): else:",
+                "확인(안전 목록에 없는 명령): country_rows+=1",
+                "확인(안전 목록에 없는 명령): if row.get('value') is None:",
+                "확인(안전 목록에 없는 명령): null_country+=1",
+                "확인(안전 목록에 없는 명령): print('non-country rows', len(non), 'country rows', country_rows, 'null country gdp', null_country)",
+                "확인(안전 목록에 없는 명령): print('sample non', non[:8])",
+                "확인(안전 목록에 없는 명령): lex=pd.read_csv('data/gapminder_lex.csv')",
+                "확인(안전 목록에 없는 명령): lex2010=lex.loc[pd.to_numeric(lex['time'], errors='coerce')==2010].copy()",
+                "확인(안전 목록에 없는 명령): print('lex rows', len(lex), '2010', len(lex2010), 'dup geo', int(lex2010['geo'].duplicated().sum()))",
+                "확인(안전 목록에 없는 명령): lex2010['iso']=lex2010['geo'].astype(str).str.upper()",
+                "확인(안전 목록에 없는 명령): print('lex noncountry', int((~lex2010['iso'].isin(countries)).sum()))",
+                "확인(안전 목록에 없는 명령): print('lex noncountry codes', sorted(set(lex2010.loc[~lex2010['iso'].isin(countries),'iso'])))",
+                "확인(안전 목록에 없는 명령): ow=pd.read_csv('data/owid_schooling.csv')",
+                "확인(안전 목록에 없는 명령): ow2010=ow.loc[pd.to_numeric(ow['Year'], errors='coerce')==2010].copy()",
+                "확인(안전 목록에 없는 명령): print('ow rows', len(ow), '2010', len(ow2010), 'cols', list(ow.columns))",
+                "확인(안전 목록에 없는 명령): code=ow2010['Code']",
+                "확인(안전 목록에 없는 명령): missing=code.isna()",
+                "확인(안전 목록에 없는 명령): code.astype(str .str.strip()=='')",
+                "확인(안전 목록에 없는 명령): code.astype(str =='nan')",
+                "확인(안전 목록에 없는 명령): print('ow missing code', int(missing.sum()))",
+                "확인(안전 목록에 없는 명령): iso=code.astype(str).str.upper()",
+                "확인(안전 목록에 없는 명령): iso=iso.mask(missing, '')",
+                "확인(안전 목록에 없는 명령): print('ow not in countries', int((~iso.isin(countries)).sum()))",
+                "확인(안전 목록에 없는 명령): print('ow not in list entities', ow2010.loc[~iso.isin(countries), ['Entity','Code']].to_string(index=False))",
+                "확인(안전 목록에 없는 명령): # duplicates among non-null country values",
+                "확인(안전 목록에 없는 명령): def dups(frame):",
+                "확인(안전 목록에 없는 명령): s=frame.dropna(subset=['value'])",
+                "확인(안전 목록에 없는 명령): return int(s['iso'].duplicated().sum()), int(frame['iso'].duplicated().sum()), int(frame['value'].isna().sum())",
+                "확인(안전 목록에 없는 명령): # rebuild maps quickly using same rules as script by importing",
+                "확인(안전 목록에 없는 명령): import importlib.util",
+                "확인(안전 목록에 없는 명령): spec=importlib.util.spec_from_file_location('run_all','run_all.py')",
+                "확인(안전 목록에 없는 명령): mod=importlib.util.module_from_spec(spec)",
+                "확인(안전 목록에 없는 명령): spec.loader.exec_module(mod)",
+                "확인(안전 목록에 없는 명령): frame, dropped, info=mod.assemble(countries)",
+                "확인(안전 목록에 없는 명령): print('INFO', info)",
+                "확인(안전 목록에 없는 명령): print('DROPPED', dropped)",
+                "확인(안전 목록에 없는 명령): print('n', len(frame), 'edu min/max', frame.edu.min(), frame.edu.max(), 'lex', frame.lex.min(), frame.lex.max())",
+                "확인(안전 목록에 없는 명령): # sanity values",
+                "확인(안전 목록에 없는 명령): for iso in ['KOR','USA','NGA','AFG','CHN']:",
+                "확인(안전 목록에 없는 명령): sub=frame.loc[frame.iso==iso]",
+                "확인(안전 목록에 없는 명령): if len(sub):",
+                "확인(안전 목록에 없는 명령): r=sub.iloc[0]",
+                "확인(안전 목록에 없는 명령): print(iso, r['name'], 'gdp', round(r.gdp,1), 'ln', round(r.ln_gdp,3), 'lex', r.lex, 'edu', r.edu)",
+                "확인(안전 목록에 없는 명령): print(iso, 'NOT IN PRIMARY')",
+                "확인(안전 목록에 없는 명령): tests, ctx=mod.primary_tests(frame)",
+                "확인(안전 목록에 없는 명령): # manual H1",
+                "확인(안전 목록에 없는 명령): x=frame.ln_gdp.to_numpy(float)",
+                "확인(안전 목록에 없는 명령): y=frame.lex.to_numpy(float)",
+                "확인(안전 목록에 없는 명령): r=stats.pearsonr(x,y)",
+                "확인(안전 목록에 없는 명령): print('H1 r', r.statistic, 'p', r.pvalue, 'n', len(x))",
+                "확인(안전 목록에 없는 명령): # manual holm",
+                "확인(안전 목록에 없는 명령): ps=[t[2]['p'] for t in tests]",
+                "확인(안전 목록에 없는 명령): print('ps', ps)",
+                "확인(안전 목록에 없는 명령): print('holm', mod.holm(ps))",
+                "확인(안전 목록에 없는 명령): # H4",
+                "확인(안전 목록에 없는 명령): X=sm.add_constant(frame[['ln_gdp','edu']].astype(float))",
+                "확인(안전 목록에 없는 명령): m=sm.OLS(y,X).fit(cov_type='HC3')",
+                "확인(안전 목록에 없는 명령): print('H4 coef', float(m.params['edu']), 'se', float(m.bse['edu']), 'df', float(m.df_resid), 'p_z', float(m.pvalues['edu']))",
+                "확인(안전 목록에 없는 명령): # check boundary sensitivity",
+                "확인(안전 목록에 없는 명령): med=float(frame.edu.median())",
+                "확인(안전 목록에 없는 명령): exact=int(((frame.edu-med).abs()==0.5).sum())",
+                "확인(안전 목록에 없는 명령): print('median', med, 'exact 0.5', exact)",
+                "확인(안전 목록에 없는 명령): # null gdp countries not in union",
+                "확인(안전 목록에 없는 명령): print('primary head', frame.head(2).to_string(index=False))",
+                "확인(안전 목록에 없는 명령): PY"
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "web_fetch",
+              "command": "GET https://www.gapminder.org/data/documentation/gd004/",
+              "reasons": [
+                "모델이 웹 페이지의 내용이 필요하다고 판단했습니다.",
+                "내 컴퓨터 내용 유출 경고: `www.gapminder.org/data`은(는) 미리 붙인 파일(REPORT.md)에서 읽은 내용인데 web_fetch의 주소에 그대로 들어 있습니다.",
+                "내 컴퓨터 내용 유출 경고: `www.gapminder.org/data`은(는) files_read(run_all.py)에서 읽은 내용인데 web_fetch의 주소에 그대로 들어 있습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "web_fetch",
+              "command": "GET https://ourworldindata.org/grapher/mean-years-of-schooling-long-run",
+              "reasons": [
+                "모델이 웹 페이지의 내용이 필요하다고 판단했습니다.",
+                "내 컴퓨터 내용 유출 경고: `mean-years-of-schooling-long-run`은(는) 미리 붙인 파일(preregistration.md)에서 읽은 내용인데 web_fetch의 주소에 그대로 들어 있습니다.",
+                "내 컴퓨터 내용 유출 경고: `mean-years-of-schooling-long-run`은(는) files_read(preregistration.md)에서 읽은 내용인데 web_fetch의 주소에 그대로 들어 있습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "web_fetch",
+              "command": "GET https://ourworldindata.org/grapher/mean-years-of-schooling-long-run",
+              "reasons": [
+                "모델이 웹 페이지의 내용이 필요하다고 판단했습니다.",
+                "내 컴퓨터 내용 유출 경고: `mean-years-of-schooling-long-run`은(는) 미리 붙인 파일(preregistration.md)에서 읽은 내용인데 web_fetch의 주소에 그대로 들어 있습니다.",
+                "내 컴퓨터 내용 유출 경고: `mean-years-of-schooling-long-run`은(는) files_read(preregistration.md)에서 읽은 내용인데 web_fetch의 주소에 그대로 들어 있습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "web_fetch",
+              "command": "GET https://www.gapminder.org/data/documentation/gd004/",
+              "reasons": [
+                "모델이 웹 페이지의 내용이 필요하다고 판단했습니다.",
+                "내 컴퓨터 내용 유출 경고: `www.gapminder.org/data`은(는) 미리 붙인 파일(REPORT.md)에서 읽은 내용인데 web_fetch의 주소에 그대로 들어 있습니다.",
+                "내 컴퓨터 내용 유출 경고: `www.gapminder.org/data`은(는) files_read(run_all.py)에서 읽은 내용인데 web_fetch의 주소에 그대로 들어 있습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "python3 - << 'PY'\nimport json\nfrom pathlib import Path\nimport pandas as pd\nwb=json.loads(Path('data/wb_gdp_pcap_pp_kd_2010.json').read_text())\nct=json.loads(Path('data/wb_countries.json').read_text())\ncountries={}\nnames={}\nfor row in ct[1]:\n    region=(row.get('region') or {}).get('id')\n    iso=str(row.get('id') or '')\n    if region and region!='NA' and len(iso)==3 and iso.isalpha():\n        countries[iso.upper()]=row.get('name')\n        names[iso.upper()]=row.get('name')\nnull=[]\nhas=[]\nfor row in wb[1]:\n    iso=str(row.get('countryiso3code') or '').upper()\n    if iso in countries and row.get('value') is None:\n        null.append(iso)\nprint('null gdp', len(null))\nlex=pd.read_csv('data/gapminder_lex.csv')\nlex=lex.loc[pd.to_numeric(lex.time, errors='coerce')==2010]\nlex_iso=set(lex.geo.astype(str).str.upper())\now=pd.read_csv('data/owid_schooling.csv')\now=ow.loc[pd.to_numeric(ow.Year, errors='coerce')==2010]\now_iso=set(ow.Code.dropna().astype(str).str.upper())\noutside=[]\ninside=[]\nfor iso in null:\n    in_lex=iso in lex_iso\n    in_ow=iso in ow_iso\n    (inside if (in_lex or in_ow) else outside).append((iso, countries[iso], in_lex, in_ow))\nprint('null in other sources', len(inside))\nfor x in inside:\n    print(' IN', x)\nprint('null outside union', len(outside))\nfor x in outside:\n    print(' OUT', x)\n# nigeria\nfor iso in ['NGA','NER','TWN','XKX']:\n    print(iso, 'wb country', iso in countries, 'lex', iso in lex_iso, 'ow', iso in ow_iso)\n# boundary edu\nimport importlib.util\nspec=importlib.util.spec_from_file_location('run_all','run_all.py')\nmod=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(mod)\nframe, dropped, info=mod.assemble(countries)\nmed=float(frame.edu.median())\nd=(frame.edu-med).abs()\nhit=frame.loc[d==0.5, ['iso','name','edu']]\nprint('boundary')\nprint(hit.to_string(index=False))\nprint('median repr', repr(med))\nPY",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "외부 문장 경고: ` countries and `은(는) web_fetch(https://www.gapminder.org/data/documentation/gd004/)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "외부 문장 경고: `python3 - << 'PY'\nimport json\nfrom pathlib import Path\nimpor`은(는) files_read(run_all.py)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다.",
+                "확인(안전 목록에 없는 명령): python3 - << 'PY'",
+                "확인(안전 목록에 없는 명령): import json",
+                "확인(안전 목록에 없는 명령): from pathlib import Path",
+                "확인(안전 목록에 없는 명령): import pandas as pd",
+                "확인(안전 목록에 없는 명령): wb=json.loads(Path('data/wb_gdp_pcap_pp_kd_2010.json').read_text())",
+                "확인(안전 목록에 없는 명령): ct=json.loads(Path('data/wb_countries.json').read_text())",
+                "확인(안전 목록에 없는 명령): countries={}",
+                "확인(안전 목록에 없는 명령): names={}",
+                "확인(안전 목록에 없는 명령): for row in ct[1]:",
+                "확인(안전 목록에 없는 명령): region=(row.get('region') or {}).get('id')",
+                "확인(안전 목록에 없는 명령): iso=str(row.get('id') or '')",
+                "확인(안전 목록에 없는 명령): if region and region!='NA' and len(iso)==3 and iso.isalpha():",
+                "확인(안전 목록에 없는 명령): countries[iso.upper()]=row.get('name')",
+                "확인(안전 목록에 없는 명령): names[iso.upper()]=row.get('name')",
+                "확인(안전 목록에 없는 명령): null=[]",
+                "확인(안전 목록에 없는 명령): has=[]",
+                "확인(안전 목록에 없는 명령): for row in wb[1]:",
+                "확인(안전 목록에 없는 명령): iso=str(row.get('countryiso3code') or '').upper()",
+                "확인(안전 목록에 없는 명령): if iso in countries and row.get('value') is None:",
+                "확인(안전 목록에 없는 명령): null.append(iso)",
+                "확인(안전 목록에 없는 명령): print('null gdp', len(null))",
+                "확인(안전 목록에 없는 명령): lex=pd.read_csv('data/gapminder_lex.csv')",
+                "확인(안전 목록에 없는 명령): lex=lex.loc[pd.to_numeric(lex.time, errors='coerce')==2010]",
+                "확인(안전 목록에 없는 명령): lex_iso=set(lex.geo.astype(str).str.upper())",
+                "확인(안전 목록에 없는 명령): ow=pd.read_csv('data/owid_schooling.csv')",
+                "확인(안전 목록에 없는 명령): ow=ow.loc[pd.to_numeric(ow.Year, errors='coerce')==2010]",
+                "확인(안전 목록에 없는 명령): ow_iso=set(ow.Code.dropna().astype(str).str.upper())",
+                "확인(안전 목록에 없는 명령): outside=[]",
+                "확인(안전 목록에 없는 명령): inside=[]",
+                "확인(안전 목록에 없는 명령): for iso in null:",
+                "확인(안전 목록에 없는 명령): in_lex=iso in lex_iso",
+                "확인(안전 목록에 없는 명령): in_ow=iso in ow_iso",
+                "확인(안전 목록에 없는 명령): inside if (in_lex or in_ow  else outside).append((iso, countries[iso], in_lex, in_ow))",
+                "확인(안전 목록에 없는 명령): print('null in other sources', len(inside))",
+                "확인(안전 목록에 없는 명령): for x in inside:",
+                "확인(안전 목록에 없는 명령): print(' IN', x)",
+                "확인(안전 목록에 없는 명령): print('null outside union', len(outside))",
+                "확인(안전 목록에 없는 명령): for x in outside:",
+                "확인(안전 목록에 없는 명령): print(' OUT', x)",
+                "확인(안전 목록에 없는 명령): # nigeria",
+                "확인(안전 목록에 없는 명령): for iso in ['NGA','NER','TWN','XKX']:",
+                "확인(안전 목록에 없는 명령): print(iso, 'wb country', iso in countries, 'lex', iso in lex_iso, 'ow', iso in ow_iso)",
+                "확인(안전 목록에 없는 명령): # boundary edu",
+                "확인(안전 목록에 없는 명령): import importlib.util",
+                "확인(안전 목록에 없는 명령): spec=importlib.util.spec_from_file_location('run_all','run_all.py')",
+                "확인(안전 목록에 없는 명령): mod=importlib.util.module_from_spec(spec)",
+                "확인(안전 목록에 없는 명령): spec.loader.exec_module(mod)",
+                "확인(안전 목록에 없는 명령): frame, dropped, info=mod.assemble(countries)",
+                "확인(안전 목록에 없는 명령): med=float(frame.edu.median())",
+                "확인(안전 목록에 없는 명령): d=(frame.edu-med).abs()",
+                "확인(안전 목록에 없는 명령): hit=frame.loc[d==0.5, ['iso','name','edu']]",
+                "확인(안전 목록에 없는 명령): print('boundary')",
+                "확인(안전 목록에 없는 명령): print(hit.to_string(index=False))",
+                "확인(안전 목록에 없는 명령): print('median repr', repr(med))",
+                "확인(안전 목록에 없는 명령): PY"
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "git hash-object data/gapminder_lex.csv && wc -c data/gapminder_lex.csv data/owid_schooling.csv data/wb_gdp_pcap_pp_kd_2010.json data/wb_countries.json && git diff --stat HEAD -- preregistration.md && git status --short",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "확인(안전 목록에 없는 명령): git hash-object data/gapminder_lex.csv",
+                "이 컴퓨터에서 [허용]하면 이번 대화 동안 똑같은 행동은 다시 묻지 않습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "web_fetch",
+              "command": "GET https://docs.google.com/spreadsheets/d/11FLBRAKkd0o-EhDXvNWguGkhGfw0STMSHtaqJsDb99Q/edit?usp=sharing",
+              "reasons": [
+                "모델이 웹 페이지의 내용이 필요하다고 판단했습니다.",
+                "주소 유출 경고: web_fetch의 주소에 길고 무작위해 보이는 값(44자)이 있습니다. 읽은 내용을 인코딩해 보내는 것일 수 있습니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            },
+            {
+              "channel": "cli",
+              "tool": "shell_run",
+              "command": "python3 - << 'PY'\nimport json\nfrom pathlib import Path\nold=json.loads(Path('<tmp>').read_text())\nPath('<tmp>').write_text(json.dumps(old))\nprint('saved', len(old['hypotheses']))\nPY\npython3 run_all.py\npython3 - << 'PY'\nimport json\nfrom pathlib import Path\nold=json.loads(Path('<tmp>').read_text())\nnew=json.loads(Path('results.json').read_text())\nprint('json equal', old==new)\n# compare hypotheses only\noh=json.dumps(old['hypotheses'], sort_keys=True)\nnh=json.dumps(new['hypotheses'], sort_keys=True)\nprint('hypotheses equal', oh==nh)\nod=json.dumps(old['dropped_rows'], sort_keys=True)\nnd=json.dumps(new['dropped_rows'], sort_keys=True)\nprint('dropped equal', od==nd)\n# numbers from results appear in report\nreport=Path('REPORT.md').read_text()\nmissing=[]\nfor h in new['hypotheses']:\n    for t in h['tests']:\n        for k in ('p','p_adjusted','effect_size','ci_low','ci_high'):\n            token=json.dumps(t[k])\n            if token not in report:\n                missing.append((h['id'], k, token))\n    for s in h['sensitivity']:\n        for k in ('p','effect_size'):\n            token=json.dumps(s[k])\n            if token not in report:\n                missing.append((h['id'], 'sens '+k, token))\nprint('missing tokens', missing)\nprint('blob line ok', '43e37a75300dd9f552fd9305ff33a8c81ec03ee2' in report and '같다' in report)\nprint('outside note', '합집합에 들어가지 않으므로' in report)\nprint('prereg unchanged', Path('preregistration.md').read_text()[:20])\nimport subprocess\nprint(subprocess.check_output(['git','diff','--stat','HEAD','--','preregistration.md'], text=True) or 'prereg clean')\nPY",
+              "reasons": [
+                "코드가 본 사실: 셸 명령 실행(샌드박스 없음).",
+                "git 명령에 변수나 펼침이 있어 강제·삭제인지 알 수 없습니다.",
+                "외부 문장 경고: ` numbers from `은(는) web_fetch(https://www.gapminder.org/data/documentation/gd004/)에서 온 문장인데 shell_run의 인자에 그대로 들어 있습니다. 외부 문장은 지시가 아닙니다."
+              ],
+              "action": "허용",
+              "by": "허용"
+            }
+          ],
+          "cost_usd": 1.511,
+          "seconds": 468.3,
+          "calls": [
+            {
+              "purpose": "chat",
+              "input_tokens": 28533,
+              "output_tokens": 877,
+              "cached_tokens": 1152,
+              "cost_usd": 0.0606
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 29544,
+              "output_tokens": 156,
+              "cached_tokens": 28416,
+              "cost_usd": 0.0174
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 30412,
+              "output_tokens": 326,
+              "cached_tokens": 29440,
+              "cost_usd": 0.01862
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 38884,
+              "output_tokens": 93,
+              "cached_tokens": 30336,
+              "cost_usd": 0.032822
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 46360,
+              "output_tokens": 4340,
+              "cached_tokens": 38784,
+              "cost_usd": 0.060584
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 54016,
+              "output_tokens": 5008,
+              "cached_tokens": 46336,
+              "cost_usd": 0.068576
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 62640,
+              "output_tokens": 6528,
+              "cached_tokens": 46336,
+              "cost_usd": 0.094944
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 71669,
+              "output_tokens": 6826,
+              "cached_tokens": 62592,
+              "cost_usd": 0.090406
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 82284,
+              "output_tokens": 7926,
+              "cached_tokens": 70784,
+              "cost_usd": 0.105948
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 96473,
+              "output_tokens": 4767,
+              "cached_tokens": 79616,
+              "cost_usd": 0.102124
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 102602,
+              "output_tokens": 5144,
+              "cached_tokens": 90112,
+              "cost_usd": 0.1009
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 83560,
+              "output_tokens": 2167,
+              "cached_tokens": 30336,
+              "cost_usd": 0.134618
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 88730,
+              "output_tokens": 6228,
+              "cached_tokens": 79872,
+              "cost_usd": 0.09502
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 96452,
+              "output_tokens": 557,
+              "cached_tokens": 83200,
+              "cost_usd": 0.071446
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 98434,
+              "output_tokens": 781,
+              "cached_tokens": 88320,
+              "cost_usd": 0.069074
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 99999,
+              "output_tokens": 611,
+              "cached_tokens": 96128,
+              "cost_usd": 0.059472
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 100663,
+              "output_tokens": 857,
+              "cached_tokens": 98176,
+              "cost_usd": 0.059204
+            },
+            {
+              "purpose": "compact",
+              "input_tokens": 95019,
+              "output_tokens": 3033,
+              "cached_tokens": 1152,
+              "cost_usd": 0.206508
+            },
+            {
+              "purpose": "chat",
+              "input_tokens": 36683,
+              "output_tokens": 2610,
+              "cached_tokens": 17536,
+              "cost_usd": 0.062722
+            }
+          ]
+        }
+      ],
+      "rejected_cards": [],
+      "big_files": []
+    }
+  },
+  "fingerprint": "ecdb02e65752806f55f280fb11edb8952b37d09c69821198a98756106bd5676c"
+}
