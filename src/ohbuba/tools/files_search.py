@@ -16,6 +16,7 @@ from ohbuba.safety.paths import is_sensitive_path
 from ohbuba.safety.scope import Scope, protected_link_target, under_ohbuba_home
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.files_read import decode_text
+from ohbuba.tools.fs import RealFileSystem, fs_error_to_tool_error
 
 MAX_FILE_BYTES = 2_000_000
 MAX_LINE_CHARS = 200
@@ -56,12 +57,24 @@ class FilesSearch:
                 "정규식을 고쳐 다시 호출하세요. 글자 그대로 찾으려면 특수문자를 \\로 이스케이프하세요.",
             ) from exc
         base = ws.resolve(args.get("path", "."), allow_outside=env.outside_ok, allow_uploads=True, extra="read", uploads_session=env.session_id)
-        if not (ws.fs.is_dir(base) or ws.fs.is_file(base)):
+        shown_base = ws.display(base)
+        try:
+            base_is_dir = ws.fs.is_dir(base)
+            base_is_file = False if base_is_dir else ws.fs.is_file(base)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="검색", target=shown_base) from exc
+        if not (base_is_dir or base_is_file):
             raise ToolError(
-                f"검색할 경로가 없음: {ws.display(base)}",
+                f"검색할 경로가 없음: {shown_base}",
                 "작업 공간 안에 그 파일이나 폴더가 없습니다.",
                 "path를 생략하면 작업 공간 전체를 검색합니다.",
             )
+        if base_is_dir and isinstance(ws.fs, RealFileSystem):
+            try:
+                with os.scandir(base):
+                    pass
+            except OSError as exc:
+                raise fs_error_to_tool_error(exc, action="검색", target=shown_base) from exc
         glob = args.get("glob")
         limit = min(args.get("max_results", env.limits.search_max_results), 200)
         deadline = time.monotonic() + TIME_BUDGET_SEC

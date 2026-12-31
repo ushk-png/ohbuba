@@ -38,6 +38,7 @@ from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.paths import is_sensitive_path
 from ohbuba.safety.scope import Scope, is_a1_protected_path, under_ohbuba_home
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
+from ohbuba.tools.fs import fs_error_to_tool_error
 
 BULK_SHELL_MOVE_THRESHOLD = 5
 
@@ -88,7 +89,10 @@ def file_fingerprint(path: Path) -> tuple[int, str] | None:
 
 def _path_exists_any(path: Path) -> bool:
     """파일·폴더·끊어진 심볼릭 링크까지 포함해 자리가 차 있는지 확인한다."""
-    return path.exists() or path.is_symlink()
+    try:
+        return path.exists() or path.is_symlink()
+    except OSError:
+        return False
 
 
 def move_no_overwrite(src: Path, dst: Path) -> tuple[bool, str]:
@@ -103,11 +107,22 @@ def move_no_overwrite(src: Path, dst: Path) -> tuple[bool, str]:
         return False, "source_missing"
     if _path_exists_any(dst):
         return False, "dest_occupied"
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        if isinstance(exc, PermissionError) or exc.errno in (errno.EACCES, errno.EPERM):
+            return False, "permission_denied"
+        return False, f"os_error:{exc.errno}"
     if _path_exists_any(dst):
         return False, "dest_occupied"
 
-    if src.is_dir() and not src.is_symlink():
+    try:
+        src_is_dir = src.is_dir() and not src.is_symlink()
+    except OSError as exc:
+        if isinstance(exc, PermissionError) or exc.errno in (errno.EACCES, errno.EPERM):
+            return False, "permission_denied"
+        return False, f"os_error:{exc.errno}"
+    if src_is_dir:
         try:
             os.rename(src, dst)
             return True, "moved"
@@ -492,10 +507,18 @@ class FilesMove:
         candidate = Path(os.path.expanduser(raw))
         if not candidate.is_absolute():
             candidate = ws.primary / candidate
-        if candidate.is_symlink():
+        try:
+            is_link = candidate.is_symlink()
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="이동", target=raw) from exc
+        if is_link:
             raise ToolError("링크는 옮기지 않음", "링크를 따라가면 다른 파일이 옮겨집니다.", "실제 파일 경로를 지정하세요.")
         path = ws.resolve(raw, extra="write")
-        if path.is_dir():
+        try:
+            is_dir = path.is_dir()
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="이동", target=ws.display(path)) from exc
+        if is_dir:
             raise ToolError("폴더는 옮기지 않음", "files_move는 파일만 옮깁니다.", "파일 경로를 하나씩 지정하세요.")
         folder = ws.extra_folder(path)
         roots = [Path(folder.path)] if folder is not None else ws.roots

@@ -17,6 +17,7 @@ from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.files_read import render_numbered
+from ohbuba.tools.fs import fs_error_to_tool_error
 from ohbuba.tools.suggest import similar_hint
 
 BOM = b"\xef\xbb\xbf"
@@ -144,8 +145,13 @@ class FilesEdit:
         shown = ws.display(path)
         backup = env.backup.scoped(Path(folder.path)) if folder is not None else env.backup
 
-        if not ws.fs.is_file(path):
-            if ws.fs.is_dir(path):
+        try:
+            is_file = ws.fs.is_file(path)
+            is_dir = False if is_file else ws.fs.is_dir(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="수정", target=shown) from exc
+        if not is_file:
+            if is_dir:
                 raise ToolError(
                     f"디렉터리는 고칠 수 없음: {shown}", "files_edit는 파일만 고칩니다.", "파일 경로를 지정하세요."
                 )
@@ -161,7 +167,10 @@ class FilesEdit:
             return self._write(env, path, shown, [], new_lines, start, end, crlf=False, bom=False,
                                trailing=True, created=True, backup=backup if nongit else None)
 
-        data = ws.fs.read_bytes(path)
+        try:
+            data = ws.fs.read_bytes(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="읽기", target=shown) from exc
         if b"\x00" in data[:8192]:
             raise ToolError(f"텍스트 파일이 아님: {shown}", "이진 파일은 고칠 수 없습니다.",
                             "재시도하지 말고 사용자에게 알리세요.")
@@ -240,9 +249,12 @@ class FilesEdit:
             body = body.replace("\n", "\r\n")
         data = (BOM if bom else b"") + body.encode("utf-8")
         ws = env.workspace
-        if backup is not None:  # 되돌릴 방법이 없으므로 쓰기 직전에 원본을 백업한다(첫 수정만)
-            backup.prepare(path)
-        ws.fs.write_bytes(path, data)
+        try:
+            if backup is not None:  # 되돌릴 방법이 없으므로 쓰기 직전에 원본을 백업한다(첫 수정만)
+                backup.prepare(path)
+            ws.fs.write_bytes(path, data)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="쓰기", target=shown) from exc
         env.read_cache.invalidate(path)
         env.artifacts.record(shown, "생성" if created else "수정")
         ledger = getattr(env, "process_file_ledger", None)

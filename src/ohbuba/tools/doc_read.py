@@ -30,7 +30,7 @@ from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
 from ohbuba.tools.files_read import shown_upload
-from ohbuba.tools.fs import RealFileSystem
+from ohbuba.tools.fs import RealFileSystem, fs_error_to_tool_error
 from ohbuba.tools.suggest import similar_hint
 from ohbuba.tools.truncate import truncate_text
 
@@ -782,13 +782,18 @@ class DocRead:
         ws = env.workspace
         path = ws.resolve(args["path"], allow_outside=env.outside_ok, allow_uploads=True, extra="read", uploads_session=env.session_id)
         shown = ws.display(path)
-        if ws.fs.is_dir(path):
+        try:
+            is_dir = ws.fs.is_dir(path)
+            is_file = False if is_dir else ws.fs.is_file(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="문서 읽기", target=shown) from exc
+        if is_dir:
             raise ToolError(
                 f"디렉터리는 읽을 수 없음: {shown}",
                 "doc_read는 문서 파일만 읽습니다.",
                 "그 안의 파일을 찾으려면 files_search를 쓰세요.",
             )
-        if not ws.fs.is_file(path):
+        if not is_file:
             raise ToolError(
                 f"파일을 찾을 수 없음: {shown}",
                 "작업 공간 안에 그 경로의 파일이 없습니다." + similar_hint(path, ws),
@@ -810,16 +815,19 @@ class DocRead:
             env.artifacts.record(shown_upload(path), f"첨부 읽음 {datetime.now(UTC):%Y-%m-%dT%H:%MZ}")
 
         # 실제 파일 시스템이면 메모리에 올리기 전에 크기부터 검사한다.
-        if isinstance(ws.fs, RealFileSystem):
-            size = path.stat().st_size
-            if size > self.limits.max_file_bytes:
-                raise ToolError(
-                    f"파일 크기 상한 초과: {shown}",
-                    f"파일 크기({_format_mb(size)})가 상한({_format_mb(self.limits.max_file_bytes)})을 넘습니다.",
-                    "문서를 분할하거나 쪽·시트를 줄여 다시 요청하세요.",
-                )
+        try:
+            if isinstance(ws.fs, RealFileSystem):
+                size = path.stat().st_size
+                if size > self.limits.max_file_bytes:
+                    raise ToolError(
+                        f"파일 크기 상한 초과: {shown}",
+                        f"파일 크기({_format_mb(size)})가 상한({_format_mb(self.limits.max_file_bytes)})을 넘습니다.",
+                        "문서를 분할하거나 쪽·시트를 줄여 다시 요청하세요.",
+                    )
 
-        data = ws.fs.read_bytes(path)
+            data = ws.fs.read_bytes(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="문서 읽기", target=shown) from exc
         if len(data) > self.limits.max_file_bytes:
             raise ToolError(
                 f"파일 크기 상한 초과: {shown}",

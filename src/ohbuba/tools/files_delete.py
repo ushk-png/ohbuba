@@ -24,6 +24,7 @@ from ohbuba.safety.allow_ledger import ProcessFileLedger
 from ohbuba.safety.scope import Scope
 from ohbuba.safety.trash import OhbubaTrash
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
+from ohbuba.tools.fs import fs_error_to_tool_error
 
 NON_GIT_WARNING = "이 폴더는 git 저장소가 아니라서 삭제하면 되돌릴 수 없습니다."
 
@@ -48,13 +49,21 @@ class FilesDelete:
     def preview(self, args: dict[str, Any], env: ToolEnv) -> ActionPreview:
         ws = env.workspace
         path = ws.resolve(args["path"], extra="write")
-        if not ws.fs.is_file(path):
+        shown = ws.display(path)
+        try:
+            is_file = ws.fs.is_file(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="삭제", target=shown) from exc
+        if not is_file:
             raise ToolError(
-                f"지울 파일이 없음: {ws.display(path)}",
+                f"지울 파일이 없음: {shown}",
                 "파일이 아니거나 없습니다(폴더는 지울 수 없습니다).",
                 "files_search로 경로를 확인하세요.",
             )
-        size = len(ws.fs.read_bytes(path))
+        try:
+            size = len(ws.fs.read_bytes(path))
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="삭제", target=shown) from exc
         folder = ws.extra_folder(path)
         if folder is not None or not ws.in_git():
             backup = self._backup(env, folder)
@@ -96,8 +105,11 @@ class FilesDelete:
     def goes_to_trash(self, args: dict[str, Any], env: ToolEnv) -> bool:
         """이 삭제가 휴지통 이동(복원 가능)으로 실행되는가. 휴지통 이동이 실패하면 카드 없이 영구 삭제하지 않는다."""
         ws = env.workspace
-        path = ws.resolve(args["path"], extra="write")
-        return ws.fs.is_file(path) and not self._own(path, ws.display(path), env)
+        try:
+            path = ws.resolve(args["path"], extra="write")
+            return ws.fs.is_file(path) and not self._own(path, ws.display(path), env)
+        except (ToolError, OSError):
+            return False
 
     def run(self, args: dict[str, Any], env: ToolEnv) -> ToolResult:
         ws = env.workspace
@@ -109,7 +121,11 @@ class FilesDelete:
         folder = ws.extra_folder(path)
         if folder is not None:
             in_git = False  # 접근 폴더는 작업 복사본 밖이라 지우기 전에 백업한다
-        if not ws.fs.is_file(path):
+        try:
+            is_file = ws.fs.is_file(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="삭제", target=shown) from exc
+        if not is_file:
             raise ToolError(
                 f"지울 파일이 없음: {shown}",
                 "파일이 아니거나 없습니다.",
@@ -142,9 +158,12 @@ class FilesDelete:
             # 사용자가 카드에서 영구 삭제를 승인했다: 아래 기존 삭제로 이어 간다
         saved = False
         backup = self._backup(env, folder)
-        if not in_git and backup is not None:  # 되돌릴 방법이 없으므로 지우기 직전에 원본을 백업한다(files_edit와 같은 보관소)
-            saved = backup.prepare(path) in ("backup", "done")
-        ws.fs.delete(path)
+        try:
+            if not in_git and backup is not None:  # 되돌릴 방법이 없으므로 지우기 직전에 원본을 백업한다(files_edit와 같은 보관소)
+                saved = backup.prepare(path) in ("backup", "done")
+            ws.fs.delete(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="삭제", target=shown) from exc
         env.read_cache.invalidate(path)
         env.artifacts.record(shown, "삭제")
         if not in_git and saved:

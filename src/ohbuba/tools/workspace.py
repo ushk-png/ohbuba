@@ -11,7 +11,7 @@ from ohbuba.attachments.names import is_other_session_upload, is_upload_path
 from ohbuba.errors import ToolError
 from ohbuba.gitutil import GitRunner, SubprocessGit
 from ohbuba.safety.pathcheck import is_within
-from ohbuba.tools.fs import FileSystem, RealFileSystem
+from ohbuba.tools.fs import FileSystem, RealFileSystem, fs_error_to_tool_error
 
 
 class Workspace:
@@ -102,7 +102,10 @@ class Workspace:
         candidate = Path(os.path.expanduser(raw)) if raw.startswith("~") else Path(raw)
         if not candidate.is_absolute():
             candidate = self.primary / candidate
-        real = self._remap(self.fs.resolve(candidate))
+        try:
+            real = self._remap(self.fs.resolve(candidate))
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="경로를 확인", target=raw) from exc
         if allow_uploads and is_upload_path(real):
             if uploads_session is not None and is_other_session_upload(real, uploads_session):
                 raise ToolError(

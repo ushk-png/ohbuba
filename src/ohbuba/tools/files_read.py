@@ -16,6 +16,7 @@ from ohbuba.errors import ToolError
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.scope import Scope
 from ohbuba.tools.base import ToolEnv, ToolResult, load_description
+from ohbuba.tools.fs import fs_error_to_tool_error
 from ohbuba.tools.suggest import similar_hint
 from ohbuba.tools.truncate import truncate_text
 
@@ -152,13 +153,18 @@ class FilesRead:
         ws = env.workspace
         path = ws.resolve(args["path"], allow_outside=env.outside_ok, allow_uploads=True, extra="read", uploads_session=env.session_id)
         shown = ws.display(path)
-        if ws.fs.is_dir(path):
+        try:
+            is_dir = ws.fs.is_dir(path)
+            is_file = False if is_dir else ws.fs.is_file(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="읽기", target=shown) from exc
+        if is_dir:
             raise ToolError(
                 f"디렉터리는 읽을 수 없음: {shown}",
                 "files_read는 파일만 읽습니다.",
                 "그 안의 파일을 찾으려면 files_search를 쓰세요.",
             )
-        if not ws.fs.is_file(path):
+        if not is_file:
             raise ToolError(
                 f"파일을 찾을 수 없음: {shown}",
                 "작업 공간 안에 그 경로의 파일이 없습니다." + similar_hint(path, ws),
@@ -168,7 +174,10 @@ class FilesRead:
             env.artifacts.record(shown_upload(path), f"첨부 읽음 {datetime.now(UTC):%Y-%m-%dT%H:%MZ}")
         ranged = "start_line" in args or "end_line" in args
         record_db = path == (ohbuba_home() / "state.db").resolve()
-        mtime = ws.fs.mtime_ns(path)
+        try:
+            mtime = ws.fs.mtime_ns(path)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="읽기", target=shown) from exc
         seen = {} if record_db else read_signature(path, args, mtime)  # 2F-44 C: 같은 읽기를 세는 표지(기록만, 읽기 결과는 바꾸지 않는다)
         if not ranged and not record_db and env.read_cache.is_unchanged(path, mtime):
             reread = env.read_cache.note_read(path) > 0
@@ -179,7 +188,10 @@ class FilesRead:
                 meta={"reread": reread, "cache_hit": True, **seen},
             )
 
-        lines, encoding = (database_lines(path, shown), "utf-8") if record_db else text_lines(ws.fs.read_bytes(path), shown)
+        try:
+            lines, encoding = (database_lines(path, shown), "utf-8") if record_db else text_lines(ws.fs.read_bytes(path), shown)
+        except OSError as exc:
+            raise fs_error_to_tool_error(exc, action="읽기", target=shown) from exc
         note = encoding_note(encoding)
         total = len(lines)
         reread = env.read_cache.note_read(path) > 0
