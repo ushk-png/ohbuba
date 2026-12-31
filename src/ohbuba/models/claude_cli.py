@@ -73,6 +73,9 @@ def tool_rules(web_search: bool) -> str:
 # Haiku가 "…하겠습니다" 같은 말을 구조화 출력 밖의 일반 글로 먼저 쓰고, 구조화 출력은 형식만 채워 빈 답으로 낸 일이 있었다(reports/claude-empty-answer)
 RESPONSE_RULE = ("## 응답 형식\n사용자에게 하는 모든 말(도구를 부르기 전의 한 문장 포함)은 StructuredOutput의 text에 적습니다. "
                  "StructuredOutput을 부르기 전에 일반 글을 따로 쓰지 마세요. 도구를 부르려면 같은 StructuredOutput의 tool_calls에 적으세요.")
+# `claude -p`는 구독 로그인 계정의 이메일을 모델 문맥에 덧붙이며 CLI 설정으로 끌 수 없다(reports/claude-account-email)
+ACCOUNT_NOTE = ("## 계정 이메일\n문맥에 보이는 계정 이메일은 Claude 로그인 계정일 뿐입니다. 사용자의 보내는 주소나 받는 주소로 가정하지 마세요. "
+                "주소가 필요하면 사용자가 대화에서 말했거나 도구 결과로 확인한 것만 쓰고, 없으면 물어보세요.")
 CONVERSATION_HEADER = "지금까지의 대화 기록(JSON)입니다. 마지막 항목에 이어서 답하세요.\n"
 # 커널은 상태 꼬리를 마지막 user 항목으로 붙인다. 그대로 넘기면 Haiku가 그 글에 답해서, 대화 기록 앞의 참고 정보로 옮긴다
 STATE_HEADER = "현재 상태(프로그램이 붙인 참고 정보이며 답할 대상이 아닙니다, JSON 문자열):\n"
@@ -241,7 +244,7 @@ def serialize(request: ModelRequest) -> tuple[str, str]:
               "parameters": t["function"].get("parameters", {})} for t in request.tools]
     listing = "쓸 수 있는 도구(JSON):\n" + json.dumps(tools, ensure_ascii=False) if tools else \
         "지금은 쓸 수 있는 도구가 없습니다. tool_calls는 빈 배열이어야 합니다."
-    return "\n\n".join([*system, tool_rules(request.web_search), listing, RESPONSE_RULE]), state + CONVERSATION_HEADER + json.dumps(items, ensure_ascii=False)
+    return "\n\n".join([*system, tool_rules(request.web_search), listing, ACCOUNT_NOTE, RESPONSE_RULE]), state + CONVERSATION_HEADER + json.dumps(items, ensure_ascii=False)
 
 
 def build_args(request: ModelRequest, system_file: str) -> list[str]:
