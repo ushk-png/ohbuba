@@ -142,6 +142,38 @@ def test_ordinary_text_is_not_masked(text):
     assert secrets.redact(text) == text
 
 
+@pytest.mark.parametrize("text", [
+    "KeyError: 'thread_id'",
+    "KeyError: 'page_index'",
+    '{"error": "KeyError: \'thread_id\'"}',  # 도구 결과에 감싸여 온 오류문
+])
+def test_python_keyerror_message_is_not_masked(text):
+    assert secrets.redact(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "API_KEY: 'fake-value-0001'",
+    '"key": "fake-value-0001"',
+    "TOKEN=fake-value-0001",
+    "MyKeyError: 'fake-value-0001'",
+    "keyerror: 'fake-value-0001'",
+    "KeyError=fake-value-0001",
+    '"KeyError": "fake-value-0001"',
+    "KeyError: 'TOKEN=fake-value-0001'",
+])
+def test_keyerror_exception_does_not_loosen_other_masking(text):
+    out = secrets.redact(text)
+    assert "fake-value-0001" not in out and "[비밀]" in out
+
+
+def test_known_value_is_masked_inside_keyerror_message():
+    secrets.add_known("opaque-keyerror-value-0001")
+    try:
+        assert secrets.redact("KeyError: 'opaque-keyerror-value-0001'") == "KeyError: '[비밀]'"
+    finally:
+        secrets.forget_known("opaque-keyerror-value-0001")
+
+
 # ---- 출처 추적(12글자 겹침)
 def test_overlap_of_12_chars_or_more_is_flagged_with_source():
     p = Provenance()
