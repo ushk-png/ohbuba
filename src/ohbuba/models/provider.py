@@ -18,6 +18,7 @@ class ModelSpec:
     context_tokens: int | None  # 컨텍스트 한도(확인되지 않았으면 None)
     reasoning: tuple[str, ...] = ()  # 이 모델이 실제로 지원하는 추론 강도(공급자 값). 확인하지 못했으면 비워 둔다
     reasoning_note: str = ""  # 비어 있을 때 화면에 보여 줄 이유
+    failure_effort: str = ""  # 실행 중 실패하면 올릴 강도(사용자가 고르는 값이 아니다). 빈 값이면 하지 않는다
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ _EFFORTS = ("low", "medium", "high", "xhigh")  # 5단계 max도 호출은 되지
 CLAUDE = ProviderSpec(
     name="claude-cli", kind="llm", auth="oauth",
     # 구독 로그인 경로에서 실호출로 확인한 모델과 강도만 올린다(reports/claude-provider)
-    models=(ModelSpec("sonnet", "medium", None, ("low",)), ModelSpec("opus", "large", None, _EFFORTS), ModelSpec("haiku", "small", None, _EFFORTS),
+    models=(ModelSpec("sonnet", "medium", None, ("low",)), ModelSpec("opus", "large", None, _EFFORTS), ModelSpec("haiku", "small", None, _EFFORTS, failure_effort="max"),  # max는 호출 확인(reports/claude-provider). 사용자 결정 2027-01-02
             ModelSpec("claude-opus-5-6", "large", None, ("low",)), ModelSpec("claude-sonnet-5-6", "medium", None, ("low",))),
     price_table="models.provider.CLAUDE_PRICES",
     cache="`claude` CLI가 정한다",

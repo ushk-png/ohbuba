@@ -76,3 +76,45 @@ def test_new_conversation_follows_the_new_provider(tmp_path):
     assert intent_hooks.PROMPT not in rig.session.system_prompt
     rig.kernel.handle("안녕")
     assert intent_hooks.TOOL_NAME not in offered(rig)
+
+
+def efforts(rig) -> list[str]:
+    return [r.reasoning_effort for r in rig.model.requests]
+
+
+def send_push() -> tuple:
+    return ("shell_run", {"command": "echo sent >> outbox.txt"})
+
+
+def test_haiku_retries_at_top_effort_after_a_blocked_failure_and_does_not_resend(tmp_path):
+    missing = ("files_read", {"path": "없는파일.txt"})
+    steps = [tool_response(send_push())] + [tool_response(missing) for _ in range(3)] \
+        + [tool_response(send_push()), text_response("끝")]
+    rig = make_rig(tmp_path, steps, config=config(*CLAUDE), approver=ScriptedApprover(True))
+    rig.kernel.handle("outbox.txt에 보내고 없는파일.txt를 읽어줘")
+    assert efforts(rig) == ["", "", "", "", "max", "max"]
+    assert (rig.workspace_root / "outbox.txt").read_text().split() == ["sent"]
+    assert "이미 성공한 호출을 다시 실행하지 않음" in said(rig)
+
+
+def test_without_a_failure_the_same_call_still_runs_twice(tmp_path):
+    rig = make_rig(tmp_path, [tool_response(send_push()), tool_response(send_push()), text_response("끝")],
+                   config=config(*CLAUDE), approver=ScriptedApprover(True))
+    rig.kernel.handle("outbox.txt에 두 번 써줘")
+    assert (rig.workspace_root / "outbox.txt").read_text().split() == ["sent", "sent"]
+    assert efforts(rig) == ["", "", ""]
+
+
+def test_haiku_retries_a_failed_completion_check_at_top_effort(tmp_path):
+    results = iter(["결과가 틀림", None])
+    rig = make_rig(tmp_path, [text_response("답1"), text_response("답2")], config=config(*CLAUDE),
+                   checks=[lambda session: next(results)])
+    rig.kernel.handle("계산해줘")
+    assert efforts(rig) == ["", "max"]
+
+
+@pytest.mark.parametrize("provider,expected", [(CLAUDE, ["", "max"]), (("claude-cli", "sonnet"), [""]), (GROK, [""])])
+def test_only_haiku_retries_an_empty_answer(tmp_path, provider, expected):
+    rig = make_rig(tmp_path, [text_response(""), text_response("답")], config=config(*provider))
+    rig.kernel.handle("안녕")
+    assert efforts(rig) == expected

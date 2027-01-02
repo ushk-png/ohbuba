@@ -399,6 +399,8 @@ class _RunState:
     plan_first_answer: str | None = None  # 남은 단계 때문에 다시 부른 경우의 처음 답
     stuck_calls: list[str] = field(default_factory=list)  # 이번 모델 응답에서 차단된 호출의 실패 글
     effort_raised: bool = False
+    retrying_at_top: bool = False  # 실패해서 최고 강도로 다시 푸는 중
+    done_calls: set[str] = field(default_factory=set)  # 성공한, 되풀이하면 안 될 수 있는 호출(도구+인자)
     escalated: bool = False
     reads: dict[str, list[int]] = field(default_factory=dict)  # 2F-44 C: 읽기 표지 → [횟수, 마지막으로 읽은 모델 호출 번호]
     check_failures: list[str] = field(default_factory=list)
@@ -2887,6 +2889,8 @@ class Kernel:
                 run.warn("답 보완 호출이 빈 응답이라 처음 답을 보냅니다")
                 return self._answer_ending(run, first)
             if not response.text:
+                if stuck.raise_to_top(self, run):  # 빈 답도 실패다: 최고 강도로 한 번 더 부른다
+                    continue
                 return _Ending(
                     "error",
                     "model_error",
@@ -2985,7 +2989,9 @@ class Kernel:
         """한 응답 안의 같은 도구·같은 폴더 개별 승인 호출을 카드 한 장으로 묶고 호출별 판정을 돌려준다."""
         groups: dict[tuple[str, str], list[tuple[str, Prepared]]] = {}
         for call in calls:
-            if guards.blocking(self._config.raw) and guards.is_blocked(run.failed, self._args_key(call.name, call.arguments)):
+            key = self._args_key(call.name, call.arguments)
+            if (guards.blocking(self._config.raw) and guards.is_blocked(run.failed, key)) \
+                    or (run.retrying_at_top and key in run.done_calls):
                 continue  # 실행하지 않을 호출은 카드에 넣지 않는다
             try:
                 prepared = self._tools.prepare(call.name, call.arguments)
@@ -3039,6 +3045,7 @@ class Kernel:
         key = self._args_key(name, raw_args)
         repeat_blocked = (name not in NON_WORK_TOOLS and guards.blocking(self._config.raw)
                           and guards.is_blocked(run.failed, key))
+        done_blocked = run.retrying_at_top and key in run.done_calls
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
         steps = self._limits.limit(run, "steps")
         if not refused and steps is not None and name not in NON_WORK_TOOLS and run.tool_uses >= steps:
@@ -3049,6 +3056,10 @@ class Kernel:
                 "다음: 같은 도구를 다시 부르지 말고, 할 수 있는 일만 하고 하지 못한 일은 답에 적으세요."))
             self._audit.write("denial", run_id=run.run_id, tool=name, args=raw_args, ok=False,
                               detail="예약 실행에서 거부: " + refused)
+        elif done_blocked:
+            result = ToolResult(ok=False, keep_full=True, text=stuck.DONE_TEXT)
+            run.warn(f"이미 성공한 호출을 다시 실행하지 않음: {name}")
+            self._observer.record_event(run.run_id, "done_blocked", name)
         elif repeat_blocked:
             result = ToolResult(ok=False, keep_full=True, text=guards.BLOCKED_TEXT)
             run.warn(f"같은 실패 호출 차단: {name}")
@@ -3157,7 +3168,7 @@ class Kernel:
             result_text=result.text, ok=result.ok, blocked=blocked,  # 결과는 반복 경고를 붙이기 전의 글로 견준다
             wrote=executed and result.ok and bool(getattr(prepared.tool, "writes_files", False)),
             test_run=test_run)
-        if not repeat_blocked and name not in NON_WORK_TOOLS:
+        if not repeat_blocked and not done_blocked and name not in NON_WORK_TOOLS:
             changed = False
             if executed and result.ok:
                 run.work_ok += 1
@@ -3170,6 +3181,8 @@ class Kernel:
                 if label not in run.executed_changes:
                     run.executed_changes.append(label)
                 _call(self._approver, "note_midrun_change", len(run.executed_changes))
+            if changed and name != "files_edit" and not test_run:
+                run.done_calls.add(key)
             guards.note_result(run.failed, key, ok=result.ok, changed=changed, text=result.text)
             if not result.ok:
                 run.failed_text[key] = redact(result.text)[:600]
