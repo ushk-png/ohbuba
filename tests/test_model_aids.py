@@ -92,7 +92,7 @@ def test_haiku_retries_at_top_effort_after_a_blocked_failure_and_does_not_resend
         + [tool_response(send_push()), text_response("끝")]
     rig = make_rig(tmp_path, steps, config=config(*CLAUDE), approver=ScriptedApprover(True))
     rig.kernel.handle("outbox.txt에 보내고 없는파일.txt를 읽어줘")
-    assert efforts(rig) == ["", "", "", "", "max", "max"]
+    assert efforts(rig) == ["", "", "", "", "xhigh", "xhigh"]
     assert (rig.workspace_root / "outbox.txt").read_text().split() == ["sent"]
     assert "이미 성공한 호출을 다시 실행하지 않음" in said(rig)
 
@@ -110,10 +110,10 @@ def test_haiku_retries_a_failed_completion_check_at_top_effort(tmp_path):
     rig = make_rig(tmp_path, [text_response("답1"), text_response("답2")], config=config(*CLAUDE),
                    checks=[lambda session: next(results)])
     rig.kernel.handle("계산해줘")
-    assert efforts(rig) == ["", "max"]
+    assert efforts(rig) == ["", "xhigh"]
 
 
-@pytest.mark.parametrize("provider,expected", [(CLAUDE, ["", "max"]), (("claude-cli", "sonnet"), [""]), (GROK, [""])])
+@pytest.mark.parametrize("provider,expected", [(CLAUDE, ["", "xhigh"]), (("claude-cli", "sonnet"), [""]), (GROK, [""])])
 def test_only_haiku_retries_an_empty_answer(tmp_path, provider, expected):
     rig = make_rig(tmp_path, [text_response(""), text_response("답")], config=config(*provider))
     rig.kernel.handle("안녕")
