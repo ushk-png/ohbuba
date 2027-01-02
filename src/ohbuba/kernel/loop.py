@@ -75,6 +75,7 @@ from ohbuba.kernel import (
     original_watch,
     prohibit_hooks,
     restore,
+    result_check,
     signal_hooks,
     stall_notice,
     step5c_hooks,
@@ -2017,6 +2018,7 @@ class Kernel:
         self._plan_check.finish(run)  # 와 있는 지적은 답보다 먼저 알린다(기다리지 않는다)
         meta_notice.finish_run(self, run)
         checkpoint_hooks.finish_run(self, run, ending.text if ending.outcome == "answer" else None)
+        result_check.record(self, run, ending)  # 기록만 한다(동작은 그대로)
         self._observer.end_run(run.run_id, ending.run_status)
         improve_ledger.record_run(self, run.run_id)
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
