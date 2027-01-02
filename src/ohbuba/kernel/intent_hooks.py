@@ -15,6 +15,7 @@ from typing import Any
 from ohbuba import workbench
 from ohbuba.kernel import intent, methods
 from ohbuba.kernel.work_contract import NOTICE_HEAD, Requirement
+from ohbuba.models.provider import has_model_aids
 from ohbuba.safety.actions import ActionClass
 from ohbuba.safety.readonly_shell import classify_shell_command
 from ohbuba.safety.scope import Scope
@@ -55,7 +56,7 @@ def enabled(kernel: Any) -> bool:
     """이 대화에서 켜져 있는가. 대화의 첫 확인 때 정하고 새 대화까지 바꾸지 않는다(도구 목록·지시문 고정)."""
     ctx = kernel._active_context()
     if ctx.intent_on is None:
-        ctx.intent_on = bool((kernel._config.raw.get("intent") or {}).get("enabled", True))
+        ctx.intent_on = has_model_aids(kernel._provider) and bool((kernel._config.raw.get("intent") or {}).get("enabled", True))
     return ctx.intent_on
 
 

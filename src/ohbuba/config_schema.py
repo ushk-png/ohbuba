@@ -179,7 +179,7 @@ SETTINGS: tuple[Setting, ...] = (
        min=1, max=1440),
     _s("gear3.max_usd", (int, float), 1.0, "기어 3 한 번의 비용 상한($). 하루 예산과 1회 비용 상한을 넘지 못한다. 저장하면 다음에 시작하는 기어 3부터 적용",
        min=0.01, max=1000),
-    _s("intent.enabled", bool, True, "이해 기록(요청을 어떻게 이해했는지 적기). 바꾸면 새 대화부터 적용"),
+    _s("intent.enabled", bool, True, "이해 기록(요청을 어떻게 이해했는지 적기). 바꾸면 새 대화부터 적용. Claude에서는 적용하지 않음"),
     _s("verify.enabled", bool, True, "확인과 평가(답 아래 확인 상태·평가 한 줄과 유형별 화면)"),
     _s("multi_item.enabled", bool, True, "여러 항목·파일 이동·예약 보조(항목별 수행·미루기, 파일 이동 도구, 카드 한 장씩, 핵심 파일 알림, 예약 이어하기). 끄면 기존과 동일"),
     _s("knowhow_link.enabled", bool, False,

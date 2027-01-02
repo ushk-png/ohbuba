@@ -18,6 +18,7 @@ class ModelSpec:
     context_tokens: int | None  # 컨텍스트 한도(확인되지 않았으면 None)
     reasoning: tuple[str, ...] = ()  # 이 모델이 실제로 지원하는 추론 강도(공급자 값). 확인하지 못했으면 비워 둔다
     reasoning_note: str = ""  # 비어 있을 때 화면에 보여 줄 이유
+    failure_effort: str = ""  # 실행 중 실패하면 올릴 강도(사용자가 고르는 값이 아니다). 빈 값이면 하지 않는다
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class ProviderSpec:
     input_kinds: tuple[str, ...]  # text / image / audio. 첨부 이미지를 모델에 보낼지는 이 선언을 따른다
     data_destination: str  # 내용이 나가는 곳(운영 주체와 보관·학습 정책을 확인할 곳)
     error_classes: dict[str, str]  # 오류 → transient(일시적) / permanent(영구)
+    model_aids: bool = True  # 모델 성능 보강(이해 기록, 반복·정체 알림, 재촉)을 모델에게 붙이는가. 승인·금지·차단·검사는 이 값과 무관하다
 
 
 GROK = ProviderSpec(
@@ -65,7 +67,7 @@ _EFFORTS = ("low", "medium", "high", "xhigh")  # 5단계 max도 호출은 되지
 CLAUDE = ProviderSpec(
     name="claude-cli", kind="llm", auth="oauth",
     # 구독 로그인 경로에서 실호출로 확인한 모델과 강도만 올린다(reports/claude-provider)
-    models=(ModelSpec("sonnet", "medium", None, ("low",)), ModelSpec("opus", "large", None, _EFFORTS), ModelSpec("haiku", "small", None, _EFFORTS),
+    models=(ModelSpec("sonnet", "medium", None, ("low",)), ModelSpec("opus", "large", None, _EFFORTS), ModelSpec("haiku", "small", None, _EFFORTS, failure_effort="xhigh"),  # 사용자 결정 2027-01-02: 상한은 xhigh
             ModelSpec("claude-opus-5-6", "large", None, ("low",)), ModelSpec("claude-sonnet-5-6", "medium", None, ("low",))),
     price_table="models.provider.CLAUDE_PRICES",
     cache="`claude` CLI가 정한다",
@@ -73,6 +75,7 @@ CLAUDE = ProviderSpec(
     input_kinds=("text",),
     data_destination="Anthropic(대화와 파일이 Anthropic 서버로 전송됨). 보관·학습 정책은 Anthropic의 약관과 개인정보 처리방침에서 확인",
     error_classes={"401": "permanent", "400": "permanent", "403": "permanent", "429": "transient", "5xx": "transient"},
+    model_aids=False,  # 사용자 결정(2027-01-02): Claude는 보강 없이 쓴다. 근거는 AppWorld 20문제 1회(맨 16, 단일 14)
 )
 
 REASONING_LABELS = {"minimal": "아주 낮음", "low": "낮음", "medium": "보통", "high": "높음", "xhigh": "아주 높음"}  # 화면 이름. 내부 값은 공급자 이름
@@ -94,6 +97,12 @@ def declared(provider: str) -> ProviderSpec | None:
 def has_builtin_search(provider: str) -> bool:
     spec = declared(provider)
     return bool(spec and spec.builtin_search)
+
+
+def has_model_aids(provider: str) -> bool:
+    """이 공급자의 대화에 모델 성능 보강을 붙이는가. 선언이 없는 공급자는 붙인다."""
+    spec = declared(provider)
+    return spec is None or spec.model_aids
 
 
 def accepts_image(provider: str) -> bool:

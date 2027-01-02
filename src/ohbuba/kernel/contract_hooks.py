@@ -21,6 +21,7 @@ from ohbuba.kernel.work_contract import (
     should_scope_nudge,
     verify_file_claims,
 )
+from ohbuba.models.provider import has_model_aids
 from ohbuba.safety import modes as modes_mod
 from ohbuba.safety.approval import unanswered
 from ohbuba.safety.plan_grant import (
@@ -168,6 +169,8 @@ def seed_requirements(kernel: Any, run: Any, message: str) -> None:
     session = kernel._session
     if session.general_requirements or kernel._unattended is not None or session.kind == "scheduled":
         return
+    if not has_model_aids(kernel._provider):  # 목록만 두고 알리지 않으면 대조표가 모두 "미표시"가 되므로 목록도 만들지 않는다
+        return
     items = extract_deliverables(message)
     if not items:
         return
@@ -182,7 +185,7 @@ def maybe_nudge_or_check_requirements(kernel: Any, run: Any, text: str) -> bool:
     """최종 답 직전에 되묻기 알림과 미표시 요구사항 알림을 검사한다. True면 루프를 한 번 더 진행한다."""
     session = kernel._session
     reqs = session.general_requirements
-    if not reqs:
+    if not reqs or not has_model_aids(kernel._provider):
         return False
     pending_count, _ = _pending_info(kernel)
     stopped_or_limited = (

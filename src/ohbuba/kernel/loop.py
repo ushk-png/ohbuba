@@ -75,6 +75,7 @@ from ohbuba.kernel import (
     original_watch,
     prohibit_hooks,
     restore,
+    result_check,
     signal_hooks,
     stall_notice,
     step5c_hooks,
@@ -115,7 +116,7 @@ from ohbuba.memory import commands as memory_commands
 from ohbuba.memory.manager import MemorySettings, manager_for
 from ohbuba.memory.prefix import build_block
 from ohbuba.models.base import Model, ModelRequest, SearchCall, Usage
-from ohbuba.models.provider import has_builtin_search, provider_of
+from ohbuba.models.provider import has_builtin_search, has_model_aids, provider_of
 from ohbuba.models.recovery import (
     BILLED_KINDS,
     ProviderPause,
@@ -399,6 +400,8 @@ class _RunState:
     plan_first_answer: str | None = None  # 남은 단계 때문에 다시 부른 경우의 처음 답
     stuck_calls: list[str] = field(default_factory=list)  # 이번 모델 응답에서 차단된 호출의 실패 글
     effort_raised: bool = False
+    retrying_at_top: bool = False  # 실패해서 최고 강도로 다시 푸는 중
+    done_calls: set[str] = field(default_factory=set)  # 성공한, 되풀이하면 안 될 수 있는 호출(도구+인자)
     escalated: bool = False
     reads: dict[str, list[int]] = field(default_factory=dict)  # 2F-44 C: 읽기 표지 → [횟수, 마지막으로 읽은 모델 호출 번호]
     check_failures: list[str] = field(default_factory=list)
@@ -1169,7 +1172,11 @@ class Kernel:
         """아직 아무 말도 하지 않은 대화는 설정의 기본 모델로 바로 바꾼다. 진행 중인 대화는 두고 False."""
         if self.is_busy() or any(m.get("role") != "system" for m in self._session.conversation):
             return False
+        before = self._provider
         self._apply_model(self._config.model_name, "")
+        if self._provider != before:  # 공급자가 바뀌면 도구 목록과 지시문도 그 공급자에 맞춘다
+            intent_hooks.new_conversation(self)
+            self._rebuild_tools()
         return True
 
     def _rebuild_tools(self) -> None:
@@ -1529,6 +1536,13 @@ class Kernel:
             session.conversation_id = cid
             self._active_context().context_cap = None  # 올린 맥락 상한은 새 대화·/정리·이어가기에서 설정 값으로 돌아간다(권한에 가까워 이어받지 않는다)
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
+            self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델. 도구 목록·지시문이 공급자를 보므로 그 앞에 정한다
+            if restore_model is not None:
+                from ohbuba.models.provider import check_model_choice
+
+                model, effort = restore_model
+                if model and check_model_choice(provider_of(model, self._config.provider), model, effort) is None:
+                    self._apply_model(model, effort)  # 이 대화에서 쓰던 모델(목록에 아직 있을 때만)
             intent_hooks.new_conversation(self)  # 항목 목록과 켜짐 여부는 대화의 것
             prohibit_hooks.new_conversation(self)
             step5c_hooks.new_conversation(self)
@@ -1541,13 +1555,6 @@ class Kernel:
             self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
             knowhow_link.new_conversation(self)  # 켜고 끈 것은 새 대화의 앞부분부터
             self._compose_prompt()
-            self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
-            if restore_model is not None:
-                from ohbuba.models.provider import check_model_choice
-
-                model, effort = restore_model
-                if model and check_model_choice(provider_of(model, self._config.provider), model, effort) is None:
-                    self._apply_model(model, effort)  # 이 대화에서 쓰던 모델(목록에 아직 있을 때만)
             session.history_block = history_block
 
     @property
@@ -2011,6 +2018,7 @@ class Kernel:
         self._plan_check.finish(run)  # 와 있는 지적은 답보다 먼저 알린다(기다리지 않는다)
         meta_notice.finish_run(self, run)
         checkpoint_hooks.finish_run(self, run, ending.text if ending.outcome == "answer" else None)
+        result_check.record(self, run, ending)  # 기록만 한다(동작은 그대로)
         self._observer.end_run(run.run_id, ending.run_status)
         improve_ledger.record_run(self, run.run_id)
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
@@ -2883,6 +2891,8 @@ class Kernel:
                 run.warn("답 보완 호출이 빈 응답이라 처음 답을 보냅니다")
                 return self._answer_ending(run, first)
             if not response.text:
+                if stuck.raise_to_top(self, run):  # 빈 답도 실패다: 최고 강도로 한 번 더 부른다
+                    continue
                 return _Ending(
                     "error",
                     "model_error",
@@ -2897,11 +2907,13 @@ class Kernel:
                 continue
             session.pending_answer = response.text
             if self._should_nudge(run, response.text):
-                # 재촉은 대화에만 들어간다. turn_message·user_texts(요청 출처 판정과 지시 인용의 기준)와 세션 기록에는 넣지 않는다
-                run.nudged = run.nudge_next = True
-                supervisor_hooks.inject_notice(self, "nudge", NUDGE_TEXT)
-                self._observer.record_event(run.run_id, "promise_nudge", "")
-                continue
+                if has_model_aids(self._provider):
+                    # 재촉은 대화에만 들어간다. turn_message·user_texts(요청 출처 판정과 지시 인용의 기준)와 세션 기록에는 넣지 않는다
+                    run.nudged = run.nudge_next = True
+                    supervisor_hooks.inject_notice(self, "nudge", NUDGE_TEXT)
+                    self._observer.record_event(run.run_id, "promise_nudge", "")
+                    continue
+                run.receipt.promised_only = True  # 재촉하지 않는 공급자: 영수증의 "실행하지 않음"은 남긴다
             if run.nudged and not run.tools_used:
                 run.receipt.promised_only = True  # 재촉 뒤에도 도구 없이 끝났다: 영수증에 "실행하지 않음"
             failure = self._first_check_failure()
@@ -2979,7 +2991,9 @@ class Kernel:
         """한 응답 안의 같은 도구·같은 폴더 개별 승인 호출을 카드 한 장으로 묶고 호출별 판정을 돌려준다."""
         groups: dict[tuple[str, str], list[tuple[str, Prepared]]] = {}
         for call in calls:
-            if guards.blocking(self._config.raw) and guards.is_blocked(run.failed, self._args_key(call.name, call.arguments)):
+            key = self._args_key(call.name, call.arguments)
+            if (guards.blocking(self._config.raw) and guards.is_blocked(run.failed, key)) \
+                    or (run.retrying_at_top and key in run.done_calls):
                 continue  # 실행하지 않을 호출은 카드에 넣지 않는다
             try:
                 prepared = self._tools.prepare(call.name, call.arguments)
@@ -3033,6 +3047,7 @@ class Kernel:
         key = self._args_key(name, raw_args)
         repeat_blocked = (name not in NON_WORK_TOOLS and guards.blocking(self._config.raw)
                           and guards.is_blocked(run.failed, key))
+        done_blocked = run.retrying_at_top and key in run.done_calls
         refused = self._unattended.refuse_tool(name) if self._unattended is not None else None
         steps = self._limits.limit(run, "steps")
         if not refused and steps is not None and name not in NON_WORK_TOOLS and run.tool_uses >= steps:
@@ -3043,6 +3058,10 @@ class Kernel:
                 "다음: 같은 도구를 다시 부르지 말고, 할 수 있는 일만 하고 하지 못한 일은 답에 적으세요."))
             self._audit.write("denial", run_id=run.run_id, tool=name, args=raw_args, ok=False,
                               detail="예약 실행에서 거부: " + refused)
+        elif done_blocked:
+            result = ToolResult(ok=False, keep_full=True, text=stuck.DONE_TEXT)
+            run.warn(f"이미 성공한 호출을 다시 실행하지 않음: {name}")
+            self._observer.record_event(run.run_id, "done_blocked", name)
         elif repeat_blocked:
             result = ToolResult(ok=False, keep_full=True, text=guards.BLOCKED_TEXT)
             run.warn(f"같은 실패 호출 차단: {name}")
@@ -3151,7 +3170,7 @@ class Kernel:
             result_text=result.text, ok=result.ok, blocked=blocked,  # 결과는 반복 경고를 붙이기 전의 글로 견준다
             wrote=executed and result.ok and bool(getattr(prepared.tool, "writes_files", False)),
             test_run=test_run)
-        if not repeat_blocked and name not in NON_WORK_TOOLS:
+        if not repeat_blocked and not done_blocked and name not in NON_WORK_TOOLS:
             changed = False
             if executed and result.ok:
                 run.work_ok += 1
@@ -3164,6 +3183,8 @@ class Kernel:
                 if label not in run.executed_changes:
                     run.executed_changes.append(label)
                 _call(self._approver, "note_midrun_change", len(run.executed_changes))
+            if changed and name != "files_edit" and not test_run:
+                run.done_calls.add(key)
             guards.note_result(run.failed, key, ok=result.ok, changed=changed, text=result.text)
             if not result.ok:
                 run.failed_text[key] = redact(result.text)[:600]

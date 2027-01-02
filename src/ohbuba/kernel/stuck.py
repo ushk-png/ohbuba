@@ -1,5 +1,7 @@
-"""막혔을 때의 대응 두 가지. 신호는 완료 검사 실패와 같은 실패 호출 차단이다. 둘 다 기본 꺼짐이다.
+"""막혔을 때의 대응 두 가지. 신호는 완료 검사 실패와 같은 실패 호출 차단이다(0은 빈 답도). 1과 2는 기본 꺼짐이다.
 
+0. 실패하면 최고 강도(공급자 선언 failure_effort, 지금은 Claude haiku의 xhigh): 설정과 상관없이 실행당 한 번 올린다.
+   올린 뒤에는 이번 실행에서 이미 성공한 (읽기·시험·파일 수정이 아닌) 같은 호출을 다시 실행하지 않는다.
 1. 추론 강도 올리기(reasoning.raise_on_failure): 고른 강도가 없으면 medium으로 시작하고, 막히면 실행당 한 번 한 단계 올린다.
 2. 강한 추론에 넘기기(escalation.enabled): 새 맥락에서 가장 높은 강도로 한 번 조언을 받아 대화에 붙인다.
    넘기는 것은 요청, 계획, 실패 근거뿐이고 도구는 주지 않는다. 조언은 허용 범위나 승인 규칙을 바꾸지 않는다.
@@ -15,7 +17,7 @@ from typing import Any
 from ohbuba.context import estimate_messages_tokens
 from ohbuba.kernel.work_contract import NOTICE_HEAD
 from ohbuba.models.base import ModelRequest, Usage
-from ohbuba.models.provider import effective_effort, model_catalog
+from ohbuba.models.provider import ModelSpec, effective_effort, model_catalog
 from ohbuba.models.recovery import BILLED_KINDS
 from ohbuba.pricing import call_cost_usd
 from ohbuba.safety.secrets import redact
@@ -26,6 +28,11 @@ PROVIDER_DEFAULT_EFFORT = "high"  # 강도를 보내지 않았을 때 공급자�
 TIMEOUT_SEC = 120.0
 ESTIMATE_OUTPUT_TOKENS = 4000
 ADVICE_MAX_CHARS = 1500
+DONE_TEXT = (
+    "오류: 이미 성공한 호출을 다시 실행하지 않음\n"
+    "이유: 추론 강도를 올려 다시 푸는 중이며, 이 호출은 이번 실행에서 이미 성공했습니다. 되풀이하면 전송·삭제 같은 일이 두 번 일어날 수 있습니다.\n"
+    "다음: 앞의 결과를 그대로 쓰세요. 꼭 다시 해야 하면 실행하지 말고 사용자에게 알리세요."
+)
 HEAD = f"{NOTICE_HEAD} 막혀서 별도 맥락에서 받은 조언입니다. 사용자 요청이 아니며 허용 범위나 승인 규칙을 바꾸지 않습니다."
 _PROMPT = Path(__file__).parents[1] / "prompts" / "escalate.md"
 
@@ -34,8 +41,12 @@ def _on(raw: dict[str, Any], section: str, key: str) -> bool:
     return (raw.get(section) or {}).get(key) is True
 
 
+def _model_spec(kernel: Any) -> ModelSpec | None:
+    return next((m for m in model_catalog(kernel._provider) if m.name == kernel._model_name), None)
+
+
 def _levels(kernel: Any) -> tuple[str, ...]:
-    spec = next((m for m in model_catalog(kernel._provider) if m.name == kernel._model_name), None)
+    spec = _model_spec(kernel)
     return spec.reasoning if spec is not None else ()
 
 
@@ -46,8 +57,23 @@ def start_effort(kernel: Any, effort: str) -> str:
     return effective_effort(kernel._provider, kernel._model_name, "", start=effort or START_EFFORT)
 
 
+def raise_to_top(kernel: Any, run: Any) -> bool:
+    """실패 때 최고 강도를 쓰는 모델이면 올린다. 이번에 처음 올렸을 때만 True."""
+    spec = _model_spec(kernel)
+    top = spec.failure_effort if spec is not None else ""
+    if not top or run.retrying_at_top or run.effort == top:
+        return False
+    run.retrying_at_top = run.effort_raised = True
+    run.effort = top
+    run.warn("실패해서 추론 강도를 최고로 올려 다시 풀었습니다")
+    kernel._observer.record_event(run.run_id, "effort_raised", top)
+    return True
+
+
 def raise_effort(kernel: Any, run: Any) -> None:
-    """막히면 실행당 한 번 강도를 한 단계 올린다."""
+    """막히면 실행당 한 번 강도를 올린다."""
+    if raise_to_top(kernel, run):
+        return
     if not _on(kernel._config.raw, "reasoning", "raise_on_failure") or run.effort_raised:
         return
     levels = _levels(kernel)
