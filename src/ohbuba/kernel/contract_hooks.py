@@ -169,6 +169,8 @@ def seed_requirements(kernel: Any, run: Any, message: str) -> None:
     session = kernel._session
     if session.general_requirements or kernel._unattended is not None or session.kind == "scheduled":
         return
+    if not has_model_aids(kernel._provider):  # 목록만 두고 알리지 않으면 대조표가 모두 "미표시"가 되므로 목록도 만들지 않는다
+        return
     items = extract_deliverables(message)
     if not items:
         return

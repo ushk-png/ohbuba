@@ -118,3 +118,11 @@ def test_only_haiku_retries_an_empty_answer(tmp_path, provider, expected):
     rig = make_rig(tmp_path, [text_response(""), text_response("답")], config=config(*provider))
     rig.kernel.handle("안녕")
     assert efforts(rig) == expected
+
+
+@pytest.mark.parametrize("provider,aids", [(CLAUDE, False), (GROK, True)])
+def test_requirement_list_is_seeded_from_the_request_only_with_aids(tmp_path, provider, aids):
+    rig = make_rig(tmp_path, [text_response("답"), text_response("답")], config=config(*provider))
+    rig.kernel.handle("보고서를 제출해줘. 비교표를 제출해줘. 요약문을 제출해줘. 그림을 제출해줘.")
+    assert bool(rig.session.requirements) is aids
+    assert ("요구사항 목록으로 두었습니다" in said(rig)) is aids
