@@ -401,6 +401,7 @@ class _RunState:
     stuck_calls: list[str] = field(default_factory=list)  # 이번 모델 응답에서 차단된 호출의 실패 글
     effort_raised: bool = False
     retrying_at_top: bool = False  # 실패해서 최고 강도로 다시 푸는 중
+    calls_made: list[dict[str, Any]] = field(default_factory=list)  # 결과 확인 기록용(이번 실행의 도구 호출)
     done_calls: set[str] = field(default_factory=set)  # 성공한, 되풀이하면 안 될 수 있는 호출(도구+인자)
     escalated: bool = False
     reads: dict[str, list[int]] = field(default_factory=dict)  # 2F-44 C: 읽기 표지 → [횟수, 마지막으로 읽은 모델 호출 번호]
@@ -2018,7 +2019,7 @@ class Kernel:
         self._plan_check.finish(run)  # 와 있는 지적은 답보다 먼저 알린다(기다리지 않는다)
         meta_notice.finish_run(self, run)
         checkpoint_hooks.finish_run(self, run, ending.text if ending.outcome == "answer" else None)
-        result_check.record(self, run, ending)  # 기록만 한다(동작은 그대로)
+        result_check.record(self, run, ending, result_files)  # 기록만 한다(동작은 그대로)
         self._observer.end_run(run.run_id, ending.run_status)
         improve_ledger.record_run(self, run.run_id)
         _prune_captures()  # 실행이 끝날 때 24시간이 지난 화면 캡처를 지운다
@@ -3190,6 +3191,11 @@ class Kernel:
                 run.failed_text[key] = redact(result.text)[:600]
         if executed:
             command = str(prepared.args.get("command", ""))
+            read_only = prepared.tool.action_class is ActionClass.READ or (name == "shell_run" and classify_shell_command(
+                command, shell=self._gate._shell, workspace=str(self._env.workspace.primary),
+                home=os.path.expanduser("~")).is_read_only)
+            run.calls_made.append({"name": name, "ok": result.ok, "args": prepared.args,
+                                   "kind": result_check.kind_of(name, read_only=read_only)})
             checkpoint_hooks.note_step(
                 run, name, "read" if prepared.tool.action_class is ActionClass.READ else "write",
                 self._source_label(prepared.args),

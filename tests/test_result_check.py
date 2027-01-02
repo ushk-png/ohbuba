@@ -11,7 +11,7 @@ from ohbuba.models.fake import text_response, tool_response
 
 def judge(**over):
     base = dict(stop="", empty_answer=False, text="답입니다.", request="알려줘", promised_only=False,
-                blocked_repeat=False, changed=False, ran_commands=False, written=0, last_call_failed=False,
+                blocked_repeat=False, changed=False, ran_commands=False, created=0, last_call_failed=False,
                 evidence=(), checks_passed=False)
     return rc.judge(**{**base, **over})
 
@@ -25,7 +25,7 @@ def judge(**over):
     ({"text": "메일을 보냈습니다."}, "claim_without_change"),
     ({"last_call_failed": True, "text": "끝났습니다."}, "unreported_failure"),
     ({"evidence": ("mismatch",)}, "evidence_mismatch"),
-    ({"request": "파일 3개 만들어줘", "written": 2}, "count_short"),
+    ({"request": "파일 3개 만들어줘", "created": 2}, "count_short"),
 ])
 def test_wrong_results_are_recorded_as_fail(over, reason):
     status, reasons = judge(**over)
@@ -34,12 +34,12 @@ def test_wrong_results_are_recorded_as_fail(over, reason):
 
 @pytest.mark.parametrize("over,status", [
     ({}, rc.UNKNOWN),
-    ({"text": "메일을 보냈습니다.", "changed": True}, rc.UNKNOWN),
+    ({"text": "메일을 보냈습니다.", "changed": True, "sent": True}, rc.UNKNOWN),
     ({"text": "메일은 안 보냈습니다."}, rc.UNKNOWN),
     ({"text": "메일을 보내지 않았습니다."}, rc.UNKNOWN),
     ({"last_call_failed": True, "text": "파일을 읽지 못했습니다."}, rc.UNKNOWN),
-    ({"request": "파일 3개 만들어줘", "written": 3}, rc.PASS),
-    ({"request": "파일 3개 만들어줘", "written": 0, "ran_commands": True}, rc.UNKNOWN),
+    ({"request": "파일 3개 만들어줘", "created": 3}, rc.PASS),
+    ({"request": "파일 3개 만들어줘", "created": 0, "ran_commands": True}, rc.UNKNOWN),
     ({"checks_passed": True}, rc.PASS),
     ({"evidence": ("confirmed",)}, rc.PASS),
 ])
@@ -85,3 +85,25 @@ def test_a_plain_answer_leaves_no_event(tmp_path):
     rig = make_rig(tmp_path, [text_response("안녕하세요.")])
     rig.kernel.handle("안녕")
     assert events(rig) == []
+
+
+def call(name, ok=True, **args):
+    return {"name": name, "ok": ok, "kind": rc.kind_of(name, read_only=False), "args": args}
+
+
+def test_read_back_finds_what_is_not_on_disk(tmp_path):
+    (tmp_path / "there").write_text("x", encoding="utf-8")
+    resolve = tmp_path.joinpath
+    assert rc.read_back([call("files_edit", path="there")], resolve) == ((), 1)
+    assert rc.read_back([call("files_edit", path="gone")], resolve) == (("written_missing",), 0)
+    assert rc.read_back([call("files_delete", path="there")], resolve) == (("delete_not_done",), 0)
+    assert rc.read_back([call("files_delete", path="gone")], resolve) == ((), 1)
+    assert rc.read_back([call("files_move", moves=[{"src": "a", "dst": "b"}])], resolve) == (("moved_missing",), 0)
+    assert rc.read_back([call("files_move", moves=[{"src": "there", "dst": "b"}])], resolve) == ((), 1)  # 일부만 옮김은 실패가 아니다
+
+
+def test_read_back_skips_what_later_calls_may_have_changed(tmp_path):
+    resolve = tmp_path.joinpath
+    assert rc.read_back([call("files_edit", path="gone"), call("shell_run", command="rm gone")], resolve) == ((), 0)
+    assert rc.read_back([call("files_edit", path="gone"), call("files_delete", path="gone")], resolve) == ((), 1)
+    assert rc.read_back([call("files_edit", ok=False, path="gone")], resolve) == ((), 0)
