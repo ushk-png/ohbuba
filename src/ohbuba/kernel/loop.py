@@ -115,7 +115,7 @@ from ohbuba.memory import commands as memory_commands
 from ohbuba.memory.manager import MemorySettings, manager_for
 from ohbuba.memory.prefix import build_block
 from ohbuba.models.base import Model, ModelRequest, SearchCall, Usage
-from ohbuba.models.provider import has_builtin_search, provider_of
+from ohbuba.models.provider import has_builtin_search, has_model_aids, provider_of
 from ohbuba.models.recovery import (
     BILLED_KINDS,
     ProviderPause,
@@ -1169,7 +1169,11 @@ class Kernel:
         """아직 아무 말도 하지 않은 대화는 설정의 기본 모델로 바로 바꾼다. 진행 중인 대화는 두고 False."""
         if self.is_busy() or any(m.get("role") != "system" for m in self._session.conversation):
             return False
+        before = self._provider
         self._apply_model(self._config.model_name, "")
+        if self._provider != before:  # 공급자가 바뀌면 도구 목록과 지시문도 그 공급자에 맞춘다
+            intent_hooks.new_conversation(self)
+            self._rebuild_tools()
         return True
 
     def _rebuild_tools(self) -> None:
@@ -1529,6 +1533,13 @@ class Kernel:
             session.conversation_id = cid
             self._active_context().context_cap = None  # 올린 맥락 상한은 새 대화·/정리·이어가기에서 설정 값으로 돌아간다(권한에 가까워 이어받지 않는다)
             self._active_context().ledger_key = None  # 장부는 새 대화·이어가기에서 비운다(/정리만 `tidy`가 이어받게 한다)
+            self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델. 도구 목록·지시문이 공급자를 보므로 그 앞에 정한다
+            if restore_model is not None:
+                from ohbuba.models.provider import check_model_choice
+
+                model, effort = restore_model
+                if model and check_model_choice(provider_of(model, self._config.provider), model, effort) is None:
+                    self._apply_model(model, effort)  # 이 대화에서 쓰던 모델(목록에 아직 있을 때만)
             intent_hooks.new_conversation(self)  # 항목 목록과 켜짐 여부는 대화의 것
             prohibit_hooks.new_conversation(self)
             step5c_hooks.new_conversation(self)
@@ -1541,13 +1552,6 @@ class Kernel:
             self._rebuild_tools()  # 사용자 도구 목록도 새 대화에서만 다시 만든다
             knowhow_link.new_conversation(self)  # 켜고 끈 것은 새 대화의 앞부분부터
             self._compose_prompt()
-            self._apply_model(self._config.model_name, "")  # 새 대화의 기본값은 설정의 기본 모델
-            if restore_model is not None:
-                from ohbuba.models.provider import check_model_choice
-
-                model, effort = restore_model
-                if model and check_model_choice(provider_of(model, self._config.provider), model, effort) is None:
-                    self._apply_model(model, effort)  # 이 대화에서 쓰던 모델(목록에 아직 있을 때만)
             session.history_block = history_block
 
     @property
@@ -2897,11 +2901,13 @@ class Kernel:
                 continue
             session.pending_answer = response.text
             if self._should_nudge(run, response.text):
-                # 재촉은 대화에만 들어간다. turn_message·user_texts(요청 출처 판정과 지시 인용의 기준)와 세션 기록에는 넣지 않는다
-                run.nudged = run.nudge_next = True
-                supervisor_hooks.inject_notice(self, "nudge", NUDGE_TEXT)
-                self._observer.record_event(run.run_id, "promise_nudge", "")
-                continue
+                if has_model_aids(self._provider):
+                    # 재촉은 대화에만 들어간다. turn_message·user_texts(요청 출처 판정과 지시 인용의 기준)와 세션 기록에는 넣지 않는다
+                    run.nudged = run.nudge_next = True
+                    supervisor_hooks.inject_notice(self, "nudge", NUDGE_TEXT)
+                    self._observer.record_event(run.run_id, "promise_nudge", "")
+                    continue
+                run.receipt.promised_only = True  # 재촉하지 않는 공급자: 영수증의 "실행하지 않음"은 남긴다
             if run.nudged and not run.tools_used:
                 run.receipt.promised_only = True  # 재촉 뒤에도 도구 없이 끝났다: 영수증에 "실행하지 않음"
             failure = self._first_check_failure()

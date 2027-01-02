@@ -14,6 +14,7 @@ from typing import Any
 
 from ohbuba.kernel import contract_hooks, limitreview, notice_cards, stall_notice, supervisor_hooks
 from ohbuba.kernel.work_contract import NOTICE_HEAD
+from ohbuba.models.provider import has_model_aids
 from ohbuba.supervisor import evidence_rules
 from ohbuba.supervisor import meta_rules as rules
 
@@ -190,7 +191,8 @@ def _judge_reactions(kernel: Any, run: Any, *, final: bool) -> None:
 def _send(kernel: Any, run: Any, kind: str, facts: dict[str, Any]) -> None:
     # 근거 불일치는 문구에 해당 번호가 있어 남은 요구사항 줄을 붙이지 않는다
     text = notice_text(kind, facts, "" if kind == rules.EVIDENCE else _requirement_note(kernel))
-    supervisor_hooks.inject_notice(kernel, NOTICE_KIND_PREFIX + kind, text)
+    if has_model_aids(kernel._provider):  # 보강을 끈 공급자: 모델에게는 붙이지 않고 화면 안내와 카드는 그대로 둔다
+        supervisor_hooks.inject_notice(kernel, NOTICE_KIND_PREFIX + kind, text)
     mark: Any = facts if kind == rules.COMPACTION else _mark(kernel)
     run.meta.sent[kind] = (run.calls + 1, mark)  # 다음 모델 호출이 이 알림을 처음 본다
     _event(kernel, run, "meta_notice", {"kind": kind, "call": run.calls + 1})
