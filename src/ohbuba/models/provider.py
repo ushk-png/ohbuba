@@ -67,7 +67,7 @@ _EFFORTS = ("low", "medium", "high", "xhigh")  # 5단계 max도 호출은 되지
 CLAUDE = ProviderSpec(
     name="claude-cli", kind="llm", auth="oauth",
     # 구독 로그인 경로에서 실호출로 확인한 모델과 강도만 올린다(reports/claude-provider)
-    models=(ModelSpec("sonnet", "medium", None, ("low",)), ModelSpec("opus", "large", None, _EFFORTS), ModelSpec("haiku", "small", None, _EFFORTS, failure_effort="max"),  # max는 호출 확인(reports/claude-provider). 사용자 결정 2027-01-02
+    models=(ModelSpec("sonnet", "medium", None, ("low",)), ModelSpec("opus", "large", None, _EFFORTS), ModelSpec("haiku", "small", None, _EFFORTS, failure_effort="xhigh"),  # 사용자 결정 2027-01-02: 상한은 xhigh
             ModelSpec("claude-opus-5-6", "large", None, ("low",)), ModelSpec("claude-sonnet-5-6", "medium", None, ("low",))),
     price_table="models.provider.CLAUDE_PRICES",
     cache="`claude` CLI가 정한다",
